@@ -4648,7 +4648,28 @@ function renderNativeElement(node: ElementTemplateNode, context: RenderTemplateC
   const children = node.html
     ? sanitizeHtml(evaluateExpression(node.html.expression, context.scope, locals))
     : renderTemplateNodes(node.children, context, locals);
-  return `<${tag}${attrText}>${children}</${tag}>`;
+  return `<${tag}${attrText}>${tag === "select" ? markSelectedOption(children, attrText) : children}</${tag}>`;
+}
+
+// A <select> with a bound value gets `selected` on the option that matches it, so the server HTML shows the right
+// option before the browser runs any script. The first matching option wins; a select with `multiple` is left alone.
+function markSelectedOption(children: string, attrText: string): string {
+  const wanted = /\svalue="([^"]*)"/.exec(attrText);
+  if (!wanted || /\smultiple[\s=]/.test(`${attrText} `)) {
+    return children;
+  }
+  let done = false;
+  return children.replace(/<option\b([^>]*)>([^<]*)/g, (match, open: string, text: string) => {
+    if (done || open.includes(" selected")) {
+      return match;
+    }
+    const own = /\svalue="([^"]*)"/.exec(open);
+    if ((own ? own[1] : text.trim()) !== wanted[1]) {
+      return match;
+    }
+    done = true;
+    return `<option${open} selected>${text}`;
+  });
 }
 
 export async function renderTemplateNodesAsync(
@@ -4886,7 +4907,7 @@ async function renderNativeElementAsync(
   const children = node.html
     ? sanitizeHtml(evaluateExpression(node.html.expression, context.scope, locals))
     : await renderTemplateNodesAsync(node.children, context, renderComponent, locals);
-  return `<${tag}${attrText}>${children}</${tag}>`;
+  return `<${tag}${attrText}>${tag === "select" ? markSelectedOption(children, attrText) : children}</${tag}>`;
 }
 
 interface ResuxImageRenderInput {

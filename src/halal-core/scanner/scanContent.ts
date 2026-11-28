@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import type { Stats } from "node:fs";
 import path from "node:path";
+import { neutralizeBlobs } from "./neutralizeBlobs.js";
 
 const IGNORE_DIRS = new Set([
   "node_modules",
@@ -19,8 +20,6 @@ const IGNORE_DIRS = new Set([
   "build",
   ".git",
   ".github",
-  "public",
-  "assets",
 ]);
 
 const SCAN_EXTENSIONS = new Set([
@@ -33,9 +32,34 @@ const SCAN_EXTENSIONS = new Set([
   ".json",
   ".md",
   ".txt",
+  ".mts",
+  ".cts",
+  ".jsx",
+  ".tsx",
+  ".htm",
+  ".css",
+  ".scss",
+  ".sass",
+  ".less",
+  ".svg",
+  ".xml",
+  ".yml",
+  ".yaml",
+  ".csv",
+  ".toml",
+  ".webmanifest",
+  ".astro",
+  ".svelte",
 ]);
 
-const MAX_SCANNED_FILE_BYTES = 100_000;
+// A file is scanned in full up to this size, in chunks of CHUNK_BYTES that
+// overlap a little so a word on a chunk edge is still seen. A larger file has
+// its first and last HALF_CAP_BYTES scanned, so padding cannot push content out
+// of the scan.
+const CHUNK_BYTES = 100_000;
+const CHUNK_OVERLAP_BYTES = 256;
+const MAX_FILE_BYTES = 20_000_000;
+const HALF_CAP_BYTES = MAX_FILE_BYTES / 2;
 const UNSUPPORTED_GLOB_TOKENS = ["[", "]", "{", "}"];
 
 export interface ScanResult {
@@ -156,10 +180,37 @@ function scanEntry(realDirectory: string, file: string, context: ScanContext): v
     return;
   }
 
-  const text = readFilePrefix(fullPath, MAX_SCANNED_FILE_BYTES);
-  if (text !== null) {
-    context.results.push({ file: relativePath, text });
+  const text = readScannableText(fullPath, stats.size);
+  if (text === null) {
+    return;
   }
+  for (const chunk of splitIntoChunks(neutralizeBlobs(text))) {
+    context.results.push({ file: relativePath, text: chunk });
+  }
+}
+
+function readScannableText(file: string, size: number): string | null {
+  if (size <= MAX_FILE_BYTES) {
+    return readFileRange(file, 0, size);
+  }
+  const head = readFileRange(file, 0, HALF_CAP_BYTES);
+  const tail = readFileRange(file, size - HALF_CAP_BYTES, HALF_CAP_BYTES);
+  return head === null || tail === null ? null : `${head}\n${tail}`;
+}
+
+export function splitIntoChunks(text: string): string[] {
+  if (text.length <= CHUNK_BYTES) {
+    return [text];
+  }
+  const chunks: string[] = [];
+  const step = CHUNK_BYTES - CHUNK_OVERLAP_BYTES;
+  for (let start = 0; start < text.length; start += step) {
+    chunks.push(text.slice(start, start + CHUNK_BYTES));
+    if (start + CHUNK_BYTES >= text.length) {
+      break;
+    }
+  }
+  return chunks;
 }
 
 function readStats(file: string): Stats | null {
@@ -195,12 +246,12 @@ function isScannableFile(stats: Stats, file: string): boolean {
     && SCAN_EXTENSIONS.has(path.extname(file).toLowerCase());
 }
 
-function readFilePrefix(file: string, maxBytes: number): string | null {
+function readFileRange(file: string, position: number, length: number): string | null {
   let descriptor: number | undefined;
   try {
     descriptor = openSync(file, "r");
-    const buffer = Buffer.allocUnsafe(maxBytes);
-    const bytesRead = readSync(descriptor, buffer, 0, maxBytes, 0);
+    const buffer = Buffer.allocUnsafe(length);
+    const bytesRead = readSync(descriptor, buffer, 0, length, position);
     return buffer.toString("utf8", 0, bytesRead);
   } catch {
     return null;

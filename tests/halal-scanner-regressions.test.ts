@@ -96,14 +96,17 @@ describe("halal scanner regressions", () => {
     ]);
   });
 
-  it("reads only the bounded prefix of large source files", async () => {
+  it("reads large source files in full, in chunks of at most 100000 bytes", async () => {
     const projectRoot = await createTempRoot("resux-scan-large-");
-    await writeFile(path.join(projectRoot, "large.ts"), "a".repeat(150_000), "utf8");
+    await writeFile(path.join(projectRoot, "large.ts"), "word ".repeat(30_000), "utf8");
 
     const results = scanContentFiles(projectRoot, projectRoot);
 
-    expect(results).toHaveLength(1);
-    expect(Buffer.byteLength(results[0].text, "utf8")).toBe(100_000);
+    expect(results.length).toBeGreaterThan(1);
+    for (const entry of results) {
+      expect(Buffer.byteLength(entry.text, "utf8")).toBeLessThanOrEqual(100_000);
+    }
+    expect(results.every((entry) => entry.file === "large.ts")).toBe(true);
   });
 });
 

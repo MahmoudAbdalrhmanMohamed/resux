@@ -111,3 +111,13 @@ What it can and cannot do:
 - The report records the model id, the prompt hash and the verdict, and they are covered by the report signature. Answers are cached by content hash in the output directory; failures are not cached.
 
 A model can be wrong, and it can be talked at by the text it reads. That is why it can only add a human review and never remove a check.
+
+## What the build scanner reads
+
+The build scanner reads project text files, including `public/` and `assets/`. It skips `node_modules`, `.git`, `.github`, `.output`, `.nitro`, `.resux`, `dist` and `build`, anything in `.gitignore`, and `package-lock.json`.
+
+- File types: `.ts .js .mjs .cjs .mts .cts .jsx .tsx .vue .astro .svelte .html .htm .json .md .txt .css .scss .sass .less .svg .xml .yml .yaml .csv .toml .webmanifest`. Images, fonts and other binary files are not read.
+- Large files are read in full, in 100 KB chunks that overlap a little. A file over 20 MB has its first 10 MB and last 10 MB scanned.
+- Embedded base64 is judged by what it is. A text data URI (HTML, JSON, XML, SVG, JavaScript) or a long readable base64 run is decoded and scanned. A binary one (an image, a font) is left out, so random letters inside it cannot trigger a rule.
+
+Still not covered, and not claimed: strings built at runtime, content fetched from another server, text inside images, and paraphrases a keyword rule cannot see. Use the runtime guard for dynamic content.

@@ -8,7 +8,15 @@ export const GAMBLING_PATTERNS = [
   /blackjack/i,
   /baccarat/i,
   /lottery/i,
-  /prediction[\s_-]?market[\s_-]?bet/i
+  /prediction[\s_-]?market[\s_-]?bet/i,
+  /wagering/i,
+  /place[\s_-]?your[\s_-]?wagers?/i,
+  /قمار/,
+  /مقامرة/,
+  /كازينو/,
+  /روليت/,
+  /يانصيب/,
+  /بلاك[\s_-]?جاك/
 ];
 
 export function checkGambling(text: string): string[] {

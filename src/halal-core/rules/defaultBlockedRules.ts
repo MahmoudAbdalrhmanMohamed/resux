@@ -1,20 +1,35 @@
-import { checkRiba } from "./financeRibaRules.js";
-import { checkGambling } from "./gamblingRules.js";
-import { checkAdult } from "./adultContentRules.js";
-import { checkAlcoholDrugVape } from "./alcoholDrugVapeRules.js";
-import { checkScamFraud } from "./scamFraudRules.js";
-import { checkCyberAbuse } from "./cyberAbuseRules.js";
-import { checkViolenceExtremism } from "./violenceExtremismRules.js";
-import { checkPrivacyAbuse } from "./privacyAbuseRules.js";
-import { checkChildSafety } from "./childSafetyRules.js";
-import { checkSelfHarm } from "./selfHarmRules.js";
-import { checkHealthHarm } from "./healthHarmRules.js";
-import { checkEnvironmentalHarm } from "./environmentalHarmRules.js";
-import { checkGeneralHarm } from "./generalHarmRules.js";
+import { checkRiba as rawCheckRiba } from "./financeRibaRules.js";
+import { checkGambling as rawCheckGambling } from "./gamblingRules.js";
+import { checkAdult as rawCheckAdult } from "./adultContentRules.js";
+import { checkAlcoholDrugVape as rawCheckAlcoholDrugVape } from "./alcoholDrugVapeRules.js";
+import { checkScamFraud as rawCheckScamFraud } from "./scamFraudRules.js";
+import { checkCyberAbuse as rawCheckCyberAbuse } from "./cyberAbuseRules.js";
+import { checkViolenceExtremism as rawCheckViolenceExtremism } from "./violenceExtremismRules.js";
+import { checkPrivacyAbuse as rawCheckPrivacyAbuse } from "./privacyAbuseRules.js";
+import { checkChildSafety as rawCheckChildSafety } from "./childSafetyRules.js";
+import { checkSelfHarm as rawCheckSelfHarm } from "./selfHarmRules.js";
+import { checkHealthHarm as rawCheckHealthHarm } from "./healthHarmRules.js";
+import { checkEnvironmentalHarm as rawCheckEnvironmentalHarm } from "./environmentalHarmRules.js";
+import { checkGeneralHarm as rawCheckGeneralHarm } from "./generalHarmRules.js";
 import { checkDependencies } from "./dependencyRules.js";
 import { checkEndpoints } from "./endpointRules.js";
+import { withVariants } from "./scanVariants.js";
 import type { HalalCheckResult, HalalGuardStatus } from "../status.js";
 import type { ResuxHalalPolicy } from "../config.js";
+
+const checkRiba = withVariants(rawCheckRiba);
+const checkGambling = withVariants(rawCheckGambling);
+const checkAdult = withVariants(rawCheckAdult);
+const checkAlcoholDrugVape = withVariants(rawCheckAlcoholDrugVape);
+const checkScamFraud = withVariants(rawCheckScamFraud);
+const checkCyberAbuse = withVariants(rawCheckCyberAbuse);
+const checkViolenceExtremism = withVariants(rawCheckViolenceExtremism);
+const checkPrivacyAbuse = withVariants(rawCheckPrivacyAbuse);
+const checkChildSafety = withVariants(rawCheckChildSafety);
+const checkSelfHarm = withVariants(rawCheckSelfHarm);
+const checkHealthHarm = withVariants(rawCheckHealthHarm);
+const checkEnvironmentalHarm = withVariants(rawCheckEnvironmentalHarm);
+const checkGeneralHarm = withVariants(rawCheckGeneralHarm);
 
 export function evaluateRules(
   scannedData: {

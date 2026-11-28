@@ -2212,9 +2212,25 @@ function parseForExpression(expression: string, file: string, node: VueCompilerN
   return {
     value: aliases[0],
     index: aliases[1],
-    source: match[3],
+    source: numericRangeSource(match[3].trim(), file, node),
     blockId: nextBindingId(state)
   };
+}
+
+// Vue and Nuxt accept `v-for="i in 5"` and count from 1. Resux iterates arrays only, so a plain integer
+// literal is expanded here into the array [1, 2, ..., N]. The runtime does not change and pays nothing.
+// A number held in a variable is not a literal and stays unsupported.
+const MAX_NUMERIC_RANGE = 1000;
+
+function numericRangeSource(source: string, file: string, node: VueCompilerNode): string {
+  if (!/^\d+$/.test(source)) {
+    return source;
+  }
+  const count = Number(source);
+  if (count > MAX_NUMERIC_RANGE) {
+    throw new ResuxCompileError(`v-for numeric range is limited to ${MAX_NUMERIC_RANGE} items. Use an array for larger lists.`, locationFromVueNode(file, node));
+  }
+  return `[${Array.from({ length: count }, (_, index) => index + 1).join(", ")}]`;
 }
 
 function parseBindingNames(expression: string): string[] {

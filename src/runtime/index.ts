@@ -8861,7 +8861,7 @@ function collectFallthroughAttributes(
   const attrs: string[] = [];
   for (const attr of node.attrs) {
     const name = attr.name;
-    if (name === "key" || name === "ref" || name === "is") continue;
+    if (name === "key" || name === "ref" || name === "is" || name.startsWith("v-")) continue;
     const byName = name === "class" || name === "style" || name === "id" || name.startsWith("aria-") || name.startsWith("data-");
     if (declared ? declared.has(normalizePropName(name)) : !byName) continue;
     if (attr.kind === "static") {

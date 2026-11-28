@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+### Added
+
+- `v-model` on checkboxes and radios now follows Vue. A checkbox whose model is an array adds its value to the array when it is checked and removes it when it is unchecked (the array is copied and assigned back, and values are compared with `===`). The value is the checkbox's `value` attribute, its `:value` expression, or `"on"`. A checkbox whose model is not an array still holds a boolean. A radio is checked when `String(model) === String(value)`, and picking it sets the model to its value. The server HTML has the right boxes and radios checked. Before, a checkbox model could only be a boolean, and `v-model` on a radio bound the model to the radio's `value` attribute, which replaced the radio's own value. It is a compiler change: the runtime and the resume bootstrap are the same size. `Set` models, `true-value`/`false-value` and the `.number` modifier are not supported.
+
 ## [1.1.0] - 2026-11-28
 
 Minor release after 1.0.0. It adds attribute fallthrough on component tags and fixes four problems in server routes and server-rendered children. No existing behavior is removed. Install it with `npm install resuxjs` or `npm create resuxjs@latest`. Resux requires Node.js `>=22.19.0`.

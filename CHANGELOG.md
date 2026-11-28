@@ -6,10 +6,16 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-11-28
+
+Patch release after 1.2.0. It fixes how server rendering writes void elements and makes the Halal Core keyword rules much harder to bypass. No new API and no removed behavior. Install it with `npm install resuxjs@1.2.1`.
+
+Halal Core now blocks some text that 1.2.0 let through (spaced, lookalike-letter, entity-encoded, leetspeak and string-split spellings of blocked words). That is the intended fix, so a build that used such a spelling will now stop.
+
+### Fixed
+
 - Server rendering no longer writes a closing tag for void elements. `<img>`, `<br>`, `<input>`, `<hr>` and the other void elements (`area`, `base`, `col`, `embed`, `link`, `meta`, `param`, `source`, `track`, `wbr`) used to come out as `<br></br>`; browsers read the stray `</br>` as a second line break. They now render as `<br>`, and the self-closing form `<br />` in a template gives the same result.
-
 - Halal Core: `baccarat` is now judged by context. The perfume "Baccarat Rouge 540" and baccarat crystal no longer block a build when a fragrance or crystal word is next to the term and the text has no gambling signal. A bare `baccarat`, or any gambling signal in the same text, still blocks. Every other gambling word stays a hard block. Build-time only.
-
 - Halal Core keyword rules now also match normalized text: zero-width and invisible characters, diacritics, lookalike Cyrillic and Greek letters, HTML entities, letter spacing, leetspeak and string-literal concatenation or `.join('')` no longer hide a match. Added `wagering` and Arabic gambling terms. Build-time only, no runtime size change.
 
 ## [1.2.0] - 2026-11-28

@@ -85,3 +85,29 @@ A signed `allowed` decision applies only to the exact reviewed content fingerpri
 5. Add only signed reviewer decisions to `reviewedDecisions`.
 
 Keep `RESUX_AI_API_KEY` and `RESUX_HALAL_REVIEW_SECRET` server-side. The review secret must contain at least 32 characters.
+
+## Build-time model second opinion (optional)
+
+The build scanner is keyword based, so some hits are ambiguous: a news story about a casino, a perfume called "Baccarat". A project can ask a model for a second opinion on those hits. It is off by default.
+
+```ts
+// resux.config.ts
+export default defineConfig({
+  halalAI: {
+    secondOpinion: { enabled: true, model: "your-model" },
+  },
+});
+```
+
+It uses `RESUX_AI_ENDPOINT` and `RESUX_AI_API_KEY` (the endpoint must be HTTPS, or localhost). `RESUX_HALAL_SECOND_OPINION=true` turns it on from the environment.
+
+What it can and cannot do:
+
+- It runs only on a result that is a `warning`. It never runs on `allowed`, `review_required` or `blocked`.
+- It can only move a `warning` to `review_required`. It cannot allow anything, cannot lower a status, and cannot unblock a blocked project. A confident `benign` answer leaves the warning as it was.
+- It fails closed. A missing endpoint or key, a timeout, a network or HTTP error, invalid JSON, a wrong schema or a confidence below the floor all become `review_required`. The confidence floor is 0.8; `secondOpinion.minConfidence` can only raise it.
+- The scanned text is treated as untrusted data. The prompt is fixed, the model gets no tools, and the answer must be one JSON object with a verdict (`benign`, `violation` or `unsure`) and a confidence. Nothing the model writes is copied into the report.
+- Only the matched snippet and about 200 characters around it are sent, after the existing redaction of emails, tokens and keys.
+- The report records the model id, the prompt hash and the verdict, and they are covered by the report signature. Answers are cached by content hash in the output directory; failures are not cached.
+
+A model can be wrong, and it can be talked at by the text it reads. That is why it can only add a human review and never remove a check.

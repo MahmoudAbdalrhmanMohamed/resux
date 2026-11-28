@@ -1120,7 +1120,7 @@ function managedTeleportPatchSelector(scopeId, patch) {
   return patch.type === "text"
     ? '[data-rx-text="' + key + '"]'
     : patch.type === "attr"
-      ? '[data-rx-attr-' + patch.id + '="' + key + '"],[data-rx-fa-' + scopeId + '-' + patch.id + '],[data-rx-fc-' + scopeId + '-' + patch.id + '],[data-rx-fs-' + scopeId + '-' + patch.id + ']'
+      ? '[data-rx-attr-' + patch.id + '="' + key + '"]' + (/^[\w-]+$/.test(scopeId + "-" + patch.id) ? ',[data-rx-fa-' + scopeId + '-' + patch.id + '],[data-rx-fc-' + scopeId + '-' + patch.id + '],[data-rx-fs-' + scopeId + '-' + patch.id + ']' : "")
       : patch.type === "html"
         ? '[data-rx-html-' + patch.id + '="' + key + '"]'
         : '[data-rx-block="' + key + '"]';

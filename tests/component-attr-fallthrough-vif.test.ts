@@ -29,7 +29,7 @@ async function render(show: boolean) {
 describe("v-if root fallthrough", () => {
   it("server: puts the attributes on the shown root and keeps them on the wrapper", async () => {
     const { html } = await render(true);
-    expect(html).toMatch(/<div class="c p" aria-label="a"[^>]*>x<\/div>/);
+    expect(html).toMatch(/<div class="c p"[^>]* aria-label="a"[^>]*>x<\/div>/);
     expect(html).toContain("data-rx-fall=");
   });
 

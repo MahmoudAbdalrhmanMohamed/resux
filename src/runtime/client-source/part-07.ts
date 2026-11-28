@@ -896,9 +896,10 @@ function clientFallthroughAttrs(component, fallthrough, parentScopeId, parentSty
     const normalized = name.replace(/-([a-zA-Z0-9])/g, (_, char) => char.toUpperCase());
     if (declared ? declared.has(normalized) : !byName) continue;
     const empty = item.dynamic && (item.value === false || item.value === null || item.value === undefined);
+    const kind = name === "class" ? "fc" : name === "style" ? "fs" : "fa";
+    if (!item.dynamic && kind !== "fa") attrs.push('data-rx-' + kind + '-static="' + escapeAttribute(stringifyAttributeValue(name, item.value)) + '"');
     if (item.dynamic && item.bindingId) {
-      attrs.push('data-rx-attr-' + item.bindingId + '="' + parentScopeId + ':' + item.bindingId + '"');
-      if (name === "class" || name === "style") attrs.push('data-rx-fv-' + item.bindingId + '="' + escapeAttribute(empty ? "" : stringifyAttributeValue(name, item.value)) + '"');
+      attrs.push('data-rx-' + kind + '-' + parentScopeId + '-' + item.bindingId + '="' + (kind === "fa" || empty ? "" : escapeAttribute(stringifyAttributeValue(name, item.value))) + '"');
     }
     if (empty) continue;
     attrs.push(name + '="' + escapeAttribute(stringifyAttributeValue(name, item.value)) + '"');

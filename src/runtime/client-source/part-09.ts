@@ -1039,8 +1039,9 @@ function applyPatches(scopeId, patches, options = {}) {
         }
       }
       elements.forEach((element) => {
-        if ((patch.attr === "class" || patch.attr === "style") && element.hasAttribute("data-rx-fv-" + patch.id)) {
-          patchFallthroughAttribute(element, patch.attr, "data-rx-fv-" + patch.id, patch.value);
+        const parentMarker = (patch.attr === "class" ? "data-rx-fc-" : patch.attr === "style" ? "data-rx-fs-" : "") + scopeId + "-" + patch.id;
+        if ((patch.attr === "class" || patch.attr === "style") && element.hasAttribute(parentMarker)) {
+          patchFallthroughAttribute(element, patch.attr, parentMarker, patch.value);
           return;
         }
         const isViewTransitionAttr = patch.attr === "data-view-transition" || patch.attr === "view-transition";
@@ -1067,6 +1068,7 @@ function applyPatches(scopeId, patches, options = {}) {
           }
           if (patch.attr === "checked" && "checked" in element) element.checked = !removeAttribute;
         }
+        if (patch.attr === "class" || patch.attr === "style") restoreFallthroughContribution(element, patch.attr);
         if (teleportPatch) syncManagedTeleportSource(element, { deferMissingTarget: true });
       });
       continue;
@@ -1137,6 +1139,8 @@ function injectAttrsIntoHtml(html, attrs) {
       open = open.replace(existing[0], " " + name + '="' + joined + '"');
     } else if (existing && (name === "id" || name.startsWith("aria-") || (name.startsWith("data-") && !name.startsWith("data-rx-")))) {
       open = open.replace(existing[0], " " + attr);
+    } else if ((name === "data-rx-fc-static" || name === "data-rx-fs-static") && !open.includes(" data-rx-attr-")) {
+      // only remembered when the child's root has dynamic attributes of its own
     } else if (!(name.startsWith("data-v-") && open.includes(" " + name + "="))) {
       extra.push(attr);
     }
@@ -1149,7 +1153,7 @@ function injectAttrsIntoHtml(html, attrs) {
 }
 
 // A parent's dynamic class or style on a component tag lives on the child's root next to the child's own. The root
-// keeps the value last applied (data-rx-fv-<id>): take that part out, put the new one in.
+// keeps the value last applied (data-rx-fc-<scope>-<id>, data-rx-fs-<scope>-<id>): take that part out, put the new one in.
 function patchFallthroughAttribute(element, attr, markerName, value) {
   const previous = element.getAttribute(markerName) || "";
   const next = value == null || value === "false" ? "" : String(value);
@@ -1177,6 +1181,19 @@ function patchFallthroughAttribute(element, attr, markerName, value) {
     else element.setAttribute("style", declarations.join("; "));
   }
   element.setAttribute(markerName, next);
+}
+
+// The child's own class or style was just written over the attribute: put back what the parent of this component
+// tag applied (static part and the last applied dynamic values), after the child's own, like the server render.
+function restoreFallthroughContribution(element, attr) {
+  const prefix = attr === "class" ? "data-rx-fc-" : "data-rx-fs-";
+  const parts = [];
+  for (const item of Array.from(element.attributes)) {
+    if (item.name.indexOf(prefix) === 0 && item.value) parts.push(item.value);
+  }
+  if (parts.length === 0) return;
+  const own = element.getAttribute(attr) || "";
+  element.setAttribute(attr, attr === "class" ? [own].concat(parts).join(" ").trim().replace(/\s+/g, " ") : (own ? own.replace(/;\s*$/, "") + "; " : "") + parts.join("; "));
 }
 
 function evaluateExpression(expression, scope, locals) {

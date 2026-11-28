@@ -8864,18 +8864,19 @@ function collectFallthroughAttributes(
     if (name === "key" || name === "ref" || name === "is" || name.startsWith("v-")) continue;
     const byName = name === "class" || name === "style" || name === "id" || name.startsWith("aria-") || name.startsWith("data-");
     if (declared ? declared.has(normalizePropName(name)) : !byName) continue;
+    // Markers name the parent's scope, so they never collide with the child root's own data-rx-attr-<id> markers
+    // (binding ids restart in every component). data-rx-fc / data-rx-fs keep the class / style the parent applied: a
+    // patch of the parent's value, or of the child's own class or style, then leaves the other side in place.
+    const kind = name === "class" ? "fc" : name === "style" ? "fs" : "fa";
     if (attr.kind === "static") {
       attrs.push(`${name}="${escapeAttribute(attr.value)}"`);
+      if (kind !== "fa") attrs.push(`data-rx-${kind}-static="${escapeAttribute(attr.value)}"`);
       continue;
     }
     const value = evaluateExpression(attr.value, context.scope, locals);
-    // The marker lets the browser patch this attribute on the child's root when the parent value changes. class and
-    // style also keep the value that was applied, so a patch can take the old parent part out and leave the child's own.
     if (attr.bindingId) {
-      attrs.push(`data-rx-attr-${attr.bindingId}="${context.scopeId}:${attr.bindingId}"`);
-      if (name === "class" || name === "style") {
-        attrs.push(`data-rx-fv-${attr.bindingId}="${escapeAttribute(value === false || value === null || value === undefined ? "" : stringifyAttributeValue(name, value))}"`);
-      }
+      const applied = kind === "fa" || value === false || value === null || value === undefined ? "" : stringifyAttributeValue(name, value);
+      attrs.push(`data-rx-${kind}-${context.scopeId}-${attr.bindingId}="${escapeAttribute(applied)}"`);
     }
     if (value === false || value === null || value === undefined) continue;
     attrs.push(`${name}="${escapeAttribute(stringifyAttributeValue(name, value))}"`);
@@ -8977,6 +8978,8 @@ function applyRootAttributes(html: string, attrs: string[]): string {
     } else if (!merge && new RegExp(`\\s${attr.split("=")[0]}=`).test(open) && /^(id|aria-|data-)/.test(attr) && !attr.startsWith("data-rx-")) {
       const name = attr.split("=")[0];
       open = open.replace(new RegExp(`\\s${name}="[^"]*"`), ` ${attr}`);
+    } else if (/^data-rx-f[cs]-static=/.test(attr) && !open.includes(" data-rx-attr-")) {
+      // The parent's static class or style is only remembered when the child's root has dynamic attributes of its own.
     } else if (!(attr.startsWith("data-v-") && open.includes(` ${attr.split("=")[0]}=`))) {
       extra.push(attr);
     }

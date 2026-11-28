@@ -1529,8 +1529,17 @@ function compileTemplateNode(
     children: compileTemplateChildren(node.children, state)
   };
 
+  // A native element with a static class and a :class gets one class attribute, like Vue. The static classes
+  // go first in a class array, which the renderers already join, and the static attribute is not emitted.
+  const hasBoundClass = node.props.some((prop) => prop.type === NodeTypes.DIRECTIVE && prop.name === "bind" && expressionContent(prop.arg) === "class");
+  const staticClassValue = staticAttributeValue(node.props, "class")?.trim() ?? "";
+  const mergeStaticClass = hasBoundClass && !isComponentTagName(node.tag);
+
   for (const prop of node.props) {
     if (prop.type === NodeTypes.ATTRIBUTE) {
+      if (prop.name === "class" && mergeStaticClass) {
+        continue;
+      }
       if (prop.name === "ref" && prop.value?.content) {
         const refName = prop.value.content.trim();
         if (refName) {
@@ -1572,10 +1581,11 @@ function compileTemplateNode(
           element.ref = staticRefName;
         }
       }
+      const boundExpression = mergeStaticClass && staticClassValue !== "" && arg === "class" ? `[${JSON.stringify(staticClassValue)}, (${expression})]` : expression;
       attrs.push({
         kind: "dynamic",
         name: arg,
-        value: registerTemplateExpression(expression, state.templateRefBindings, state.file, prop, state),
+        value: registerTemplateExpression(boundExpression, state.templateRefBindings, state.file, prop, state),
         bindingId: nextBindingId(state)
       });
       continue;

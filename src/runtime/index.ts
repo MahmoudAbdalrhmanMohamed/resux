@@ -4362,7 +4362,7 @@ function renderTransitionBoundary(
   }
 
   if (tag === "span") attrs.push('style="display: contents;"');
-  return `<${tag} ${attrs.join(" ")}>${children}</${tag}>`;
+  return `<${tag} ${attrs.join(" ")}>${children}${closingTag(tag)}`;
 }
 
 function isTeleportBoundaryTag(tag: string): boolean {
@@ -4641,6 +4641,12 @@ function collectNativeElementAttributes(
   return attrs;
 }
 
+const VOID_ELEMENTS = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
+
+function closingTag(tag: string): string {
+  return VOID_ELEMENTS.has(tag.toLowerCase()) ? "" : `</${tag}>`;
+}
+
 function renderNativeElement(node: ElementTemplateNode, context: RenderTemplateContext, locals: Record<string, unknown>): string {
   const attrs = collectNativeElementAttributes(node, context, locals);
   const tag = nativeElementTag(node);
@@ -4648,7 +4654,7 @@ function renderNativeElement(node: ElementTemplateNode, context: RenderTemplateC
   const children = node.html
     ? sanitizeHtml(evaluateExpression(node.html.expression, context.scope, locals))
     : renderTemplateNodes(node.children, context, locals);
-  return `<${tag}${attrText}>${tag === "select" ? markSelectedOption(children, attrText) : children}</${tag}>`;
+  return `<${tag}${attrText}>${tag === "select" ? markSelectedOption(children, attrText) : children}${closingTag(tag)}`;
 }
 
 // A <select> with a bound value gets `selected` on the option that matches it, so the server HTML shows the right
@@ -4914,7 +4920,7 @@ async function renderNativeElementAsync(
   const children = node.html
     ? sanitizeHtml(evaluateExpression(node.html.expression, context.scope, locals))
     : await renderTemplateNodesAsync(node.children, context, renderComponent, locals);
-  return `<${tag}${attrText}>${tag === "select" ? markSelectedOption(children, attrText) : children}</${tag}>`;
+  return `<${tag}${attrText}>${tag === "select" ? markSelectedOption(children, attrText) : children}${closingTag(tag)}`;
 }
 
 interface ResuxImageRenderInput {
@@ -5124,7 +5130,7 @@ function renderResuxClientEnhance(
   }
 
   const children = renderTemplateNodes(node.children, context, locals);
-  return `<${tag} ${attrs.join(" ")}${styleAttr}>${children}</${tag}>`;
+  return `<${tag} ${attrs.join(" ")}${styleAttr}>${children}${closingTag(tag)}`;
 }
 
 async function renderResuxClientEnhanceAsync(
@@ -5199,7 +5205,7 @@ async function renderResuxClientEnhanceAsync(
   }
 
   const children = await renderTemplateNodesAsync(node.children, context, renderComponent, locals);
-  return `<${tag} ${attrs.join(" ")}${styleAttr}>${children}</${tag}>`;
+  return `<${tag} ${attrs.join(" ")}${styleAttr}>${children}${closingTag(tag)}`;
 }
 
 function renderResuxImg(

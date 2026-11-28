@@ -118,6 +118,25 @@ describe("Halal Core scan scope", () => {
       expect(await status({ "public/p.html": `<img src="data:image/svg+xml;base64,${svg}">` })).toBe("blocked");
     });
 
+    it("still blocks a short text data URI in a short document", async () => {
+      const short = b64("online casino jackpot");
+      expect(await status({ "public/p.html": `<a href="data:text/html;base64,${short}">x</a>` })).toBe("blocked");
+      expect(await status({ "pages/index.vue": `<template><a href="data:text/html;base64,${short}">x</a></template>` })).toBe("blocked");
+    });
+
+    it("still blocks a short text data URI inside a longer document", async () => {
+      const short = b64("online casino jackpot");
+      const padding = " ".repeat(300);
+      expect(await status({ "public/p.html": `${padding}<a href="data:text/html;base64,${short}">x</a>` })).toBe("blocked");
+      const tiny = b64("betting");
+      expect(await status({ "public/q.html": `${padding}<a href="data:text/html;base64,${tiny}">x</a>` })).toBe("blocked");
+    });
+
+    it("keeps short binary data URIs and short ordinary text unchanged", async () => {
+      expect(await status({ "public/a.html": `<img src="data:image/png;base64,iVBORw0KGgo=">` })).toBe("allowed");
+      expect(await status({ "public/b.html": "<p>hello world</p>" })).toBe("allowed");
+    });
+
     it("still blocks readable text hidden in a long base64 run", async () => {
       const hidden = b64("Join our online casino and bet real money now ".repeat(12));
       expect(await status({ "public/x.txt": `payload ${hidden}` })).toBe("blocked");

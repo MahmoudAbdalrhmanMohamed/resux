@@ -16,6 +16,7 @@ const DATA_HEADER = /^data:([a-z0-9.+-]+\/[a-z0-9.+-]+)?(?:;[a-z0-9=._+-]+)*;bas
 const TEXT_TYPES = /^(?:text\/|application\/(?:json|xml|javascript|ecmascript|x-javascript|xhtml\+xml|ld\+json)|image\/svg\+xml)/i;
 const MIN_RUN = 200;
 const MIN_DATA_PAYLOAD = 16;
+const MIN_TEXT_DATA_PAYLOAD = 4;
 const MAX_HEADER = 160;
 
 // Runs are found with a single linear pass: a regex over a multi-megabyte run
@@ -53,7 +54,9 @@ function decodeReadable(base64: string): string | null {
 }
 
 export function neutralizeBlobs(text: string): string {
-  if (text.length < MIN_RUN) return text;
+  // A short document can still hold a short text data URI, so only skip text
+  // that is too short for a blob and has no data: URI in it.
+  if (text.length < MIN_RUN && !text.toLowerCase().includes("data:")) return text;
   const decodedParts: string[] = [];
   const pieces: string[] = [];
   let cursor = 0;
@@ -66,9 +69,10 @@ export function neutralizeBlobs(text: string): string {
       if (header) {
         const payloadStart = i + header[0].length;
         const end = runEnd(text, payloadStart, true);
-        if (end - payloadStart >= MIN_DATA_PAYLOAD) {
-          const mime = header[1];
-          if (mime === undefined || TEXT_TYPES.test(mime)) {
+        const mime = header[1];
+        const isText = mime === undefined || TEXT_TYPES.test(mime);
+        if (end - payloadStart >= (isText ? MIN_TEXT_DATA_PAYLOAD : MIN_DATA_PAYLOAD)) {
+          if (isText) {
             const decoded = decodeReadable(text.slice(payloadStart, end));
             if (decoded) decodedParts.push(decoded);
           }

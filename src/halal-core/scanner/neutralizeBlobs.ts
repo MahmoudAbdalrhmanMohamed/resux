@@ -1,0 +1,101 @@
+// Embedded binary data (base64 images, fonts, source maps) looks like random
+// letters, and a keyword rule will sometimes match a few of them by chance (a
+// real site tripped the child-safety rule on "CsAm" inside a base64 image). A
+// blob is judged by what it is, not by the letters it happens to contain:
+//
+// - a base64 data: URI with a text type (text/*, JSON, XML, SVG, JavaScript) is
+//   decoded and the decoded text is scanned, so a hidden page cannot hide there;
+// - a base64 data: URI with any other type (images, fonts, audio, video,
+//   octet-stream) is dropped from the scanned text;
+// - a long unbroken run of mixed-case base64 characters outside a data: URI is
+//   decoded when it is readable text and dropped when it is binary.
+//
+// Only matching text is affected. Nothing is deleted from the project.
+
+const DATA_HEADER = /^data:([a-z0-9.+-]+\/[a-z0-9.+-]+)?(?:;[a-z0-9=._+-]+)*;base64,/i;
+const TEXT_TYPES = /^(?:text\/|application\/(?:json|xml|javascript|ecmascript|x-javascript|xhtml\+xml|ld\+json)|image\/svg\+xml)/i;
+const MIN_RUN = 200;
+const MIN_DATA_PAYLOAD = 16;
+const MAX_HEADER = 160;
+
+// Runs are found with a single linear pass: a regex over a multi-megabyte run
+// can overflow the engine stack.
+function isBase64Char(code: number, urlSafe: boolean): boolean {
+  return (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
+    || code === 43 || code === 47 || (urlSafe && (code === 45 || code === 95));
+}
+
+function runEnd(text: string, start: number, urlSafe: boolean): number {
+  let i = start;
+  while (i < text.length && isBase64Char(text.charCodeAt(i), urlSafe)) i += 1;
+  while (i < text.length && text.charCodeAt(i) === 61) i += 1;
+  return i;
+}
+
+function looksLikeBase64Binary(run: string): boolean {
+  return /[A-Z]/.test(run) && /[a-z]/.test(run) && /[0-9]/.test(run);
+}
+
+function decodeReadable(base64: string): string | null {
+  let decoded: string;
+  try {
+    decoded = Buffer.from(base64.replaceAll("-", "+").replaceAll("_", "/"), "base64").toString("utf8");
+  } catch {
+    return null;
+  }
+  if (decoded.length === 0) return null;
+  let printable = 0;
+  for (let i = 0; i < decoded.length; i += 1) {
+    const code = decoded.charCodeAt(i);
+    if (code === 9 || code === 10 || code === 13 || (code >= 32 && code !== 0xfffd)) printable += 1;
+  }
+  return printable / decoded.length >= 0.95 ? decoded : null;
+}
+
+export function neutralizeBlobs(text: string): string {
+  if (text.length < MIN_RUN) return text;
+  const decodedParts: string[] = [];
+  const pieces: string[] = [];
+  let cursor = 0;
+  let i = 0;
+  while (i < text.length) {
+    const code = text.charCodeAt(i);
+    const isDataStart = (code === 100 || code === 68) && text.slice(i, i + 5).toLowerCase() === "data:";
+    if (isDataStart) {
+      const header = DATA_HEADER.exec(text.slice(i, i + MAX_HEADER));
+      if (header) {
+        const payloadStart = i + header[0].length;
+        const end = runEnd(text, payloadStart, true);
+        if (end - payloadStart >= MIN_DATA_PAYLOAD) {
+          const mime = header[1];
+          if (mime === undefined || TEXT_TYPES.test(mime)) {
+            const decoded = decodeReadable(text.slice(payloadStart, end));
+            if (decoded) decodedParts.push(decoded);
+          }
+          pieces.push(text.slice(cursor, i), "data:[embedded data]");
+          cursor = end;
+          i = end;
+          continue;
+        }
+      }
+    }
+    if (isBase64Char(code, false)) {
+      const end = runEnd(text, i, false);
+      if (end - i >= MIN_RUN) {
+        const run = text.slice(i, end);
+        if (looksLikeBase64Binary(run)) {
+          const decoded = decodeReadable(run);
+          if (decoded) decodedParts.push(decoded);
+          pieces.push(text.slice(cursor, i), "[embedded data]");
+          cursor = end;
+        }
+      }
+      i = end > i ? end : i + 1;
+      continue;
+    }
+    i += 1;
+  }
+  pieces.push(text.slice(cursor));
+  const out = pieces.join("");
+  return decodedParts.length > 0 ? `${out}\n${decodedParts.join("\n")}` : out;
+}

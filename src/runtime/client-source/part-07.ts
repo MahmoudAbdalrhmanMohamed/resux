@@ -874,7 +874,7 @@ function renderClientChildPlaceholder(node, moduleId, scope, locals, styleScopeI
   // Attributes that may fall through to the child's root; the child's declared props filter them once it is loaded.
   const fallthrough = [];
   for (const attr of node.attrs) {
-    if (attr.name === "key" || attr.name === "ref" || attr.name === "is") continue;
+    if (attr.name === "key" || attr.name === "ref" || attr.name === "is" || String(attr.name).indexOf("v-") === 0) continue;
     const value = attr.kind === "static" ? attr.value : evaluateExpression(attr.value, scope, locals);
     if (attr.kind !== "static" && (value === false || value === null || value === undefined)) continue;
     fallthrough.push({ name: String(attr.name), value });

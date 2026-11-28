@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+### Added
+
+- `v-for` accepts a plain integer literal, like Vue and Nuxt: `v-for="n in 3"` renders 1, 2 and 3. The compiler expands the literal into an array, so the runtime and the resume script are unchanged. `v-for="n in 0"` renders nothing. The limit is 1000 items (a larger literal is a compile error). A number held in a variable or an expression is not supported, use an array. A literal that is not a plain whole number (`-3`, `2.5`, `1e3`, `007`, `0x10`) is a compile error.
+
 ### Fixed
 
 - A native element with both a static `class` and a `:class` (or `v-bind:class`) now renders one `class` attribute with both values, like Vue (`<div class="s" :class="{ on: yes }">` gives `class="s on"`). Before, it rendered two `class` attributes, `class="s" class="d"`, which is invalid HTML, and the browser kept only the first. The compiler now folds the static classes into the bound class, so SSR and the browser patch use the same single attribute. The runtime does not change. Components keep the existing class fallthrough rules.

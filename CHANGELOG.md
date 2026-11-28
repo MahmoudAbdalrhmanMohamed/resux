@@ -6,6 +6,11 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+### Fixed
+
+- `v-model` on a `<select>` now shows the right option. The server HTML marks the option that matches the bound value as `selected` (also for options made by `v-for`, options inside an `optgroup`, and the empty-string option), and so does the HTML the browser builds for new blocks. Before, a select whose ref started as `b` showed its first option, with or without JavaScript, until the user picked something.
+- A bound `value` that becomes an empty string now clears the field in the browser. Before, setting a `v-model` ref back to `''` (for example `form.name = ''` after a submit) left the old text in a text input and the old option in a select, because the browser only removed the `value` attribute and did not reset the live value.
+
 ## [1.1.0] - 2026-11-28
 
 Minor release after 1.0.0. It adds attribute fallthrough on component tags and fixes four problems in server routes and server-rendered children. No existing behavior is removed. Install it with `npm install resuxjs` or `npm create resuxjs@latest`. Resux requires Node.js `>=22.19.0`.

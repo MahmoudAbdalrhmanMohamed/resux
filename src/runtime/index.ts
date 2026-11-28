@@ -4652,23 +4652,30 @@ function renderNativeElement(node: ElementTemplateNode, context: RenderTemplateC
 }
 
 // A <select> with a bound value gets `selected` on the option that matches it, so the server HTML shows the right
-// option before the browser runs any script. The first matching option wins; a select with `multiple` is left alone.
+// option before the browser runs any script. The first matching option wins and the model wins over a `selected`
+// written on another option; when nothing matches, the options are left as written. A select with `multiple` is left alone.
 function markSelectedOption(children: string, attrText: string): string {
   const wanted = /\svalue="([^"]*)"/.exec(attrText);
   if (!wanted || /\smultiple[\s=]/.test(`${attrText} `)) {
     return children;
   }
-  let done = false;
-  return children.replace(/<option\b([^>]*)>([^<]*)/g, (match, open: string, text: string) => {
-    if (done || open.includes(" selected")) {
-      return match;
+  const optionPattern = /<option\b([^>]*)>([^<]*)/g;
+  const matches = (open: string, text: string) => (/\svalue="([^"]*)"/.exec(open)?.[1] ?? text.trim()) === wanted[1];
+  let hit = -1;
+  let index = 0;
+  for (const option of children.matchAll(optionPattern)) {
+    if (hit === -1 && matches(option[1], option[2])) {
+      hit = index;
     }
-    const own = /\svalue="([^"]*)"/.exec(open);
-    if ((own ? own[1] : text.trim()) !== wanted[1]) {
-      return match;
-    }
-    done = true;
-    return `<option${open} selected>${text}`;
+    index++;
+  }
+  if (hit === -1) {
+    return children;
+  }
+  index = 0;
+  return children.replace(optionPattern, (_match, open: string, text: string) => {
+    const bare = open.replace(/\sselected(?:="[^"]*")?(?=\s|\/|$)/g, "");
+    return `<option${bare}${index++ === hit ? " selected" : ""}>${text}`;
   });
 }
 

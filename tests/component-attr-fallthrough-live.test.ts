@@ -35,9 +35,9 @@ describe("live fallthrough patches", () => {
   it("server: the root carries markers and the applied class and style values", async () => {
     const { html } = await render();
     expect(html).toContain('class="c a b"');
-    expect(html).toMatch(/data-rx-attr-b1="s\d+:b1"/);
-    expect(html).toContain('data-rx-fv-b1="a b"');
-    expect(html).toContain('data-rx-fv-b2="margin: 1px"');
+    expect(html).toMatch(/data-rx-fa-s0-b3=""/);
+    expect(html).toContain('data-rx-fc-s0-b1="a b"');
+    expect(html).toContain('data-rx-fs-s0-b2="margin: 1px"');
     expect(html).toContain('title="t1"');
   });
 
@@ -54,7 +54,7 @@ describe("live fallthrough patches", () => {
       globalThis.__RESUX__ = JSON.parse(decodeURIComponent("${enc(JSON.stringify(r.payload))}"));
       document.body.innerHTML = decodeURIComponent("${enc('<div id="host">' + r.html + "</div>")}");
       const div = () => document.querySelector("main div");
-      const scope = document.querySelector("[data-rx-attr-b1]").getAttribute("data-rx-attr-b1").split(":")[0];
+      const scope = "s0";
       applyPatches(scope, [{ type: "attr", id: "b1", attr: "class", value: "q r" }, { type: "attr", id: "b2", attr: "style", value: "margin: 4px; padding: 2px" }, { type: "attr", id: "b3", attr: "title", value: "t2" }]);
       t("class swapped, own kept", div().getAttribute("class") === "c q r", div().outerHTML);
       t("style swapped, own kept", div().style.color === "red" && div().style.margin === "4px" && div().style.padding === "2px", div().outerHTML);

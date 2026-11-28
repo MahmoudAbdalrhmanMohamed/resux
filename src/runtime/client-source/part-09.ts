@@ -1154,6 +1154,24 @@ function injectAttrsIntoHtml(html, attrs) {
 
 // A parent's dynamic class or style on a component tag lives on the child's root next to the child's own. The root
 // keeps the value last applied (data-rx-fc-<scope>-<id>, data-rx-fs-<scope>-<id>): take that part out, put the new one in.
+// Splits style text at ";" but not inside quotes or parentheses, so url(data:image/png;base64,...) stays whole.
+function splitStyleDeclarations(text) {
+  const parts = [];
+  let depth = 0;
+  let quote = "";
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    const char = text.charAt(i);
+    if (quote) { if (char === "\\") i++; else if (char === quote) quote = ""; continue; }
+    if (char === '"' || char === "'") quote = char;
+    else if (char === "(") depth++;
+    else if (char === ")" && depth > 0) depth--;
+    else if (char === ";" && depth === 0) { parts.push(text.slice(start, i)); start = i + 1; }
+  }
+  parts.push(text.slice(start));
+  return parts.map((part) => part.trim()).filter(Boolean);
+}
+
 function patchFallthroughAttribute(element, attr, markerName, value) {
   const previous = element.getAttribute(markerName) || "";
   const next = value == null || value === "false" ? "" : String(value);
@@ -1169,14 +1187,14 @@ function patchFallthroughAttribute(element, attr, markerName, value) {
     if (tokens.length === 0) element.removeAttribute("class");
     else element.setAttribute("class", tokens.join(" "));
   } else {
-    const declarations = (element.getAttribute("style") || "").split(";").map((part) => part.trim()).filter(Boolean);
+    const declarations = splitStyleDeclarations(element.getAttribute("style") || "");
     const nameOf = (part) => part.split(":")[0].trim().toLowerCase();
-    previous.split(";").map(nameOf).filter(Boolean).forEach((name) => {
+    splitStyleDeclarations(previous).map(nameOf).filter(Boolean).forEach((name) => {
       for (let i = declarations.length - 1; i >= 0; i--) {
         if (nameOf(declarations[i]) === name) { declarations.splice(i, 1); break; }
       }
     });
-    next.split(";").map((part) => part.trim()).filter((part) => part.indexOf(":") > 0).forEach((part) => declarations.push(part));
+    splitStyleDeclarations(next).filter((part) => part.indexOf(":") > 0).forEach((part) => declarations.push(part));
     if (declarations.length === 0) element.removeAttribute("style");
     else element.setAttribute("style", declarations.join("; "));
   }

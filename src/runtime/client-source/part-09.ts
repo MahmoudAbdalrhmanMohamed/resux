@@ -1062,6 +1062,7 @@ function applyPatches(scopeId, patches, options = {}) {
           if (patch.attr === "data-rx-teleport-to") managedTeleportLiveTargets.delete(element);
           if (removeAttribute) {
             element.removeAttribute(patch.attr);
+            if (patch.attr === "value" && "value" in element) element.value = "";
           } else {
             element.setAttribute(patch.attr, patch.value);
             if (patch.attr === "value" && "value" in element) element.value = patch.value;

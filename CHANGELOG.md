@@ -14,6 +14,8 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 ### Fixed
 
 - A native element with both a static `class` and a `:class` (or `v-bind:class`) now renders one `class` attribute with both values, like Vue (`<div class="s" :class="{ on: yes }">` gives `class="s on"`). Before, it rendered two `class` attributes, `class="s" class="d"`, which is invalid HTML, and the browser kept only the first. The compiler now folds the static classes into the bound class, so SSR and the browser patch use the same single attribute. The runtime does not change. Components keep the existing class fallthrough rules.
+- `v-model` on a `<select>` now shows the right option. The server HTML marks the option that matches the bound value as `selected` (also for options made by `v-for`, options inside an `optgroup`, and the empty-string option), and so does the HTML the browser builds for new blocks. Before, a select whose ref started as `b` showed its first option, with or without JavaScript, until the user picked something. The model wins over a `selected` written on another option. A select with `multiple` is not changed.
+- A bound `value` that becomes an empty string now clears the field in the browser. Before, setting a `v-model` ref back to `''` (for example `form.name = ''` after a submit) left the old text in a text input and the old option in a select, because the browser only removed the `value` attribute and did not reset the live value.
 
 ## [1.1.0] - 2026-11-28
 

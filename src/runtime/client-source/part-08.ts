@@ -198,7 +198,27 @@ function renderElement(node, scope, locals, styleScopeId, scopeId, moduleId) {
   const children = node.html
     ? sanitizeHtml(evaluateExpression(node.html.expression, scope, locals))
     : node.children.map((child) => renderNode(child, scope, locals, styleScopeId, scopeId, moduleId)).join("");
-  return "<" + tag + attrText + ">" + children + "</" + tag + ">";
+  return "<" + tag + attrText + ">" + (tag === "select" ? markSelectedOption(children, attrText) : children) + "</" + tag + ">";
+}
+
+// A <select> with a bound value gets selected on the option that matches it (same rule as the server render).
+function markSelectedOption(children, attrText) {
+  const wanted = /\svalue="([^"]*)"/.exec(attrText);
+  if (!wanted || /\smultiple[\s=]/.test(attrText + " ")) return children;
+  const optionPattern = /<option\b([^>]*)>([^<]*)/g;
+  let hit = -1;
+  let index = 0;
+  for (const option of children.matchAll(optionPattern)) {
+    const own = /\svalue="([^"]*)"/.exec(option[1]);
+    if (hit === -1 && (own ? own[1] : option[2].trim()) === wanted[1]) hit = index;
+    index++;
+  }
+  if (hit === -1) return children;
+  index = 0;
+  return children.replace(optionPattern, (_match, open, text) => {
+    const bare = open.replace(/\sselected(?:="[^"]*")?(?=\s|\/|$)/g, "");
+    return "<option" + bare + (index++ === hit ? " selected" : "") + ">" + text;
+  });
 }
 
 const clientImageReservedProps = new Set([

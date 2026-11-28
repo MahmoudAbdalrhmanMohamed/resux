@@ -205,13 +205,19 @@ function renderElement(node, scope, locals, styleScopeId, scopeId, moduleId) {
 function markSelectedOption(children, attrText) {
   const wanted = /\svalue="([^"]*)"/.exec(attrText);
   if (!wanted || /\smultiple[\s=]/.test(attrText + " ")) return children;
-  let done = false;
-  return children.replace(/<option\b([^>]*)>([^<]*)/g, (match, open, text) => {
-    if (done || open.includes(" selected")) return match;
-    const own = /\svalue="([^"]*)"/.exec(open);
-    if ((own ? own[1] : text.trim()) !== wanted[1]) return match;
-    done = true;
-    return "<option" + open + " selected>" + text;
+  const optionPattern = /<option\b([^>]*)>([^<]*)/g;
+  let hit = -1;
+  let index = 0;
+  for (const option of children.matchAll(optionPattern)) {
+    const own = /\svalue="([^"]*)"/.exec(option[1]);
+    if (hit === -1 && (own ? own[1] : option[2].trim()) === wanted[1]) hit = index;
+    index++;
+  }
+  if (hit === -1) return children;
+  index = 0;
+  return children.replace(optionPattern, (_match, open, text) => {
+    const bare = open.replace(/\sselected(?:="[^"]*")?(?=\s|\/|$)/g, "");
+    return "<option" + bare + (index++ === hit ? " selected" : "") + ">" + text;
   });
 }
 

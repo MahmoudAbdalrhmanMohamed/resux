@@ -8856,7 +8856,8 @@ function collectFallthroughAttributes(
   locals: Record<string, unknown>,
   component: ComponentDefinition,
 ): string[] {
-  if (component.inheritAttrs === false) return [];
+  // The parent's scoped-style marker is not an attribute: it stays on the root even with inheritAttrs: false (like Vue).
+  if (component.inheritAttrs === false) return context.styleScopeId ? [`${context.styleScopeId}=""`] : [];
   const declared = Array.isArray(component.declaredProps) ? new Set(component.declaredProps.map(normalizePropName)) : null;
   const attrs: string[] = [];
   for (const attr of node.attrs) {

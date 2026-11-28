@@ -99,3 +99,26 @@ describe("client runtime", () => {
     expectAllPass(results);
   });
 });
+
+describe("the model wins over an explicit selected", () => {
+  it("moves selected to the option that matches the model", async () => {
+    const html = await render(`<select v-model="v"><option value="a">A</option><option value="b" selected>B</option></select>`, `const v = ref('a')`);
+    expect(selectedValues(html)).toEqual(["a"]);
+  });
+  it("keeps an explicit selected on the option that already matches", async () => {
+    const html = await render(`<select v-model="v"><option value="a">A</option><option value="b" selected>B</option></select>`, `const v = ref('b')`);
+    expect(selectedValues(html)).toEqual(["b"]);
+  });
+  it("leaves an explicit selected alone when no option matches the model", async () => {
+    const html = await render(`<select v-model="v"><option value="a">A</option><option value="b" selected>B</option></select>`, `const v = ref('zz')`);
+    expect(selectedValues(html)).toEqual(["b"]);
+  });
+  it("leaves a select with multiple alone", async () => {
+    const html = await render(`<select multiple v-model="v"><option value="a" selected>A</option><option value="b">B</option></select>`, `const v = ref('b')`);
+    expect(selectedValues(html)).toEqual(["a"]);
+  });
+  it("marks only the first of several matching options and clears the others", async () => {
+    const html = await render(`<select v-model="v"><option value="a" selected>A1</option><option value="a">A2</option><option value="b" selected>B</option></select>`, `const v = ref('a')`);
+    expect(selectedValues(html)).toEqual(["a"]);
+  });
+});

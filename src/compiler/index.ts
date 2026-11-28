@@ -2217,13 +2217,23 @@ function parseForExpression(expression: string, file: string, node: VueCompilerN
   };
 }
 
-// Vue and Nuxt accept `v-for="i in 5"` and count from 1. Resux iterates arrays only, so a plain integer
+// Vue and Nuxt accept `v-for="i in 5"` and count from 1. Resux iterates arrays only, so a plain whole-number
 // literal is expanded here into the array [1, 2, ..., N]. The runtime does not change and pays nothing.
-// A number held in a variable is not a literal and stays unsupported.
+// `0` gives an empty list, like Vue. A number held in a variable or an expression is not a literal and stays
+// unsupported. Any other number-looking literal (negative, fractional, exponent, leading zero, hex, bigint)
+// is a compile error instead of a list that silently renders nothing.
 const MAX_NUMERIC_RANGE = 1000;
+const WHOLE_NUMBER_LITERAL = /^(?:0|[1-9]\d*)$/;
+const NUMBER_LOOKING_LITERAL = /^[+-]?(?:0[xob][\da-f]+|\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?n?$/i;
 
 function numericRangeSource(source: string, file: string, node: VueCompilerNode): string {
-  if (!/^\d+$/.test(source)) {
+  if (!WHOLE_NUMBER_LITERAL.test(source)) {
+    if (NUMBER_LOOKING_LITERAL.test(source)) {
+      throw new ResuxCompileError(
+        `v-for numeric range must be a whole number written in plain digits, like "n in 5". Got "${source}". Use an array for anything else.`,
+        locationFromVueNode(file, node)
+      );
+    }
     return source;
   }
   const count = Number(source);

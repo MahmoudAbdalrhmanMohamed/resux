@@ -28,7 +28,7 @@ describe("Bug 6: Halal report signing secret in local builds", () => {
 
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    await enforceBuildGuard(tempDir, outDir, { ignoreTestEnv: true });
+    await enforceBuildGuard(tempDir, outDir);
 
     expect(warnSpy).toHaveBeenCalledWith(
       expect.stringContaining("RESUX_HALAL_REPORT_SIGNING_SECRET is not configured")
@@ -54,7 +54,7 @@ describe("Bug 6: Halal report signing secret in local builds", () => {
     const fixtureSecret = "resux-deploy-verification-secret-not-for-production-use";
     process.env.RESUX_HALAL_REPORT_SIGNING_SECRET = fixtureSecret;
 
-    await enforceBuildGuard(tempDir, outDir, { ignoreTestEnv: true });
+    await enforceBuildGuard(tempDir, outDir);
 
     // The production server guard requires an authenticated signature
     // whenever a signing secret is configured; the build must satisfy it.
@@ -82,7 +82,7 @@ describe("Bug 6: Halal report signing secret in local builds", () => {
     });
 
     await expect(
-      enforceBuildGuard(tempDir, outDir, { ignoreTestEnv: true })
+      enforceBuildGuard(tempDir, outDir)
     ).rejects.toThrow("process.exit(1)");
 
     expect(errorSpy).toHaveBeenCalledWith(

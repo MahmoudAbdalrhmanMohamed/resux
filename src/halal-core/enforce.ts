@@ -10,10 +10,6 @@ import { randomBytes } from "node:crypto";
 import { verifyCoreIntegrity } from "./tamper/verifyCoreIntegrity.js";
 
 export async function enforceDevGuard(appRoot: string, outDir: string): Promise<void> {
-  if (process.env.VITEST || process.env.NODE_ENV === "test") {
-    return;
-  }
-
   if (!verifyCoreIntegrity(appRoot)) {
     console.error("[resux-halal-core] Framework integrity compromised.");
     process.exit(1);
@@ -51,12 +47,7 @@ export async function enforceDevGuard(appRoot: string, outDir: string): Promise<
 export async function enforceBuildGuard(
   appRoot: string,
   outDir: string,
-  options: { ignoreTestEnv?: boolean } = {}
 ): Promise<void> {
-  if ((process.env.VITEST || process.env.NODE_ENV === "test") && !options.ignoreTestEnv) {
-    return;
-  }
-
   if (!verifyCoreIntegrity(appRoot)) {
     console.error("[resux-halal-core] Framework integrity compromised.");
     process.exit(1);
@@ -124,10 +115,6 @@ export async function enforceBuildGuard(
 }
 
 export function enforcePreviewGuard(outDir: string): void {
-  if (process.env.VITEST || process.env.NODE_ENV === "test") {
-    return;
-  }
-
   const check = checkOnDiskReportSignature(outDir);
   if (!check.valid) {
     console.error(`\x1b[31m[resux-halal-core] Preview rejected: ${check.reason}\x1b[0m`);
@@ -136,10 +123,6 @@ export function enforcePreviewGuard(outDir: string): void {
 }
 
 export function enforceProductionServerGuard(outDir: string): void {
-  if (process.env.VITEST || process.env.NODE_ENV === "test") {
-    return;
-  }
-
   const requireAuthenticated = process.env.RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED === "true" || Boolean(process.env.RESUX_HALAL_REPORT_SIGNING_SECRET);
   const check = checkOnDiskReportSignature(outDir, {
     requireAuthenticated,
@@ -156,10 +139,6 @@ export function enforceProductionServerGuard(outDir: string): void {
 }
 
 export function enforceDeploymentGuard(outDir: string): void {
-  if (process.env.VITEST || process.env.NODE_ENV === "test") {
-    return;
-  }
-
   const check = checkOnDiskReportSignature(outDir, { requireAuthenticated: true });
   if (!check.valid) {
     console.error(`\x1b[31m[resux-halal-core] Deployment rejected: ${check.reason}\x1b[0m`);

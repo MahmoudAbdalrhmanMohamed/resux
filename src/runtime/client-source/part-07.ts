@@ -885,7 +885,8 @@ function renderClientChildPlaceholder(node, moduleId, scope, locals, styleScopeI
 
 // Mirrors the server: undeclared attributes of a component tag fall through to the child's root element.
 function clientFallthroughAttrs(component, fallthrough, parentScopeId, parentStyleScopeId) {
-  if (!fallthrough || component.inheritAttrs === false) return [];
+  if (component.inheritAttrs === false) return parentStyleScopeId ? [parentStyleScopeId + '=""'] : [];
+  if (!fallthrough) return [];
   const declared = Array.isArray(component.declaredProps)
     ? new Set(component.declaredProps.map((name) => String(name).replace(/-([a-zA-Z0-9])/g, (_, char) => char.toUpperCase())))
     : null;

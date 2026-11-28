@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-11-28
+
+Minor release after 1.1.0. It adds `v-for` over a number literal and array `v-model` on checkboxes, makes radios follow Vue, and fixes two rendering problems: a static `class` next to `:class`, and `v-model` on `select`. No existing behavior is removed. The client runtime grows by 1.0 KiB (429.7 to 430.7 KiB, gzip 90.3 to 90.7 KiB) and the resume bootstrap stays at 13.6 KiB. Install it with `npm install resuxjs` or `npm create resuxjs@latest`. Resux requires Node.js `>=22.19.0`.
+
 ### Added
 
 - `v-for` accepts a plain integer literal, like Vue and Nuxt: `v-for="n in 3"` renders 1, 2 and 3. The compiler expands the literal into an array, so the runtime and the resume script are unchanged. `v-for="n in 0"` renders nothing. The limit is 1000 items (a larger literal is a compile error). A number held in a variable or an expression is not supported, use an array. A literal that is not a plain whole number (`-3`, `2.5`, `1e3`, `007`, `0x10`) is a compile error.

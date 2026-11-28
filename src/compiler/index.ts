@@ -5515,7 +5515,7 @@ function readAttrFallthroughOptions(sf: ts.SourceFile): { props: string[] | null
             if (property.name && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))) props.add(property.name.text);
             else known = false;
           }
-        } else if (arg) known = false;
+        } else known = false; // bare defineProps(): the names are not written down, so they cannot be read
       } else if (name === "defineModel") {
         props.add(arg && ts.isStringLiteral(arg) ? arg.text : "modelValue");
       } else if (name === "defineOptions" && arg && ts.isObjectLiteralExpression(arg)) {

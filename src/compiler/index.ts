@@ -1993,18 +1993,49 @@ function createModelBinding(
   const normalizedTag = tag.toLowerCase();
   const inputType = normalizedTag === "input" ? staticAttributeValue(props, "type")?.toLowerCase() : undefined;
   const isCheckbox = inputType === "checkbox";
+  const isRadio = inputType === "radio";
   const handler = nextInlineHandlerName(state);
   const target = "$event.target";
   const assignmentExpression = state.templateRefBindings.has(expression.trim()) ? `${expression.trim()}.value` : expression;
-  const assignment = isCheckbox
-    ? `${assignmentExpression} = Boolean(${target} && ${target}.checked)`
-    : `${assignmentExpression} = ${target} ? ${target}.value : ""`;
   const identifiers = transformTemplateExpressionCode(
     expression,
     state.templateRefBindings,
     state.file,
     node ?? ({} as any)
-  ).identifiers;
+  ).identifiers.slice();
+  // The value a checkbox or radio stands for: its static value attribute, its :value expression, or "on" like the browser.
+  let optionValue = JSON.stringify(staticAttributeValue(props, "value") ?? "on");
+  let optionValueTemplate = optionValue;
+  if (isCheckbox || isRadio) {
+    const boundValue = props.find((prop): prop is DirectiveNode => prop.type === NodeTypes.DIRECTIVE && prop.name === "bind" && expressionContent(prop.arg) === "value");
+    const boundExpression = boundValue ? expressionContent(boundValue.exp) : "";
+    if (boundExpression) {
+      const transformedValue = transformTemplateExpressionCode(boundExpression, state.templateRefBindings, state.file, node ?? ({} as any));
+      optionValue = `(${transformedValue.transformed})`;
+      optionValueTemplate = `(${boundExpression})`;
+      identifiers.push(...transformedValue.identifiers);
+    }
+  }
+  let assignment: string;
+  let boundAttribute = "value";
+  let boundExpressionText = expression;
+  if (isCheckbox) {
+    // Like Vue: when the model holds an array, the box adds or removes its value; otherwise the model is a boolean.
+    // The array is copied and assigned back, so a change is seen by everything that reads the model.
+    assignment = `const __rx_model = ${assignmentExpression};\nconst __rx_value = ${optionValue};\nconst __rx_checked = Boolean(${target} && ${target}.checked);\n`
+      + `if (Array.isArray(__rx_model)) {\nconst __rx_next = __rx_model.slice();\nlet __rx_at = __rx_next.indexOf(__rx_value);\n`
+      + `while (__rx_at !== -1) {\n__rx_next.splice(__rx_at, 1);\n__rx_at = __rx_next.indexOf(__rx_value);\n}\n`
+      + `if (__rx_checked) {\n__rx_next.push(__rx_value);\n}\n${assignmentExpression} = __rx_next;\n} else {\n${assignmentExpression} = __rx_checked;\n}`;
+    boundAttribute = "checked";
+    boundExpressionText = `(Array.isArray(${expression}) ? ${expression}.includes(${optionValueTemplate}) : Boolean(${expression}))`;
+  } else if (isRadio) {
+    // Like Vue: the radio is checked when the model equals its value, and picking it sets the model to that value.
+    assignment = `${assignmentExpression} = ${optionValue}`;
+    boundAttribute = "checked";
+    boundExpressionText = `(String(${expression}) === String(${optionValueTemplate}))`;
+  } else {
+    assignment = `${assignmentExpression} = ${target} ? ${target}.value : ""`;
+  }
   const capturedLocals = selectReferencedActiveLocals(state.activeLocals, identifiers);
   const localBindings = capturedLocals
     .map((local) => `const ${local} = __rx_event_locals[${JSON.stringify(local)}];`)
@@ -2017,9 +2048,9 @@ function createModelBinding(
   });
 
   return {
-    attribute: isCheckbox ? "checked" : "value",
-    value: expression,
-    event: isCheckbox || normalizedTag === "select" ? "change" : "input",
+    attribute: boundAttribute,
+    value: boundExpressionText,
+    event: isCheckbox || isRadio || normalizedTag === "select" ? "change" : "input",
     handler,
     locals: capturedLocals
   };

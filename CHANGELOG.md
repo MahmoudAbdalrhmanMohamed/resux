@@ -6,6 +6,8 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+- Security: Halal Core guards (build, dev, preview, production server, deploy) no longer skip themselves when `NODE_ENV=test` or `VITEST` is set. Before, `NODE_ENV=test resux build` built a blocked project without any Halal check. Tests now call the real guards.
+
 ## [1.2.1] - 2026-11-28
 
 Patch release after 1.2.0. It fixes how server rendering writes void elements and makes the Halal Core keyword rules much harder to bypass. No new API and no removed behavior. Install it with `npm install resuxjs@1.2.1`.

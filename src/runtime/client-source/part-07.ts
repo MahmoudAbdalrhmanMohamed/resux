@@ -876,17 +876,16 @@ function renderClientChildPlaceholder(node, moduleId, scope, locals, styleScopeI
   for (const attr of node.attrs) {
     if (attr.name === "key" || attr.name === "ref" || attr.name === "is" || String(attr.name).indexOf("v-") === 0) continue;
     const value = attr.kind === "static" ? attr.value : evaluateExpression(attr.value, scope, locals);
-    if (attr.kind !== "static" && (value === false || value === null || value === undefined)) continue;
-    fallthrough.push({ name: String(attr.name), value });
+    fallthrough.push({ name: String(attr.name), value, dynamic: attr.kind !== "static", bindingId: attr.bindingId });
   }
   const id = "c" + (++clientChildCounter);
-  pendingClientChildren.set(id, { moduleId, tag: node.tag, props, key, hasKey, slotHtml, provider, emits, rootAttrs, fallthrough });
+  pendingClientChildren.set(id, { moduleId, tag: node.tag, props, key, hasKey, slotHtml, provider, emits, rootAttrs, fallthrough, parentScopeId: scopeId, parentStyleScopeId: styleScopeId });
   return '<span data-rx-child="' + id + '" style="display: contents;"></span>';
 }
 
 // Mirrors the server: undeclared attributes of a component tag fall through to the child's root element.
-function clientFallthroughAttrs(component, fallthrough) {
-  if (!fallthrough || fallthrough.length === 0 || component.inheritAttrs === false) return [];
+function clientFallthroughAttrs(component, fallthrough, parentScopeId, parentStyleScopeId) {
+  if (!fallthrough || component.inheritAttrs === false) return [];
   const declared = Array.isArray(component.declaredProps)
     ? new Set(component.declaredProps.map((name) => String(name).replace(/-([a-zA-Z0-9])/g, (_, char) => char.toUpperCase())))
     : null;
@@ -896,8 +895,15 @@ function clientFallthroughAttrs(component, fallthrough) {
     const byName = name === "class" || name === "style" || name === "id" || name.indexOf("aria-") === 0 || name.indexOf("data-") === 0;
     const normalized = name.replace(/-([a-zA-Z0-9])/g, (_, char) => char.toUpperCase());
     if (declared ? declared.has(normalized) : !byName) continue;
+    const empty = item.dynamic && (item.value === false || item.value === null || item.value === undefined);
+    if (item.dynamic && item.bindingId) {
+      attrs.push('data-rx-attr-' + item.bindingId + '="' + parentScopeId + ':' + item.bindingId + '"');
+      if (name === "class" || name === "style") attrs.push('data-rx-fv-' + item.bindingId + '="' + escapeAttribute(empty ? "" : stringifyAttributeValue(name, item.value)) + '"');
+    }
+    if (empty) continue;
     attrs.push(name + '="' + escapeAttribute(stringifyAttributeValue(name, item.value)) + '"');
   }
+  if (parentStyleScopeId) attrs.push(parentStyleScopeId + '=""');
   return attrs;
 }
 
@@ -921,7 +927,7 @@ async function mountClientChild(placeholder) {
     const record = await component.createScope(serialized, payload.route);
     if (!placeholder.isConnected) return;
     if (entry.provider) clientSlotProviders.set(id, entry.provider);
-    const rootAttrs = clientFallthroughAttrs(component, entry.fallthrough).concat(entry.rootAttrs);
+    const rootAttrs = clientFallthroughAttrs(component, entry.fallthrough, entry.parentScopeId, entry.parentStyleScopeId).concat(entry.rootAttrs);
     const html = rootAttrs.length > 0 ? component.injectRootAttrs(component.renderHtml(record), rootAttrs) : component.renderHtml(record);
     const state = component.serialize(record);
     scopeCache.set(id, record);

@@ -6,7 +6,18 @@
 // run over the original text and over these variants, so a match on any
 // variant counts. Variants only ever ADD matches; none can hide one.
 
-const INVISIBLE = /[\u00AD\u034F\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFE00-\uFE0F\uFEFF]/g;
+// Built from code points so the character class holds no combined sequences.
+const INVISIBLE_CODE_POINTS: Array<[number, number]> = [
+  [0x00AD, 0x00AD], [0x034F, 0x034F], [0x061C, 0x061C], [0x180E, 0x180E],
+  [0x200B, 0x200F], [0x202A, 0x202E], [0x2060, 0x2064], [0x2066, 0x2069],
+  [0xFE00, 0xFE0F], [0xFEFF, 0xFEFF],
+];
+const INVISIBLE = new RegExp(
+  `[${INVISIBLE_CODE_POINTS.map(([from, to]) => from === to
+    ? `\\u${from.toString(16).padStart(4, "0")}`
+    : `\\u${from.toString(16).padStart(4, "0")}-\\u${to.toString(16).padStart(4, "0")}`).join("")}]`,
+  "g",
+);
 const COMBINING_MARKS = /\p{M}/gu;
 const ARABIC_TATWEEL = /\u0640/g;
 
@@ -65,9 +76,20 @@ export function foldStringConcatenation(text: string): string {
   for (let pass = 0; pass < 4; pass += 1) {
     let next = current.replace(/(["'`])[ \t]*\+[ \t\r\n]*(["'`])/g, "");
     next = next.replace(
-      /\[\s*((?:(["'`])[^"'`\n]*\2\s*,?\s*)+)\]\s*\.join\(\s*(?:(["'`])([^"'`\n]*)\3)?\s*\)/g,
-      (_whole, items: string, _q, _q2, separator: string | undefined) => {
-        const parts = [...items.matchAll(/(["'`])([^"'`\n]*)\1/g)].map((match) => match[2]);
+      /\[([^[\]]{0,4000})\]\s*\.join\(\s*(?:(["'`])([^"'`\n]*)\2)?\s*\)/g,
+      (whole, items: string, _q: string | undefined, separator: string | undefined) => {
+        const itemPattern = /(["'`])([^"'`\n]*)\1[ \t\r\n]*,?[ \t\r\n]*/y;
+        const parts: string[] = [];
+        let index = 0;
+        const trimmed = items.trimStart();
+        while (index < trimmed.length) {
+          itemPattern.lastIndex = index;
+          const match = itemPattern.exec(trimmed);
+          if (!match) return whole;
+          parts.push(match[2]);
+          index = itemPattern.lastIndex;
+        }
+        if (parts.length === 0) return whole;
         return `"${parts.join(separator ?? ",")}"`;
       },
     );

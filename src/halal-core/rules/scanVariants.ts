@@ -1,0 +1,160 @@
+// Deterministic text normalization for the Halal Core keyword rules.
+//
+// The keyword rules match plain text. Without normalization they are bypassed
+// by trivial edits: zero-width characters, lookalike letters, HTML entities,
+// letter spacing, leetspeak and string-literal concatenation. Every checker is
+// run over the original text and over these variants, so a match on any
+// variant counts. Variants only ever ADD matches; none can hide one.
+
+// Built from code points so the character class holds no combined sequences.
+const INVISIBLE_CODE_POINTS: Array<[number, number]> = [
+  [0x00AD, 0x00AD], [0x034F, 0x034F], [0x061C, 0x061C], [0x180E, 0x180E],
+  [0x200B, 0x200F], [0x202A, 0x202E], [0x2060, 0x2064], [0x2066, 0x2069],
+  [0xFE00, 0xFE0F], [0xFEFF, 0xFEFF],
+];
+const INVISIBLE = new RegExp(
+  `[${INVISIBLE_CODE_POINTS.map(([from, to]) => from === to
+    ? `\\u${from.toString(16).padStart(4, "0")}`
+    : `\\u${from.toString(16).padStart(4, "0")}-\\u${to.toString(16).padStart(4, "0")}`).join("")}]`,
+  "g",
+);
+const COMBINING_MARKS = /\p{M}/gu;
+const ARABIC_TATWEEL = /\u0640/g;
+
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " ", shy: "",
+  zwnj: "", zwj: "",
+};
+
+// Cyrillic and Greek letters that look like Latin letters (lowercase after toLowerCase).
+const CONFUSABLES: Record<string, string> = {
+  "\u0430": "a", "\u0435": "e", "\u043E": "o", "\u0440": "p", "\u0441": "c",
+  "\u0445": "x", "\u0443": "y", "\u0456": "i", "\u0458": "j", "\u0455": "s",
+  "\u04CF": "l", "\u0501": "d", "\u051B": "q", "\u051D": "w", "\u0432": "b",
+  "\u043D": "h", "\u043A": "k", "\u043C": "m", "\u0442": "t", "\u0437": "3",
+  "\u03B1": "a", "\u03BF": "o", "\u03B5": "e", "\u03B9": "i", "\u03BD": "v",
+  "\u03C1": "p", "\u03C4": "t", "\u03BA": "k", "\u03C5": "u", "\u03C7": "x",
+  "\u03B2": "b", "\u03B7": "n", "\u03BC": "u", "\u03C9": "w",
+};
+
+const LEET: Record<string, string> = {
+  "0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "8": "b",
+  "@": "a", "$": "s", "!": "i", "|": "l",
+};
+
+const MAX_TEXT_LENGTH = 2_000_000;
+
+export function decodeEntities(text: string): string {
+  let current = text;
+  for (let pass = 0; pass < 2; pass += 1) {
+    const next = current.replace(/&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([a-zA-Z]{2,8}));?/g, (whole, dec, hex, name) => {
+      if (dec !== undefined || hex !== undefined) {
+        const code = dec !== undefined ? Number.parseInt(dec, 10) : Number.parseInt(hex, 16);
+        if (!Number.isFinite(code) || code <= 0 || code > 0x10ffff) {
+          return whole;
+        }
+        try {
+          return String.fromCodePoint(code);
+        } catch {
+          return whole;
+        }
+      }
+      const named = NAMED_ENTITIES[String(name).toLowerCase()];
+      return named === undefined ? whole : named;
+    });
+    if (next === current) {
+      break;
+    }
+    current = next;
+  }
+  return current;
+}
+
+// Join "a" + "b", 'a' + 'b', `a` + `b` and ["a", "b"].join("") into one literal.
+export function foldStringConcatenation(text: string): string {
+  let current = text;
+  for (let pass = 0; pass < 4; pass += 1) {
+    let next = current.replace(/(["'`])[ \t]*\+[ \t\r\n]*(["'`])/g, "");
+    next = next.replace(
+      /\[([^[\]]{0,4000})\]\s*\.join\(\s*(?:(["'`])([^"'`\n]*)\2)?\s*\)/g,
+      (whole, items: string, _q: string | undefined, separator: string | undefined) => {
+        const itemPattern = /(["'`])([^"'`\n]*)\1[ \t\r\n]*,?[ \t\r\n]*/y;
+        const parts: string[] = [];
+        let index = 0;
+        const trimmed = items.trimStart();
+        while (index < trimmed.length) {
+          itemPattern.lastIndex = index;
+          const match = itemPattern.exec(trimmed);
+          if (!match) return whole;
+          parts.push(match[2]);
+          index = itemPattern.lastIndex;
+        }
+        if (parts.length === 0) return whole;
+        return `"${parts.join(separator ?? ",")}"`;
+      },
+    );
+    next = next.replace(/(["'`])\s*\.concat\(\s*(["'`])/g, "");
+    if (next === current) {
+      break;
+    }
+    current = next;
+  }
+  return current;
+}
+
+function mapConfusables(text: string): string {
+  let out = "";
+  for (const char of text) {
+    out += CONFUSABLES[char] ?? char;
+  }
+  return out;
+}
+
+export function normalizeText(text: string): string {
+  const folded = foldStringConcatenation(decodeEntities(text.normalize("NFKC")));
+  const stripped = folded.replace(INVISIBLE, "").normalize("NFD").replace(COMBINING_MARKS, "").replace(ARABIC_TATWEEL, "");
+  return mapConfusables(stripped.toLowerCase()).normalize("NFC");
+}
+
+// Leetspeak only inside tokens that mix letters with digit/symbol stand-ins.
+export function undoLeetspeak(text: string): string {
+  return text.replace(/[a-z0-9@$!|]{3,}/g, (token) => {
+    if (!/[a-z]/.test(token) || !/[0-9@$!|]/.test(token)) {
+      return token;
+    }
+    return token.replace(/[0-9@$!|]/g, (char) => LEET[char] ?? char);
+  });
+}
+
+// "b a c c a r a t", "c.a.s.i.n.o", "b-e-t-t-i-n-g" -> joined letters.
+export function collapseLetterSpacing(text: string): string {
+  return text.replace(/(?<![a-z0-9])(?:[a-z][ \t._*\-]){3,}[a-z](?![a-z0-9])/g, (run) => run.replace(/[ \t._*\-]/g, ""));
+}
+
+export function scanVariants(text: string): string[] {
+  const input = text.length > MAX_TEXT_LENGTH ? text.slice(0, MAX_TEXT_LENGTH) : text;
+  const normalized = normalizeText(input);
+  const variants = new Set<string>([input, normalized]);
+  variants.add(undoLeetspeak(normalized));
+  const collapsed = collapseLetterSpacing(normalized);
+  variants.add(collapsed);
+  variants.add(undoLeetspeak(collapsed));
+  return [...variants];
+}
+
+export function withVariants(check: (text: string) => string[]): (text: string) => string[] {
+  return (text: string) => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const variant of scanVariants(text)) {
+      for (const match of check(variant)) {
+        const key = match.toLowerCase();
+        if (!seen.has(key)) {
+          seen.add(key);
+          out.push(match);
+        }
+      }
+    }
+    return out;
+  };
+}

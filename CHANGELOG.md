@@ -6,6 +6,8 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+- Halal Core keyword rules now also match normalized text: zero-width and invisible characters, diacritics, lookalike Cyrillic and Greek letters, HTML entities, letter spacing, leetspeak and string-literal concatenation or `.join('')` no longer hide a match. Added `wagering` and Arabic gambling terms. Build-time only, no runtime size change.
+
 ## [1.2.0] - 2026-11-28
 
 Minor release after 1.1.0. It adds `v-for` over a number literal and array `v-model` on checkboxes, makes radios follow Vue, and fixes two rendering problems: a static `class` next to `:class`, and `v-model` on `select`. No existing behavior is removed. The client runtime grows by 1.0 KiB (429.7 to 430.7 KiB, gzip 90.3 to 90.7 KiB) and the resume bootstrap stays at 13.6 KiB. Install it with `npm install resuxjs` or `npm create resuxjs@latest`. Resux requires Node.js `>=22.19.0`.

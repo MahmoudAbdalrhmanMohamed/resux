@@ -8869,9 +8869,19 @@ function collectFallthroughAttributes(
       continue;
     }
     const value = evaluateExpression(attr.value, context.scope, locals);
+    // The marker lets the browser patch this attribute on the child's root when the parent value changes. class and
+    // style also keep the value that was applied, so a patch can take the old parent part out and leave the child's own.
+    if (attr.bindingId) {
+      attrs.push(`data-rx-attr-${attr.bindingId}="${context.scopeId}:${attr.bindingId}"`);
+      if (name === "class" || name === "style") {
+        attrs.push(`data-rx-fv-${attr.bindingId}="${escapeAttribute(value === false || value === null || value === undefined ? "" : stringifyAttributeValue(name, value))}"`);
+      }
+    }
     if (value === false || value === null || value === undefined) continue;
     attrs.push(`${name}="${escapeAttribute(stringifyAttributeValue(name, value))}"`);
   }
+  // The parent's scoped styles also apply to the child's root element (like Vue).
+  if (context.styleScopeId) attrs.push(`${context.styleScopeId}=""`);
   return attrs;
 }
 
@@ -8967,7 +8977,7 @@ function applyRootAttributes(html: string, attrs: string[]): string {
     } else if (!merge && new RegExp(`\\s${attr.split("=")[0]}=`).test(open) && /^(id|aria-|data-)/.test(attr) && !attr.startsWith("data-rx-")) {
       const name = attr.split("=")[0];
       open = open.replace(new RegExp(`\\s${name}="[^"]*"`), ` ${attr}`);
-    } else {
+    } else if (!(attr.startsWith("data-v-") && open.includes(` ${attr.split("=")[0]}=`))) {
       extra.push(attr);
     }
   }

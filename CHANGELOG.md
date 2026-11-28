@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+### Fixed
+
+- A native element with both a static `class` and a `:class` (or `v-bind:class`) now renders one `class` attribute with both values, like Vue (`<div class="s" :class="{ on: yes }">` gives `class="s on"`). Before, it rendered two `class` attributes, `class="s" class="d"`, which is invalid HTML, and the browser kept only the first. The compiler now folds the static classes into the bound class, so SSR and the browser patch use the same single attribute. The runtime does not change. Components keep the existing class fallthrough rules.
+
 ## [1.1.0] - 2026-11-28
 
 Minor release after 1.0.0. It adds attribute fallthrough on component tags and fixes four problems in server routes and server-rendered children. No existing behavior is removed. Install it with `npm install resuxjs` or `npm create resuxjs@latest`. Resux requires Node.js `>=22.19.0`.

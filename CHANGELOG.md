@@ -6,6 +6,8 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+- Halal Core: `baccarat` is now judged by context. The perfume "Baccarat Rouge 540" and baccarat crystal no longer block a build when a fragrance or crystal word is next to the term and the text has no gambling signal. A bare `baccarat`, or any gambling signal in the same text, still blocks. Every other gambling word stays a hard block. Build-time only.
+
 - Halal Core keyword rules now also match normalized text: zero-width and invisible characters, diacritics, lookalike Cyrillic and Greek letters, HTML entities, letter spacing, leetspeak and string-literal concatenation or `.join('')` no longer hide a match. Added `wagering` and Arabic gambling terms. Build-time only, no runtime size change.
 
 ## [1.2.0] - 2026-11-28

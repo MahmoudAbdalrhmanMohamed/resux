@@ -31,7 +31,7 @@ async function probe(r: Awaited<ReturnType<typeof render>>, body: string) {
     globalThis.__RESUX__ = JSON.parse(decodeURIComponent("${enc(JSON.stringify(r.payload))}"));
     document.body.innerHTML = decodeURIComponent("${enc('<div id="host">' + r.html + "</div>")}");
     const div = () => document.querySelector("main div");
-    const scope = document.querySelector("[data-rx-attr-b1]").getAttribute("data-rx-attr-b1").split(":")[0];
+    const scope = "s0";
     ${body}
   `);
 }

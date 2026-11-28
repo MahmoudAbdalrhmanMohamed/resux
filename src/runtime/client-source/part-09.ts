@@ -1039,6 +1039,10 @@ function applyPatches(scopeId, patches, options = {}) {
         }
       }
       elements.forEach((element) => {
+        if ((patch.attr === "class" || patch.attr === "style") && element.hasAttribute("data-rx-fv-" + patch.id)) {
+          patchFallthroughAttribute(element, patch.attr, "data-rx-fv-" + patch.id, patch.value);
+          return;
+        }
         const isViewTransitionAttr = patch.attr === "data-view-transition" || patch.attr === "view-transition";
         const removeAttribute = patch.value === "" || (!isViewTransitionAttr && patch.value === "false") || patch.value == null;
         if (patch.attr === "id") {
@@ -1133,7 +1137,7 @@ function injectAttrsIntoHtml(html, attrs) {
       open = open.replace(existing[0], " " + name + '="' + joined + '"');
     } else if (existing && (name === "id" || name.startsWith("aria-") || (name.startsWith("data-") && !name.startsWith("data-rx-")))) {
       open = open.replace(existing[0], " " + attr);
-    } else {
+    } else if (!(name.startsWith("data-v-") && open.includes(" " + name + "="))) {
       extra.push(attr);
     }
   }
@@ -1142,6 +1146,27 @@ function injectAttrsIntoHtml(html, attrs) {
   const end2 = start + open.length;
   const cut = html.charAt(end2 - 1) === "/" ? end2 - 1 : end2;
   return html.slice(0, cut) + " " + extra.join(" ") + html.slice(cut);
+}
+
+// A parent's dynamic class or style on a component tag lives on the child's root next to the child's own. The root
+// keeps the value last applied (data-rx-fv-<id>): take that part out, put the new one in.
+function patchFallthroughAttribute(element, attr, markerName, value) {
+  const previous = element.getAttribute(markerName) || "";
+  const next = value == null || value === "false" ? "" : String(value);
+  if (attr === "class") {
+    previous.split(/\s+/).filter(Boolean).forEach((token) => element.classList.remove(token));
+    next.split(/\s+/).filter(Boolean).forEach((token) => element.classList.add(token));
+    if (element.classList.length === 0) element.removeAttribute("class");
+  } else {
+    const names = (text) => text.split(";").map((part) => part.split(":")[0].trim()).filter(Boolean);
+    names(previous).forEach((name) => element.style.removeProperty(name));
+    next.split(";").forEach((part) => {
+      const at = part.indexOf(":");
+      if (at > 0) element.style.setProperty(part.slice(0, at).trim(), part.slice(at + 1).trim());
+    });
+    if (!element.getAttribute("style")) element.removeAttribute("style");
+  }
+  element.setAttribute(markerName, next);
 }
 
 function evaluateExpression(expression, scope, locals) {

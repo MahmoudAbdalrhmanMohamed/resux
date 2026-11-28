@@ -7,6 +7,7 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 ## [Unreleased]
 
 - Security: Halal Core guards (build, dev, preview, production server, deploy) no longer skip themselves when `NODE_ENV=test` or `VITEST` is set. Before, `NODE_ENV=test resux build` built a blocked project without any Halal check. Tests now call the real guards.
+- Halal Core: optional model second opinion on ambiguous build-time hits (`halalAI.secondOpinion`, off by default). It runs only on a `warning`, can only move it to `review_required`, never allows or lowers anything, fails closed on any endpoint, timeout, schema or low-confidence problem, treats scanned text as untrusted data, and records the model id, prompt hash and verdict in the signed report. See `docs/halal-runtime.md`.
 
 ## [1.2.1] - 2026-11-28
 

@@ -32,6 +32,8 @@ export interface HalalAIConfig {
   scanRuntimeConfig?: boolean;
   scanDependencies?: boolean;
   categories?: Record<string, "block" | "warn" | "review" | "allow">;
+  /** Optional model second opinion on ambiguous warnings. Off by default. It can only escalate a warning to review_required. */
+  secondOpinion?: { enabled?: boolean; model?: string; timeoutMs?: number; minConfidence?: number };
 }
 
 export interface ResuxHalalPolicy {

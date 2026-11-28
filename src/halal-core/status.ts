@@ -12,4 +12,13 @@ export interface HalalCheckResult {
   explanation?: string;
   signature?: string;
   createdDate?: string;
+  secondOpinion?: {
+    modelId: string;
+    promptHash: string;
+    verdict: "benign" | "violation" | "unsure" | "error";
+    confidence: number;
+    cached: boolean;
+    escalated: boolean;
+    failure?: string;
+  };
 }

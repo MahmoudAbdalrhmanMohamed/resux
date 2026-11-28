@@ -5,12 +5,14 @@ import {
   generateReportChecksum,
   generateReportSignature,
 } from "./signReport.js";
+import { applySecondOpinion, type SecondOpinionOutcome } from "../ai/secondOpinion.js";
 import type { HalalCheckResult } from "../status.js";
 import type { ResuxHalalPolicy } from "../config.js";
 
 export interface GenerateHalalReportOptions {
   requireAuthenticated?: boolean;
   signingSecret?: string;
+  secondOpinion?: SecondOpinionOutcome | null;
 }
 
 export function generateHalalReport(
@@ -19,7 +21,7 @@ export function generateHalalReport(
   outDir: string,
   options: GenerateHalalReportOptions = {},
 ): HalalCheckResult {
-  const baseReport = evaluateRules(scannedData, policy);
+  const baseReport = applySecondOpinion(evaluateRules(scannedData, policy), options.secondOpinion);
 
   const createdDate = new Date().toISOString();
   const reportToSign: Omit<HalalCheckResult, "signature"> = {

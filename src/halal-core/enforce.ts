@@ -1,5 +1,6 @@
 import { scanProject } from "./scanner/scanProject.js";
 import { evaluateRules } from "./rules/defaultBlockedRules.js";
+import { isSecondOpinionEnabled, runSecondOpinion } from "./ai/secondOpinion.js";
 import { loadProjectPolicy } from "./config.js";
 import { formatTerminalReport } from "./report/formatTerminalReport.js";
 import { generateHalalReport } from "./report/generateHalalReport.js";
@@ -80,9 +81,13 @@ export async function enforceBuildGuard(
     }
   }
 
+  const secondOpinion = isSecondOpinionEnabled(policy)
+    ? await runSecondOpinion(evaluateRules(scanned, policy), scanned, policy, { cacheDir: outDir })
+    : null;
   const report = generateHalalReport(scanned, policy, outDir, {
     requireAuthenticated: requireAuth,
     signingSecret,
+    secondOpinion,
   });
 
   const blockProductionBuild = policy.halalAI?.blockProductionBuild !== false;

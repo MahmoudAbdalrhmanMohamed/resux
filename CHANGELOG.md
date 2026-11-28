@@ -6,8 +6,14 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+### Added
+
+- `v-for` accepts a plain integer literal, like Vue and Nuxt: `v-for="n in 3"` renders 1, 2 and 3. The compiler expands the literal into an array, so the runtime and the resume script are unchanged. `v-for="n in 0"` renders nothing. The limit is 1000 items (a larger literal is a compile error). A number held in a variable or an expression is not supported, use an array. A literal that is not a plain whole number (`-3`, `2.5`, `1e3`, `007`, `0x10`) is a compile error.
+- `v-model` on checkboxes and radios now follows Vue. A checkbox whose model is an array adds its value to the array when it is checked and removes it when it is unchecked (the array is copied and assigned back, and values are compared with `===`). The value is the checkbox's `value` attribute, its `:value` expression, or `"on"`. A checkbox whose model is not an array still holds a boolean. A radio is checked when `String(model) === String(value)`, and picking it sets the model to its value. The server HTML has the right boxes and radios checked. Before, a checkbox model could only be a boolean, and `v-model` on a radio bound the model to the radio's `value` attribute, which replaced the radio's own value. It is a compiler change: the runtime and the resume bootstrap are the same size. `Set` models, `true-value`/`false-value` and the `.number` modifier are not supported.
+
 ### Fixed
 
+- A native element with both a static `class` and a `:class` (or `v-bind:class`) now renders one `class` attribute with both values, like Vue (`<div class="s" :class="{ on: yes }">` gives `class="s on"`). Before, it rendered two `class` attributes, `class="s" class="d"`, which is invalid HTML, and the browser kept only the first. The compiler now folds the static classes into the bound class, so SSR and the browser patch use the same single attribute. The runtime does not change. Components keep the existing class fallthrough rules.
 - `v-model` on a `<select>` now shows the right option. The server HTML marks the option that matches the bound value as `selected` (also for options made by `v-for`, options inside an `optgroup`, and the empty-string option), and so does the HTML the browser builds for new blocks. Before, a select whose ref started as `b` showed its first option, with or without JavaScript, until the user picked something. The model wins over a `selected` written on another option. A select with `multiple` is not changed.
 - A bound `value` that becomes an empty string now clears the field in the browser. Before, setting a `v-model` ref back to `''` (for example `form.name = ''` after a submit) left the old text in a text input and the old option in a select, because the browser only removed the `value` attribute and did not reset the live value.
 

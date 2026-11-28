@@ -1529,8 +1529,17 @@ function compileTemplateNode(
     children: compileTemplateChildren(node.children, state)
   };
 
+  // A native element with a static class and a :class gets one class attribute, like Vue. The static classes
+  // go first in a class array, which the renderers already join, and the static attribute is not emitted.
+  const hasBoundClass = node.props.some((prop) => prop.type === NodeTypes.DIRECTIVE && prop.name === "bind" && expressionContent(prop.arg) === "class");
+  const staticClassValue = staticAttributeValue(node.props, "class")?.trim() ?? "";
+  const mergeStaticClass = hasBoundClass && !isComponentTagName(node.tag);
+
   for (const prop of node.props) {
     if (prop.type === NodeTypes.ATTRIBUTE) {
+      if (prop.name === "class" && mergeStaticClass) {
+        continue;
+      }
       if (prop.name === "ref" && prop.value?.content) {
         const refName = prop.value.content.trim();
         if (refName) {
@@ -1572,10 +1581,11 @@ function compileTemplateNode(
           element.ref = staticRefName;
         }
       }
+      const boundExpression = mergeStaticClass && staticClassValue !== "" && arg === "class" ? `[${JSON.stringify(staticClassValue)}, (${expression})]` : expression;
       attrs.push({
         kind: "dynamic",
         name: arg,
-        value: registerTemplateExpression(expression, state.templateRefBindings, state.file, prop, state),
+        value: registerTemplateExpression(boundExpression, state.templateRefBindings, state.file, prop, state),
         bindingId: nextBindingId(state)
       });
       continue;
@@ -1983,18 +1993,49 @@ function createModelBinding(
   const normalizedTag = tag.toLowerCase();
   const inputType = normalizedTag === "input" ? staticAttributeValue(props, "type")?.toLowerCase() : undefined;
   const isCheckbox = inputType === "checkbox";
+  const isRadio = inputType === "radio";
   const handler = nextInlineHandlerName(state);
   const target = "$event.target";
   const assignmentExpression = state.templateRefBindings.has(expression.trim()) ? `${expression.trim()}.value` : expression;
-  const assignment = isCheckbox
-    ? `${assignmentExpression} = Boolean(${target} && ${target}.checked)`
-    : `${assignmentExpression} = ${target} ? ${target}.value : ""`;
   const identifiers = transformTemplateExpressionCode(
     expression,
     state.templateRefBindings,
     state.file,
     node ?? ({} as any)
-  ).identifiers;
+  ).identifiers.slice();
+  // The value a checkbox or radio stands for: its static value attribute, its :value expression, or "on" like the browser.
+  let optionValue = JSON.stringify(staticAttributeValue(props, "value") ?? "on");
+  let optionValueTemplate = optionValue;
+  if (isCheckbox || isRadio) {
+    const boundValue = props.find((prop): prop is DirectiveNode => prop.type === NodeTypes.DIRECTIVE && prop.name === "bind" && expressionContent(prop.arg) === "value");
+    const boundExpression = boundValue ? expressionContent(boundValue.exp) : "";
+    if (boundExpression) {
+      const transformedValue = transformTemplateExpressionCode(boundExpression, state.templateRefBindings, state.file, node ?? ({} as any));
+      optionValue = `(${transformedValue.transformed})`;
+      optionValueTemplate = `(${boundExpression})`;
+      identifiers.push(...transformedValue.identifiers);
+    }
+  }
+  let assignment: string;
+  let boundAttribute = "value";
+  let boundExpressionText = expression;
+  if (isCheckbox) {
+    // Like Vue: when the model holds an array, the box adds or removes its value; otherwise the model is a boolean.
+    // The array is copied and assigned back, so a change is seen by everything that reads the model.
+    assignment = `const __rx_model = ${assignmentExpression};\nconst __rx_value = ${optionValue};\nconst __rx_checked = Boolean(${target} && ${target}.checked);\n`
+      + `if (Array.isArray(__rx_model)) {\nconst __rx_next = __rx_model.slice();\nlet __rx_at = __rx_next.indexOf(__rx_value);\n`
+      + `while (__rx_at !== -1) {\n__rx_next.splice(__rx_at, 1);\n__rx_at = __rx_next.indexOf(__rx_value);\n}\n`
+      + `if (__rx_checked) {\n__rx_next.push(__rx_value);\n}\n${assignmentExpression} = __rx_next;\n} else {\n${assignmentExpression} = __rx_checked;\n}`;
+    boundAttribute = "checked";
+    boundExpressionText = `(Array.isArray(${expression}) ? ${expression}.includes(${optionValueTemplate}) : Boolean(${expression}))`;
+  } else if (isRadio) {
+    // Like Vue: the radio is checked when the model equals its value, and picking it sets the model to that value.
+    assignment = `${assignmentExpression} = ${optionValue}`;
+    boundAttribute = "checked";
+    boundExpressionText = `(String(${expression}) === String(${optionValueTemplate}))`;
+  } else {
+    assignment = `${assignmentExpression} = ${target} ? ${target}.value : ""`;
+  }
   const capturedLocals = selectReferencedActiveLocals(state.activeLocals, identifiers);
   const localBindings = capturedLocals
     .map((local) => `const ${local} = __rx_event_locals[${JSON.stringify(local)}];`)
@@ -2007,9 +2048,9 @@ function createModelBinding(
   });
 
   return {
-    attribute: isCheckbox ? "checked" : "value",
-    value: expression,
-    event: isCheckbox || normalizedTag === "select" ? "change" : "input",
+    attribute: boundAttribute,
+    value: boundExpressionText,
+    event: isCheckbox || isRadio || normalizedTag === "select" ? "change" : "input",
     handler,
     locals: capturedLocals
   };
@@ -2212,9 +2253,35 @@ function parseForExpression(expression: string, file: string, node: VueCompilerN
   return {
     value: aliases[0],
     index: aliases[1],
-    source: match[3],
+    source: numericRangeSource(match[3].trim(), file, node),
     blockId: nextBindingId(state)
   };
+}
+
+// Vue and Nuxt accept `v-for="i in 5"` and count from 1. Resux iterates arrays only, so a plain whole-number
+// literal is expanded here into the array [1, 2, ..., N]. The runtime does not change and pays nothing.
+// `0` gives an empty list, like Vue. A number held in a variable or an expression is not a literal and stays
+// unsupported. Any other number-looking literal (negative, fractional, exponent, leading zero, hex, bigint)
+// is a compile error instead of a list that silently renders nothing.
+const MAX_NUMERIC_RANGE = 1000;
+const WHOLE_NUMBER_LITERAL = /^(?:0|[1-9]\d*)$/;
+const NUMBER_LOOKING_LITERAL = /^[+-]?(?:0[xob][\da-f]+|\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?n?$/i;
+
+function numericRangeSource(source: string, file: string, node: VueCompilerNode): string {
+  if (!WHOLE_NUMBER_LITERAL.test(source)) {
+    if (NUMBER_LOOKING_LITERAL.test(source)) {
+      throw new ResuxCompileError(
+        `v-for numeric range must be a whole number written in plain digits, like "n in 5". Got "${source}". Use an array for anything else.`,
+        locationFromVueNode(file, node)
+      );
+    }
+    return source;
+  }
+  const count = Number(source);
+  if (count > MAX_NUMERIC_RANGE) {
+    throw new ResuxCompileError(`v-for numeric range is limited to ${MAX_NUMERIC_RANGE} items. Use an array for larger lists.`, locationFromVueNode(file, node));
+  }
+  return `[${Array.from({ length: count }, (_, index) => index + 1).join(", ")}]`;
 }
 
 function parseBindingNames(expression: string): string[] {

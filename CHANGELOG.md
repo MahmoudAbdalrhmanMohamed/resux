@@ -6,9 +6,13 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-11-28
+
+Minor release after 1.0.0. It adds attribute fallthrough on component tags and fixes four problems in server routes and server-rendered children. No existing behavior is removed. Install it with `npm install resuxjs` or `npm create resuxjs@latest`. Resux requires Node.js `>=22.19.0`.
+
 ### Added
 
-- Attributes written on a component tag that the child does not declare as props now fall through to the child's root element, like Vue: `class` and `style` are merged (the child's own first, then the parent's), and `id`, `aria-*`, `data-*` and any other attribute are set on the root. A declared prop (`defineProps`, `defineModel`) is read as a prop and not repeated on the root, and `defineOptions({ inheritAttrs: false })` turns the fallthrough off. A child with more than one root element drops them. The same applies to children the browser creates, for example new items in a `v-for` block. When the compiler cannot read the declared props (a props type imported from another file, or a props object built elsewhere), only `class`, `style`, `id`, `aria-*` and `data-*` fall through. A dynamic `:class` or `:style` on the component tag is patched onto the child's root when its value changes, keeping the child's own class and style, and the parent's scoped-style marker is put on the child's root so the parent's scoped styles reach it.
+- Attributes written on a component tag that the child does not declare as props now fall through to the child's root element, like Vue: `class` and `style` are merged (the child's own first, then the parent's), and `id`, `aria-*`, `data-*` and any other attribute are set on the root. A declared prop (`defineProps`, `defineModel`) is read as a prop and not repeated on the root, and `defineOptions({ inheritAttrs: false })` turns the fallthrough off. A child with more than one root element drops them. The same applies to children the browser creates, for example new items in a `v-for` block. When the compiler cannot read the declared props (a props type imported from another file, or a props object built elsewhere), only `class`, `style`, `id`, `aria-*` and `data-*` fall through. A dynamic `:class` or `:style` on the component tag is patched onto the child's root when its value changes, keeping the child's own class and style, and the parent's scoped-style marker is put on the child's root (also when `inheritAttrs` is `false`) so the parent's scoped styles reach it. A live patch of the child's own `:class` or `:style` keeps the parent's class and style, and a `;` inside `url(...)` or quotes in a style value is kept in one piece.
 
 ### Fixed
 

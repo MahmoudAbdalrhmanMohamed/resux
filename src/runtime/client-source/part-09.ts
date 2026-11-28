@@ -1153,18 +1153,28 @@ function injectAttrsIntoHtml(html, attrs) {
 function patchFallthroughAttribute(element, attr, markerName, value) {
   const previous = element.getAttribute(markerName) || "";
   const next = value == null || value === "false" ? "" : String(value);
+  // Work on the attribute text and take out the last occurrence only, so a parent value that repeats something the
+  // child's root has of its own (class "c", color: red) leaves the child's own in place, like the server render.
   if (attr === "class") {
-    previous.split(/\s+/).filter(Boolean).forEach((token) => element.classList.remove(token));
-    next.split(/\s+/).filter(Boolean).forEach((token) => element.classList.add(token));
-    if (element.classList.length === 0) element.removeAttribute("class");
-  } else {
-    const names = (text) => text.split(";").map((part) => part.split(":")[0].trim()).filter(Boolean);
-    names(previous).forEach((name) => element.style.removeProperty(name));
-    next.split(";").forEach((part) => {
-      const at = part.indexOf(":");
-      if (at > 0) element.style.setProperty(part.slice(0, at).trim(), part.slice(at + 1).trim());
+    const tokens = (element.getAttribute("class") || "").split(/\s+/).filter(Boolean);
+    previous.split(/\s+/).filter(Boolean).forEach((token) => {
+      const at = tokens.lastIndexOf(token);
+      if (at >= 0) tokens.splice(at, 1);
     });
-    if (!element.getAttribute("style")) element.removeAttribute("style");
+    next.split(/\s+/).filter(Boolean).forEach((token) => tokens.push(token));
+    if (tokens.length === 0) element.removeAttribute("class");
+    else element.setAttribute("class", tokens.join(" "));
+  } else {
+    const declarations = (element.getAttribute("style") || "").split(";").map((part) => part.trim()).filter(Boolean);
+    const nameOf = (part) => part.split(":")[0].trim().toLowerCase();
+    previous.split(";").map(nameOf).filter(Boolean).forEach((name) => {
+      for (let i = declarations.length - 1; i >= 0; i--) {
+        if (nameOf(declarations[i]) === name) { declarations.splice(i, 1); break; }
+      }
+    });
+    next.split(";").map((part) => part.trim()).filter((part) => part.indexOf(":") > 0).forEach((part) => declarations.push(part));
+    if (declarations.length === 0) element.removeAttribute("style");
+    else element.setAttribute("style", declarations.join("; "));
   }
   element.setAttribute(markerName, next);
 }

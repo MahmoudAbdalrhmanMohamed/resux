@@ -1956,6 +1956,14 @@ async function upgradeNitroConfigForResux(configFile: string): Promise<void> {
     );
   }
 
+  if (!/^\s*alias\s*:/m.test(updated)) {
+    updated = updated.replace(
+      /(export\s+default\s+(?:defineNitroConfig\s*\(\s*)?\{)/,
+      (match) =>
+        `${match}\n  alias: {\n    "@": process.cwd(),\n    "~": process.cwd()\n  },`,
+    );
+  }
+
   const cloudflareNodeCompatPattern = /(\bcloudflare\s*:\s*\{[\s\S]*?\bnodeCompat\s*:\s*)(?:true|false)/;
   if (cloudflareNodeCompatPattern.test(updated)) {
     updated = updated.replace(cloudflareNodeCompatPattern, "$1true");

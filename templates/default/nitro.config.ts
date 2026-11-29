@@ -11,6 +11,12 @@ function getServerPlugins(): string[] {
 
 export default {
   compatibilityDate: "2026-05-02",
+  // Same "@/" and "~/" app-root aliases the Vite client build and resux start use,
+  // so server handlers can import them in the built Nitro output too.
+  alias: {
+    "@": process.cwd(),
+    "~": process.cwd()
+  },
   // Resux uses top-level /plugins, /modules, and /middleware for app features.
   // Nitro auto-scans these folders too, so exclude only top-level Resux folders.
   ignore: ["./plugins/**", "./modules/**", "./middleware/**"],

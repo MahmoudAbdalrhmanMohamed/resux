@@ -6,6 +6,18 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-11-29
+
+Patch release. Components without `:key` inside `v-for` keep their state when the block first re-renders. Install it with `npm install resuxjs@1.4.1`.
+
+### Fixed
+
+- A component inside a `v-for` or `v-if` block without `:key` no longer loses its local state the first time the block re-renders in the browser. The server marks such children with their position among same-tag siblings and the browser matches them by position, like Vue without `:key`. With a reorder the state stays at the position, not with the item. Keyed output is unchanged. For 100 unkeyed items in one list the server HTML grows by about 36 bytes per child.
+
+### Added
+
+- The compiler warns once per component tag and file when a component inside `v-for` has no `:key`, including `<component is>` and components inside slot content.
+
 ## [1.4.0] - 2026-11-29
 
 Minor release. Halal Core stops blocking place names that contain a short stem, and a project owner can allow named data files by hash. Install it with `npm install resuxjs@1.4.0`.

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
-import { existsSync, statSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { NodeTypes, parse as parseTemplate, type AttributeNode, type DirectiveNode, type ElementNode, type Node as VueCompilerNode, type SimpleExpressionNode, type TemplateChildNode } from "@vue/compiler-dom";
@@ -15,6 +15,7 @@ import { ResuxModuleContainer, type ResuxModuleContext as CoreResuxModuleContext
 import { buildLocalePath, normalizeI18nRuntimeConfig, type ResuxI18nRuntimeConfig } from "../i18n/shared.js";
 import { withResuxKitContext } from "../kit/index.js";
 import { isPathWithinBoundary } from "../security/path-boundary.js";
+import { isHalalScannedJsonFile } from "../halal-core/scanner/scanContent.js";
 import {
   getClientRuntimeSource,
   type ComponentStyle,
@@ -2448,7 +2449,19 @@ function ensureCompiledUserModule(
         }
         resolvedImported = resolveFileExtension(resolvedImported);
         const ext = path.extname(resolvedImported).toLowerCase();
-        if ((ext === ".ts" || ext === ".tsx" || ext === ".js" || ext === ".jsx") && existsSync(resolvedImported)) {
+        if (ext === ".json" && existsSync(resolvedImported) && statSync(resolvedImported).isFile()) {
+          if (!isHalalScannedJsonFile(projectRoot, resolvedImported)) {
+            throw new Error(
+              `${relativePath} imports "${importPath}", a .json file that Halal Core does not scan. Server files can import a .json file only from inside pages, components, layouts, server, plugins, middleware, islands, composables, utils or shared (not through a symlink or a node_modules folder). Move the file into one of those folders.`,
+            );
+          }
+          const staged = stageScannedJsonImport(resolvedImported, projectRoot, outDir);
+          replacements.push({
+            start: specifier.getStart(sourceFile),
+            end: specifier.getEnd(),
+            replacement: `${JSON.stringify(relativeImportPath(path.dirname(targetJsFile), staged))}${jsonImportAttribute(statement)}`,
+          });
+        } else if ((ext === ".ts" || ext === ".tsx" || ext === ".js" || ext === ".jsx") && existsSync(resolvedImported)) {
           const compiledTarget = ensureCompiledUserModule(resolvedImported, projectRoot, outDir, compiledSet, cacheBust);
           const relativeToCompiled = path.relative(path.dirname(targetJsFile), compiledTarget);
           const relativeImportPath = relativeToCompiled.startsWith(".")
@@ -4037,6 +4050,20 @@ function transpileSupportModule(file: string, input: string | SupportModuleTrans
 
 const USER_MODULE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx"]);
 
+// A server file may import a .json file only when the Halal content scanner reads it in full (it sits in one of the
+// bundled source folders). The file is copied into the build output and the import keeps a JSON import attribute.
+function stageScannedJsonImport(resolved: string, projectRoot: string, buildOutDir: string): string {
+  const relativePath = normalizePath(path.relative(projectRoot, resolved));
+  const target = path.join(buildOutDir, "server", "imported-data", relativePath);
+  mkdirSync(path.dirname(target), { recursive: true });
+  writeFileSync(target, readFileSync(resolved));
+  return target;
+}
+
+function jsonImportAttribute(statement: ts.Statement): string {
+  return (statement as ts.ImportDeclaration | ts.ExportDeclaration).attributes ? "" : ' with { type: "json" }';
+}
+
 // Server handlers, server middleware and server plugins are written to .resux/server/<supportDir>/, so a relative
 // import in them no longer points at the project file. Compile the imported project files into the build output
 // (the same way component scripts do) and point the import at the compiled copy.
@@ -4069,6 +4096,20 @@ function rewriteSupportModuleUserImports(
       continue;
     }
     const resolvedExtension = path.extname(resolved).toLowerCase();
+    if (resolvedExtension === ".json" && statSync(resolved).isFile()) {
+      if (!isHalalScannedJsonFile(projectRoot, resolved)) {
+        throw new Error(
+          `${path.relative(projectRoot, file).replace(/\\/g, "/")} imports "${importPath}", a .json file that Halal Core does not scan. Server files can import a .json file only from inside pages, components, layouts, server, plugins, middleware, islands, composables, utils or shared (not through a symlink or a node_modules folder). Move the file into one of those folders.`,
+        );
+      }
+      const staged = stageScannedJsonImport(resolved, projectRoot, buildOutDir);
+      replacements.push({
+        start: specifier.getStart(sourceFile),
+        end: specifier.getEnd(),
+        replacement: `${JSON.stringify(relativeImportPath(supportOutDir, staged))}${jsonImportAttribute(statement)}`,
+      });
+      continue;
+    }
     if (!USER_MODULE_EXTENSIONS.has(resolvedExtension)) {
       if (statSync(resolved).isFile()) {
         throw new Error(

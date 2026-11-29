@@ -279,6 +279,36 @@ function shouldIgnoreEntry(
   return !isDirectory || !ignoreRules.some((rule) => rule.negated);
 }
 
+/**
+ * True when the Halal content scanner reads this `.json` file in full: it sits inside one of the bundled source
+ * folders (not under node_modules or an output folder), is a real file reached without a symlink, and is small
+ * enough to be scanned whole. The server-handler build uses this to decide whether a handler may import the file.
+ */
+export function isHalalScannedJsonFile(projectRoot: string, file: string): boolean {
+  try {
+    if (path.extname(file).toLowerCase() !== ".json") {
+      return false;
+    }
+    const realRoot = realpathSync(projectRoot);
+    const realFile = realpathSync(file);
+    const relativePath = normalizeRelativePath(path.relative(realRoot, realFile));
+    if (!relativePath || relativePath.startsWith("..") || path.isAbsolute(relativePath)) {
+      return false;
+    }
+    const lexical = normalizeRelativePath(path.relative(path.resolve(projectRoot), path.resolve(file)));
+    if (lexical !== relativePath || !isInsideSourceDir(relativePath)) {
+      return false;
+    }
+    if (relativePath.split("/").some((segment) => ALWAYS_IGNORE_DIRS.has(segment))) {
+      return false;
+    }
+    const stats = lstatSync(realFile);
+    return stats.isFile() && !stats.isSymbolicLink() && stats.size <= MAX_FILE_BYTES;
+  } catch {
+    return false;
+  }
+}
+
 function isInsideSourceDir(relativePath: string): boolean {
   const separator = relativePath.indexOf("/");
   const top = separator === -1 ? relativePath : relativePath.slice(0, separator);

@@ -13,19 +13,19 @@ async function projectWith(handler: string, name: string): Promise<string> {
   const root = path.join(os.tmpdir(), `resux-handler-unsupported-${name}-${Date.now()}`);
   await write(root, "package.json", JSON.stringify({ name, private: true, type: "module" }));
   await write(root, "pages/index.vue", `<template><main>ok</main></template>`);
-  await write(root, "server/api/data.json", `{"a":1}\n`);
+  await write(root, "server/api/data.csv", `a,b\n`);
   await write(root, "server/api/data.get.ts", handler);
   return root;
 }
 
 describe("server handler imports of unsupported project files", () => {
-  it("fails with a clear message naming the file and its type for a .json import", async () => {
+  it("fails with a clear message naming the file and its type for a .csv import", async () => {
     const root = await projectWith(
-      `import data from "./data.json";\nexport default defineEventHandler(() => data);\n`,
-      "json",
+      `import data from "./data.csv";\nexport default defineEventHandler(() => data);\n`,
+      "csv",
     );
     await expect(buildProject(root, path.join(root, ".resux"))).rejects.toThrow(
-      /server\/api\/data\.get\.ts imports "\.\/data\.json", a \.json file.*\.ts, \.tsx, \.js or \.jsx/s,
+      /server\/api\/data\.get\.ts imports "\.\/data\.csv", a \.csv file.*\.ts, \.tsx, \.js or \.jsx/s,
     );
   }, 60000);
 

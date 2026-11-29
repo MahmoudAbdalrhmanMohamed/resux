@@ -6,6 +6,21 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-11-29
+
+Minor release after 1.2.3. It adds a way to run Resux pages under a Content Security Policy that does not allow `'unsafe-inline'` for scripts. Resumability is unchanged. Install it with `npm install resuxjs@1.3.0`.
+
+The HTML of interaction pages changed shape. The state payload is now `<script type="application/json" id="__rx_payload">` and the bootstrap reads a small JSON block (`id="__rxb"`) before a fixed module script. Code that read the old inline `__RESUX__` assignment out of the HTML will need to read the JSON block instead. The `nonce` option still works.
+
+### Added
+
+- `getResumeBootstrapCspHashes()` from `resuxjs/runtime/resume-csp` returns the two `'sha256-...'` sources (pages with and without deferred targets) to put in `script-src`. It works for static and prerendered output too. `style-src` still needs `'unsafe-inline'`, the dev reload script is not covered, and your own inline scripts need their own hash or nonce.
+- A real Chromium check under a strict CSP (`scripts/test-strict-csp.mjs`): the counter and a teleport page resume with zero violations, and a policy without the hashes is blocked.
+
+### Size
+
+Measured: bootstrap for `["click"]` 4262 B to 4352 B (gzip 1445 to 1486); deferred bootstrap 11834 B to 11949 B (gzip 3145 to 3195); client runtime gzip 90.7 KiB to 90.8 KiB; about +185 B per interaction page.
+
 ## [1.2.3] - 2026-11-29
 
 Patch release after 1.2.2. It closes one more way to skip the Halal Core build scanner. No new API and no removed behavior. Install it with `npm install resuxjs@1.2.3`.

@@ -27,7 +27,10 @@ import {
 } from "../reactivity/index.js";
 import type { ComputedRef, MaybeRefOrGetter, Ref, WatchCallback, WatchOptions, WatchSource, WatchStopHandle } from "../reactivity/index.js";
 import {
-  getResumeBootstrapSource,
+  getResumeBootstrapData,
+  getStaticResumeBootstrapSource,
+  RESUX_PAYLOAD_DATA_ID,
+  RESUX_RESUME_BOOT_DATA_ID,
   RESUX_RESUME_BOOTSTRAP_MAX_EVENT_NAME_LENGTH,
   RESUX_RESUME_BOOTSTRAP_MAX_EVENT_NAMES,
 } from "./resume.js";
@@ -2739,12 +2742,18 @@ function createDefaultHtmlContext(
   const payload = needsClientRuntime
     ? escapeJsonForHtml(JSON.stringify(result.payload))
     : "";
-  const resumeBootstrap = bootPlan.mode === "interaction"
-    ? getResumeBootstrapSource({
+  // The bootstrap script is the same text on every page (one text with deferred targets, one without), so a strict
+  // Content-Security-Policy can allow it by hash. Everything that differs per page, the page payload and the
+  // bootstrap parameters, is in JSON data blocks, which CSP does not treat as script.
+  const resumeBootData = bootPlan.mode === "interaction"
+    ? escapeJsonForHtml(JSON.stringify(getResumeBootstrapData({
       eventNames: bootPlan.eventNames,
       deferEnhancements: bootPlan.deferEnhancements,
       deferVueIslands: bootPlan.deferVueIslands,
-    })
+    })))
+    : "";
+  const resumeBootstrap = bootPlan.mode === "interaction"
+    ? getStaticResumeBootstrapSource(bootPlan.deferEnhancements || bootPlan.deferVueIslands)
     : "";
   const mergedHead = mergeHead([{ title }, result.head]);
   const hasExplicitCharset = (mergedHead.meta ?? []).some((meta) => meta.charset !== undefined);
@@ -2777,15 +2786,16 @@ function createDefaultHtmlContext(
     "</div>",
     defaultTeleportTarget,
     needsClientRuntime
-      ? ((options.isStatic || (typeof process !== "undefined" && process.env?.RESUX_STATIC))
-        ? `<script>window.__RESUX__=${payload};window.__RESUX_STATIC__=true;</script>`
-        : `<script>window.__RESUX__=${payload}</script>`)
+      ? `<script type="application/json" id="${RESUX_PAYLOAD_DATA_ID}"${
+        (options.isStatic || (typeof process !== "undefined" && process.env?.RESUX_STATIC)) ? " data-static" : ""
+      }>${payload}</script>`
       : "",
     options.devReload ? getDevReloadScript() : "",
     bootPlan.mode === "eager"
       ? '<script type="module" src="/__resux/runtime-client.mjs"></script>'
       : (bootPlan.mode === "interaction"
-        ? `<script type="module">${resumeBootstrap}</script>`
+        ? `<script type="application/json" id="${RESUX_RESUME_BOOT_DATA_ID}">${resumeBootData}</script>`
+          + `<script type="module"${nonce ? ` nonce="${escapeAttribute(nonce)}"` : ""}>${resumeBootstrap}</script>`
         : ""),
   ];
 

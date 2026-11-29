@@ -177,7 +177,11 @@ export interface ResuxResumeBootstrapOptions {
   deferVueIslands?: boolean;
 }
 
-export function getResumeBootstrapSource(options: ResuxResumeBootstrapOptions): string {
+const DEFAULT_RUNTIME_SRC = "/__resux/runtime-client.mjs";
+
+function normalizeResumeBootstrapOptions(
+  options: ResuxResumeBootstrapOptions,
+): { eventNames: string[]; runtimeSrc: string } {
   const eventNames = [...new Set(
     options.eventNames
       .map((name) => String(name || "").trim())
@@ -196,8 +200,13 @@ export function getResumeBootstrapSource(options: ResuxResumeBootstrapOptions): 
       `Resume bootstrap event names must be at most ${RESUX_RESUME_BOOTSTRAP_MAX_EVENT_NAME_LENGTH} characters.`,
     );
   }
-  const runtimeSrc = options.runtimeSrc?.trim() || "/__resux/runtime-client.mjs";
+  const runtimeSrc = options.runtimeSrc?.trim() || DEFAULT_RUNTIME_SRC;
 
+  return { eventNames, runtimeSrc };
+}
+
+export function getResumeBootstrapSource(options: ResuxResumeBootstrapOptions): string {
+  const { eventNames, runtimeSrc } = normalizeResumeBootstrapOptions(options);
   const source = `const __rxEvents=${JSON.stringify(eventNames)};
 const __rxRuntime=${JSON.stringify(runtimeSrc)};
 const __rxDeferEnhancements=${options.deferEnhancements === true};
@@ -560,4 +569,58 @@ function withoutDeferredTargetCode(source: string): string {
     "    const target=__rxFindTarget(event.target",
   );
   return plain.replace("__rxScheduleDeferredTargets();\n", "");
+}
+
+/** Id of the JSON data block that carries the parameters of the static resume bootstrap. */
+export const RESUX_RESUME_BOOT_DATA_ID = "__rxb";
+/** Id of the JSON data block that carries the page payload (read into `globalThis.__RESUX__`). */
+export const RESUX_PAYLOAD_DATA_ID = "__rx_payload";
+
+export interface ResuxResumeBootData {
+  /** Event names the bootstrap listens for. */
+  e: string[];
+  /** Runtime module URL. */
+  r: string;
+  /** Page has deferred enhancement targets. */
+  d: boolean;
+  /** Page has deferred Vue island targets. */
+  v: boolean;
+}
+
+/**
+ * Validates and normalizes the per-page parameters of the resume bootstrap, with the same limits as
+ * getResumeBootstrapSource(). The result is written to a JSON data block, not into script code.
+ */
+export function getResumeBootstrapData(options: ResuxResumeBootstrapOptions): ResuxResumeBootData {
+  const { eventNames, runtimeSrc } = normalizeResumeBootstrapOptions(options);
+  return {
+    e: eventNames,
+    r: runtimeSrc,
+    d: options.deferEnhancements === true,
+    v: options.deferVueIslands === true,
+  };
+}
+
+const STATIC_BOOTSTRAP_PREFIX =
+  `const __rxBoot=JSON.parse(document.getElementById("${RESUX_RESUME_BOOT_DATA_ID}").textContent);\n`;
+
+/**
+ * The resume bootstrap with no per-page text in it: event names, runtime URL and the deferred flags are read from a
+ * JSON data block. Because the script is the same on every page (one text for pages with deferred targets and one
+ * for pages without), its sha256 can be listed once in `script-src`, so a strict Content-Security-Policy needs
+ * neither `'unsafe-inline'` nor a per-request nonce. The body is the same code as getResumeBootstrapSource().
+ */
+export function getStaticResumeBootstrapSource(deferred: boolean): string {
+  const legacy = getResumeBootstrapSource({ eventNames: [], deferEnhancements: deferred, deferVueIslands: false });
+  const swap = (text: string, from: string, to: string): string => {
+    if (!text.includes(from)) throw new Error(`Resume bootstrap line ${from} not found.`);
+    return text.replace(from, to);
+  };
+  let source = swap(legacy, "const __rxEvents=[];", "const __rxEvents=__rxBoot.e;");
+  source = swap(source, 'const __rxRuntime="/__resux/runtime-client.mjs";', "const __rxRuntime=__rxBoot.r;");
+  if (deferred) {
+    source = swap(source, "const __rxDeferEnhancements=true;", "const __rxDeferEnhancements=__rxBoot.d;");
+    source = swap(source, "const __rxDeferVueIslands=false;", "const __rxDeferVueIslands=__rxBoot.v;");
+  }
+  return STATIC_BOOTSTRAP_PREFIX + source;
 }

@@ -160,7 +160,8 @@ describe("demand-driven client work", () => {
 
     const document = renderDocument(result);
     expect(document).not.toContain('src="/__resux/runtime-client.mjs"');
-    expect(document).toContain("const __rxDeferEnhancements=true");
+    expect(document).toContain('"d":true');
+    expect(document).toContain("const __rxDeferEnhancements=__rxBoot.d");
   });
 
   it("keeps immediate enhancements eager", () => {

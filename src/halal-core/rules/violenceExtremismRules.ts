@@ -1,3 +1,5 @@
+import { boundedStem } from "./wordBoundary.js";
+
 export const VIOLENCE_EXTREMISM_PATTERNS = [
   /weapons[\s_-]?sales/i,
   /guns[\s_-]?marketplace/i,
@@ -5,7 +7,7 @@ export const VIOLENCE_EXTREMISM_PATTERNS = [
   /explosives/i,
   /bomb[\s_-]?making/i,
   /assassination/i,
-  /hitman/i,
+  boundedStem("hitman", { suffixes: ["forhire", "services?", "hire"] }),
   /terrorism/i,
   /extremist[\s_-]?recruitment/i,
   /jihadi[\s_-]?propaganda/i,

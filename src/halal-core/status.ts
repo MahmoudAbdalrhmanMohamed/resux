@@ -9,6 +9,10 @@ export interface HalalCheckResult {
   matchedFiles: string[];
   matchedSnippets: string[];
   recommendedAction: string;
+  /** Owner-allowed data files (see resux.halal-allow.json). Part of the signed report. */
+  allowedDataFiles?: Array<{ path: string; sha256: string; reason: string }>;
+  /** Allowlist entries that were not applied, with the reason. */
+  allowlistNotes?: Array<{ path: string; reason: string }>;
   explanation?: string;
   signature?: string;
   createdDate?: string;

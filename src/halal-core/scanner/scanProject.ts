@@ -10,6 +10,7 @@ import { scanDependencies } from "./scanDependencies.js";
 import { scanTranslations } from "./scanTranslations.js";
 import { scanContentFiles } from "./scanContent.js";
 import { scanDomains } from "./scanDomains.js";
+import { loadDataAllowlist, type DataAllowOutcome } from "./dataAllowlist.js";
 
 export function getGitignoredPaths(appRoot: string): Set<string> {
   const ignored = new Set<string>();
@@ -49,7 +50,14 @@ export function scanProject(appRoot: string) {
   const dependencies = scanDependencies(appRoot);
   const i18nWords = scanTranslations(appRoot);
   
-  const contentTexts = scanContentFiles(appRoot, appRoot, ignored);
+  const allowlist = loadDataAllowlist(appRoot);
+  const allowedData: DataAllowOutcome = { applied: [], rejected: [...allowlist.rejected] };
+  const contentTexts = scanContentFiles(appRoot, appRoot, ignored, allowlist.entries, allowedData);
+  for (const entry of allowlist.entries.values()) {
+    if (!allowedData.applied.some((a) => a.path === entry.path) && !allowedData.rejected.some((r) => r.path === entry.path)) {
+      allowedData.rejected.push({ path: entry.path, reason: "The file was not found in the scanned project, so the entry does nothing." });
+    }
+  }
   const endpoints = scanDomains(contentTexts);
   
   return {
@@ -62,6 +70,7 @@ export function scanProject(appRoot: string) {
     dependencies,
     i18nWords,
     contentTexts,
-    endpoints
+    endpoints,
+    allowedData,
   };
 }

@@ -1,3 +1,5 @@
+import { boundedStem } from "./wordBoundary.js";
+
 export const ADULT_PATTERNS = [
   /pornography/i,
   /escort[\s_-]?service/i,
@@ -9,7 +11,7 @@ export const ADULT_PATTERNS = [
   /strip[\s_-]?club/i,
   /hookup[\s_-]?app/i,
   /sexual[\s_-]?matching/i,
-  /zina/i
+  boundedStem("zina", { suffixes: ["apps?", "dating", "sites?"] })
 ];
 
 export function checkAdult(text: string): string[] {

@@ -1,10 +1,12 @@
+import { boundedStem } from "./wordBoundary.js";
+
 export const RIBA_PATTERNS = [
   /payday[\s_-]?loan/i,
   /usury/i,
   /loan[\s_-]?shark/i,
   /predatory[\s_-]?loan/i,
   /interest[\s_-]?bearing[\s_-]?debt/i,
-  /riba/i,
+  boundedStem("riba", { suffixes: ["loans?", "finance", "lending", "banking", "interest", "mortgages?", "credit", "calculator"] }),
   /interest-based lending/i,
   /high-interest loans/i
 ];

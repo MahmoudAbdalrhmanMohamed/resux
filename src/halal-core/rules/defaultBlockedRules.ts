@@ -42,6 +42,10 @@ export function evaluateRules(
     i18nWords: string[];
     contentTexts: Array<{ file: string; text: string }>;
     endpoints: string[];
+    allowedData?: {
+      applied: Array<{ path: string; sha256: string; reason: string }>;
+      rejected: Array<{ path: string; reason: string }>;
+    };
   },
   policy: ResuxHalalPolicy
 ): HalalCheckResult {
@@ -253,6 +257,12 @@ export function evaluateRules(
     reasons,
     matchedFiles: Array.from(matchedFiles),
     matchedSnippets,
+    ...(scannedData.allowedData && scannedData.allowedData.applied.length > 0
+      ? { allowedDataFiles: scannedData.allowedData.applied }
+      : {}),
+    ...(scannedData.allowedData && scannedData.allowedData.rejected.length > 0
+      ? { allowlistNotes: scannedData.allowedData.rejected }
+      : {}),
     recommendedAction:
       status === "blocked"
         ? "Block all official Resux commands for this project."

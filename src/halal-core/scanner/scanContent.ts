@@ -10,6 +10,7 @@ import {
 import type { Stats } from "node:fs";
 import path from "node:path";
 import { neutralizeBlobs } from "./neutralizeBlobs.js";
+import { isAllowedDataFile, type DataAllowEntry, type DataAllowOutcome } from "./dataAllowlist.js";
 
 const IGNORE_DIRS = new Set([
   "node_modules",
@@ -104,12 +105,16 @@ interface ScanContext {
   ignoreRules: IgnoreRule[];
   visitedDirectories: Set<string>;
   results: ScanResult[];
+  allowEntries: Map<string, DataAllowEntry>;
+  allowOutcome: DataAllowOutcome;
 }
 
 export function scanContentFiles(
   dir: string,
   appRoot: string,
   ignoredPaths: Set<string> = new Set(),
+  allowEntries: Map<string, DataAllowEntry> = new Map(),
+  allowOutcome: DataAllowOutcome = { applied: [], rejected: [] },
 ): ScanResult[] {
   const results: ScanResult[] = [];
   const roots = resolveScanRoots(dir, appRoot);
@@ -122,6 +127,8 @@ export function scanContentFiles(
     ignoreRules: createIgnoreRules(ignoredPaths),
     visitedDirectories: new Set<string>(),
     results,
+    allowEntries,
+    allowOutcome,
   };
 
   traverseDirectory(roots.realStart, context);
@@ -201,6 +208,10 @@ function scanEntry(realDirectory: string, file: string, context: ScanContext): v
     return;
   }
   if (!isScannableFile(stats, file)) {
+    return;
+  }
+
+  if (isAllowedDataFile(fullPath, relativePath, stats.size, context.allowEntries, context.allowOutcome)) {
     return;
   }
 

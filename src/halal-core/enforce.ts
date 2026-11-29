@@ -75,7 +75,7 @@ export async function enforceBuildGuard(
       signingSecret = ephemeralSecret;
       process.env.RESUX_HALAL_REPORT_SIGNING_SECRET = ephemeralSecret;
       console.warn(
-        "\x1b[33m[resux-halal-core] Warning: RESUX_HALAL_REPORT_SIGNING_SECRET is not configured. Generated an ephemeral signing secret for this build. For production deployments requiring authenticated Halal reports, configure RESUX_HALAL_REPORT_SIGNING_SECRET (at least 32 characters) in your environment or .env file.\x1b[0m"
+        "\x1b[33m[resux-halal-core] Warning: RESUX_HALAL_REPORT_SIGNING_SECRET is not configured. Generated an ephemeral signing secret for this build. That secret is gone when the build ends, so resux start and resux preview will reject this build. To run it, set RESUX_HALAL_REPORT_SIGNING_SECRET (at least 32 characters, in your environment or .env file; copy .env.example to .env) for the build and for start, then rebuild. For production deployments requiring authenticated Halal reports, always configure it.\x1b[0m"
       );
       requireAuth = true;
     }
@@ -123,6 +123,11 @@ export function enforcePreviewGuard(outDir: string): void {
   const check = checkOnDiskReportSignature(outDir);
   if (!check.valid) {
     console.error(`\x1b[31m[resux-halal-core] Preview rejected: ${check.reason}\x1b[0m`);
+    if (!process.env.RESUX_HALAL_REPORT_SIGNING_SECRET && /integrity check is invalid/.test(check.reason ?? "")) {
+      console.error(
+        "\x1b[33m[resux-halal-core] RESUX_HALAL_REPORT_SIGNING_SECRET is not set. A build without it signs the report with a temporary secret that is gone afterwards. Set the same secret (at least 32 characters, in your environment or .env file) for the build and for start, then rebuild. To run the build without it, use: node .output/server/index.mjs\x1b[0m",
+      );
+    }
     process.exit(1);
   }
 }

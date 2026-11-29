@@ -22,6 +22,27 @@ const IGNORE_DIRS = new Set([
   ".github",
 ]);
 
+// Folders the build bundles. Inside them the scanner ignores neither .gitignore
+// entries nor folders named "build" or "dist", because a file there still ends
+// up in the build. node_modules, .git and the output folders stay skipped.
+const SOURCE_DIRS = new Set([
+  "pages",
+  "components",
+  "layouts",
+  "server",
+  "plugins",
+  "middleware",
+  "islands",
+]);
+const ALWAYS_IGNORE_DIRS = new Set([
+  "node_modules",
+  ".resux",
+  ".nitro",
+  ".output",
+  ".git",
+  ".github",
+]);
+
 const SCAN_EXTENSIONS = new Set([
   ".ts",
   ".js",
@@ -227,6 +248,10 @@ function shouldIgnoreEntry(
   ignoreRules: IgnoreRule[],
   isDirectory: boolean,
 ): boolean {
+  if (isInsideSourceDir(relativePath)) {
+    return ALWAYS_IGNORE_DIRS.has(file);
+  }
+
   if (IGNORE_DIRS.has(file)) {
     return true;
   }
@@ -238,6 +263,12 @@ function shouldIgnoreEntry(
   // A later negated rule may re-include a descendant. Continue traversing
   // ignored user directories in that case, while still filtering each entry.
   return !isDirectory || !ignoreRules.some((rule) => rule.negated);
+}
+
+function isInsideSourceDir(relativePath: string): boolean {
+  const separator = relativePath.indexOf("/");
+  const top = separator === -1 ? relativePath : relativePath.slice(0, separator);
+  return SOURCE_DIRS.has(top);
 }
 
 function isScannableFile(stats: Stats, file: string): boolean {

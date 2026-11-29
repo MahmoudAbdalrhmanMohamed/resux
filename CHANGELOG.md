@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-11-29
+
+Minor release. Halal Core stops blocking place names that contain a short stem, and a project owner can allow named data files by hash. Install it with `npm install resuxjs@1.4.0`.
+
 ### Fixed
 
 - Halal Core no longer blocks place names and surnames that only contain a short stem. `riba`, `zina`, `betting` and `hitman` now match as words (and as separated, camelCase or listed glued compounds), so Guariba, Palazzina, Bettingen and Whitman pass. All other keyword rules still match as substrings.

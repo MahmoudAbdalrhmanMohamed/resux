@@ -6,7 +6,15 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
-- Security: Halal Core guards (build, dev, preview, production server, deploy) no longer skip themselves when `NODE_ENV=test` or `VITEST` is set. Before, `NODE_ENV=test resux build` built a blocked project without any Halal check. Tests now call the real guards.
+## [1.2.2] - 2026-11-29
+
+Patch release after 1.2.1. It closes one way to skip Halal Core, makes the build scanner read more of a project, and adds one optional Halal Core setting that is off by default. No removed behavior. Install it with `npm install resuxjs@1.2.2`.
+
+Halal Core can now block builds that 1.2.1 let through: a project with a blocked word in `public/`, in a CSS or SVG file, or after the first 100 KB of a file used to pass. That is the intended fix, so a build that relied on it will now stop.
+
+### Security and Halal Core
+
+- Halal Core guards (build, dev, preview, production server, deploy) no longer skip themselves when `NODE_ENV=test` or `VITEST` is set. Before, `NODE_ENV=test resux build` built a blocked project without any Halal check. Tests now call the real guards.
 - Halal Core: optional model second opinion on ambiguous build-time hits (`halalAI.secondOpinion`, off by default). It runs only on a `warning`, can only move it to `review_required`, never allows or lowers anything, fails closed on any endpoint, timeout, schema or low-confidence problem, treats scanned text as untrusted data, and records the model id, prompt hash and verdict in the signed report. See `docs/halal-runtime.md`.
 - Halal Core build scanner now reads `public/` and `assets/`, more text file types (CSS, SVG, XML, YAML, CSV, TSX, JSX and others), and whole large files instead of only the first 100 KB (chunked, with a 20 MB head-and-tail cap). Embedded base64 is decoded and scanned when it is text and ignored when it is binary, so an image cannot trigger a rule by chance. A project that hid content in `public/` or past 100 KB used to pass and is now checked. See `docs/halal-runtime.md`.
 

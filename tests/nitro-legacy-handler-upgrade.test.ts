@@ -2,7 +2,9 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { upgradeLegacyNitroHandler } from "../src/cli.ts";
+import { upgradeLegacyNitroHandler } from "../src/nitro-handler-upgrade.ts";
+
+const CURRENT_HANDLER = "export default 1; // localFetch\n";
 
 // The handler that Resux generated before the in-process fetch change.
 const LEGACY_HANDLER = `import { fromNodeMiddleware } from "h3";
@@ -61,28 +63,28 @@ async function handlerFile(contents: string): Promise<string> {
 describe("upgrading a generated Nitro handler", () => {
   it("replaces the unedited handler from an older Resux version", async () => {
     const file = await handlerFile(LEGACY_HANDLER);
-    expect(await upgradeLegacyNitroHandler(file)).toBe(true);
+    expect(await upgradeLegacyNitroHandler(file, CURRENT_HANDLER)).toBe(true);
     expect(await readFile(file, "utf8")).toContain("localFetch");
   });
 
   it("also replaces it when the file has Windows line endings", async () => {
     const file = await handlerFile(LEGACY_HANDLER.replace(/\n/g, "\r\n"));
-    expect(await upgradeLegacyNitroHandler(file)).toBe(true);
+    expect(await upgradeLegacyNitroHandler(file, CURRENT_HANDLER)).toBe(true);
     expect(await readFile(file, "utf8")).toContain("localFetch");
   });
 
   it("never touches a handler the user edited", async () => {
     const edited = `${LEGACY_HANDLER}// my change\n`;
     const file = await handlerFile(edited);
-    expect(await upgradeLegacyNitroHandler(file)).toBe(false);
+    expect(await upgradeLegacyNitroHandler(file, CURRENT_HANDLER)).toBe(false);
     expect(await readFile(file, "utf8")).toBe(edited);
   });
 
   it("leaves the current handler alone", async () => {
     const file = await handlerFile(LEGACY_HANDLER);
-    await upgradeLegacyNitroHandler(file);
+    await upgradeLegacyNitroHandler(file, CURRENT_HANDLER);
     const current = await readFile(file, "utf8");
-    expect(await upgradeLegacyNitroHandler(file)).toBe(false);
+    expect(await upgradeLegacyNitroHandler(file, CURRENT_HANDLER)).toBe(false);
     expect(await readFile(file, "utf8")).toBe(current);
   });
 });

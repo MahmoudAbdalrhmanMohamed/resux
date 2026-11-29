@@ -6,7 +6,6 @@ import {
   type ServerResponse,
 } from "node:http";
 import { cp, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
-import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -28,6 +27,7 @@ import type { ResuxModuleContributions } from "./core/module-container.js";
 import { createResux } from "./core/resux.js";
 import { normalizeResuxGeneratedPath } from "./core/config.js";
 import { runCreateResux } from "./create.js";
+import { upgradeLegacyNitroHandler } from "./nitro-handler-upgrade.js";
 import {
   applyDeploymentPostBuild,
   resolveDeployment,
@@ -1850,22 +1850,6 @@ async function generateDeploymentFiles(
   }
 }
 
-// Resux versions before the in-process fetch change generated this handler (sha256 of the file, line endings
-// normalized to LF). Only a file that matches exactly is replaced, so a handler the user edited is never touched.
-const LEGACY_NITRO_HANDLER_HASHES = new Set([
-  "1e9bd18b0d1ed2722595f0ef85461bdcaeb14cb78d4f1311964f3c9129376bc3",
-]);
-
-export async function upgradeLegacyNitroHandler(file: string): Promise<boolean> {
-  const current = (await readFile(file, "utf8")).replace(/\r\n/g, "\n");
-  const digest = createHash("sha256").update(current).digest("hex");
-  if (!LEGACY_NITRO_HANDLER_HASHES.has(digest)) {
-    return false;
-  }
-  await writeFile(file, createNitroHandler(), "utf8");
-  return true;
-}
-
 async function ensureNitroBuildFiles(appRoot: string): Promise<void> {
   const nitroConfigFile = path.join(appRoot, "nitro.config.ts");
   if (!(await exists(nitroConfigFile))) {
@@ -1888,7 +1872,7 @@ async function ensureNitroBuildFiles(appRoot: string): Promise<void> {
       false,
     );
   } else {
-    await upgradeLegacyNitroHandler(nitroHandlerFile);
+    await upgradeLegacyNitroHandler(nitroHandlerFile, createNitroHandler());
   }
 
   const resolvedBuildDir = normalizeResuxGeneratedPath(await resolveConfiguredBuildDir(appRoot));

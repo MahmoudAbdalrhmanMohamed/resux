@@ -39,4 +39,9 @@ describe("component whose root is another component receiving attributes", () =>
     const result = await render([el("Inner")], [attr("class", "p")]);
     expect(result.html).not.toContain('class="p"');
   });
+
+  it("also warns when the root is a dynamic <component :is>", async () => {
+    await render([{ type: "element", tag: "component", attrs: [attr("is", "Inner")], events: [], children: [] }], [attr("class", "p")]);
+    expect(messages()).toHaveLength(1);
+  });
 });

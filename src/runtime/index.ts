@@ -8990,7 +8990,7 @@ function warnDroppedFallthrough(definition: ComponentDefinition, attrs: string[]
   const roots = definition.template.filter((node) => node.type !== "text" || node.value.trim().length > 0);
   const onlyRoot = roots.length === 1 ? roots[0] : undefined;
   const componentRoot = onlyRoot !== undefined && onlyRoot.type === "element" && !onlyRoot.for
-    && /^[A-Z]/.test(onlyRoot.tag) && onlyRoot.tag.toLowerCase() !== "teleport";
+    && ((/^[A-Z]/.test(onlyRoot.tag) && onlyRoot.tag.toLowerCase() !== "teleport") || onlyRoot.tag === "component");
   if (roots.length < 2 && !componentRoot) return;
   if (!attrs.some((attr) => !/^data-v-[^=]*=""$/.test(attr))) return;
   warnedDroppedFallthrough.add(definition.id);

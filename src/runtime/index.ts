@@ -3241,7 +3241,7 @@ export function createServerSetupContext(
   const apiURL = (url: string): string => resolveServerApiURL(url, route, runtimeConfig);
   const fetchJson = async <T>(url: string, init?: ResuxFetchInit): Promise<T> => {
     const requestUrl = apiURL(url);
-    const response = await fetch(requestUrl, prepareFetchInit(init));
+    const response = await serverApiFetch(url, requestUrl, prepareFetchInit(init));
     if (!response.ok) {
       throw await createFetchError(requestUrl, response);
     }
@@ -3572,6 +3572,19 @@ function createServerRouter(): ResuxRouter {
     forward: navigate,
     go: navigate
   };
+}
+
+// The Nitro handler registers its in-process fetch here (see createResuxNodeHandler). Relative /api requests made
+// while rendering then call the handler directly: no loopback HTTP, and they also work during a static prerender,
+// when no server is listening. Without it (older handlers, plain Node) the request goes over HTTP as before.
+const LOCAL_FETCH_KEY = Symbol.for("resux.localFetch");
+
+function serverApiFetch(url: string, requestUrl: string, init?: RequestInit): Promise<Response> {
+  const local = (globalThis as Record<symbol, unknown>)[LOCAL_FETCH_KEY];
+  if (typeof local === "function" && isInternalApiURL(url)) {
+    return Promise.resolve((local as (input: string, init?: RequestInit) => Promise<Response>)(url, init));
+  }
+  return fetch(requestUrl, init);
 }
 
 function resolveServerApiURL(url: string, route: RouteContext, runtimeConfig: RuntimeConfig): string {

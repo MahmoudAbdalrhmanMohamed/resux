@@ -84,8 +84,8 @@ export async function collectRuntimeMetrics() {
   if (typeof runtimeModule.getClientRuntimeSource !== "function") {
     throw new Error("dist/runtime/index.js does not export getClientRuntimeSource().");
   }
-  if (typeof resumeModule.getResumeBootstrapSource !== "function") {
-    throw new Error("dist/runtime/resume.js does not export getResumeBootstrapSource().");
+  if (typeof resumeModule.getStaticResumeBootstrapSource !== "function" || typeof resumeModule.getResumeBootstrapData !== "function") {
+    throw new Error("dist/runtime/resume.js does not export getStaticResumeBootstrapSource() and getResumeBootstrapData().");
   }
 
   const [sourceRuntime, distRuntimeJavaScript, distRuntimeDeclaration, distRuntimeDirectoryStats] = await Promise.all([
@@ -110,11 +110,14 @@ export async function collectRuntimeMetrics() {
   if (new Set(worstCaseEventNames).size !== maxResumeEventNames) {
     throw new Error("Resume bootstrap worst-case fixture did not produce distinct event names.");
   }
-  const resumeBootstrap = resumeModule.getResumeBootstrapSource({
+  // What a page carries for the resume bootstrap: the fixed inline script plus its JSON parameter block.
+  const resumeBootData = resumeModule.getResumeBootstrapData({
     eventNames: worstCaseEventNames,
     deferEnhancements: true,
     deferVueIslands: true,
   });
+  const resumeBootstrap = resumeModule.getStaticResumeBootstrapSource(true)
+    + `<script type="application/json" id="${resumeModule.RESUX_RESUME_BOOT_DATA_ID}">${JSON.stringify(resumeBootData)}</script>`;
 
   return {
     sourceRuntimeBytes: Buffer.byteLength(sourceRuntime),

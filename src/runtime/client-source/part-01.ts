@@ -1,6 +1,7 @@
 // Client runtime source, part 1 of 9. Concatenated by getClientRuntimeSource() in ../index.ts.
 export const clientRuntimePart01 = String.raw`
 const scopeCache = new Map();
+if(!globalThis.__RESUX__&&typeof document!=="undefined"){const __rxPayloadData=document.getElementById("__rx_payload");if(__rxPayloadData){globalThis.__RESUX__=JSON.parse(__rxPayloadData.textContent);if(__rxPayloadData.hasAttribute("data-static"))globalThis.__RESUX_STATIC__=true}}
 
 function parseUserAgent(ua) {
   const userAgent = ua || "";

@@ -82,9 +82,10 @@ describe("resume-first document boot", () => {
     });
 
     const document = renderDocument(result);
-    expect(document).toContain("window.__RESUX__=");
+    expect(document).toContain('<script type="application/json" id="__rx_payload">');
+    expect(document).toContain('"e":["click"]');
     expect(document).not.toContain('src="/__resux/runtime-client.mjs"');
-    expect(document).toContain('const __rxEvents=["click"]');
+    expect(document).toContain("const __rxEvents=__rxBoot.e;");
     expect(document).toContain("const request=__rxRuntimeRequest();");
     expect(document).toContain("import(request)");
   });

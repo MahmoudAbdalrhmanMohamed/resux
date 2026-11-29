@@ -9332,14 +9332,24 @@ function normalizeAsyncDataError(error: unknown): AsyncDataError {
 }
 
 // Map, Set, WeakMap and WeakSet pass JSON.stringify but come out as {}, so a resumed page would find an empty
-// object where the collection was. Returns where the first one sits, or undefined.
+// object where the collection was. Returns where the first one sits, or undefined. Recognised by tag so a
+// collection from another realm (vm, iframe) is caught too. toJSON results are walked because that is what
+// JSON.stringify serializes.
+const unserializableCollectionTags = new Set(["[object Map]", "[object Set]", "[object WeakMap]", "[object WeakSet]"]);
+
 function findUnserializableCollection(value: unknown, path = "$", seen: Set<object> = new Set<object>()): string | undefined {
   if (!value || typeof value !== "object") return undefined;
-  if (value instanceof Map || value instanceof Set || value instanceof WeakMap || value instanceof WeakSet) {
-    return `${value.constructor.name} at ${path}`;
+  const tag = Object.prototype.toString.call(value);
+  if (unserializableCollectionTags.has(tag)) {
+    return `${tag.slice(8, -1)} at ${path}`;
   }
   if (seen.has(value)) return undefined;
   seen.add(value);
+  const toJSON = (value as { toJSON?: unknown }).toJSON;
+  if (typeof toJSON === "function") {
+    const result = (toJSON as (this: unknown) => unknown).call(value);
+    return result === value ? undefined : findUnserializableCollection(result, path, seen);
+  }
   if (Array.isArray(value)) {
     for (let index = 0; index < value.length; index++) {
       const found = findUnserializableCollection(value[index], `${path}[${index}]`, seen);
@@ -9359,17 +9369,18 @@ function assertJsonSerializable(value: unknown, label: string, rejectCollections
     throw new Error(`${label} must be JSON serializable.`);
   }
 
+  // Stringify first: cycles, throwing getters and throwing toJSON keep the existing labelled error.
+  try {
+    JSON.stringify(value);
+  } catch {
+    throw new Error(`${label} must be JSON serializable.`);
+  }
+
   if (rejectCollections) {
     const collection = findUnserializableCollection(value);
     if (collection) {
       throw new Error(`${label} must be JSON serializable: it holds a ${collection}. Use a plain object or array.`);
     }
-  }
-
-  try {
-    JSON.stringify(value);
-  } catch {
-    throw new Error(`${label} must be JSON serializable.`);
   }
 }
 

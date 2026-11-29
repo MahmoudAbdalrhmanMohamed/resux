@@ -1,3 +1,4 @@
+import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 import { defineComponent, renderAppAsync, type TemplateNode } from "resuxjs/runtime";
 
@@ -38,5 +39,21 @@ describe("useState and useAsyncData reject collections that serialize as {}", ()
   it("still accepts plain objects, arrays, dates and cyclic-free nested data", async () => {
     const result = await render((ctx) => ({ v: ctx.useState("ok", () => ({ a: [1, { b: "c" }], d: new Date(0), n: null })) }));
     expect(result.html).toContain("x");
+  });
+
+  it("finds a collection inside the result of toJSON", async () => {
+    await expect(render((ctx) => ({ v: ctx.useState("tj", () => ({ toJSON: () => ({ tags: new Set(["a"]) }) })) }))).rejects.toThrow(/Set at \$\.tags/);
+  });
+
+  it("finds a Map from another realm and leaves an ordinary empty object alone", async () => {
+    const foreign = vm.runInNewContext("new Map([['a', 1]])");
+    await expect(render((ctx) => ({ v: ctx.useState("x", () => ({ m: foreign })) }))).rejects.toThrow(/Map at \$\.m/);
+    const ok = await render((ctx) => ({ v: ctx.useState("e", () => ({ m: {} })) }));
+    expect(ok.html).toContain("x");
+  });
+
+  it("keeps the plain labelled error for a throwing getter and a cycle", async () => {
+    await expect(render((ctx) => ({ v: ctx.useState("g", () => ({ get a() { throw new Error("boom"); } })) }))).rejects.toThrow('useState("g") must be JSON serializable.');
+    await expect(render((ctx) => { const o: any = {}; o.self = o; return { v: ctx.useState("c", () => o) }; })).rejects.toThrow('useState("c") must be JSON serializable.');
   });
 });

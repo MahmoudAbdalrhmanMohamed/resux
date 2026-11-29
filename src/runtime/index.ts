@@ -8979,19 +8979,25 @@ function collectFallthroughEventAttributes(
   return attrs;
 }
 
-// A component with more than one root element cannot take attributes or listeners from its parent's tag, so they
-// are dropped. Vue warns about this; so does Resux, once per component. The parent's scoped-style marker is not
-// an attribute the author wrote, and inheritAttrs: false is an explicit opt-out, so neither counts.
-const warnedMultiRootFallthrough = new Set<string>();
+// A component whose template is not one plain element cannot take attributes or listeners from its parent's tag,
+// so they are dropped. That covers more than one root element and a root that is itself another component. Vue
+// warns about the first; so does Resux, once per component. The parent's scoped-style marker is not an attribute
+// the author wrote, and inheritAttrs: false is an explicit opt-out, so neither counts.
+const warnedDroppedFallthrough = new Set<string>();
 
 function warnDroppedFallthrough(definition: ComponentDefinition, attrs: string[]): void {
-  if (definition.inheritAttrs === false || warnedMultiRootFallthrough.has(definition.id)) return;
+  if (definition.inheritAttrs === false || warnedDroppedFallthrough.has(definition.id)) return;
   const roots = definition.template.filter((node) => node.type !== "text" || node.value.trim().length > 0);
-  if (roots.length < 2) return;
+  const onlyRoot = roots.length === 1 ? roots[0] : undefined;
+  const componentRoot = onlyRoot !== undefined && onlyRoot.type === "element" && !onlyRoot.for
+    && /^[A-Z]/.test(onlyRoot.tag) && onlyRoot.tag.toLowerCase() !== "teleport";
+  if (roots.length < 2 && !componentRoot) return;
   if (!attrs.some((attr) => !/^data-v-[^=]*=""$/.test(attr))) return;
-  warnedMultiRootFallthrough.add(definition.id);
+  warnedDroppedFallthrough.add(definition.id);
   console.warn(
-    `[resux] <${definition.name}> has more than one root element, so attributes and listeners written on its tag are dropped. Wrap the content in one element, or pass them as props.`,
+    roots.length >= 2
+      ? `[resux] <${definition.name}> has more than one root element, so attributes and listeners written on its tag are dropped. Wrap the content in one element, or pass them as props.`
+      : `[resux] <${definition.name}> has another component as its root, so attributes and listeners written on its tag are not passed on to it. Pass them as props, or put an element in between.`,
   );
 }
 

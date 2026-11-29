@@ -29,31 +29,34 @@ export interface DataAllowOutcome {
 
 export function normalizeAllowPath(value: string): string {
   let normalized = value.replaceAll("\\", "/");
+  normalized = path.posix.normalize(normalized);
   while (normalized.startsWith("./")) normalized = normalized.slice(2);
   return normalized;
 }
 
-export function loadDataAllowlist(appRoot: string): { entries: Map<string, DataAllowEntry>; rejected: DataAllowOutcome["rejected"] } {
+export function loadDataAllowlist(appRoot: string): { entries: Map<string, DataAllowEntry>; rejected: DataAllowOutcome["rejected"]; valid: boolean } {
   const entries = new Map<string, DataAllowEntry>();
   const rejected: DataAllowOutcome["rejected"] = [];
   const file = path.join(appRoot, DATA_ALLOWLIST_FILE);
   if (!existsSync(file)) {
-    return { entries, rejected };
+    return { entries, rejected, valid: false };
   }
   let parsed: any;
   try {
     parsed = JSON.parse(readFileSync(file, "utf8"));
   } catch {
     rejected.push({ path: DATA_ALLOWLIST_FILE, reason: "The allowlist file is not valid JSON. No entry was applied." });
-    return { entries, rejected };
+    return { entries, rejected, valid: false };
   }
   const list = Array.isArray(parsed?.files) ? parsed.files : null;
   if (!list) {
     rejected.push({ path: DATA_ALLOWLIST_FILE, reason: 'The allowlist file needs a "files" array. No entry was applied.' });
-    return { entries, rejected };
+    return { entries, rejected, valid: false };
   }
   for (const [index, raw] of list.slice(0, MAX_ENTRIES).entries()) {
-    const entryPath = typeof raw?.path === "string" ? normalizeAllowPath(raw.path.trim()) : "";
+    const rawPath = typeof raw?.path === "string" ? raw.path.trim() : "";
+    const hasParent = rawPath.replaceAll("\\", "/").split("/").includes("..");
+    const entryPath = rawPath && !hasParent ? normalizeAllowPath(rawPath) : rawPath;
     const sha256 = typeof raw?.sha256 === "string" ? raw.sha256.trim().toLowerCase() : "";
     const reason = typeof raw?.reason === "string" ? raw.reason.trim() : "";
     const label = entryPath || `entry ${index + 1}`;
@@ -72,7 +75,7 @@ export function loadDataAllowlist(appRoot: string): { entries: Map<string, DataA
   if (list.length > MAX_ENTRIES) {
     rejected.push({ path: DATA_ALLOWLIST_FILE, reason: `Only the first ${MAX_ENTRIES} entries are read.` });
   }
-  return { entries, rejected };
+  return { entries, rejected, valid: true };
 }
 
 /** True when the file at relativePath matches an entry byte for byte. Records the outcome. */

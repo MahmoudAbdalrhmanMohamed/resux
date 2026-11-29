@@ -43,7 +43,7 @@ export function boundedStem(
   // Right edge: end of a word, a camelCase hump, or a glued suffix.
   const rightAlternatives = ["(?!\\p{L})", "(?<=\\p{Ll})(?=\\p{Lu})"];
   if (suffixes.length > 0) {
-    rightAlternatives.push(`(?=(?:${suffixes.join("|")})(?!\\p{Ll}))`);
+    rightAlternatives.push(`(?=(?:${suffixes.join("|")})(?:(?!\\p{L})|(?<=\\p{Ll})(?=\\p{Lu})))`);
   }
 
   return new RegExp(`(?:${leftAlternatives.join("|")})${rest}(?:${rightAlternatives.join("|")})`, "u");

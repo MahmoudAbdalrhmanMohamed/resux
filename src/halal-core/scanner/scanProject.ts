@@ -10,7 +10,7 @@ import { scanDependencies } from "./scanDependencies.js";
 import { scanTranslations } from "./scanTranslations.js";
 import { scanContentFiles } from "./scanContent.js";
 import { scanDomains } from "./scanDomains.js";
-import { loadDataAllowlist, type DataAllowOutcome } from "./dataAllowlist.js";
+import { DATA_ALLOWLIST_FILE, loadDataAllowlist, type DataAllowOutcome } from "./dataAllowlist.js";
 
 export function getGitignoredPaths(appRoot: string): Set<string> {
   const ignored = new Set<string>();
@@ -52,7 +52,10 @@ export function scanProject(appRoot: string) {
   
   const allowlist = loadDataAllowlist(appRoot);
   const allowedData: DataAllowOutcome = { applied: [], rejected: [...allowlist.rejected] };
-  const contentTexts = scanContentFiles(appRoot, appRoot, ignored, allowlist.entries, allowedData);
+  // A valid allowlist file is owner metadata, shown in the report. Its own path and
+  // reason text must not be keyword input, or a path like assets/casino.json would block the project.
+  const contentTexts = scanContentFiles(appRoot, appRoot, ignored, allowlist.entries, allowedData)
+    .filter((item) => !(allowlist.valid && item.file === DATA_ALLOWLIST_FILE));
   for (const entry of allowlist.entries.values()) {
     if (!allowedData.applied.some((a) => a.path === entry.path) && !allowedData.rejected.some((r) => r.path === entry.path)) {
       allowedData.rejected.push({ path: entry.path, reason: "The file was not found in the scanned project, so the entry does nothing." });

@@ -96,6 +96,7 @@ export type ResuxFetchInit = Omit<RequestInit, "body"> & { body?: BodyInit | nul
 
 export interface ResuxError extends Error {
   statusCode?: number;
+  statusMessage?: string;
   fatal?: boolean;
   data?: JsonValue;
 }
@@ -1015,6 +1016,9 @@ export function createError(input: string | Partial<ResuxError>): ResuxError {
   error.name = typeof input.name === "string" ? input.name : "ResuxError";
   if (typeof input.statusCode === "number") {
     error.statusCode = input.statusCode;
+  }
+  if (typeof input.statusMessage === "string") {
+    error.statusMessage = input.statusMessage;
   }
   if (typeof input.fatal === "boolean") {
     error.fatal = input.fatal;

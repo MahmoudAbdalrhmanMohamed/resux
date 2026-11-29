@@ -37,6 +37,9 @@ function createError(input) {
   if (input && typeof input.statusCode === "number") {
     error.statusCode = input.statusCode;
   }
+  if (input && typeof input.statusMessage === "string") {
+    error.statusMessage = input.statusMessage;
+  }
   if (input && typeof input.fatal === "boolean") {
     error.fatal = input.fatal;
   }

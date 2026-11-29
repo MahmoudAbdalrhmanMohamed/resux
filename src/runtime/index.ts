@@ -3267,7 +3267,7 @@ export function createServerSetupContext(
       }
 
       const value = factory ? factory() : undefined;
-      assertJsonSerializable(value, `useState("${normalizedKey}")`);
+      assertJsonSerializable(value, `useState("${normalizedKey}")`, true);
       const stateRef = ref(value as T);
       setRegistryValue(stateRefs, normalizedKey, stateRef as Ref<unknown>);
       return stateRef;
@@ -3284,7 +3284,7 @@ export function createServerSetupContext(
       }
 
       const value = factory ? factory() : undefined;
-      assertJsonSerializable(value, `useGlobalState("${normalizedKey}")`);
+      assertJsonSerializable(value, `useGlobalState("${normalizedKey}")`, true);
       const stateRef = ref(value as T);
       globalStateRefs[normalizedKey] = stateRef as Ref<unknown>;
       return stateRef;
@@ -3547,7 +3547,7 @@ async function settleAsyncDataResource<T>(
   try {
     const controller = typeof AbortController !== "undefined" ? new AbortController() : undefined;
     const value = handler ? await handler({ signal: controller?.signal }) : undefined;
-    assertJsonSerializable(value, `useAsyncData("${key}")`);
+    assertJsonSerializable(value, `useAsyncData("${key}")`, true);
     resource.value.value = value as T;
     resource.error.value = null;
   } catch (error) {
@@ -9281,7 +9281,7 @@ function serializeRefs(refs: Record<string, Ref<unknown>>): Record<string, JsonV
   const output: Record<string, JsonValue> = Object.create(null) as Record<string, JsonValue>;
 
   for (const [key, ref] of Object.entries(refs)) {
-    assertJsonSerializable(ref.value, key);
+    assertJsonSerializable(ref.value, key, true);
     output[key] = ref.value as JsonValue;
   }
 
@@ -9305,7 +9305,7 @@ function serializeAsyncData(refs: Record<string, AsyncDataResource<unknown>>): R
   for (const [key, resource] of Object.entries(refs)) {
     const value = resource.data.value;
     if (!resource.pending.value && !resource.error.value) {
-      assertJsonSerializable(value, `useAsyncData("${key}")`);
+      assertJsonSerializable(value, `useAsyncData("${key}")`, true);
     }
     output[key] = {
       value: value === undefined ? null : value as JsonValue,
@@ -9331,9 +9331,39 @@ function normalizeAsyncDataError(error: unknown): AsyncDataError {
   };
 }
 
-function assertJsonSerializable(value: unknown, label: string): void {
+// Map, Set, WeakMap and WeakSet pass JSON.stringify but come out as {}, so a resumed page would find an empty
+// object where the collection was. Returns where the first one sits, or undefined.
+function findUnserializableCollection(value: unknown, path = "$", seen: Set<object> = new Set<object>()): string | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  if (value instanceof Map || value instanceof Set || value instanceof WeakMap || value instanceof WeakSet) {
+    return `${value.constructor.name} at ${path}`;
+  }
+  if (seen.has(value)) return undefined;
+  seen.add(value);
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index++) {
+      const found = findUnserializableCollection(value[index], `${path}[${index}]`, seen);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  for (const key of Object.keys(value)) {
+    const found = findUnserializableCollection((value as Record<string, unknown>)[key], `${path}.${key}`, seen);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+function assertJsonSerializable(value: unknown, label: string, rejectCollections = false): void {
   if (value === undefined || typeof value === "function" || typeof value === "symbol" || typeof value === "bigint") {
     throw new Error(`${label} must be JSON serializable.`);
+  }
+
+  if (rejectCollections) {
+    const collection = findUnserializableCollection(value);
+    if (collection) {
+      throw new Error(`${label} must be JSON serializable: it holds a ${collection}. Use a plain object or array.`);
+    }
   }
 
   try {

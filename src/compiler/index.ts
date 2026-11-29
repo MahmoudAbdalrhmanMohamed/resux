@@ -1341,25 +1341,34 @@ function compileTemplate(
 // removing items moves its state onto the wrong item. Built-in tags are skipped: they hold no state of their own.
 const UNKEYED_FOR_WARNING_SKIP = /^(Resux|Nuxt|Router|Icon$|ClientOnly$|Teleport$|Transition|KeepAlive$|Suspense$)/;
 
-function warnUnkeyedForComponents(nodes: TemplateNode[], file: string, insideFor = false, seen: Set<string> = new Set<string>()): void {
+function warnUnkeyedForComponents(
+  nodes: TemplateNode[],
+  file: string,
+  insideFor = false,
+  seen: Set<string> = new Set<string>(),
+  seenSlots: Set<string> = new Set<string>(),
+): void {
   for (const node of nodes) {
     if (!node || node.type !== "element") continue;
     const nowInsideFor = insideFor || Boolean(node.for);
-    if (
-      nowInsideFor &&
-      ((/^[A-Z]/.test(node.tag) && !UNKEYED_FOR_WARNING_SKIP.test(node.tag)) || node.tag === "component") &&
-      !node.attrs.some((attr) => attr.name === "key") &&
-      !seen.has(node.tag)
-    ) {
+    const isStatefulComponent =
+      nowInsideFor && ((/^[A-Z]/.test(node.tag) && !UNKEYED_FOR_WARNING_SKIP.test(node.tag)) || node.tag === "component");
+    if (isStatefulComponent && !node.attrs.some((attr) => attr.name === "key") && !seen.has(node.tag)) {
       seen.add(node.tag);
       console.warn(
         `\x1b[33m[resux] ${file}: <${node.tag}> inside v-for has no :key. Its state is matched by position, so reordering or removing items moves state onto the wrong item. Add :key with a stable id.\x1b[0m`,
       );
     }
-    if (Array.isArray(node.children)) warnUnkeyedForComponents(node.children, file, nowInsideFor, seen);
+    if (isStatefulComponent && Object.keys(node.slots ?? {}).length > 0 && !seenSlots.has(node.tag)) {
+      seenSlots.add(node.tag);
+      console.warn(
+        `\x1b[33m[resux] ${file}: <${node.tag}> inside v-for has slot content. Its local state restarts when that slot content changes, and always when a scoped slot is used. Keep state that must survive in the parent.\x1b[0m`,
+      );
+    }
+    if (Array.isArray(node.children)) warnUnkeyedForComponents(node.children, file, nowInsideFor, seen, seenSlots);
     // Slot content of a component is moved out of children into slots.
     for (const slot of Object.values(node.slots ?? {})) {
-      if (Array.isArray(slot.children)) warnUnkeyedForComponents(slot.children, file, nowInsideFor, seen);
+      if (Array.isArray(slot.children)) warnUnkeyedForComponents(slot.children, file, nowInsideFor, seen, seenSlots);
     }
   }
 }

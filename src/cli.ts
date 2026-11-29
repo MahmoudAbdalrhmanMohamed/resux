@@ -265,12 +265,18 @@ export interface ResuxNodeHandlerOptions {
   outDir?: string;
   securityHeaders?: boolean;
   hooks?: any;
+  /** In-process fetch (for example Nitro's localFetch) used for relative /api requests made while rendering. */
+  localFetch?: (input: string, init?: RequestInit) => Promise<Response>;
 }
 
 export function createResuxNodeHandler(options: ResuxNodeHandlerOptions = {}) {
   const appRoot = path.resolve(options.appRoot ?? process.cwd());
   const outDir = path.resolve(options.outDir ?? path.join(appRoot, ".resux"));
   const buildOptions: BuildOptions = {};
+
+  if (typeof options.localFetch === "function") {
+    (globalThis as Record<symbol, unknown>)[Symbol.for("resux.localFetch")] = options.localFetch;
+  }
 
   // Run framework-level safety and compliance checks
   enforceProductionServerGuard(outDir);
@@ -2286,11 +2292,13 @@ let resuxHandler: any;
 function getResuxHandler() {
   if (!resuxHandler) {
     let hooks: any;
+    let localFetch: any;
     try {
       const nitroApp = useNitroApp();
       hooks = nitroApp?.hooks;
+      localFetch = nitroApp?.localFetch ? nitroApp.localFetch.bind(nitroApp) : undefined;
     } catch {}
-    resuxHandler = createResuxNodeHandler({ hooks });
+    resuxHandler = createResuxNodeHandler({ hooks, localFetch });
   }
   return resuxHandler;
 }

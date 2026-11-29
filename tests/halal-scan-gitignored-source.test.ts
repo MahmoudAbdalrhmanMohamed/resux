@@ -24,7 +24,7 @@ const scanned = (root: string) =>
 const BAD = "<template><p>Play at our online casino</p></template>";
 
 describe("Halal scan of gitignored and build/dist files inside source folders", () => {
-  it.each(["pages", "components", "layouts", "server", "plugins", "middleware", "islands"])(
+  it.each(["pages", "components", "layouts", "server", "plugins", "middleware", "islands", "composables", "utils", "shared"])(
     "scans a gitignored file in %s",
     async (dir) => {
       const root = await project({ ".gitignore": `${dir}/secret.vue\n`, [`${dir}/secret.vue`]: BAD });
@@ -42,8 +42,9 @@ describe("Halal scan of gitignored and build/dist files inside source folders", 
       "pages/build/x.vue": BAD,
       "components/dist/Y.vue": BAD,
       "server/api/build/z.ts": "export default () => 'casino'",
+      "utils/dist/u.ts": "export const x = 'casino'",
     });
-    expect(scanned(root)).toEqual(["components/dist/Y.vue", "pages/build/x.vue", "server/api/build/z.ts"]);
+    expect(scanned(root)).toEqual(["components/dist/Y.vue", "pages/build/x.vue", "server/api/build/z.ts", "utils/dist/u.ts"]);
   });
 
   it("blocks a project that hides casino text in a gitignored page", async () => {

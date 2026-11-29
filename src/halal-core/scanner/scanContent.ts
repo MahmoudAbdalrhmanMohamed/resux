@@ -33,6 +33,9 @@ const SOURCE_DIRS = new Set([
   "plugins",
   "middleware",
   "islands",
+  "composables",
+  "utils",
+  "shared",
 ]);
 const ALWAYS_IGNORE_DIRS = new Set([
   "node_modules",

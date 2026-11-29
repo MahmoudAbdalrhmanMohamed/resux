@@ -6,6 +6,14 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+### Fixed
+
+- Halal Core no longer blocks place names and surnames that only contain a short stem. `riba`, `zina`, `betting` and `hitman` now match as words (and as separated, camelCase or listed glued compounds), so Guariba, Palazzina, Bettingen and Whitman pass. All other keyword rules still match as substrings.
+
+### Added
+
+- A project owner can list named `.json` and `.csv` data files in `resux.halal-allow.json`, bound to the file's SHA-256 hash. The file is skipped by the keyword scan, and every applied entry is listed in the signed Halal report. A changed file is scanned again.
+
 ## [1.3.0] - 2026-11-29
 
 Minor release after 1.2.3. It adds a way to run Resux pages under a Content Security Policy that does not allow `'unsafe-inline'` for scripts. Resumability is unchanged. Install it with `npm install resuxjs@1.3.0`.

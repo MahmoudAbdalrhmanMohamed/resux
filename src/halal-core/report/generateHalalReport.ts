@@ -60,6 +60,16 @@ ${finalReport.categories.map((category) => `- ${category}`).join("\n") || "No po
 ## Reasons
 ${finalReport.reasons.map((reason) => `- ${reason}`).join("\n") || "No warning elements flagged."}
 
+${finalReport.allowedDataFiles?.length
+    ? `## Data Files Allowed By The Project Owner
+These files were skipped by the keyword scan because the owner listed them in resux.halal-allow.json. Each entry is bound to the file's SHA-256 hash.
+${finalReport.allowedDataFiles.map((file) => `- ${file.path} (sha256 ${file.sha256}): ${file.reason}`).join("\n")}
+`
+    : ""}${finalReport.allowlistNotes?.length
+    ? `## Allowlist Entries Not Applied
+${finalReport.allowlistNotes.map((note) => `- ${note.path}: ${note.reason}`).join("\n")}
+`
+    : ""}
 ## Action Required
 ${finalReport.recommendedAction}
   `.trim();

@@ -118,8 +118,8 @@ export function normalizeText(text: string): string {
 
 // Leetspeak only inside tokens that mix letters with digit/symbol stand-ins.
 export function undoLeetspeak(text: string): string {
-  return text.replace(/[a-z0-9@$!|]{3,}/g, (token) => {
-    if (!/[a-z]/.test(token) || !/[0-9@$!|]/.test(token)) {
+  return text.replace(/[A-Za-z0-9@$!|]{3,}/g, (token) => {
+    if (!/[A-Za-z]/.test(token) || !/[0-9@$!|]/.test(token)) {
       return token;
     }
     return token.replace(/[0-9@$!|]/g, (char) => LEET[char] ?? char);
@@ -136,6 +136,8 @@ export function scanVariants(text: string): string[] {
   const normalized = normalizeText(input);
   const variants = new Set<string>([input, normalized]);
   variants.add(undoLeetspeak(normalized));
+  // Keep the original letter case so a camelCase boundary survives the undo (getR1baQuote).
+  variants.add(undoLeetspeak(input));
   const collapsed = collapseLetterSpacing(normalized);
   variants.add(collapsed);
   variants.add(undoLeetspeak(collapsed));

@@ -1,6 +1,8 @@
+import { boundedStem } from "./wordBoundary.js";
+
 export const GAMBLING_PATTERNS = [
   /casino/i,
-  /betting/i,
+  boundedStem("betting", { prefixes: ["online", "sports?", "live", "mobile", "crypto"], suffixes: ["sites?", "apps?", "tips", "odds", "online", "platforms?"] }),
   /sportsbook/i,
   /slot[\s_-]?machine/i,
   /jackpot/i,

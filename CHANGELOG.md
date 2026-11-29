@@ -6,6 +6,19 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+## [1.4.2] - 2026-11-29
+
+Patch release. State that cannot survive a resume is now rejected, and two silent drops now warn. Install it with `npm install resuxjs@1.4.2`.
+
+### Fixed
+
+- `useState`, `useGlobalState`, `useAsyncData` and named refs now throw on the server when the value holds a `Map`, `Set`, `WeakMap` or `WeakSet`, nested or inside a `toJSON` result, including one from another realm. These used to serialize as `{}`, so a resumed page found an empty object. The error names the key and the path. For `useAsyncData` it lands in `error`. Server only, about 0.3 ms per 1000 nested objects.
+
+### Added
+
+- The compiler warns once per component tag and file when a component with slot content sits inside `v-for`, because its state restarts when that content changes.
+- A component with more than one root element that receives attributes or listeners on its tag now logs one server warning per component, because they are dropped.
+
 ## [1.4.1] - 2026-11-29
 
 Patch release. Components without `:key` inside `v-for` keep their state when the block first re-renders. Install it with `npm install resuxjs@1.4.1`.

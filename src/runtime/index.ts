@@ -7587,6 +7587,7 @@ export class AsyncResuxRenderer {
       (component, props, slot, suppress, emits, slots, nativeAttrs, blockKey) =>
         this.renderComponent(component, undefined, slot, props, suppress, emits, slots, nativeAttrs, blockKey)
     ));
+    if (rootAttrs && rootAttrs.length > 0) warnDroppedFallthrough(definition, rootAttrs);
     const html = rootAttrs && rootAttrs.length > 0 ? injectRootEventAttributes(definition.template, rendered, rootAttrs) : rendered;
     return blockKey === undefined ? html : `<!--rx-c:${scopeId}:${blockKey}-->${html}<!--/rx-c-->`;
   }
@@ -8976,6 +8977,22 @@ function collectFallthroughEventAttributes(
     appendNativeEventAttributes(attrs, event, context, locals);
   }
   return attrs;
+}
+
+// A component with more than one root element cannot take attributes or listeners from its parent's tag, so they
+// are dropped. Vue warns about this; so does Resux, once per component. The parent's scoped-style marker is not
+// an attribute the author wrote, and inheritAttrs: false is an explicit opt-out, so neither counts.
+const warnedMultiRootFallthrough = new Set<string>();
+
+function warnDroppedFallthrough(definition: ComponentDefinition, attrs: string[]): void {
+  if (definition.inheritAttrs === false || warnedMultiRootFallthrough.has(definition.id)) return;
+  const roots = definition.template.filter((node) => node.type !== "text" || node.value.trim().length > 0);
+  if (roots.length < 2) return;
+  if (!attrs.some((attr) => !/^data-v-[^=]*=""$/.test(attr))) return;
+  warnedMultiRootFallthrough.add(definition.id);
+  console.warn(
+    `[resux] <${definition.name}> has more than one root element, so attributes and listeners written on its tag are dropped. Wrap the content in one element, or pass them as props.`,
+  );
 }
 
 // A component can take fallthrough listeners when its template is one plain element. Fragments, text roots,

@@ -4065,7 +4065,16 @@ function rewriteSupportModuleUserImports(
       ? path.resolve(projectRoot, importPath.slice(2))
       : path.resolve(path.dirname(file), importPath);
     const resolved = resolveFileExtension(absolute);
-    if (!USER_MODULE_EXTENSIONS.has(path.extname(resolved).toLowerCase()) || !existsSync(resolved)) {
+    if (!existsSync(resolved)) {
+      continue;
+    }
+    const resolvedExtension = path.extname(resolved).toLowerCase();
+    if (!USER_MODULE_EXTENSIONS.has(resolvedExtension)) {
+      if (statSync(resolved).isFile()) {
+        throw new Error(
+          `${path.relative(projectRoot, file)} imports "${importPath}", a ${resolvedExtension} file. Server handlers, server middleware and server plugins can only import project files ending in .ts, .tsx, .js or .jsx. Move the data into a .ts module (for example export default { ... }) or read the file at runtime.`,
+        );
+      }
       continue;
     }
     const compiled = ensureCompiledUserModule(resolved, projectRoot, buildOutDir, undefined, options.cacheBust);

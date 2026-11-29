@@ -6,6 +6,16 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+## [1.2.3] - 2026-11-29
+
+Patch release after 1.2.2. It closes one more way to skip the Halal Core build scanner. No new API and no removed behavior. Install it with `npm install resuxjs@1.2.3`.
+
+Halal Core can now block builds that 1.2.2 let through: a blocked word in a file that `.gitignore` lists, or in a folder named `build` or `dist`, inside a source folder used to pass. That is the intended fix, so a build that relied on it will now stop.
+
+### Security and Halal Core
+
+- The Halal Core build scanner now reads files that `.gitignore` lists, and folders named `build` or `dist`, inside `pages`, `components`, `layouts`, `server`, `plugins`, `middleware`, `islands`, `composables`, `utils` and `shared`, because the build bundles those files. Before, a page such as `pages/build/x.vue` or a gitignored `pages/x.vue` was never scanned while the build still included it. `node_modules`, `.git`, `.github`, `.resux`, `.nitro` and `.output` are still skipped everywhere, and outside those ten folders `.gitignore`, `build` and `dist` are still honored. Build-time only, no runtime size change.
+
 ## [1.2.2] - 2026-11-29
 
 Patch release after 1.2.1. It closes one way to skip Halal Core, makes the build scanner read more of a project, and adds one optional Halal Core setting that is off by default. No removed behavior. Install it with `npm install resuxjs@1.2.2`.

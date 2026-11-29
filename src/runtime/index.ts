@@ -790,6 +790,8 @@ type AsyncRenderComponent = (
 interface RenderTemplateContext {
   /** True while rendering the body of a v-for / v-if block, where keyed child components get adoption markers. */
   inBlock?: boolean;
+  /** Per-block count of unkeyed component children by tag, so the browser can match them by position like Vue does. */
+  blockPositions?: Map<string, number>;
   scope: Record<string, unknown>;
   scopeId: string;
   moduleId: string;
@@ -4725,13 +4727,14 @@ async function renderTemplateNodeAsync(
     const entries = Array.isArray(items) ? items : [];
     const rendered: string[] = [];
 
+    const blockContext = { ...context, inBlock: true, blockPositions: new Map<string, number>() };
     for (let index = 0; index < entries.length; index++) {
       const nextLocals = { ...locals, [node.for.value]: entries[index] };
       if (node.for.index) {
         nextLocals[node.for.index] = index;
       }
       rendered.push(
-        await renderElementAsync({ ...node, for: undefined, if: undefined }, { ...context, inBlock: true }, renderComponent, nextLocals)
+        await renderElementAsync({ ...node, for: undefined, if: undefined }, blockContext, renderComponent, nextLocals)
       );
     }
 
@@ -4740,7 +4743,7 @@ async function renderTemplateNodeAsync(
 
   if (node.if) {
     const rendered = evaluateExpression(node.if.expression, context.scope, locals)
-      ? await renderElementAsync({ ...node, if: undefined }, { ...context, inBlock: true }, renderComponent, locals)
+      ? await renderElementAsync({ ...node, if: undefined }, { ...context, inBlock: true, blockPositions: new Map<string, number>() }, renderComponent, locals)
       : "";
     return `<span data-rx-block="${context.scopeId}:${node.if.blockId}" style="display: contents;">${rendered}</span>`;
   }
@@ -7585,7 +7588,7 @@ export class AsyncResuxRenderer {
         this.renderComponent(component, undefined, slot, props, suppress, emits, slots, nativeAttrs, blockKey)
     ));
     const html = rootAttrs && rootAttrs.length > 0 ? injectRootEventAttributes(definition.template, rendered, rootAttrs) : rendered;
-    return blockKey === undefined ? html : `<!--rx-c:${scopeId}:${encodeURIComponent(blockKey)}-->${html}<!--/rx-c-->`;
+    return blockKey === undefined ? html : `<!--rx-c:${scopeId}:${blockKey}-->${html}<!--/rx-c-->`;
   }
 
   private reserveTeleport(target: string): number | undefined {
@@ -8939,11 +8942,22 @@ function collectBlockChildKey(
   context: RenderTemplateContext,
   props: ComponentProps,
 ): string | undefined {
-  if (!context.inBlock || !node.attrs.some((attr) => attr.name === "key")) {
+  if (!context.inBlock) {
     return undefined;
   }
+  if (!node.attrs.some((attr) => attr.name === "key")) {
+    // No :key: match by position among same-tag siblings of the block, like Vue's in-place patching. The
+    // marker has an empty key part ("rx-c:SCOPE::TAG:N"), which a keyed marker never has.
+    const positions = context.blockPositions;
+    if (!positions || node.tag === "component" || node.tag.includes(":")) {
+      return undefined;
+    }
+    const n = positions.get(node.tag) ?? 0;
+    positions.set(node.tag, n + 1);
+    return `:${node.tag}:${n}`;
+  }
   const key = props.key;
-  return key === undefined || key === null ? undefined : String(key);
+  return key === undefined || key === null ? undefined : encodeURIComponent(String(key));
 }
 
 // DOM events written on a component tag (<Child @click="go" />) are added to the child's root element as

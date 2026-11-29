@@ -53,11 +53,6 @@ describe("server output for keyed components inside blocks", () => {
     expect(html).toContain("<!--rx-c:s3:c-->");
     expect(html.match(/<!--\/rx-c-->/g)).toHaveLength(3);
   });
-
-  it("adds no markers for unkeyed children", async () => {
-    const { html } = await serverRender(false);
-    expect(html).not.toContain("rx-c");
-  });
 });
 
 describe("client runtime: server-rendered keyed children inside blocks", () => {
@@ -123,15 +118,6 @@ describe("client runtime: server-rendered keyed children inside blocks", () => {
       applyPatches("s0", [{ type: "block", id: "b0", value: h.slice(h.indexOf(">") + 1, h.lastIndexOf("</span>")) }]);
       await settle();
       t("changed child restarts with new props", texts() === "0:a2,0:b,0:c", texts());
-    `);
-    expectAllPass(results);
-  });
-
-  it("behaves as before for unkeyed children", async () => {
-    const results = await runClientEngineProbe(`${await setup(false)}
-      await click(1);
-      await patch(["a", "b", "c"]);
-      t("unkeyed server children are created again", texts() === "0:a,0:b,0:c", texts());
     `);
     expectAllPass(results);
   });

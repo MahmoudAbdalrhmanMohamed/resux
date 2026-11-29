@@ -971,6 +971,8 @@ function holdClientChildrenOfBlock(block) {
     held.push({ id, nodes, meta: clientChildMeta.get(id) });
   }
   if (held.length === 0) return held;
+  // Unkeyed children are matched by position, so the order must be the DOM order, not the order they were registered in.
+  if (held.length > 1) held.sort((a, b) => (a.nodes[0].compareDocumentPosition(b.nodes[0]) & 4 ? -1 : 1));
   const holder = document.createDocumentFragment();
   for (const entry of held) for (const node of entry.nodes) holder.appendChild(node);
   held.holder = holder;
@@ -1010,10 +1012,12 @@ function adoptServerChildrenOfBlock(block) {
     start.remove();
     end.remove();
     if (!scope || (owner && owner !== block) || nodes.length === 0 || scope.slots || clientChildRoots.has(id)) continue;
+    // "rx-c:SCOPE::TAG:N" marks an unkeyed child: it is matched by position among same-tag siblings.
+    const byPosition = parts.length === 5 && parts[2] === "";
     let key = parts.slice(2).join(":");
     try { key = decodeURIComponent(key); } catch (error) { /* keep the raw key */ }
     clientChildRoots.set(id, nodes);
-    clientChildMeta.set(id, { server: true, moduleId: scope.moduleId, key: "k:" + key, propsJson: stableChildJson(withoutKey(scope.props)), emitsJson: JSON.stringify(scope.emits || null) });
+    clientChildMeta.set(id, { server: true, tag: byPosition ? parts[3] : undefined, pos: byPosition ? Number(parts[4]) : undefined, moduleId: scope.moduleId, key: byPosition ? "" : "k:" + key, propsJson: stableChildJson(withoutKey(scope.props)), emitsJson: JSON.stringify(scope.emits || null) });
   }
 }
 
@@ -1042,9 +1046,10 @@ function restoreClientChildrenOfBlock(block, held) {
     const meta = entry.meta;
     if (!meta) continue;
     let slot = meta.key;
-    if (meta.server && !slot) continue;
+    if (meta.server && !slot && !meta.tag) continue;
     if (!slot) {
-      const n = unkeyedCount.get(meta.tag) || 0;
+      // A server child keeps the position the server gave it, so a sibling that was not adopted leaves a gap.
+      const n = meta.server && Number.isInteger(meta.pos) ? meta.pos : unkeyedCount.get(meta.tag) || 0;
       unkeyedCount.set(meta.tag, n + 1);
       slot = "i:" + meta.tag + ":" + n;
     }

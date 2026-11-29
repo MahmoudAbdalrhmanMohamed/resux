@@ -1325,6 +1325,7 @@ function compileTemplate(
   };
 
   const nodes = compileTemplateChildren(ast.children, state);
+  warnUnkeyedForComponents(nodes, file);
   return {
     nodes,
     handlers: state.handlers,
@@ -1334,6 +1335,33 @@ function compileTemplate(
     templateRefs: Array.from(state.templateRefs),
     templateForRefs: Array.from(collectTemplateForRefs(nodes))
   };
+}
+
+// A component inside v-for without :key is matched by position (like Vue without :key), so reordering or
+// removing items moves its state onto the wrong item. Built-in tags are skipped: they hold no state of their own.
+const UNKEYED_FOR_WARNING_SKIP = /^(Resux|Nuxt|Router|Icon$|ClientOnly$|Teleport$|Transition|KeepAlive$|Suspense$)/;
+
+function warnUnkeyedForComponents(nodes: TemplateNode[], file: string, insideFor = false, seen: Set<string> = new Set<string>()): void {
+  for (const node of nodes) {
+    if (!node || node.type !== "element") continue;
+    const nowInsideFor = insideFor || Boolean(node.for);
+    if (
+      nowInsideFor &&
+      ((/^[A-Z]/.test(node.tag) && !UNKEYED_FOR_WARNING_SKIP.test(node.tag)) || node.tag === "component") &&
+      !node.attrs.some((attr) => attr.name === "key") &&
+      !seen.has(node.tag)
+    ) {
+      seen.add(node.tag);
+      console.warn(
+        `\x1b[33m[resux] ${file}: <${node.tag}> inside v-for has no :key. Its state is matched by position, so reordering or removing items moves state onto the wrong item. Add :key with a stable id.\x1b[0m`,
+      );
+    }
+    if (Array.isArray(node.children)) warnUnkeyedForComponents(node.children, file, nowInsideFor, seen);
+    // Slot content of a component is moved out of children into slots.
+    for (const slot of Object.values(node.slots ?? {})) {
+      if (Array.isArray(slot.children)) warnUnkeyedForComponents(slot.children, file, nowInsideFor, seen);
+    }
+  }
 }
 
 function compileTemplateChildren(children: TemplateChildNode[], state: CompileTemplateState): TemplateNode[] {

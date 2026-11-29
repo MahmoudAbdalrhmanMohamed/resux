@@ -1017,7 +1017,7 @@ function adoptServerChildrenOfBlock(block) {
     let key = parts.slice(2).join(":");
     try { key = decodeURIComponent(key); } catch (error) { /* keep the raw key */ }
     clientChildRoots.set(id, nodes);
-    clientChildMeta.set(id, { server: true, tag: byPosition ? parts[3] : undefined, moduleId: scope.moduleId, key: byPosition ? "" : "k:" + key, propsJson: stableChildJson(withoutKey(scope.props)), emitsJson: JSON.stringify(scope.emits || null) });
+    clientChildMeta.set(id, { server: true, tag: byPosition ? parts[3] : undefined, pos: byPosition ? Number(parts[4]) : undefined, moduleId: scope.moduleId, key: byPosition ? "" : "k:" + key, propsJson: stableChildJson(withoutKey(scope.props)), emitsJson: JSON.stringify(scope.emits || null) });
   }
 }
 
@@ -1048,7 +1048,8 @@ function restoreClientChildrenOfBlock(block, held) {
     let slot = meta.key;
     if (meta.server && !slot && !meta.tag) continue;
     if (!slot) {
-      const n = unkeyedCount.get(meta.tag) || 0;
+      // A server child keeps the position the server gave it, so a sibling that was not adopted leaves a gap.
+      const n = meta.server && Number.isInteger(meta.pos) ? meta.pos : unkeyedCount.get(meta.tag) || 0;
       unkeyedCount.set(meta.tag, n + 1);
       slot = "i:" + meta.tag + ":" + n;
     }

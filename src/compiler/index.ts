@@ -1347,8 +1347,7 @@ function warnUnkeyedForComponents(nodes: TemplateNode[], file: string, insideFor
     const nowInsideFor = insideFor || Boolean(node.for);
     if (
       nowInsideFor &&
-      /^[A-Z]/.test(node.tag) &&
-      !UNKEYED_FOR_WARNING_SKIP.test(node.tag) &&
+      ((/^[A-Z]/.test(node.tag) && !UNKEYED_FOR_WARNING_SKIP.test(node.tag)) || node.tag === "component") &&
       !node.attrs.some((attr) => attr.name === "key") &&
       !seen.has(node.tag)
     ) {
@@ -1358,6 +1357,10 @@ function warnUnkeyedForComponents(nodes: TemplateNode[], file: string, insideFor
       );
     }
     if (Array.isArray(node.children)) warnUnkeyedForComponents(node.children, file, nowInsideFor, seen);
+    // Slot content of a component is moved out of children into slots.
+    for (const slot of Object.values(node.slots ?? {})) {
+      if (Array.isArray(slot.children)) warnUnkeyedForComponents(slot.children, file, nowInsideFor, seen);
+    }
   }
 }
 

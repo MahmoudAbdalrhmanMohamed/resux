@@ -31,3 +31,19 @@ describe("compiler warning for components in v-for without :key", () => {
     expect(compile(`<ul><li v-for="i in items"><ResuxLink to="/">x</ResuxLink></li></ul>`)).toEqual([]);
   });
 });
+
+describe("compiler warning reaches dynamic components and slot content", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("warns for <component is> inside v-for without :key", () => {
+    const warnings = compile(`<ul><component v-for="i in items" is="Item" :label="i" /></ul>`);
+    expect(warnings.some((w) => w.includes("<component> inside v-for has no :key"))).toBe(true);
+  });
+
+  it("warns for an unkeyed component inside the slot content of a keyed component in v-for", () => {
+    const direct = compile(`<ul><List v-for="i in items" :key="i"><Item /></List></ul>`);
+    expect(direct.some((w) => w.includes("<Item>"))).toBe(true);
+    const named = compile(`<ul><List v-for="i in items" :key="i"><template #default><Item /></template></List></ul>`);
+    expect(named.some((w) => w.includes("<Item>"))).toBe(true);
+  });
+});

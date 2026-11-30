@@ -22,14 +22,14 @@ docker build -t %PROJECT_NAME% .
 docker run --rm -p 3000:3000 %PROJECT_NAME%
 ```
 
-For Nitro:
+For Nitro, build with the preset you deploy to:
 
 ```sh
-npm run build:nitro
-npm run start:nitro
+NITRO_PRESET=vercel npm run build
+node .output/server/index.mjs
 ```
 
-Set `NITRO_PRESET` before `npm run build:nitro` to target a supported Nitro provider.
+Set `NITRO_PRESET` before `npm run build` to target a supported Nitro provider (`vercel`, `netlify`, `cloudflare`, `node-server`, `static`, ...). The build writes that provider's output directory, and the plain Node output runs with `node .output/server/index.mjs`.
 The default Nitro config keeps SSR pages, API routes, and Resux route payloads uncached, while immutable Resux runtime assets are cacheable for one year.
 
 Use `npm run inspect` to print the routes, server handlers, route rules, and build features that will be served.

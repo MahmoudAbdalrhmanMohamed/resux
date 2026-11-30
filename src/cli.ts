@@ -1999,8 +1999,8 @@ async function upgradeNitroConfigForResux(configFile: string): Promise<void> {
   if (!updated.includes('"/__resux/runtime/**"')) {
     if (updated.includes('"/api/**":')) {
       updated = updated.replace(
-        /(\s+)\"\/api\/\*\*\":\s*\{/,
-        `    "/__resux/runtime/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } },\n$1"/api/**": {`,
+        /(\n[ \t]+)"\/api\/\*\*":[ \t]*\{/,
+        `    "/__resux/runtime/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } },$1"/api/**": {`,
       );
     } else {
       updated = updated.replace(

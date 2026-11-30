@@ -1028,7 +1028,7 @@ function createRuntimeClientFileName(source: string, dependencySpecifiers: strin
   const hash = createHash("sha256");
   hash.update(source);
   const names = new Set(dependencySpecifiers.map(packageNameFromSpecifier).filter((name) => name.length > 0));
-  for (const name of [...names].sort()) {
+  for (const name of [...names].sort((a, b) => a.localeCompare(b))) {
     hash.update(`\0${name}@${readPackageVersion(name)}`);
   }
   hash.update(`\0vite@${readPackageVersion("vite")}`);

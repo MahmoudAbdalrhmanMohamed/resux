@@ -26,7 +26,7 @@ async function createProject(prefix: string): Promise<string> {
   await writeFile(path.join(root, "resux.config.ts"), "export default defineResuxConfig({})\n", "utf8");
   await writeFile(
     path.join(root, "package.json"),
-    `${JSON.stringify({ name: "resux-auto-import-globals-test", private: true, type: "module" })}\n`,
+    `${JSON.stringify({ name: "resux-auto-import-globals-test", private: true, type: "module", scripts: { prepare: "resux prepare", dev: "resux dev", build: "resux build", preview: "resux preview", start: "resux start", inspect: "resux inspect" }, dependencies: { resuxjs: "workspace:*" } })}\n`,
     "utf8",
   );
   await writeFile(
@@ -56,7 +56,7 @@ describe("auto-import type globals", () => {
 
   it("declares the h3 server helpers in resuxjs/globals", async () => {
     const globalsSource = await readFile(path.join(process.cwd(), "src", "globals.ts"), "utf8");
-    for (const name of ["getRouterParam", "getRouterParams", "getQuery", "readBody", "setResponseStatus", "sendRedirect", "defineNitroPlugin"]) {
+    for (const name of ["getRouterParam", "getRouterParams", "getQuery", "readBody", "readRawBody", "readFormData", "getRequestHeader", "getRequestHeaders", "getMethod", "getRequestURL", "appendHeader", "setResponseStatus", "sendRedirect", "defineNitroPlugin"]) {
       expect(globalsSource).toContain(`const ${name}:`);
     }
   });
@@ -66,7 +66,30 @@ describe("auto-import type globals", () => {
 
     await runResuxCli(["prepare", root]);
 
+    expect(process.exitCode ?? 0).toBe(0);
     const envDts = await readFile(path.join(root, "env.d.ts"), "utf8");
     expect(envDts).toContain(".resux/types/imports.d.ts");
+  }, 120000);
+  it("emits one global per name when two files export the same auto-import name", async () => {
+    const root = await createProject("resux-auto-import-dupes");
+    const outDir = path.join(root, ".resux");
+    await mkdir(path.join(root, "utils"), { recursive: true });
+    await writeFile(path.join(root, "utils", "catalog.ts"), "export const catalog = [];\n", "utf8");
+
+    await buildProject(root, outDir, { vite: "build", server: "modules" });
+
+    const importsDts = await readFile(path.join(outDir, "types", "imports.d.ts"), "utf8");
+    expect(importsDts.match(/const catalog:/g)).toHaveLength(1);
+  }, 120000);
+
+  it("does not duplicate env.d.ts references when prepare runs twice", async () => {
+    const root = await createProject("resux-auto-import-idempotent");
+
+    await runResuxCli(["prepare", root]);
+    await runResuxCli(["prepare", root]);
+
+    const envDts = await readFile(path.join(root, "env.d.ts"), "utf8");
+    expect(envDts.match(/imports\.d\.ts/g)).toHaveLength(1);
+    expect(envDts.match(/resuxjs\/globals/g)).toHaveLength(1);
   }, 120000);
 });

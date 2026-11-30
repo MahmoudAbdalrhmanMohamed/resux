@@ -1863,10 +1863,10 @@ async function ensureEnvDtsTypeReferences(appRoot: string, outDir: string): Prom
     // env.d.ts does not exist yet; create it below.
   }
   const missing: string[] = [];
-  if (!content.includes("resuxjs/globals")) {
+  if (!/^\s*\/\/\/\s*<reference\s+types="resuxjs\/globals"/m.test(content)) {
     missing.push(globalsReference);
   }
-  if (!content.includes(`${outDirRelative}/types/imports.d.ts`)) {
+  if (!new RegExp(`^\\s*///\\s*<reference\\s+path="[^"]*${outDirRelative.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/types/imports\\.d\\.ts"`, "m").test(content)) {
     missing.push(importsReference);
   }
   if (missing.length === 0) {

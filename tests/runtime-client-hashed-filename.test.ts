@@ -40,13 +40,16 @@ async function buildApp(name: string, extra: Record<string, string> = {}): Promi
 const HASHED = /\/__resux\/runtime\/runtime-client\.[0-9a-f]{10}\.mjs/;
 
 describe("content-hashed runtime client", () => {
-  it("emits the hashed file and a fixed-name copy with identical bytes, and records the URL in the manifest", async () => {
+  it("emits the hashed file plus a fixed-name wrapper that re-imports it, and records the URL in the manifest", async () => {
     const root = await buildApp("emit");
     const client = path.join(root, ".resux", "client");
     const hashedFiles = (await readdir(path.join(client, "runtime"))).filter((name) => /^runtime-client\.[0-9a-f]{10}\.mjs$/.test(name));
     expect(hashedFiles).toHaveLength(1);
     const hashedBytes = await readFile(path.join(client, "runtime", hashedFiles[0]), "utf8");
-    expect(await readFile(path.join(client, "runtime-client.mjs"), "utf8")).toBe(hashedBytes);
+    expect(hashedBytes.length).toBeGreaterThan(100000);
+    // The wrapper keeps pages cached by an older release working and, unlike a byte copy, stays correct
+    // when the entry imports sibling chunks through depth-relative specifiers.
+    expect(await readFile(path.join(client, "runtime-client.mjs"), "utf8")).toBe(`import "./runtime/${hashedFiles[0]}";\n`);
     const manifest = await readFile(path.join(root, ".resux", "server", "manifest.mjs"), "utf8");
     expect(manifest).toContain(`export const runtimeClientSrc = "/__resux/runtime/${hashedFiles[0]}";`);
   }, 120000);
@@ -98,6 +101,8 @@ describe("content-hashed runtime client", () => {
     expect((await asset.text()).length).toBeGreaterThan(100000);
     const legacy = await fetch(`${origin}/__resux/runtime-client.mjs`);
     expect(legacy.status).toBe(200);
+    const hashedName = urls[0].split("/").pop()!;
+    expect(await legacy.text()).toBe(`import "./runtime/${hashedName}";\n`);
   }, 120000);
 
   it("adds a long-cache rule for the hashed folder to an existing nitro.config.ts, once", async () => {
@@ -119,5 +124,19 @@ describe("content-hashed runtime client", () => {
     const template = await readFile(path.resolve(__dirname, "../templates/default/nitro.config.ts"), "utf8");
     expect(template).toContain('"/__resux/runtime/**"');
     expect(template).toMatch(/^\s*compressPublicAssets: true,$/m);
+
+    // A config without an "/api/**" rule still gets the runtime rule, inserted at the top of routeRules.
+    const bare = path.join(os.tmpdir(), `resux-hashed-runtime-config-bare-${Date.now()}`);
+    await write(bare, "package.json", JSON.stringify({ name: "cfg-bare", private: true, type: "module", dependencies: { resuxjs: "workspace:*" } }));
+    await write(bare, "pages/index.vue", "<template><main>Home</main></template>");
+    await write(bare, "resux.config.ts", "export default defineResuxConfig({})\n");
+    await write(
+      bare,
+      "nitro.config.ts",
+      `export default {\n  routeRules: {\n    "/**": { headers: { "cache-control": "no-store" } }\n  }\n};\n`,
+    );
+    await runResuxCli(["prepare", bare]);
+    const patched = await readFile(path.join(bare, "nitro.config.ts"), "utf8");
+    expect(patched).toContain('"/__resux/runtime/**"');
   }, 120000);
 });

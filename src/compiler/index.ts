@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
-import { copyFile, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync, statSync, writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -920,7 +920,11 @@ async function buildClientAssets(
 ): Promise<string> {
   const inputRoot = path.join(outDir, "vite-client");
   const runtimeInput = await writeViteClientRuntime(outDir, packageRegistry);
-  const runtimeClientFile = createRuntimeClientFileName(await readFile(runtimeInput, "utf8"));
+  const runtimeClientFile = createRuntimeClientFileName(await readFile(runtimeInput, "utf8"), [
+    "vue",
+    "resuxjs",
+    ...packageRegistry.declared
+  ]);
   const runtimeClientSrc = `/__resux/${runtimeClientFile}`;
 
   const input: Record<string, string> = {
@@ -999,8 +1003,14 @@ async function buildClientAssets(
       await hooks.callHook("vite:extendConfig", { config: viteConfig, dev: false });
     }
     await viteBuild(viteConfig as Parameters<typeof viteBuild>[0]);
-    // The fixed name stays as a copy for files cached by an earlier release and for tools that still ask for it.
-    await copyFile(path.join(outDir, "client", runtimeClientFile), path.join(outDir, "client", "runtime-client.mjs"));
+    // The fixed name stays as a thin re-import of the hashed file: pages cached by an earlier release
+    // keep working, and old HTML plus fresh HTML share one runtime instance instead of evaluating two.
+    // A byte copy would break whenever the entry imports sibling chunks through depth-relative specifiers.
+    await writeFile(
+      path.join(outDir, "client", "runtime-client.mjs"),
+      `import "./${runtimeClientFile}";\n`,
+      "utf8"
+    );
     return runtimeClientSrc;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -1012,13 +1022,22 @@ async function buildClientAssets(
 
 const RUNTIME_CLIENT_LITERAL_SRC = "/__resux/runtime-client.mjs";
 
-// The name depends on the generated runtime source and on the bundler version that minifies it, so it changes
-// whenever the bytes could change.
-function createRuntimeClientFileName(source: string): string {
+// The name depends on the generated runtime source, on the bundler version that minifies it and on the
+// versions of the packages the runtime bundles, so it changes whenever the emitted bytes could change.
+function createRuntimeClientFileName(source: string, dependencySpecifiers: string[] = []): string {
   const hash = createHash("sha256");
   hash.update(source);
+  const names = new Set(dependencySpecifiers.map(packageNameFromSpecifier).filter((name) => name.length > 0));
+  for (const name of [...names].sort()) {
+    hash.update(`\0${name}@${readPackageVersion(name)}`);
+  }
   hash.update(`\0vite@${readPackageVersion("vite")}`);
   return `runtime/runtime-client.${hash.digest("hex").slice(0, 10)}.mjs`;
+}
+
+function packageNameFromSpecifier(specifier: string): string {
+  const parts = specifier.split("/");
+  return specifier.startsWith("@") ? parts.slice(0, 2).join("/") : (parts[0] ?? "");
 }
 
 const moduleRequire = createRequire(import.meta.url);

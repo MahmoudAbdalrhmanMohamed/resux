@@ -6,20 +6,28 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
-### Added
+## [1.4.4] - 2026-12-01
 
-- `resux prepare` now writes `/// <reference path="./.resux/types/imports.d.ts" />` into the app's `env.d.ts` (and new projects start with it), and the generated `imports.d.ts` declares your auto-imports (functions from `composables`, `utils`, `shared` and `server/utils`) as typed globals. Before, a strict `vue-tsc` run reported `Cannot find name` for them. This is types only: nothing changes at runtime, and the client runtime stays at 91.2 KiB gzip.
-- Functions and values exported from `server/utils` are now really auto-imported into server handlers and server middleware, as the docs say. Before, only pages and components could use them without an import; a handler that did got `... is not defined` at request time. The import is added only for names the file uses, a local declaration wins, and the util file (with its own imports) is compiled into the build output. Only `server/utils` is injected into handlers, not `utils` or `composables`. The browser runtime is unchanged.
-
-### Changed
-
-- A browser bundle that imports a single helper from `resuxjs/runtime` (for example `useRoute`, `createError` or `watch`) no longer keeps the reactivity core alive because of four module-level calls. They are now marked pure. Measured with rolldown, the bundler Vite 8 uses: `useRoute` 3,497 B to 1,315 B gzip, `createError` 3,627 B to 1,449 B, `watch` 3,134 B to 1,250 B. Behavior is unchanged. This does not change the prebuilt `/__resux/runtime-client.mjs` that every page loads.
-- New projects (from `resux init`, or from `resux check --fix` when there is no `nitro.config.ts`) now get `compressPublicAssets: true` in `nitro.config.ts`. The 202,945 B runtime client is then written as `.br` (51,168 B) and `.gz` (59,604 B) next to the original and served with `Content-Encoding` on the node-server preset; without it, it was sent uncompressed. The public output grows (showcase: 514,926 B to 807,993 B on disk). Existing projects keep their own `nitro.config.ts`: add the line to get the same.
-- The runtime client is now served from a content-hashed URL, `/__resux/runtime/runtime-client.<hash>.mjs`, that the build writes into the server manifest as `runtimeClientSrc`. The page script, the resume boot data (so the bootstrap script text and its CSP hash do not change) and every client module point at it, so a new release can no longer meet a runtime that a browser cached for a year under a fixed name. The fixed name `/__resux/runtime-client.mjs` still answers: it is now a one-line module that imports the hashed file, so HTML cached by an older release and freshly rendered pages share the same runtime instance, and the legacy URL stays correct even when the runtime entry imports sibling chunks. The hash covers the generated runtime source, the Vite version and the versions of the client packages the runtime bundles (vue and every declared client package). `resux build` adds a long-cache rule for `/__resux/runtime/**` to an existing `nitro.config.ts`, the same way it does for `/__resux/image`. Dev mode still uses the fixed name. Runtime 91.2 KiB gzip and resume bootstrap 5.0 KiB are unchanged.
+Patch release. Server handlers now get the documented event in Nitro production builds, and a missing resource returns the handler's 404 instead of a 500. The browser runtime uses a content-hashed URL and loads image/video handling separately. Teleport stays eager, with no timing change.
 
 ### Fixed
 
-- A server handler that throws an error with an HTTP status, such as `throw createError({ statusCode: 404, statusMessage: "Not found" })`, now answers with that status. Before, every thrown error became a 500 page. The body is JSON with `statusCode`, `statusMessage` and, for 4xx only, `message` and `data`; a 5xx body never includes the error message. Errors without a 4xx or 5xx `statusCode` still answer 500. The browser runtime is unchanged.
+- `event.params` works in Nitro production builds. Nitro's native route scanner previously registered server handlers separately and passed them a raw h3 event. Resux now owns `server/api` and `server/routes`, so handlers receive `{ path, method, query, params, node }` in production as they do through the Resux dispatcher. Existing Nitro configs get the route-ownership rules during prepare/build. Server plugins still run.
+- A handler that throws an HTTP error returns that status instead of turning every error into a 500 page. `createError` is auto-imported in server handlers and middleware without overriding explicit imports or local declarations. A missing product can return 404; bad input can return 400. Error responses are JSON. Messages and data are included for 4xx errors, not 5xx errors.
+- Exports from `server/utils` are auto-imported into server handlers and middleware, as documented. Previously those names could fail at request time. Only names used in the file are imported, and local declarations win.
+- Generated auto-import declarations are typed globals, and `resux prepare` links them from `env.d.ts`, so strict TypeScript checks can find project auto-imports. Unsupported h3 helper globals introduced during development of this release were removed before release. Use `event.params.id`, not `getRouterParam(event, "id")`, in Resux handlers.
+
+### Changed
+
+- Production runtime URLs include a content hash, recorded in the server manifest and resume boot data. A browser no longer keeps the fixed-name runtime for a year across upgrades. The old fixed URL remains a one-line import of the hashed entry, so old and new HTML use the same runtime instance. The inline bootstrap text and its CSP hash stay unchanged.
+- Managed image/video code is a separate lazy chunk. Source-gzip budget measurements: eager runtime 78.4 KiB, down from 91.2 KiB; lazy media 13.7 KiB; combined 92.1 KiB; resume bootstrap unchanged at 5.0 KiB. These are generated-source metrics, not network transfer sizes. The gateway adds about 0.9 KiB combined. Media setup now completes after the chunk loads; incoming media events are captured and replayed. Teleport was deliberately left eager to preserve immediate placement.
+- Module-level reactivity initializers are marked pure so unused imports can be dropped. Measured standalone rolldown bundles: `useRoute` 3,497 to 1,315 B gzip, `createError` 3,627 to 1,449 B, `watch` 3,134 to 1,250 B. These are individual helper bundles, not the generated page runtime.
+- New Nitro configs enable `compressPublicAssets: true`, producing compressed public assets. Existing projects keep their config and must add that setting themselves.
+
+### Correction about `resux init`
+
+#269 changed the config generator, but initially missed the template copied by `resux init`. #270 fixed that template too. 1.4.4 includes compression in both paths. Earlier compression measurements were taken before the media split and must not be presented as the final 1.4.4 chunk sizes.
+
 
 ## [1.4.3] - 2026-11-30
 

@@ -230,6 +230,7 @@ interface LoadedManifest {
   serverMiddleware: LoadedServerMiddlewareRecord[];
   serverHandlers: LoadedServerHandlerRecord[];
   runtimeConfig?: RuntimeConfig;
+  runtimeClientSrc?: string | null;
   appHead?: HeadEntry;
   routeRules?: Record<string, RouteRule>;
   routes: LoadedRouteRecord[];
@@ -2289,6 +2290,11 @@ export default defineNitroConfig({
         "cache-control": "public, max-age=31536000, immutable"
       }
     },
+    "/__resux/runtime/**": {
+      headers: {
+        "cache-control": "public, max-age=31536000, immutable"
+      }
+    },
     "/__resux/client-enhancements.mjs": {
       headers: {
         "cache-control": "public, max-age=31536000, immutable"
@@ -3117,6 +3123,7 @@ async function handleRequest(
     const normalizedRendered = withPrioritizedHeadImagePreloads(rendered);
     let html = promoteDocumentImagePreloads(
       await renderDocumentAsync(normalizedRendered, "Resux App", {
+        runtimeClientSrc: options.dev ? null : manifest.runtimeClientSrc,
         devReload: options.dev,
         hooks: options.hooks ?? options.buildOptions?.hooks,
       }),
@@ -5853,6 +5860,10 @@ function resolveResuxAssetPath(pathname: string): string | null {
   }
   if (pathname === "/__resux/client-enhancements.mjs") {
     return "client/client-enhancements.mjs";
+  }
+
+  if (/^\/__resux\/runtime\/runtime-client\.[0-9a-f]{10}\.mjs$/.test(pathname)) {
+    return pathname.replace(/^\/__resux\//, "client/");
   }
 
   if (pathname.startsWith("/__resux/plugins/")) {

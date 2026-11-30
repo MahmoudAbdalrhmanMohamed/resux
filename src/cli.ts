@@ -498,6 +498,7 @@ export async function runResuxCli(args: string[]): Promise<void> {
       await ensureGeneratedDirectories(appRoot, outDir, { debug: cliOptions.debug === true });
       await ensureGeneratedPlaceholders(appRoot, outDir);
       await ensureNitroBuildFiles(appRoot);
+      await ensureEnvDtsTypeReferences(appRoot, outDir);
       const report = await checkProject(appRoot, outDir, { fix: false, debug: cliOptions.debug });
       if (!report.ok) {
         throw new Error(`resux prepare failed validation. Run "resux check --fix" and retry.`);
@@ -1752,7 +1753,7 @@ async function ensureSafeProjectFiles(
     },
     {
       path: "env.d.ts",
-      contents: '/// <reference types="resuxjs/globals" />\n',
+      contents: '/// <reference types="resuxjs/globals" />\n/// <reference path="./.resux/types/imports.d.ts" />\n',
     },
     {
       path: "assets/css/main.css",
@@ -1848,6 +1849,33 @@ async function generateDeploymentFiles(
   for (const file of written) {
     console.log(`  ${file}`);
   }
+}
+
+async function ensureEnvDtsTypeReferences(appRoot: string, outDir: string): Promise<void> {
+  const envPath = path.join(appRoot, "env.d.ts");
+  const globalsReference = '/// <reference types="resuxjs/globals" />';
+  const outDirRelative = path.relative(appRoot, outDir).split(path.sep).join("/");
+  const importsReference = `/// <reference path="./${outDirRelative}/types/imports.d.ts" />`;
+  let content = "";
+  try {
+    content = await readFile(envPath, "utf8");
+  } catch {
+    // env.d.ts does not exist yet; create it below.
+  }
+  const missing: string[] = [];
+  if (!content.includes("resuxjs/globals")) {
+    missing.push(globalsReference);
+  }
+  if (!content.includes(`${outDirRelative}/types/imports.d.ts`)) {
+    missing.push(importsReference);
+  }
+  if (missing.length === 0) {
+    return;
+  }
+  const next = content
+    ? `${content.trimEnd()}\n${missing.join("\n")}\n`
+    : `${missing.join("\n")}\n`;
+  await writeFile(envPath, next, "utf8");
 }
 
 async function ensureNitroBuildFiles(appRoot: string): Promise<void> {

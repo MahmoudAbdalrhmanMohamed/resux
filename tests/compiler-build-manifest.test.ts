@@ -75,7 +75,10 @@ describe("project build manifest", () => {
     expect(bundledManifest.appHead.title).toBe("Test");
     expect(bundledManifest.matchRoute("/").route.path).toBe("/");
     expect(manifest.serverMiddleware[0].file).toContain("headers.ts");
-    const runtimeClient = await readFile(path.join(root, ".resux", "client", "runtime-client.mjs"), "utf8");
+    const runtimeDir = path.join(root, ".resux", "client", "runtime");
+    const hashedRuntime = (await readdir(runtimeDir)).find((name) => /^runtime-client\.[0-9a-f]{10}\.mjs$/.test(name));
+    expect(hashedRuntime).toBeDefined();
+    const runtimeClient = await readFile(path.join(runtimeDir, hashedRuntime!), "utf8");
     expect(runtimeClient).toContain("createClientComponent");
   }, 30000);
 

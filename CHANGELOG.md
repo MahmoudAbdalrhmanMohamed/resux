@@ -9,6 +9,7 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 ### Added
 
 - `resux prepare` now writes `/// <reference path="./.resux/types/imports.d.ts" />` into the app's `env.d.ts` (and new projects start with it), and the generated `imports.d.ts` declares your auto-imports (functions from `composables`, `utils`, `shared` and `server/utils`) as typed globals. Before, a strict `vue-tsc` run reported `Cannot find name` for them. This is types only: nothing changes at runtime, and the client runtime stays at 91.2 KiB gzip.
+- Functions and values exported from `server/utils` are now really auto-imported into server handlers and server middleware, as the docs say. Before, only pages and components could use them without an import; a handler that did got `... is not defined` at request time. The import is added only for names the file uses, a local declaration wins, and the util file (with its own imports) is compiled into the build output. Only `server/utils` is injected into handlers, not `utils` or `composables`. The browser runtime is unchanged.
 
 ### Changed
 

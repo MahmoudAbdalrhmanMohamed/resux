@@ -1453,7 +1453,15 @@ export function createClientComponent(definition) {
       const root = roots.length === 1 ? roots[0] : null;
       if (!root || root.type !== "element" || root.for) return html;
       const tag = String(root.tag);
-      if (tag.charAt(0) !== tag.charAt(0).toLowerCase() || tag === "slot" || tag === "component" || tag === "template" || tag.toLowerCase() === "teleport") return html;
+      if (tag === "slot" || tag === "component" || tag === "template" || tag.toLowerCase() === "teleport") return html;
+      if (tag.charAt(0) !== tag.charAt(0).toLowerCase()) {
+        // A root component is still a placeholder here. The attributes go on its pending entry and the component
+        // puts them on its own root when it mounts (it ignores them if it cannot take them, like the server).
+        const child = root.if ? null : /^\s*<span data-rx-child="([^"]+)"/.exec(html);
+        const pending = child ? pendingClientChildren.get(child[1]) : undefined;
+        if (pending) pending.rootAttrs = pending.rootAttrs.concat(attrs);
+        return html;
+      }
       if (!root.if) return injectAttrsIntoHtml(html, attrs);
       // A v-if root sits inside <span data-rx-block>; the wrapper keeps the attributes for later re-renders.
       const wrapperEnd = html.indexOf("<span data-rx-block") === 0 ? html.indexOf(">") : -1;

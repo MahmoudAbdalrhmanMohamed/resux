@@ -12,6 +12,7 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 ### Fixed
 
 - An existing project's generated `.resux-nitro/handler.ts` from an older Resux version is now replaced with the current one when it is unchanged, so relative `/api` fetches during server render and static prerender use the in-process Nitro handler without regenerating the file by hand. A handler that was edited is never touched.
+- A component whose only root is another component now passes the attributes and listeners written on its tag to that component's root element, as Vue does: `<Card class="x" id="y" />` with `Card.resux` rendering only `<Panel />` puts `class` and `id` on Panel's root, on the server and when the browser creates the component. It stays dropped, with the existing warning, when the root component has `v-if`, when the inner component has several roots or `inheritAttrs: false`, and for `<component :is>` roots. The client runtime grows by 0.5 KiB (91.0 to 91.2 KiB gzip) and the resume bootstrap is unchanged.
 
 ## [1.4.2] - 2026-11-29
 

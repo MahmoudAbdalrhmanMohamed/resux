@@ -7604,8 +7604,8 @@ export class AsyncResuxRenderer {
       (component, props, slot, suppress, emits, slots, nativeAttrs, blockKey) =>
         this.renderComponent(component, undefined, slot, props, suppress, emits, slots, nativeAttrs, blockKey)
     ));
-    if (rootAttrs && rootAttrs.length > 0) warnDroppedFallthrough(definition, rootAttrs);
-    const html = rootAttrs && rootAttrs.length > 0 ? injectRootEventAttributes(definition.template, rendered, rootAttrs) : rendered;
+    if (rootAttrs && rootAttrs.length > 0) warnDroppedFallthrough(definition, rootAttrs, this.components);
+    const html = rootAttrs && rootAttrs.length > 0 ? injectRootEventAttributes(definition.template, rendered, rootAttrs, this.components) : rendered;
     return blockKey === undefined ? html : `<!--rx-c:${scopeId}:${blockKey}-->${html}<!--/rx-c-->`;
   }
 
@@ -8997,41 +8997,47 @@ function collectFallthroughEventAttributes(
 }
 
 // A component whose template is not one plain element cannot take attributes or listeners from its parent's tag,
-// so they are dropped. That covers more than one root element and a root that is itself another component. Vue
-// warns about the first; so does Resux, once per component. The parent's scoped-style marker is not an attribute
+// so they are dropped. That covers more than one root element and a root component that cannot take them (v-if, several
+// roots or inheritAttrs false). Vue warns about the first; so does Resux, once per component. The parent's scoped-style marker is not an attribute
 // the author wrote, and inheritAttrs: false is an explicit opt-out, so neither counts.
 const warnedDroppedFallthrough = new Set<string>();
 
-function warnDroppedFallthrough(definition: ComponentDefinition, attrs: string[]): void {
+function warnDroppedFallthrough(definition: ComponentDefinition, attrs: string[], components?: Record<string, ComponentDefinition>): void {
   if (definition.inheritAttrs === false || warnedDroppedFallthrough.has(definition.id)) return;
   const roots = definition.template.filter((node) => node.type !== "text" || node.value.trim().length > 0);
   const onlyRoot = roots.length === 1 ? roots[0] : undefined;
   const componentRoot = onlyRoot !== undefined && onlyRoot.type === "element" && !onlyRoot.for
-    && ((/^[A-Z]/.test(onlyRoot.tag) && onlyRoot.tag.toLowerCase() !== "teleport") || onlyRoot.tag === "component");
+    && ((/^[A-Z]/.test(onlyRoot.tag) && onlyRoot.tag.toLowerCase() !== "teleport" && !hasFallthroughRoot(definition.template, components)) || onlyRoot.tag === "component");
   if (roots.length < 2 && !componentRoot) return;
   if (!attrs.some((attr) => !/^data-v-[^=]*=""$/.test(attr))) return;
   warnedDroppedFallthrough.add(definition.id);
   console.warn(
     roots.length >= 2
       ? `[resux] <${definition.name}> has more than one root element, so attributes and listeners written on its tag are dropped. Wrap the content in one element, or pass them as props.`
-      : `[resux] <${definition.name}> has another component as its root, so attributes and listeners written on its tag are not passed on to it. Pass them as props, or put an element in between.`,
+      : `[resux] <${definition.name}> has another component as its root that cannot take them (it has v-if, several root elements or inheritAttrs false), so attributes and listeners written on its tag are not passed on. Pass them as props, or put an element in between.`,
   );
 }
 
-// A component can take fallthrough listeners when its template is one plain element. Fragments, text roots,
-// conditional roots and roots that are themselves components or slots are skipped, as Vue skips non-element roots.
-export function hasFallthroughRoot(template: TemplateNode[]): boolean {
+// A component can take fallthrough attributes and listeners when its template is one plain element, or one component
+// (without v-if) whose own template can take them. Fragments, text roots, conditional roots and slots are skipped, as
+// Vue skips non-element roots. A root component passes them on only when it is registered and keeps inheritAttrs on.
+export function hasFallthroughRoot(template: TemplateNode[], components?: Record<string, ComponentDefinition>, depth = 0): boolean {
   const roots = template.filter((node) => node.type !== "text" || node.value.trim().length > 0);
   if (roots.length !== 1) return false;
   const root = roots[0];
   if (root.type !== "element" || root.for) return false;
-  return !/^[A-Z]/.test(root.tag) && root.tag !== "slot" && root.tag !== "component" && root.tag !== "template" && root.tag.toLowerCase() !== "teleport";
+  if (root.tag === "slot" || root.tag === "component" || root.tag === "template" || root.tag.toLowerCase() === "teleport") return false;
+  if (depth > 0 && root.if) return false;
+  if (!/^[A-Z]/.test(root.tag)) return true;
+  if (root.if || !components || depth > 8) return false;
+  const inner = resolveComponentDefinition(root.tag, components);
+  return inner !== undefined && inner.inheritAttrs !== false && hasFallthroughRoot(inner.template, components, depth + 1);
 }
 
 // attrs hold data-rx-on-<event> (plus locals and modifiers) for the parent's handlers. An event the root already
 // listens to itself is left alone: one element carries one handler per event.
-export function injectRootEventAttributes(template: TemplateNode[], html: string, attrs: string[]): string {
-  if (!hasFallthroughRoot(template)) return html;
+export function injectRootEventAttributes(template: TemplateNode[], html: string, attrs: string[], components?: Record<string, ComponentDefinition>): string {
+  if (!hasFallthroughRoot(template, components)) return html;
   const root = template.filter((node) => node.type !== "text" || node.value.trim().length > 0)[0] as ElementTemplateNode;
   if (!root.if) return applyRootAttributes(html, attrs);
   // A v-if root renders inside <span data-rx-block>. The wrapper keeps the attributes so the browser can put them

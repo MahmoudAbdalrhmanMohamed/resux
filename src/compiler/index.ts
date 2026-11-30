@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
 import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync, statSync, writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
@@ -673,11 +674,12 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
     });
     injectRuntimeBuildCompatibilityId(runtimeConfig, buildCompatibilityId);
 
+    let runtimeClientSrc: string | undefined;
     if (buildOptions.vite === "dev") {
       await writeViteClientRuntime(absoluteOut, packageRegistry);
       await hooks.callHook("vite:compiled", { outDir: absoluteOut, dev: true });
     } else {
-      await buildClientAssets(
+      runtimeClientSrc = await buildClientAssets(
         absoluteRoot,
         absoluteOut,
         components,
@@ -717,7 +719,7 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
     await hooks.callHook("build:manifest", { manifest: runtimeArtifacts.manifest as Record<string, unknown>, outDir: absoluteOut });
     await writeFile(
       path.join(absoluteOut, "server", "manifest.mjs"),
-      createServerManifestSource(routes, components, layouts, plugins, middleware, serverMiddleware, serverHandlers, vueIslands, app, error, runtimeConfig, buildOptions, absoluteRoot),
+      createServerManifestSource(routes, components, layouts, plugins, middleware, serverMiddleware, serverHandlers, vueIslands, app, error, runtimeConfig, buildOptions, absoluteRoot, runtimeClientSrc),
       "utf8"
     );
     await writeGeneratedArtifacts(absoluteOut, runtimeArtifacts, buildOptions.vite === "dev", absoluteRoot);
@@ -915,9 +917,15 @@ async function buildClientAssets(
   packageRegistry: ClientRuntimePackageRegistry,
   hooks?: ResuxHooks,
   contributions?: ResuxModuleContributions
-): Promise<void> {
+): Promise<string> {
   const inputRoot = path.join(outDir, "vite-client");
   const runtimeInput = await writeViteClientRuntime(outDir, packageRegistry);
+  const runtimeClientFile = createRuntimeClientFileName(await readFile(runtimeInput, "utf8"), [
+    "vue",
+    "resuxjs",
+    ...packageRegistry.declared
+  ]);
+  const runtimeClientSrc = `/__resux/${runtimeClientFile}`;
 
   const input: Record<string, string> = {
     "runtime-client": runtimeInput
@@ -948,7 +956,19 @@ async function buildClientAssets(
       appType: "custom",
       clearScreen: false,
       logLevel: "warn",
-      plugins: [vuePlugin(), ...(contributions?.vitePlugins ?? [])],
+      plugins: [
+        vuePlugin(),
+        // Every module that imports the runtime by its fixed name is emitted importing the content-hashed file, so
+        // the whole app shares one runtime instance and a new release never meets a stale cached runtime.
+        {
+          name: "resux:hashed-runtime-client",
+          enforce: "pre",
+          resolveId(id: string) {
+            return id === RUNTIME_CLIENT_LITERAL_SRC ? { id: runtimeClientSrc, external: true } : null;
+          }
+        },
+        ...(contributions?.vitePlugins ?? [])
+      ],
       resolve: {
         alias: {
           vue: require.resolve("vue"),
@@ -965,10 +985,10 @@ async function buildClientAssets(
         rollupOptions: {
           input,
           preserveEntrySignatures: "strict",
-          external: (id: string) => id === "/__resux/runtime-client.mjs",
+          external: (id: string) => id === runtimeClientSrc,
           output: {
             format: "es",
-            entryFileNames: "[name].mjs",
+            entryFileNames: (chunk: { name: string }) => chunk.name === "runtime-client" ? runtimeClientFile : "[name].mjs",
             chunkFileNames: "chunks/[name]-[hash].mjs",
             assetFileNames: "assets/[name]-[hash][extname]"
           }
@@ -983,11 +1003,50 @@ async function buildClientAssets(
       await hooks.callHook("vite:extendConfig", { config: viteConfig, dev: false });
     }
     await viteBuild(viteConfig as Parameters<typeof viteBuild>[0]);
+    // The fixed name stays as a thin re-import of the hashed file: pages cached by an earlier release
+    // keep working, and old HTML plus fresh HTML share one runtime instance instead of evaluating two.
+    // A byte copy would break whenever the entry imports sibling chunks through depth-relative specifiers.
+    await writeFile(
+      path.join(outDir, "client", "runtime-client.mjs"),
+      `import "./${runtimeClientFile}";\n`,
+      "utf8"
+    );
+    return runtimeClientSrc;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`Vite client build failed. Ensure vite is installed. ${message}`);
   } finally {
     await rm(inputRoot, { recursive: true, force: true });
+  }
+}
+
+const RUNTIME_CLIENT_LITERAL_SRC = "/__resux/runtime-client.mjs";
+
+// The name depends on the generated runtime source, on the bundler version that minifies it and on the
+// versions of the packages the runtime bundles, so it changes whenever the emitted bytes could change.
+function createRuntimeClientFileName(source: string, dependencySpecifiers: string[] = []): string {
+  const hash = createHash("sha256");
+  hash.update(source);
+  const names = new Set(dependencySpecifiers.map(packageNameFromSpecifier).filter((name) => name.length > 0));
+  for (const name of [...names].sort((a, b) => a.localeCompare(b))) {
+    hash.update(`\0${name}@${readPackageVersion(name)}`);
+  }
+  hash.update(`\0vite@${readPackageVersion("vite")}`);
+  return `runtime/runtime-client.${hash.digest("hex").slice(0, 10)}.mjs`;
+}
+
+function packageNameFromSpecifier(specifier: string): string {
+  const parts = specifier.split("/");
+  return specifier.startsWith("@") ? parts.slice(0, 2).join("/") : (parts[0] ?? "");
+}
+
+const moduleRequire = createRequire(import.meta.url);
+
+function readPackageVersion(name: string): string {
+  try {
+    return String((moduleRequire(`${name}/package.json`) as { version?: string }).version ?? "");
+  } catch {
+    return "";
   }
 }
 
@@ -3300,7 +3359,8 @@ function createServerManifestSource(
   error?: CompiledComponent,
   runtimeConfig: Record<string, unknown> = {},
   buildOptions: BuildOptions = {},
-  appRoot = process.cwd()
+  appRoot = process.cwd(),
+  runtimeClientSrc?: string
 ): string {
   const importSuffix = buildOptions.vite === "dev" ? `?t=${Date.now()}` : "";
   const serverPlugins = plugins.filter((entry) => entry.mode !== "client");
@@ -3428,6 +3488,7 @@ export const serverHandlers = [
 ${serverHandlerEntries}
 ];
 export const runtimeConfig = ${JSON.stringify(appRuntimeConfig, null, 2)};
+export const runtimeClientSrc = ${JSON.stringify(runtimeClientSrc ?? null)};
 export const appHead = ${JSON.stringify(appHead, null, 2)};
 export const routeRules = ${JSON.stringify(routeRules, null, 2)};
 export const routes = [
@@ -4515,6 +4576,7 @@ const builtinModules: Record<string, BuiltinResuxModule> = {
         : 65_536;
       const assetCache = { maxAge };
       resux.addRouteRule("/__resux/runtime-client.mjs", { cache: assetCache });
+      resux.addRouteRule("/__resux/runtime/**", { cache: assetCache });
       resux.addRouteRule("/__resux/handlers/**", { cache: assetCache });
       resux.addRouteRule("/__resux/vue-islands/**", { cache: assetCache });
       resux.addRouteRule("/__resux/image", { cache: assetCache });

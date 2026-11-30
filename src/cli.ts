@@ -230,6 +230,7 @@ interface LoadedManifest {
   serverMiddleware: LoadedServerMiddlewareRecord[];
   serverHandlers: LoadedServerHandlerRecord[];
   runtimeConfig?: RuntimeConfig;
+  runtimeClientSrc?: string | null;
   appHead?: HeadEntry;
   routeRules?: Record<string, RouteRule>;
   routes: LoadedRouteRecord[];
@@ -1995,6 +1996,20 @@ async function upgradeNitroConfigForResux(configFile: string): Promise<void> {
     );
   }
 
+  if (!updated.includes('"/__resux/runtime/**"')) {
+    if (updated.includes('"/api/**":')) {
+      updated = updated.replace(
+        /(\n[ \t]+)"\/api\/\*\*":[ \t]*\{/,
+        `    "/__resux/runtime/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } },$1"/api/**": {`,
+      );
+    } else {
+      updated = updated.replace(
+        /routeRules\s*:\s*\{/,
+        `routeRules: {\n    "/__resux/runtime/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } },`,
+      );
+    }
+  }
+
   if (!/^\s*alias\s*:/m.test(updated)) {
     updated = updated.replace(
       /(export\s+default\s+(?:defineNitroConfig\s*\(\s*)?\{)/,
@@ -2289,6 +2304,7 @@ export default defineNitroConfig({
         "cache-control": "public, max-age=31536000, immutable"
       }
     },
+    "/__resux/runtime/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } },
     "/__resux/client-enhancements.mjs": {
       headers: {
         "cache-control": "public, max-age=31536000, immutable"
@@ -3117,6 +3133,7 @@ async function handleRequest(
     const normalizedRendered = withPrioritizedHeadImagePreloads(rendered);
     let html = promoteDocumentImagePreloads(
       await renderDocumentAsync(normalizedRendered, "Resux App", {
+        runtimeClientSrc: options.dev ? null : manifest.runtimeClientSrc,
         devReload: options.dev,
         hooks: options.hooks ?? options.buildOptions?.hooks,
       }),
@@ -3266,7 +3283,10 @@ async function serveErrorDocument(
       const normalizedRendered = withPrioritizedHeadImagePreloads(rendered);
       response.end(
         promoteDocumentImagePreloads(
-          renderDocument(normalizedRendered, statusMessage, { devReload: options.dev }),
+          renderDocument(normalizedRendered, statusMessage, {
+            devReload: options.dev,
+            runtimeClientSrc: options.dev ? null : manifest.runtimeClientSrc,
+          }),
         ),
       );
       return;
@@ -5855,32 +5875,21 @@ function resolveResuxAssetPath(pathname: string): string | null {
     return "client/client-enhancements.mjs";
   }
 
-  if (pathname.startsWith("/__resux/plugins/")) {
-    return pathname.replace(/^\/__resux\/plugins\//, "client/plugins/");
+  if (/^\/__resux\/runtime\/runtime-client\.[0-9a-f]{10}\.mjs$/.test(pathname)) {
+    return pathname.replace(/^\/__resux\//, "client/");
   }
 
-  if (pathname.startsWith("/__resux/middleware/")) {
-    return pathname.replace(/^\/__resux\/middleware\//, "client/middleware/");
-  }
-
-  if (pathname.startsWith("/__resux/handlers/")) {
-    return pathname.replace(/^\/__resux\/handlers\//, "client/handlers/");
-  }
-
-  if (pathname.startsWith("/__resux/vue-islands/")) {
-    return pathname.replace(/^\/__resux\/vue-islands\//, "client/vue-islands/");
-  }
-
-  if (pathname.startsWith("/__resux/chunks/")) {
-    return pathname.replace(/^\/__resux\/chunks\//, "client/chunks/");
-  }
-
-  if (pathname.startsWith("/__resux/assets/")) {
-    return pathname.replace(/^\/__resux\/assets\//, "client/assets/");
+  for (const dir of RESUX_ASSET_PREFIX_DIRS) {
+    if (pathname.startsWith(`/__resux/${dir}/`)) {
+      return pathname.replace(/^\/__resux\//, "client/");
+    }
   }
 
   return null;
 }
+
+// Subdirectories served both from the built client output and from the vite dev server.
+const RESUX_ASSET_PREFIX_DIRS = ["plugins", "middleware", "handlers", "vue-islands", "chunks", "assets"] as const;
 
 function resolveResuxViteAssetUrl(pathname: string): string | null {
   if (pathname === "/__resux/runtime-client.mjs") {
@@ -5890,28 +5899,10 @@ function resolveResuxViteAssetUrl(pathname: string): string | null {
     return "/client-enhancements.mjs";
   }
 
-  if (pathname.startsWith("/__resux/plugins/")) {
-    return pathname.replace(/^\/__resux\/plugins\//, "/plugins/");
-  }
-
-  if (pathname.startsWith("/__resux/middleware/")) {
-    return pathname.replace(/^\/__resux\/middleware\//, "/middleware/");
-  }
-
-  if (pathname.startsWith("/__resux/handlers/")) {
-    return pathname.replace(/^\/__resux\/handlers\//, "/handlers/");
-  }
-
-  if (pathname.startsWith("/__resux/vue-islands/")) {
-    return pathname.replace(/^\/__resux\/vue-islands\//, "/vue-islands/");
-  }
-
-  if (pathname.startsWith("/__resux/chunks/")) {
-    return pathname.replace(/^\/__resux\/chunks\//, "/chunks/");
-  }
-
-  if (pathname.startsWith("/__resux/assets/")) {
-    return pathname.replace(/^\/__resux\/assets\//, "/assets/");
+  for (const dir of RESUX_ASSET_PREFIX_DIRS) {
+    if (pathname.startsWith(`/__resux/${dir}/`)) {
+      return pathname.replace(/^\/__resux\//, "/");
+    }
   }
 
   return null;

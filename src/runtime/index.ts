@@ -740,6 +740,8 @@ export interface RenderDocumentOptions {
   nonce?: string;
   csp?: string;
   fallbackViewport?: boolean;
+  /** URL of the content-hashed runtime client from the build manifest. Defaults to /__resux/runtime-client.mjs. */
+  runtimeClientSrc?: string | null;
   hooks?: {
     callHook(name: string, ...args: any[]): Promise<void> | void;
   };
@@ -2754,6 +2756,7 @@ function createDefaultHtmlContext(
   const resumeBootData = bootPlan.mode === "interaction"
     ? escapeJsonForHtml(JSON.stringify(getResumeBootstrapData({
       eventNames: bootPlan.eventNames,
+      runtimeSrc: options.runtimeClientSrc ?? undefined,
       deferEnhancements: bootPlan.deferEnhancements,
       deferVueIslands: bootPlan.deferVueIslands,
     })))
@@ -2798,7 +2801,7 @@ function createDefaultHtmlContext(
       : "",
     options.devReload ? getDevReloadScript() : "",
     bootPlan.mode === "eager"
-      ? '<script type="module" src="/__resux/runtime-client.mjs"></script>'
+      ? `<script type="module" src="${escapeAttribute(options.runtimeClientSrc || "/__resux/runtime-client.mjs")}"></script>`
       : (bootPlan.mode === "interaction"
         ? `<script type="application/json" id="${RESUX_RESUME_BOOT_DATA_ID}">${resumeBootData}</script>`
           + `<script type="module"${nonce ? ` nonce="${escapeAttribute(nonce)}"` : ""}>${resumeBootstrap}</script>`

@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { Window } from "happy-dom";
 import { describe, expect, it } from "vitest";
 import { getClientRuntimeSource, renderDocument } from "../src/runtime/index.js";
+import { writeClientRuntimeModule } from "./helpers/runtime-fixtures.js";
 
 async function waitForClientText(window: Window, expected: string) {
   const deadline = Date.now() + 2_000;
@@ -182,7 +183,7 @@ describe("runtime performance regressions", () => {
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
     const handlerFile = path.join(tempDir, "layout-handler.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
     const runtimeImportUrl = `${pathToFileURL(runtimeFile).href}?test=${Date.now()}-${Math.random()}`;
     await writeFile(
       handlerFile,

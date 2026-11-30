@@ -5,6 +5,8 @@
   "distRuntimeTotalBytes": 1800000,
   "generatedClientRuntimeBytes": 500000,
   "generatedClientRuntimeGzipBytes": 100000,
+  "generatedMediaRuntimeBytes": 100000,
+  "generatedMediaRuntimeGzipBytes": 15360,
   "generatedResumeBootstrapBytes": 14336,
   "generatedResumeBootstrapGzipBytes": 5120
 }

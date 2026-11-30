@@ -48,6 +48,8 @@ import { clientRuntimePart06 } from "./client-source/part-06.js";
 import { clientRuntimePart07 } from "./client-source/part-07.js";
 import { clientRuntimePart08 } from "./client-source/part-08.js";
 import { clientRuntimePart09 } from "./client-source/part-09.js";
+import { clientRuntimeMediaBody } from "./client-source/part-media.js";
+import { clientRuntimeMediaGateway, clientRuntimeMediaInstall, clientRuntimeMediaSharedExports } from "./client-source/part-gateway.js";
 
 export type JsonValue =
   | null
@@ -9316,6 +9318,7 @@ export function getClientRuntimeSource(options: ClientRuntimeSourceOptions = {})
     packageRegistrySource,
     clientRuntimePart02,
     clientRuntimePart03,
+    clientRuntimeMediaGateway,
     clientRuntimePart04,
     clientRuntimePart05,
     clientRuntimePart06,
@@ -9323,6 +9326,17 @@ export function getClientRuntimeSource(options: ClientRuntimeSourceOptions = {})
     JSON.stringify([...unsafeTransitionContainerTags]),
     clientRuntimePart08,
     clientRuntimePart09,
+    clientRuntimeMediaSharedExports,
+  ].join("");
+}
+
+// The managed media runtime (lazy images, managed video controls) ships as its own chunk so pages
+// without media never download it. The entry loads it on demand through the gateway in part-gateway.ts.
+export function getClientRuntimeMediaSource(): string {
+  return [
+    'import { dispatchManagedEvent, escapeHtml, escapeAttribute, isManagedMediaDebugEnabled, logManagedMediaDebug, managedPageLoadReady, RESUX_LAZY_PLACEHOLDER_SRC, RESUX_DEFAULT_PLACEHOLDER_SRC } from "./runtime-client.mjs";\n\n',
+    clientRuntimeMediaBody,
+    clientRuntimeMediaInstall,
   ].join("");
 }
 

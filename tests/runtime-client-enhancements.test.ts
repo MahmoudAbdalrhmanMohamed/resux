@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { Window } from "happy-dom";
 import { describe, expect, it } from "vitest";
 import { getClientRuntimeSource } from "resuxjs/runtime";
-import { nextRuntimeImportQuery, waitForCondition } from "./helpers/runtime-fixtures.js";
+import { writeClientRuntimeModule, nextRuntimeImportQuery, waitForCondition } from "./helpers/runtime-fixtures.js";
 
 describe("client resume loader: enhancements", () => {
   it("activates visible client enhancements immediately when the target is already visible", async () => {
@@ -14,7 +14,7 @@ describe("client resume loader: enhancements", () => {
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
     const pluginFile = path.join(tempDir, "enhancement.mjs");
     const manifestFile = path.join(tempDir, "client-enhancements.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
 
     const runtimeImportUrl = `${pathToFileURL(runtimeFile).href}?test=${nextRuntimeImportQuery()}`;
     await writeFile(
@@ -103,7 +103,7 @@ export const clientEnhancements = ["swiper-carousel"];
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
     const pluginFile = path.join(tempDir, "enhancement.mjs");
     const manifestFile = path.join(tempDir, "client-enhancements.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
 
     const runtimeImportUrl = `${pathToFileURL(runtimeFile).href}?test=${nextRuntimeImportQuery()}`;
     await writeFile(
@@ -174,7 +174,7 @@ export const clientEnhancements = ["alias-demo"];
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
     const pluginFile = path.join(tempDir, "enhancement.mjs");
     const manifestFile = path.join(tempDir, "client-enhancements.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
 
     const runtimeImportUrl = `${pathToFileURL(runtimeFile).href}?test=${nextRuntimeImportQuery()}`;
     await writeFile(
@@ -256,7 +256,7 @@ export const clientEnhancements = ["observed-demo"];
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
     const pluginFile = path.join(tempDir, "enhancement.mjs");
     const manifestFile = path.join(tempDir, "client-enhancements.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
 
     const runtimeImportUrl = `${pathToFileURL(runtimeFile).href}?test=${nextRuntimeImportQuery()}`;
     await writeFile(
@@ -334,7 +334,7 @@ export const clientEnhancements = ["poll-visible-demo"];
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
     const pluginFile = path.join(tempDir, "enhancement.mjs");
     const manifestFile = path.join(tempDir, "client-enhancements.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
 
     const runtimeImportUrl = `${pathToFileURL(runtimeFile).href}?test=${nextRuntimeImportQuery()}`;
     await writeFile(
@@ -399,7 +399,7 @@ export const clientEnhancements = ["immediate-demo"];
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
     const pluginFile = path.join(tempDir, "enhancement.mjs");
     const manifestFile = path.join(tempDir, "client-enhancements.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
 
     const runtimeImportUrl = `${pathToFileURL(runtimeFile).href}?test=${nextRuntimeImportQuery()}`;
     await writeFile(
@@ -463,7 +463,7 @@ export const clientEnhancements = ["page-load-demo"];
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
     const pluginFile = path.join(tempDir, "enhancement.mjs");
     const manifestFile = path.join(tempDir, "client-enhancements.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
 
     const runtimeImportUrl = `${pathToFileURL(runtimeFile).href}?test=${nextRuntimeImportQuery()}`;
     await writeFile(
@@ -525,7 +525,7 @@ export const clientEnhancements = ["options-demo"];
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
     const pluginFile = path.join(tempDir, "enhancement.mjs");
     const manifestFile = path.join(tempDir, "client-enhancements.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
 
     const runtimeImportUrl = `${pathToFileURL(runtimeFile).href}?test=${nextRuntimeImportQuery()}`;
     await writeFile(
@@ -585,7 +585,7 @@ export const clientEnhancements = ["options-error-demo"];
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
     const manifestFile = path.join(tempDir, "client-enhancements.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
     await writeFile(manifestFile, "export const clientEnhancements = [];\n", "utf8");
 
     const runtimeImportUrl = `${pathToFileURL(runtimeFile).href}?test=${nextRuntimeImportQuery()}`;
@@ -642,7 +642,7 @@ export const clientEnhancements = ["options-error-demo"];
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
     const pluginFile = path.join(tempDir, "enhancement.mjs");
     const manifestFile = path.join(tempDir, "client-enhancements.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
 
     const runtimeImportUrl = `${pathToFileURL(runtimeFile).href}?test=${nextRuntimeImportQuery()}`;
     await writeFile(

@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { Window } from "happy-dom";
 import { describe, expect, it } from "vitest";
 import { defineComponent, getClientRuntimeSource, renderApp, type ComponentDefinition } from "resuxjs/runtime";
+import { writeClientRuntimeModule } from "./helpers/runtime-fixtures.js";
 
 // Regression: after client navigation the new page is server-rendered with the server's default global
 // values. It must show the client's current value, as the state guide promises ("preserved during
@@ -48,7 +49,7 @@ describe("global state across client navigation", () => {
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
     const componentFile = path.join(tempDir, "counter.mjs");
     const runtimeUrl = `${pathToFileURL(runtimeFile).href}?test=${Date.now()}`;
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
     await writeFile(componentFile, `import { createClientComponent } from ${JSON.stringify(runtimeUrl)};
 const template = ${JSON.stringify(template)};
 const script = ${script.toString()};

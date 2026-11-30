@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { Window } from "happy-dom";
 import { describe, expect, it, vi } from "vitest";
 import { getClientRuntimeSource } from "resuxjs/runtime";
-import { nextRuntimeImportQuery, script, waitForHtml } from "./helpers/runtime-fixtures.js";
+import { writeClientRuntimeModule, nextRuntimeImportQuery, script, waitForCondition, waitForHtml } from "./helpers/runtime-fixtures.js";
 
 describe("client resume loader: media", () => {
   it("renders ResuxImg to native img markup during client block patches", async () => {
@@ -13,7 +13,7 @@ describe("client resume loader: media", () => {
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
     const handlerFile = path.join(tempDir, "handler.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
     await writeFile(
       handlerFile,
       `import { createClientComponent } from ${JSON.stringify(pathToFileURL(runtimeFile).href)};
@@ -90,7 +90,7 @@ export default createClientComponent({ id: "m0", name: "ImagePatch", file: "Imag
     const tempDir = path.join(os.tmpdir(), `resux-lazy-reveal-${Date.now()}`);
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
 
     const window = new Window({ url: "http://localhost/" });
     window.document.body.innerHTML = `
@@ -145,6 +145,7 @@ export default createClientComponent({ id: "m0", name: "ImagePatch", file: "Imag
     const image = window.document.querySelector("img[data-rx-lazy-image]") as HTMLImageElement;
     const source = window.document.querySelector("source[type='image/avif']") as HTMLSourceElement;
 
+    await waitForCondition(() => observedTargets.has(image));
     expect(observedTargets.has(image)).toBe(true);
     expect(image.getAttribute("src")).toContain("data:image/gif;base64");
     expect(image.getAttribute("srcset")).toBeNull();
@@ -165,7 +166,7 @@ export default createClientComponent({ id: "m0", name: "ImagePatch", file: "Imag
     const tempDir = path.join(os.tmpdir(), `resux-image-decode-${Date.now()}`);
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
 
     const window = new Window({ url: "http://localhost/media" });
     window.document.body.innerHTML = `
@@ -205,12 +206,13 @@ export default createClientComponent({ id: "m0", name: "ImagePatch", file: "Imag
     })) as HTMLImageElement["decode"];
 
     image.dispatchEvent(new window.Event("load", { bubbles: true }));
+    // The managed-media chunk loads lazily; wait until its load handler reaches decode().
+    await waitForCondition(() => resolveDecode !== null);
     expect(image.getAttribute("data-rx-placeholder-active")).toBe("true");
     expect(image.getAttribute("data-resux-img")).toBe("loading");
 
     resolveDecode?.();
-    await Promise.resolve();
-    await Promise.resolve();
+    await waitForCondition(() => image.getAttribute("data-resux-img") === "loaded");
 
     expect(image.getAttribute("data-rx-placeholder-active")).toBeNull();
     expect(image.getAttribute("data-resux-img")).toBe("loaded");
@@ -220,7 +222,7 @@ export default createClientComponent({ id: "m0", name: "ImagePatch", file: "Imag
     const tempDir = path.join(os.tmpdir(), `resux-picture-fallback-${Date.now()}`);
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
 
     const window = new Window({ url: "http://localhost/media" });
     window.document.body.innerHTML = `
@@ -267,6 +269,7 @@ export default createClientComponent({ id: "m0", name: "ImagePatch", file: "Imag
     const image = window.document.querySelector("img[data-rx-lazy-image]") as HTMLImageElement;
     const source = window.document.querySelector("source[type='image/webp']") as HTMLSourceElement;
 
+    await waitForCondition(() => observerCallback !== null);
     observerCallback!([{ target: image, isIntersecting: true, intersectionRatio: 1 }]);
     expect(source.getAttribute("srcset")).toContain("missing-picture.webp");
 
@@ -289,7 +292,7 @@ export default createClientComponent({ id: "m0", name: "ImagePatch", file: "Imag
     const tempDir = path.join(os.tmpdir(), `resux-video-fallback-${Date.now()}`);
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
 
     const window = new Window({ url: "http://localhost/media" });
     window.document.body.innerHTML = `
@@ -339,6 +342,7 @@ export default createClientComponent({ id: "m0", name: "ImagePatch", file: "Imag
     await import(`${pathToFileURL(runtimeFile).href}?test=${nextRuntimeImportQuery()}`);
     const source = window.document.querySelector("source") as HTMLSourceElement;
 
+    await waitForCondition(() => observerCallback !== null);
     observerCallback!([{ target: video, isIntersecting: true, intersectionRatio: 1 }]);
     expect(source.getAttribute("src")).toBe("/media-test/videos/missing.mp4");
     expect(video.getAttribute("preload")).toBe("metadata");
@@ -365,7 +369,7 @@ export default createClientComponent({ id: "m0", name: "ImagePatch", file: "Imag
     const tempDir = path.join(os.tmpdir(), `resux-video-speed-${Date.now()}`);
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
 
     const window = new Window({ url: "http://localhost/media" });
     window.document.body.innerHTML = `
@@ -466,6 +470,8 @@ export default createClientComponent({ id: "m0", name: "ImagePatch", file: "Imag
       fullscreenElement = null;
     };
 
+    // The managed-media chunk loads lazily; wait for the default-speed pass to wire the shell.
+    await waitForCondition(() => video.playbackRate === 1.25);
     expect(video.playbackRate).toBe(1.25);
     expect(speedButton.textContent).toContain("1.25x");
 
@@ -510,7 +516,7 @@ export default createClientComponent({ id: "m0", name: "ImagePatch", file: "Imag
     const tempDir = path.join(os.tmpdir(), `resux-video-quality-${Date.now()}`);
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
 
     const qualityOptions = [
       {
@@ -601,6 +607,10 @@ export default createClientComponent({ id: "m0", name: "ImagePatch", file: "Imag
     }) as HTMLMediaElement["load"];
 
     Object.defineProperty(video, "duration", { configurable: true, value: 120 });
+
+    // The managed-media chunk loads lazily; wait for its controls init, which claims
+    // ownership of playbackRate, before arranging the pre-switch playback state.
+    await waitForCondition(() => video.getAttribute("data-rx-video-speed-initialized") === "true");
     video.currentTime = 42;
     video.playbackRate = 1.5;
     video.volume = 0.35;
@@ -647,7 +657,7 @@ export default createClientComponent({ id: "m0", name: "ImagePatch", file: "Imag
     const tempDir = path.join(os.tmpdir(), `resux-video-page-ready-${Date.now()}`);
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
 
     const window = new Window({ url: "http://localhost/media" });
     let pageReadyState = "loading";
@@ -719,6 +729,7 @@ export default createClientComponent({ id: "m0", name: "ImagePatch", file: "Imag
     expect(pageLoadListener).toBeTypeOf("function");
     (pageLoadListener as EventListener)(new window.Event("load"));
 
+    await waitForCondition(() => video.getAttribute("data-resux-revealed") === "true");
     expect(video.getAttribute("data-resux-revealed")).toBe("true");
     expect(video.getAttribute("data-resux-video-loading")).toBe("true");
     expect(video.getAttribute("preload")).toBe("metadata");
@@ -730,7 +741,7 @@ export default createClientComponent({ id: "m0", name: "ImagePatch", file: "Imag
     const tempDir = path.join(os.tmpdir(), `resux-media-link-guard-${Date.now()}`);
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
 
     const window = new Window({ url: "http://localhost/media" });
     window.document.body.innerHTML = `
@@ -784,7 +795,7 @@ export default createClientComponent({ id: "m0", name: "ImagePatch", file: "Imag
     const tempDir = path.join(os.tmpdir(), `resux-video-link-guard-${Date.now()}`);
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
 
     const window = new Window({ url: "http://localhost/media" });
     window.document.body.innerHTML = `
@@ -838,7 +849,7 @@ export default createClientComponent({ id: "m0", name: "ImagePatch", file: "Imag
     const tempDir = path.join(os.tmpdir(), `resux-media-click-ignore-${Date.now()}`);
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
 
     const window = new Window({ url: "http://localhost/media" });
     window.document.body.innerHTML = `

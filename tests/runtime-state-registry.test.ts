@@ -10,6 +10,7 @@ import {
   renderApp,
   type ComponentDefinition
 } from "resuxjs/runtime";
+import { writeClientRuntimeModule } from "./helpers/runtime-fixtures.js";
 
 const cleanupCallbacks: Array<() => void | Promise<void>> = [];
 
@@ -122,7 +123,7 @@ describe("runtime state registries", () => {
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
     const manifestFile = path.join(tempDir, "client-enhancements.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
     await writeFile(manifestFile, "export const clientEnhancements = [];\n", "utf8");
 
     const window = new Window({ url: "http://localhost/" });

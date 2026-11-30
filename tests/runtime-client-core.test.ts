@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { Window } from "happy-dom";
 import { describe, expect, it } from "vitest";
 import { createServerSetupContext, getClientRuntimeSource, renderDocument, renderTemplateNodesAsync, type ComponentDefinition } from "resuxjs/runtime";
-import { createClientRuntimeFixture, installClientRuntimeFixture, managedTeleportSourceComment, nextRuntimeImportQuery, script, waitForCondition, waitForHtml, waitForText } from "./helpers/runtime-fixtures.js";
+import { writeClientRuntimeModule, createClientRuntimeFixture, installClientRuntimeFixture, managedTeleportSourceComment, nextRuntimeImportQuery, script, waitForCondition, waitForHtml, waitForText } from "./helpers/runtime-fixtures.js";
 
 describe("client resume loader", () => {
   it("keeps apiURL relative in browser/client scopes", async () => {
@@ -13,7 +13,7 @@ describe("client resume loader", () => {
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
     const handlerFile = path.join(tempDir, "handler.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
     await writeFile(
       handlerFile,
       `import { createClientComponent } from ${JSON.stringify(pathToFileURL(runtimeFile).href)};
@@ -141,7 +141,7 @@ export default createClientComponent({ id: "m0", name: "TransitionPanel", file: 
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
     const handlerFile = path.join(tempDir, "handler.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
     await writeFile(
       handlerFile,
       `import { createClientComponent } from ${JSON.stringify(pathToFileURL(runtimeFile).href)};
@@ -221,7 +221,7 @@ export default createClientComponent({ id: "m0", name: "Stats", file: "Stats.vue
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
     const handlerFile = path.join(tempDir, "handler.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
     await writeFile(
       handlerFile,
       `import { createClientComponent } from ${JSON.stringify(pathToFileURL(runtimeFile).href)};
@@ -287,7 +287,7 @@ export default createClientComponent({ id: "m0", name: "Stats", file: "Stats.vue
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
     const handlerFile = path.join(tempDir, "handler.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
     await writeFile(
       handlerFile,
       `import { createClientComponent } from ${JSON.stringify(pathToFileURL(runtimeFile).href)};
@@ -360,7 +360,7 @@ export default createClientComponent({ id: "m0", name: "Home", file: "Home.vue",
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
     const handlerFile = path.join(tempDir, "handler.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
     await writeFile(
       handlerFile,
       `import { createClientComponent } from ${JSON.stringify(pathToFileURL(runtimeFile).href)};
@@ -414,7 +414,7 @@ export default createClientComponent({ id: "m0", name: "Counter", file: "Counter
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
     const handlerFile = path.join(tempDir, "handler.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
     await writeFile(
       handlerFile,
       `import { createClientComponent } from ${JSON.stringify(pathToFileURL(runtimeFile).href)};
@@ -485,7 +485,7 @@ export default createClientComponent({ id: "m0", name: "RouterPage", file: "Rout
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
     const handlerFile = path.join(tempDir, "handler.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
     await writeFile(
       handlerFile,
       `import { createClientComponent } from ${JSON.stringify(pathToFileURL(runtimeFile).href)};
@@ -537,7 +537,7 @@ export default createClientComponent({ id: "m0", name: "Form", file: "Form.vue",
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
     const handlerFile = path.join(tempDir, "handler.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
     await writeFile(
       handlerFile,
       `import { createClientComponent } from ${JSON.stringify(pathToFileURL(runtimeFile).href)};
@@ -599,7 +599,7 @@ export default createClientComponent({ id: "m0", name: "Model", file: "Model.vue
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
     const handlerFile = path.join(tempDir, "handler.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
     const createModule = (label: string) => `import { createClientComponent } from ${JSON.stringify(pathToFileURL(runtimeFile).href)};
 const __template = [{ type: "interpolation", expression: "count.value + ':${label}'", bindingId: "b0" }];
 async function script(ctx) {

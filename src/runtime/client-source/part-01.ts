@@ -152,8 +152,6 @@ let routeTransitionProgressTimer = 0;
 let routeTransitionStartedAt = 0;
 let routeTransitionVisible = false;
 let routeTransitionIndicator = null;
-const lazyImageObservers = new Map();
-const lazyVideoObservers = new Map();
 const clientPluginIds = new Set();
 const clientMiddlewareById = new Map();
 const clientProvides = globalThis.__RESUX_PROVIDES__ ||= {};
@@ -163,16 +161,6 @@ const dirtyGlobalStateKeys = new Set();
 let globalStateRefreshQueued = false;
 const RESUX_LAZY_PLACEHOLDER_SRC = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
 const RESUX_DEFAULT_PLACEHOLDER_SRC = "/__resux/resux-placeholder.svg";
-const observedLazyImages = new Set();
-const observedLazyVideos = new Set();
-const lazyImageObserverByElement = new WeakMap();
-const lazyVideoObserverByElement = new WeakMap();
-const failedMediaSources = new Set();
-const initializedVideoControlShells = new WeakSet();
-const managedVideoControlSyncByShell = new WeakMap();
-const managedVideoControlCleanupByShell = new WeakMap();
-const managedVideoControlShells = new Set();
-let managedVideoFullscreenListenersReady = false;
 const registeredDelegatedEvents = new Set();
 let managedPageLoadReady = typeof document !== "undefined"
   ? document.readyState === "complete"

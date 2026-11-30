@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { Window } from "happy-dom";
 import { afterEach, describe, expect, it } from "vitest";
 import { getClientRuntimeSource } from "resuxjs/runtime";
+import { writeClientRuntimeModule } from "./helpers/runtime-fixtures.js";
 import { installTestWindow } from "./helpers/install-test-window";
 
 let importCounter = 0;
@@ -27,7 +28,7 @@ async function createRuntimeWithEnhancements() {
   const firstPluginFile = path.join(tempDir, "first.mjs");
   const secondPluginFile = path.join(tempDir, "second.mjs");
   const manifestFile = path.join(tempDir, "client-enhancements.mjs");
-  await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+  await writeClientRuntimeModule(runtimeFile);
 
   const runtimeImportUrl = `${pathToFileURL(runtimeFile).href}?test=${nextImportQuery()}`;
   await writeFile(

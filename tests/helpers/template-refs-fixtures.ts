@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { Window } from "happy-dom";
-import { getClientRuntimeSource } from "resuxjs/runtime";
+import { writeClientRuntimeModule } from "./runtime-fixtures.js";
 
 // Render context shared by the SSR tests.
 export function ssrRenderContext(scopeId: string, scope: Record<string, unknown>) {
@@ -27,7 +27,7 @@ export async function bootClientComponent(componentSource: string, html: string,
   await mkdir(tempDir, { recursive: true });
   const runtimeFile = path.join(tempDir, "runtime-client.mjs");
   const componentFile = path.join(tempDir, "component.mjs");
-  await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+  await writeClientRuntimeModule(runtimeFile);
   await writeFile(
     componentFile,
     componentSource.replace("__RUNTIME__", JSON.stringify(pathToFileURL(runtimeFile).href)),

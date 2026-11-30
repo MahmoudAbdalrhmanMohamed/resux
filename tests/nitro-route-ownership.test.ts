@@ -44,3 +44,10 @@ it("preserves a trailing spread's effective ignore list without repeating the wr
   expect(result).toContain('ignore: [...ignore, "api/**", "routes/**"]');
   expect(withResuxRouteOwnership(result)).toBe(result);
 });
+
+
+it("keeps shorthand ignore properties effective and adds ownership rules once", () => {
+  const result = withResuxRouteOwnership('const ignore = ["custom"]; export default { ignore };');
+  expect(result).toContain('ignore: [...ignore, "api/**", "routes/**"]');
+  expect(withResuxRouteOwnership(result)).toBe(result);
+});

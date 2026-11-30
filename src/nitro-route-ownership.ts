@@ -33,11 +33,11 @@ export function withResuxRouteOwnership(source: string): string {
   }
   if (!ts.isObjectLiteralExpression(expression)) return source;
   const property = [...expression.properties].reverse().find(property =>
-    ts.isPropertyAssignment(property) && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) && property.name.text === "ignore",
+    (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)) && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) && property.name.text === "ignore",
   );
   const patterns = ["api/**", "routes/**"];
   const lastSpread = [...expression.properties].reverse().find(ts.isSpreadAssignment);
-  if (lastSpread && (!property || lastSpread.pos > property.pos)) {
+  if ((lastSpread && (!property || lastSpread.pos > property.pos)) || (property && ts.isShorthandPropertyAssignment(property))) {
     const original = expression.getText(file);
     const wrapped = `(({ ignore = [], ...config }) => ({ ...config, ignore: [...ignore, "api/**", "routes/**"] }))(${original})`;
     return source.slice(0, expression.getStart(file)) + wrapped + source.slice(expression.end);

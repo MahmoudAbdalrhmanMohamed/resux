@@ -9,7 +9,6 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 ### Added
 
 - `resux prepare` now writes `/// <reference path="./.resux/types/imports.d.ts" />` into the app's `env.d.ts` (and new projects start with it), and the generated `imports.d.ts` declares your auto-imports (functions from `composables`, `utils`, `shared` and `server/utils`) as typed globals. Before, a strict `vue-tsc` run reported `Cannot find name` for them. This is types only: nothing changes at runtime, and the client runtime stays at 91.2 KiB gzip.
-- `resuxjs/globals` declares the h3 server helpers `getRouterParam`, `getRouterParams`, `readRawBody`, `readFormData`, `getRequestHeader`, `getRequestHeaders`, `getMethod`, `getRequestURL`, `appendHeader`, `setResponseStatus`, `sendRedirect` and `defineNitroPlugin`, so server handlers type-check without importing them.
 
 ## [1.4.3] - 2026-11-30
 

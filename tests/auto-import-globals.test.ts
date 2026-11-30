@@ -54,13 +54,6 @@ describe("auto-import type globals", () => {
     expect(importsDts).toContain('const catalog: typeof import("../../server/utils/catalog.js")["catalog"];');
   }, 120000);
 
-  it("declares the h3 server helpers in resuxjs/globals", async () => {
-    const globalsSource = await readFile(path.join(process.cwd(), "src", "globals.ts"), "utf8");
-    for (const name of ["getRouterParam", "getRouterParams", "getQuery", "readBody", "readRawBody", "readFormData", "getRequestHeader", "getRequestHeaders", "getMethod", "getRequestURL", "appendHeader", "setResponseStatus", "sendRedirect", "defineNitroPlugin"]) {
-      expect(globalsSource).toContain(`const ${name}:`);
-    }
-  });
-
   it("prepare wires the generated types into the app env.d.ts", async () => {
     const root = await createProject("resux-auto-import-prepare");
 

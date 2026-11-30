@@ -74,18 +74,6 @@ declare global {
   const clearError: () => void;
   const showError: (input: string | Partial<ResuxError>) => never;
   const createError: (input: string | Partial<ResuxError>) => ResuxError;
-  const getRouterParam: (event: EventHandlerEvent, name: string) => string | undefined;
-  const getRouterParams: (event: EventHandlerEvent) => Record<string, string>;
-  const readRawBody: (event: EventHandlerEvent) => Promise<string | undefined>;
-  const readFormData: (event: EventHandlerEvent) => Promise<FormData>;
-  const getRequestHeader: (event: EventHandlerEvent, name: string) => string | undefined;
-  const getRequestHeaders: (event: EventHandlerEvent) => Record<string, string>;
-  const getMethod: (event: EventHandlerEvent) => string;
-  const getRequestURL: (event: EventHandlerEvent) => URL;
-  const appendHeader: (event: EventHandlerEvent, name: string, value: string | readonly string[]) => void;
-  const setResponseStatus: (event: EventHandlerEvent, code: number, message?: string) => void;
-  const sendRedirect: (event: EventHandlerEvent, location: string, code?: number) => Promise<void>;
-  const defineNitroPlugin: (plugin: (nitro: { hooks: { hook: (name: string, handler: (event: EventHandlerEvent) => void) => void } }) => void) => void;
   const useLazyPackage: <T = unknown>(name: string, options?: ResuxLazyPackageOptions) => Promise<T>;
   const useClientPackage: <T = unknown>(name: string, options?: Omit<ResuxLazyPackageOptions, "clientOnly" | "mode">) => Promise<T>;
   const usePackageReady: (name: string) => boolean;

@@ -5872,32 +5872,17 @@ function resolveResuxAssetPath(pathname: string): string | null {
     return pathname.replace(/^\/__resux\//, "client/");
   }
 
-  if (pathname.startsWith("/__resux/plugins/")) {
-    return pathname.replace(/^\/__resux\/plugins\//, "client/plugins/");
-  }
-
-  if (pathname.startsWith("/__resux/middleware/")) {
-    return pathname.replace(/^\/__resux\/middleware\//, "client/middleware/");
-  }
-
-  if (pathname.startsWith("/__resux/handlers/")) {
-    return pathname.replace(/^\/__resux\/handlers\//, "client/handlers/");
-  }
-
-  if (pathname.startsWith("/__resux/vue-islands/")) {
-    return pathname.replace(/^\/__resux\/vue-islands\//, "client/vue-islands/");
-  }
-
-  if (pathname.startsWith("/__resux/chunks/")) {
-    return pathname.replace(/^\/__resux\/chunks\//, "client/chunks/");
-  }
-
-  if (pathname.startsWith("/__resux/assets/")) {
-    return pathname.replace(/^\/__resux\/assets\//, "client/assets/");
+  for (const dir of RESUX_ASSET_PREFIX_DIRS) {
+    if (pathname.startsWith(`/__resux/${dir}/`)) {
+      return pathname.replace(/^\/__resux\//, "client/");
+    }
   }
 
   return null;
 }
+
+// Subdirectories served both from the built client output and from the vite dev server.
+const RESUX_ASSET_PREFIX_DIRS = ["plugins", "middleware", "handlers", "vue-islands", "chunks", "assets"] as const;
 
 function resolveResuxViteAssetUrl(pathname: string): string | null {
   if (pathname === "/__resux/runtime-client.mjs") {
@@ -5907,28 +5892,10 @@ function resolveResuxViteAssetUrl(pathname: string): string | null {
     return "/client-enhancements.mjs";
   }
 
-  if (pathname.startsWith("/__resux/plugins/")) {
-    return pathname.replace(/^\/__resux\/plugins\//, "/plugins/");
-  }
-
-  if (pathname.startsWith("/__resux/middleware/")) {
-    return pathname.replace(/^\/__resux\/middleware\//, "/middleware/");
-  }
-
-  if (pathname.startsWith("/__resux/handlers/")) {
-    return pathname.replace(/^\/__resux\/handlers\//, "/handlers/");
-  }
-
-  if (pathname.startsWith("/__resux/vue-islands/")) {
-    return pathname.replace(/^\/__resux\/vue-islands\//, "/vue-islands/");
-  }
-
-  if (pathname.startsWith("/__resux/chunks/")) {
-    return pathname.replace(/^\/__resux\/chunks\//, "/chunks/");
-  }
-
-  if (pathname.startsWith("/__resux/assets/")) {
-    return pathname.replace(/^\/__resux\/assets\//, "/assets/");
+  for (const dir of RESUX_ASSET_PREFIX_DIRS) {
+    if (pathname.startsWith(`/__resux/${dir}/`)) {
+      return pathname.replace(/^\/__resux\//, "/");
+    }
   }
 
   return null;

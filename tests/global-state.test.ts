@@ -10,6 +10,7 @@ import {
   renderApp,
   type ComponentDefinition
 } from "resuxjs/runtime";
+import { writeClientRuntimeModule } from "./helpers/runtime-fixtures.js";
 
 let runtimeImportCounter = 0;
 
@@ -161,7 +162,7 @@ describe("global state", () => {
     const componentFile = path.join(tempDir, "counter.mjs");
     const runtimeImportUrl = `${pathToFileURL(runtimeFile).href}?test=${nextRuntimeImportQuery()}`;
 
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
     await writeFile(componentFile, `import { createClientComponent } from ${JSON.stringify(runtimeImportUrl)};
 const template = [
   { type: "element", tag: "button", attrs: [], events: [{ name: "click", handler: "increment" }], children: [{ type: "text", value: "Increment" }] },
@@ -259,7 +260,7 @@ export default createClientComponent({ id: "global-client-counter", name: "Globa
     const componentFile = path.join(tempDir, "queue.mjs");
     const runtimeImportUrl = `${pathToFileURL(runtimeFile).href}?test=${nextRuntimeImportQuery()}`;
 
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
     await writeFile(componentFile, `import { createClientComponent } from ${JSON.stringify(runtimeImportUrl)};
 const template = [{ type: "element", tag: "button", attrs: [], events: [{ name: "click", handler: "mutateBoth" }], children: [{ type: "text", value: "Mutate" }] }];
 async function script(ctx) {

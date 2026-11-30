@@ -5,14 +5,14 @@ import { pathToFileURL } from "node:url";
 import { Window } from "happy-dom";
 import { describe, expect, it, vi } from "vitest";
 import { getClientRuntimeSource } from "resuxjs/runtime";
-import { clickRuntimeFixture, createRouteTestResponse, createTestMatchMedia, installRouteTestRuntime, managedTeleportSourceComment, nextRuntimeImportQuery, script, waitForCondition, waitForHtml, waitForSignal } from "./helpers/runtime-fixtures.js";
+import { writeClientRuntimeModule, clickRuntimeFixture, createRouteTestResponse, createTestMatchMedia, installRouteTestRuntime, managedTeleportSourceComment, nextRuntimeImportQuery, script, waitForCondition, waitForHtml, waitForSignal } from "./helpers/runtime-fixtures.js";
 
 describe("client resume loader: routing and prefetch", () => {
   it("ignores same-route link clicks without refetching route payloads", async () => {
     const tempDir = path.join(os.tmpdir(), `resux-same-route-${Date.now()}`);
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
 
     const window = new Window({ url: "http://localhost/" });
     window.document.body.innerHTML = `
@@ -68,7 +68,7 @@ describe("client resume loader: routing and prefetch", () => {
     const tempDir = path.join(os.tmpdir(), `resux-nav-${Date.now()}`);
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
 
     const window = new Window({ url: "http://localhost/" });
     window.document.body.innerHTML = `
@@ -140,7 +140,7 @@ describe("client resume loader: routing and prefetch", () => {
       const tempDir = path.join(os.tmpdir(), `resux-head-normalize-client-${Date.now()}`);
       await mkdir(tempDir, { recursive: true });
       const runtimeFile = path.join(tempDir, "runtime-client.mjs");
-      await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+      await writeClientRuntimeModule(runtimeFile);
 
       const window = new Window({ url: "http://localhost/" });
       window.document.body.innerHTML = `
@@ -214,7 +214,7 @@ describe("client resume loader: routing and prefetch", () => {
     const tempDir = path.join(os.tmpdir(), `resux-same-route-${Date.now()}`);
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
 
     const window = new Window({ url: "http://localhost/about?tab=info" });
     window.document.body.innerHTML = `
@@ -260,7 +260,7 @@ describe("client resume loader: routing and prefetch", () => {
     const tempDir = path.join(os.tmpdir(), `resux-popstate-${Date.now()}`);
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
 
     const window = new Window({ url: "http://localhost/state" });
     window.document.body.innerHTML = `
@@ -318,7 +318,7 @@ describe("client resume loader: routing and prefetch", () => {
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
     const middlewareFile = path.join(tempDir, "auth.client.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
     await writeFile(
       middlewareFile,
       `import { defineResuxRouteMiddleware, defineClientRouteRedirect as navigateTo } from ${JSON.stringify(pathToFileURL(runtimeFile).href)};
@@ -433,7 +433,7 @@ export default defineResuxRouteMiddleware((to, from) => {
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
     const handlerFile = path.join(tempDir, "handler.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
     await writeFile(
       handlerFile,
       `import { createClientComponent } from ${JSON.stringify(pathToFileURL(runtimeFile).href)};
@@ -515,7 +515,7 @@ export default createClientComponent({ id: "m0", name: "Home", file: "Home.vue",
     const tempDir = path.join(os.tmpdir(), `resux-style-nav-${Date.now()}`);
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
 
     const window = new Window({ url: "http://localhost/" });
     window.document.head.innerHTML = '<link data-rx-head="true" rel="stylesheet" href="/styles.css">';
@@ -601,7 +601,7 @@ export default createClientComponent({ id: "m0", name: "Home", file: "Home.vue",
     const tempDir = path.join(os.tmpdir(), `resux-style-head-nav-${Date.now()}`);
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
 
     const window = new Window({ url: "http://localhost/" });
     window.document.head.innerHTML = '<style data-rx-head="true" data-rx-style="m0-0">.home{color:red}</style>';
@@ -656,7 +656,7 @@ export default createClientComponent({ id: "m0", name: "Home", file: "Home.vue",
     const tempDir = path.join(os.tmpdir(), `resux-transition-${Date.now()}`);
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
 
     const window = new Window({ url: "http://localhost/" });
     window.document.body.innerHTML = `
@@ -1045,7 +1045,7 @@ export default createClientComponent({ id: "m0", name: "Home", file: "Home.vue",
     const tempDir = path.join(os.tmpdir(), `resux-media-prefetch-ignore-${Date.now()}`);
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
 
     const window = new Window({ url: "http://localhost/media" });
     window.document.body.innerHTML = `
@@ -1097,7 +1097,7 @@ export default createClientComponent({ id: "m0", name: "Home", file: "Home.vue",
     const tempDir = path.join(os.tmpdir(), `resux-layout-nav-${Date.now()}`);
     await mkdir(tempDir, { recursive: true });
     const runtimeFile = path.join(tempDir, "runtime-client.mjs");
-    await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+    await writeClientRuntimeModule(runtimeFile);
     const deferredHandlerFile = path.join(tempDir, "layout-deferred.mjs");
     const deferredHandlerUrl = pathToFileURL(deferredHandlerFile).href;
     await writeFile(

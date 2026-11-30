@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { Window } from "happy-dom";
-import { getClientRuntimeSource, renderApp, type ComponentDefinition } from "resuxjs/runtime";
+import { getClientRuntimeSource, getClientRuntimeMediaSource, renderApp, type ComponentDefinition } from "resuxjs/runtime";
 
 let runtimeImportCounter = 0;
 export function nextRuntimeImportQuery() {
@@ -32,7 +32,7 @@ export async function installRouteTestRuntime(
   const tempDir = path.join(os.tmpdir(), `resux-route-runtime-${Date.now()}-${nextRuntimeImportQuery()}`);
   await mkdir(tempDir, { recursive: true });
   const runtimeFile = path.join(tempDir, "runtime-client.mjs");
-  await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+  await writeClientRuntimeModule(runtimeFile);
   Object.assign(globalThis, {
     document: window.document,
     window,
@@ -59,6 +59,13 @@ export function createRouteTestResponse(pathname: string, html: string, links: A
   }), { status: 200, headers: { "content-type": "application/json" } });
 }
 
+// The runtime client dynamically imports its managed-media chunk (media.mjs); fixtures that write
+// the runtime to disk must write the chunk next to it or the import rejects.
+export async function writeClientRuntimeModule(runtimeFile: string): Promise<void> {
+  await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+  await writeFile(path.join(path.dirname(runtimeFile), "media.mjs"), getClientRuntimeMediaSource(), "utf8");
+}
+
 export async function createClientRuntimeFixture(
   prefix: string,
   moduleSource: (runtimeUrl: string) => string,
@@ -67,7 +74,7 @@ export async function createClientRuntimeFixture(
   await mkdir(tempDir, { recursive: true });
   const runtimeFile = path.join(tempDir, "runtime-client.mjs");
   const handlerFile = path.join(tempDir, "handler.mjs");
-  await writeFile(runtimeFile, getClientRuntimeSource(), "utf8");
+  await writeClientRuntimeModule(runtimeFile);
   const runtimeUrl = pathToFileURL(runtimeFile).href;
   await writeFile(handlerFile, moduleSource(runtimeUrl), "utf8");
   return { runtimeUrl, handlerUrl: pathToFileURL(handlerFile).href };

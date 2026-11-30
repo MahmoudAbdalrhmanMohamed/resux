@@ -5895,6 +5895,9 @@ function resolveResuxViteAssetUrl(pathname: string): string | null {
   if (pathname === "/__resux/runtime-client.mjs") {
     return "/runtime-client.mjs";
   }
+  if (pathname === "/__resux/media.mjs") {
+    return "/media.mjs";
+  }
   if (pathname === "/__resux/client-enhancements.mjs") {
     return "/client-enhancements.mjs";
   }

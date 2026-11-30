@@ -1100,9 +1100,7 @@ function applyPatches(scopeId, patches, options = {}) {
     replayDeferredManagedTeleportPatches(flushDeferredManagedTeleports());
   }
   if (needsLazyImageActivation) {
-    activateDeferredLazyMedia();
-    applyReducedMotionVideoPreference();
-    initializeManagedVideoControls();
+    initializeManagedMediaContent();
   }
   if (needsDelegatedEventRegistration) registerDelegatedEventsFromDom(document);
   if (pendingClientChildren.size > 0) void mountClientChildren(document);

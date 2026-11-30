@@ -46,7 +46,14 @@ describe("content-hashed runtime client", () => {
     const hashedFiles = (await readdir(path.join(client, "runtime"))).filter((name) => /^runtime-client\.[0-9a-f]{10}\.mjs$/.test(name));
     expect(hashedFiles).toHaveLength(1);
     const hashedBytes = await readFile(path.join(client, "runtime", hashedFiles[0]), "utf8");
-    expect(hashedBytes.length).toBeGreaterThan(100000);
+    // The hashed entry re-exports the eager runtime from a Rollup chunk; the media handlers
+    // live in a separate lazily imported media chunk.
+    const chunkRef = hashedBytes.match(/from"\.\.\/chunks\/(runtime-client-[^"]+\.mjs)"/);
+    expect(chunkRef).not.toBeNull();
+    const eagerBytes = await readFile(path.join(client, "chunks", chunkRef![1]), "utf8");
+    expect(eagerBytes.length).toBeGreaterThan(100000);
+    const mediaChunks = (await readdir(path.join(client, "chunks"))).filter((name) => /^media-[^/]+\.mjs$/.test(name));
+    expect(mediaChunks).toHaveLength(1);
     // The wrapper keeps pages cached by an older release working and, unlike a byte copy, stays correct
     // when the entry imports sibling chunks through depth-relative specifiers.
     expect(await readFile(path.join(client, "runtime-client.mjs"), "utf8")).toBe(`import "./runtime/${hashedFiles[0]}";\n`);
@@ -98,7 +105,12 @@ describe("content-hashed runtime client", () => {
     const asset = await fetch(`${origin}${urls[0]}`);
     expect(asset.status).toBe(200);
     expect(asset.headers.get("content-type")).toContain("javascript");
-    expect((await asset.text()).length).toBeGreaterThan(100000);
+    const stubSource = await asset.text();
+    const servedChunkRef = stubSource.match(/from"\.\.\/chunks\/(runtime-client-[^"]+\.mjs)"/);
+    expect(servedChunkRef).not.toBeNull();
+    const eagerAsset = await fetch(`${origin}/__resux/chunks/${servedChunkRef![1]}`);
+    expect(eagerAsset.status).toBe(200);
+    expect((await eagerAsset.text()).length).toBeGreaterThan(100000);
     const legacy = await fetch(`${origin}/__resux/runtime-client.mjs`);
     expect(legacy.status).toBe(200);
     const hashedName = urls[0].split("/").pop()!;

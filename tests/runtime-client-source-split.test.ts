@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
-import { getClientRuntimeSource } from "../src/runtime/index.js";
+import { getClientRuntimeMediaSource, getClientRuntimeSource } from "../src/runtime/index.js";
 
 const runtimeDir = new URL("../src/runtime/", import.meta.url);
 const partsDir = new URL("client-source/", runtimeDir);
@@ -20,9 +20,16 @@ describe("client runtime source is split into parts", () => {
   it("joins the parts into one script with the package registry and transition tags filled in", () => {
     const source = getClientRuntimeSource();
     expect(source.startsWith("\nconst scopeCache = new Map();")).toBe(true);
-    expect(source.endsWith("installResux();\n")).toBe(true);
+    expect(source).toContain("installResux();\n");
+    // The eager runtime ends with the shared exports the lazy media chunk imports back.
+    expect(source).toContain("export { dispatchManagedEvent, escapeHtml, escapeAttribute, isManagedMediaDebugEnabled, logManagedMediaDebug, managedPageLoadReady, RESUX_LAZY_PLACEHOLDER_SRC, RESUX_DEFAULT_PLACEHOLDER_SRC };");
     expect(source).toContain("const resuxPackageImporters = ");
     expect(source).toMatch(/const unsafeClientTransitionContainerTags = new Set\(\[.*\]\);/);
     expect(source).not.toContain("${");
+
+    const media = getClientRuntimeMediaSource();
+    expect(media).toContain('from "./runtime-client.mjs"');
+    expect(media).toContain("function installManagedMedia(");
+    expect(media).toContain("export {");
   });
 });

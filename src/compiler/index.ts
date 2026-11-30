@@ -18,6 +18,7 @@ import { withResuxKitContext } from "../kit/index.js";
 import { isPathWithinBoundary } from "../security/path-boundary.js";
 import { isHalalScannedJsonFile } from "../halal-core/scanner/scanContent.js";
 import {
+  getClientRuntimeMediaSource,
   getClientRuntimeSource,
   type ComponentStyle,
   type ElementTemplateNode,
@@ -920,7 +921,9 @@ async function buildClientAssets(
 ): Promise<string> {
   const inputRoot = path.join(outDir, "vite-client");
   const runtimeInput = await writeViteClientRuntime(outDir, packageRegistry);
-  const runtimeClientFile = createRuntimeClientFileName(await readFile(runtimeInput, "utf8"), [
+  const runtimeClientFile = createRuntimeClientFileName(
+    (await readFile(runtimeInput, "utf8")) + "\n" + getClientRuntimeMediaSource(),
+    [
     "vue",
     "resuxjs",
     ...packageRegistry.declared
@@ -1066,6 +1069,7 @@ async function writeViteClientRuntime(
     }),
     "utf8",
   );
+  await writeFile(path.join(outDir, "vite-client", "media.mjs"), getClientRuntimeMediaSource(), "utf8");
   return runtimeInput;
 }
 

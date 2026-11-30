@@ -1,0 +1,112 @@
+// Lazy gateway for the managed media module (media.mjs). The capture listener preserves the
+// synchronous error-swallowing behavior for every image/video while the module chunk loads.
+export const clientRuntimeMediaGateway = String.raw`
+const MANAGED_MEDIA_EVENT_TYPES = ["load", "error", "loadedmetadata", "loadeddata", "canplay", "play", "pause"];
+let managedMediaModule = null;
+let managedMediaModulePromise = null;
+const pendingManagedMediaEvents = [];
+function loadManagedMediaModule() {
+  if (!managedMediaModulePromise) {
+    managedMediaModulePromise = import("./media.mjs").then((module) => {
+      managedMediaModule = module;
+      for (const managedType of MANAGED_MEDIA_EVENT_TYPES) {
+        document.removeEventListener(managedType, handleManagedMediaEventCapture, true);
+      }
+      module.installManagedMedia(pendingManagedMediaEvents.splice(0));
+      return module;
+    });
+  }
+  return managedMediaModulePromise;
+}
+function handleManagedMediaEventCapture(event) {
+  if (managedMediaModule) {
+    return;
+  }
+  const managedType = event && event.type;
+  const target = event && event.target;
+  if (!target || !target.tagName) {
+    return;
+  }
+  const tag = String(target.tagName).toLowerCase();
+  if (managedType === "error") {
+    if (tag !== "img" && tag !== "source" && tag !== "video") {
+      return;
+    }
+    const delegatedErrorTarget = target.closest ? target.closest("[data-rx-on-error]") : null;
+    if (!delegatedErrorTarget) {
+      if (typeof event.preventDefault === "function") {
+        event.preventDefault();
+      }
+      if (typeof event.stopImmediatePropagation === "function") {
+        event.stopImmediatePropagation();
+      } else if (typeof event.stopPropagation === "function") {
+        event.stopPropagation();
+      }
+    }
+  } else if (managedType === "load") {
+    if (tag !== "img") {
+      return;
+    }
+  } else if (tag !== "video") {
+    return;
+  }
+  if (pendingManagedMediaEvents.length > 200) {
+    pendingManagedMediaEvents.shift();
+  }
+  pendingManagedMediaEvents.push(event);
+  void loadManagedMediaModule();
+}
+function rootHasManagedMedia(root) {
+  const scope = root && typeof root.querySelector === "function" ? root : document;
+  return Boolean(scope.querySelector("img, video, source"));
+}
+function initializeManagedMediaContent(root = document, options = {}) {
+  if (options.dispatchPageEvents !== false) {
+    dispatchPageReadyEvent(root);
+  }
+  if (!managedMediaModulePromise && !rootHasManagedMedia(root)) {
+    return;
+  }
+  void loadManagedMediaModule().then((module) => {
+    module.activateDeferredLazyMedia(root);
+    module.applyManagedVideoDefaultSpeeds(root);
+    module.applyReducedMotionVideoPreference(root);
+    module.initializeManagedVideoControls(root);
+  });
+}
+`;
+
+// Appended to the media module: registers the real listeners and replays the queued events.
+export const clientRuntimeMediaInstall = String.raw`
+function installManagedMedia(queuedEvents = []) {
+  document.addEventListener("load", handleManagedMediaLoad, true);
+  document.addEventListener("error", handleManagedMediaError, true);
+  document.addEventListener("loadedmetadata", handleManagedVideoReady, true);
+  document.addEventListener("loadeddata", handleManagedVideoReady, true);
+  document.addEventListener("canplay", handleManagedVideoReady, true);
+  document.addEventListener("play", handleManagedVideoPlaybackState, true);
+  document.addEventListener("pause", handleManagedVideoPlaybackState, true);
+  for (const queuedEvent of queuedEvents) {
+    try {
+      const queuedType = queuedEvent && queuedEvent.type;
+      if (queuedType === "load") {
+        handleManagedMediaLoad(queuedEvent);
+      } else if (queuedType === "error") {
+        handleManagedMediaError(queuedEvent);
+      } else if (queuedType === "play" || queuedType === "pause") {
+        handleManagedVideoPlaybackState(queuedEvent);
+      } else {
+        handleManagedVideoReady(queuedEvent);
+      }
+    } catch {
+    }
+  }
+}
+
+export { activateDeferredLazyMedia, applyManagedVideoDefaultSpeeds, applyReducedMotionVideoPreference, initializeManagedVideoControls, installManagedMedia };
+`;
+
+// Appended to the runtime client entry so the media chunk can share these helpers.
+export const clientRuntimeMediaSharedExports = `
+export { dispatchManagedEvent, escapeHtml, escapeAttribute, isManagedMediaDebugEnabled, logManagedMediaDebug, managedPageLoadReady, RESUX_LAZY_PLACEHOLDER_SRC, RESUX_DEFAULT_PLACEHOLDER_SRC };
+`;

@@ -1276,10 +1276,7 @@ function cleanupManagedTeleports(root) {
 
 function initializeManagedRuntimeContent(root = document, options = {}) {
   void mountVueIslands(root);
-  activateDeferredLazyMedia(root, { dispatchPageEvents: options.dispatchPageEvents !== false });
-  applyManagedVideoDefaultSpeeds(root);
-  applyReducedMotionVideoPreference(root);
-  initializeManagedVideoControls(root);
+  initializeManagedMediaContent(root, { dispatchPageEvents: options.dispatchPageEvents !== false });
   registerDelegatedEventsFromDom(root);
 }
 

@@ -84,6 +84,9 @@ export async function collectRuntimeMetrics() {
   if (typeof runtimeModule.getClientRuntimeSource !== "function") {
     throw new Error("dist/runtime/index.js does not export getClientRuntimeSource().");
   }
+  if (typeof runtimeModule.getClientRuntimeMediaSource !== "function") {
+    throw new Error("dist/runtime/index.js does not export getClientRuntimeMediaSource().");
+  }
   if (typeof resumeModule.getStaticResumeBootstrapSource !== "function" || typeof resumeModule.getResumeBootstrapData !== "function") {
     throw new Error("dist/runtime/resume.js does not export getStaticResumeBootstrapSource() and getResumeBootstrapData().");
   }
@@ -95,6 +98,7 @@ export async function collectRuntimeMetrics() {
     directoryBytes(distRuntimeDirectory)
   ]);
   const clientRuntime = runtimeModule.getClientRuntimeSource();
+  const mediaRuntime = runtimeModule.getClientRuntimeMediaSource();
   const maxResumeEventNames = resumeModule.RESUX_RESUME_BOOTSTRAP_MAX_EVENT_NAMES;
   const maxResumeEventNameLength = resumeModule.RESUX_RESUME_BOOTSTRAP_MAX_EVENT_NAME_LENGTH;
   if (!Number.isInteger(maxResumeEventNames) || maxResumeEventNames <= 0) {
@@ -127,6 +131,8 @@ export async function collectRuntimeMetrics() {
     distRuntimeTotalBytes: distRuntimeDirectoryStats.total,
     generatedClientRuntimeBytes: Buffer.byteLength(clientRuntime),
     generatedClientRuntimeGzipBytes: gzipSync(clientRuntime).byteLength,
+    generatedMediaRuntimeBytes: Buffer.byteLength(mediaRuntime),
+    generatedMediaRuntimeGzipBytes: gzipSync(mediaRuntime).byteLength,
     generatedResumeBootstrapBytes: Buffer.byteLength(resumeBootstrap),
     generatedResumeBootstrapGzipBytes: gzipSync(resumeBootstrap).byteLength,
     generatedResumeBootstrapEventNames: worstCaseEventNames.length,
@@ -176,6 +182,8 @@ function renderMarkdown(metrics, budgets) {
     ["Built runtime directory", "distRuntimeTotalBytes"],
     ["Generated browser runtime", "generatedClientRuntimeBytes"],
     ["Generated browser runtime (gzip)", "generatedClientRuntimeGzipBytes"],
+    ["Generated media runtime (lazy)", "generatedMediaRuntimeBytes"],
+    ["Generated media runtime (lazy, gzip)", "generatedMediaRuntimeGzipBytes"],
     ["Resume-first bootstrap", "generatedResumeBootstrapBytes"],
     ["Resume-first bootstrap (gzip)", "generatedResumeBootstrapGzipBytes"]
   ];
@@ -211,6 +219,8 @@ function renderText(metrics, budgets) {
     `built runtime directory: ${formatBytes(metrics.distRuntimeTotalBytes)}`,
     `generated client runtime: ${formatBytes(metrics.generatedClientRuntimeBytes)}`,
     `generated client runtime gzip: ${formatBytes(metrics.generatedClientRuntimeGzipBytes)}`,
+    `generated media runtime (lazy): ${formatBytes(metrics.generatedMediaRuntimeBytes)}`,
+    `generated media runtime gzip (lazy): ${formatBytes(metrics.generatedMediaRuntimeGzipBytes)}`,
     `resume-first bootstrap: ${formatBytes(metrics.generatedResumeBootstrapBytes)} (worst-case ${metrics.generatedResumeBootstrapEventNames} event names × ${metrics.generatedResumeBootstrapEventNameLength} chars)`,
     `resume-first bootstrap gzip: ${formatBytes(metrics.generatedResumeBootstrapGzipBytes)}`,
     failures.length === 0 ? "runtime budgets: pass" : `runtime budgets: fail\n${failures.join("\n")}`

@@ -1996,6 +1996,16 @@ async function upgradeNitroConfigForResux(configFile: string): Promise<void> {
     );
   }
 
+  if (
+    !updated.includes('"/__resux/runtime/**"') &&
+    updated.includes('"/api/**":')
+  ) {
+    updated = updated.replace(
+      /(\s+)\"\/api\/\*\*\":\s*\{/,
+      `    "/__resux/runtime/**": {\n      headers: {\n        "cache-control": "public, max-age=31536000, immutable"\n      }\n    },\n$1"/api/**": {`,
+    );
+  }
+
   if (!/^\s*alias\s*:/m.test(updated)) {
     updated = updated.replace(
       /(export\s+default\s+(?:defineNitroConfig\s*\(\s*)?\{)/,

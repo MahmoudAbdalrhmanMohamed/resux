@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { buildProject } from "resuxjs/compiler";
+import { runResuxCli } from "../src/cli.ts";
 import { createResuxNodeHandler } from "resuxjs/node";
 
 const closers: Array<() => Promise<void>> = [];
@@ -97,5 +98,26 @@ describe("content-hashed runtime client", () => {
     expect((await asset.text()).length).toBeGreaterThan(100000);
     const legacy = await fetch(`${origin}/__resux/runtime-client.mjs`);
     expect(legacy.status).toBe(200);
+  }, 120000);
+
+  it("adds a long-cache rule for the hashed folder to an existing nitro.config.ts, once", async () => {
+    const root = path.join(os.tmpdir(), `resux-hashed-runtime-config-${Date.now()}`);
+    await write(root, "package.json", JSON.stringify({ name: "cfg", private: true, type: "module", dependencies: { resuxjs: "workspace:*" } }));
+    await write(root, "pages/index.vue", "<template><main>Home</main></template>");
+    await write(root, "resux.config.ts", "export default defineResuxConfig({})\n");
+    await write(
+      root,
+      "nitro.config.ts",
+      `export default {\n  routeRules: {\n    "/__resux/runtime-client.mjs": { headers: { "cache-control": "public, max-age=31536000, immutable" } },\n    "/api/**": { headers: { "cache-control": "no-store" } }\n  }\n};\n`,
+    );
+    await runResuxCli(["prepare", root]);
+    const once = await readFile(path.join(root, "nitro.config.ts"), "utf8");
+    expect(once).toContain('"/__resux/runtime/**"');
+    await runResuxCli(["prepare", root]);
+    const twice = await readFile(path.join(root, "nitro.config.ts"), "utf8");
+    expect(twice.match(/"\/__resux\/runtime\/\*\*"/g)).toHaveLength(1);
+    const template = await readFile(path.resolve(__dirname, "../templates/default/nitro.config.ts"), "utf8");
+    expect(template).toContain('"/__resux/runtime/**"');
+    expect(template).toMatch(/^\s*compressPublicAssets: true,$/m);
   }, 120000);
 });

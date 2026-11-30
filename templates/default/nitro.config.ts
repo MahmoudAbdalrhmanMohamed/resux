@@ -11,6 +11,8 @@ function getServerPlugins(): string[] {
 
 export default {
   compatibilityDate: "2026-05-02",
+  // Writes .br and .gz copies of compressible public files, the runtime client included, at build time.
+  compressPublicAssets: true,
   // Same "@/" and "~/" app-root aliases the Vite client build and resux start use,
   // so server handlers can import them in the built Nitro output too.
   alias: {
@@ -78,6 +80,11 @@ export default {
       }
     },
     "/__resux/runtime-client.mjs": {
+      headers: {
+        "cache-control": "public, max-age=31536000, immutable"
+      }
+    },
+    "/__resux/runtime/**": {
       headers: {
         "cache-control": "public, max-age=31536000, immutable"
       }

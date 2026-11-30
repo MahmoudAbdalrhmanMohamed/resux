@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+### Fixed
+
+- An existing project's generated `.resux-nitro/handler.ts` from an older Resux version is now replaced with the current one when it is unchanged, so relative `/api` fetches during server render and static prerender use the in-process Nitro handler without regenerating the file by hand. A handler that was edited is never touched.
+
 ## [1.4.2] - 2026-11-29
 
 Patch release. State that cannot survive a resume is now rejected, and two silent drops now warn. Install it with `npm install resuxjs@1.4.2`.

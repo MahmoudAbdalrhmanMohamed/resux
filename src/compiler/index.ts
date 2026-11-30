@@ -4081,7 +4081,7 @@ function createServerUtilsImportLines(file: string, source: string, serverUtils:
   const lines: string[] = [];
   for (const entry of serverUtils) {
     const names = entry.names.filter((name) => {
-      if (declared.has(name) || taken.has(name) || !new RegExp(`\\b${name}\\b`).test(source)) {
+      if (declared.has(name) || taken.has(name) || !new RegExp(`(?<![\\w$])${name.replace(/\$/g, "\\$")}(?![\\w$])`).test(source)) {
         return false;
       }
       taken.add(name);

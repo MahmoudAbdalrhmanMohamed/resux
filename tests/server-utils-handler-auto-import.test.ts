@@ -72,6 +72,15 @@ describe("server/utils auto-import in server handlers", () => {
     expect(await handler({ path: "/api/s", method: "GET", query: {}, params: {}, node: {} })).toBe("undefined");
   }, 60000);
 
+  it("handles util names that start with a dollar sign", async () => {
+    const serverDir = await buildFixture("dollar", {
+      "server/utils/money.ts": `export function $fmt(n: number) { return "$" + n; }\n`,
+      "server/api/m.get.ts": `export default defineEventHandler(() => $fmt(5));\n`,
+    });
+    const handler = await loadHandler(serverDir, "h0");
+    expect(await handler({ path: "/api/m", method: "GET", query: {}, params: {}, node: {} })).toBe("$5");
+  }, 60000);
+
   it("also reaches server middleware", async () => {
     const serverDir = await buildFixture("mw", {
       "server/utils/tag.ts": `export function tag() { return "mw-util"; }\n`,

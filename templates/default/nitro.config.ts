@@ -20,8 +20,8 @@ export default {
     "~": process.cwd()
   },
   // Resux uses top-level /plugins, /modules, and /middleware for app features.
-  // Nitro auto-scans these folders too, so exclude only top-level Resux folders.
-  ignore: ["./plugins/**", "./modules/**", "./middleware/**"],
+  // Nitro auto-scans these folders too. Resux owns api/routes so handlers receive the Resux event shape.
+  ignore: ["./plugins/**", "./modules/**", "./middleware/**", "api/**", "routes/**"],
   // Keep Nitro discovery scoped to the generated adapter directory and server directory.
   scanDirs: [".resux-nitro", "server"],
   plugins: getServerPlugins(),

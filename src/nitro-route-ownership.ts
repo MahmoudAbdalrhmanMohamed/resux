@@ -70,7 +70,7 @@ export function withResuxRouteOwnership(source: string): string {
   if (property && ts.isPropertyAssignment(property)) {
     const value = property.initializer;
     if (ts.isArrayLiteralExpression(value)) return withArrayRules(source, value);
-    const replacement = `[...(${value.getText(file)}), "api/**", "routes/**"]`;
+    const replacement = `[...((${value.getText(file)}) ?? []), "api/**", "routes/**"]`;
     return source.slice(0, value.getStart(file)) + replacement + source.slice(value.end);
   }
   const position = object.getStart(file) + 1;

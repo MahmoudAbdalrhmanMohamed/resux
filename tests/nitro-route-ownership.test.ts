@@ -14,7 +14,7 @@ export default defineNitroConfig({ nested: { ignore: ["nested"] }, "ignore": [".
 it("keeps computed ignore expressions and is idempotent", () => {
   const source = 'export default { ignore: customIgnores.filter(Boolean), plugins: [] }';
   const result = withResuxRouteOwnership(source);
-  expect(result).toContain('[...(customIgnores.filter(Boolean)), "api/**", "routes/**"]');
+  expect(result).toContain('[...((customIgnores.filter(Boolean)) ?? []), "api/**", "routes/**"]');
   expect(withResuxRouteOwnership(result)).toBe(result);
 });
 
@@ -50,4 +50,10 @@ it("keeps shorthand ignore properties effective and adds ownership rules once", 
   const result = withResuxRouteOwnership('const ignore = ["custom"]; export default { ignore };');
   expect(result).toContain('ignore: [...ignore, "api/**", "routes/**"]');
   expect(withResuxRouteOwnership(result)).toBe(result);
+});
+
+it("treats an optional computed ignore value as an empty list", () => {
+  const result = withResuxRouteOwnership('export default { ignore: undefined };');
+  const evaluate = new Function(result.replace('export default', 'return'));
+  expect(evaluate().ignore).toEqual(["api/**", "routes/**"]);
 });

@@ -2222,6 +2222,8 @@ export default defineNitroConfig({
   cloudflare: {
     nodeCompat: true
   },
+  // Writes .br and .gz copies of compressible public files, the runtime client included, at build time.
+  compressPublicAssets: true,
   // Resux uses top-level /plugins, /modules, and /middleware for app features.
   // Nitro auto-scans these folders too, so exclude only top-level Resux folders.
   ignore: ["./plugins/**", "./modules/**", "./middleware/**", "assets/**"],

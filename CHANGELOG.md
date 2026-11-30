@@ -14,6 +14,8 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 ### Changed
 
 - A browser bundle that imports a single helper from `resuxjs/runtime` (for example `useRoute`, `createError` or `watch`) no longer keeps the reactivity core alive because of four module-level calls. They are now marked pure. Measured with rolldown, the bundler Vite 8 uses: `useRoute` 3,497 B to 1,315 B gzip, `createError` 3,627 B to 1,449 B, `watch` 3,134 B to 1,250 B. Behavior is unchanged. This does not change the prebuilt `/__resux/runtime-client.mjs` that every page loads.
+- New projects (and `resux check --fix` on a project without a `nitro.config.ts`) now get `compressPublicAssets: true` in `nitro.config.ts`. The 202,945 B runtime client is then written as `.br` (51,168 B) and `.gz` (59,604 B) next to the original and served with `Content-Encoding` on the node-server preset; without it, it was sent uncompressed. The public output grows (showcase: 514,926 B to 807,993 B on disk). Existing projects keep their own `nitro.config.ts`: add the line to get the same.
+
 
 ### Fixed
 

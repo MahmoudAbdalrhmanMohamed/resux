@@ -388,6 +388,13 @@ interface SupportModuleTranspileOptions {
   rewriteImports?: Record<string, string>;
   /** Compile project files this module imports by relative path or "@/" and "~/" into the build output. */
   userImports?: { outDir: string; supportDir: string; cacheBust?: string };
+  /** server/utils exports a server file may use without importing them. */
+  serverUtils?: ServerUtilExports[];
+}
+
+interface ServerUtilExports {
+  file: string;
+  names: string[];
 }
 
 export async function buildProject(appRoot: string, outDir = path.join(appRoot, ".resux"), options: BuildOptions = {}): Promise<BuildResult> {
@@ -570,8 +577,9 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
       }
       return compiled;
     });
-    const serverMiddleware = serverMiddlewareFiles.map((file, middlewareIndex) => compileServerMiddlewareFile(file, middlewareIndex, absoluteOut, cacheBust));
-    const serverHandlers = uniqueServerHandlers(serverHandlerFiles).map((record, handlerIndex) => compileServerHandlerFile(record.file, handlerIndex, record.path, absoluteOut, cacheBust, record.method));
+    const serverUtils = await collectServerUtilExports(absoluteRoot);
+    const serverMiddleware = serverMiddlewareFiles.map((file, middlewareIndex) => compileServerMiddlewareFile(file, middlewareIndex, absoluteOut, cacheBust, serverUtils));
+    const serverHandlers = uniqueServerHandlers(serverHandlerFiles).map((record, handlerIndex) => compileServerHandlerFile(record.file, handlerIndex, record.path, absoluteOut, cacheBust, record.method, serverUtils));
     const app = appFile ? compiledByFile.get(appFile) : undefined;
     const error = errorFile ? compiledByFile.get(errorFile) : undefined;
     await hooks.callHook("components:extend", { components: components as unknown as Array<Record<string, unknown>> });
@@ -4003,18 +4011,19 @@ function compileMiddlewareFile(file: string, index: number, outDir: string, cach
   };
 }
 
-function compileServerMiddlewareFile(file: string, index: number, outDir: string, cacheBust?: string): CompiledServerMiddleware {
+function compileServerMiddlewareFile(file: string, index: number, outDir: string, cacheBust?: string, serverUtils: ServerUtilExports[] = []): CompiledServerMiddleware {
   return {
     id: `s${index}`,
     file,
     source: transpileSupportModule(file, {
       prefix: `import { defineServerMiddleware, defineEventHandler, eventHandler, readBody, getQuery, setHeader } from "resuxjs/runtime";\n`,
       userImports: { outDir, cacheBust, supportDir: "request-middleware" },
+      serverUtils,
     })
   };
 }
 
-function compileServerHandlerFile(file: string, index: number, routePath: string, outDir: string, cacheBust?: string, method?: string): ServerHandlerRecord {
+function compileServerHandlerFile(file: string, index: number, routePath: string, outDir: string, cacheBust?: string, method?: string, serverUtils: ServerUtilExports[] = []): ServerHandlerRecord {
   const params = collectRouteParams(routePath);
 
   return {
@@ -4026,6 +4035,7 @@ function compileServerHandlerFile(file: string, index: number, routePath: string
     source: transpileSupportModule(file, {
       prefix: `import { defineEventHandler, eventHandler, readBody, getQuery, setHeader } from "resuxjs/runtime";\n`,
       userImports: { outDir, cacheBust, supportDir: "handlers" },
+      serverUtils,
     })
   };
 }
@@ -4035,9 +4045,10 @@ function transpileSupportModule(file: string, input: string | SupportModuleTrans
   const options: SupportModuleTranspileOptions = typeof input === "string"
     ? { prefix: input }
     : input;
+  const withServerUtils = `${createServerUtilsImportLines(file, source, options.serverUtils ?? [])}${source}`;
   const rewrittenSource = options.userImports
-    ? rewriteSupportModuleUserImports(rewriteSupportModuleImports(source, options.rewriteImports), file, options.userImports)
-    : rewriteSupportModuleImports(source, options.rewriteImports);
+    ? rewriteSupportModuleUserImports(rewriteSupportModuleImports(withServerUtils, options.rewriteImports), file, options.userImports)
+    : rewriteSupportModuleImports(withServerUtils, options.rewriteImports);
   const autoImportPrefix = createSupportModuleAutoImportPrefix(file, rewrittenSource, options.autoImports ?? []);
   return ts.transpileModule(`${options.prefix ?? ""}${autoImportPrefix}${rewrittenSource}`, {
     compilerOptions: {
@@ -4046,6 +4057,42 @@ function transpileSupportModule(file: string, input: string | SupportModuleTrans
       importsNotUsedAsValues: ts.ImportsNotUsedAsValues.Remove
     }
   }).outputText;
+}
+
+// server/utils exports are auto-imported into server handlers and server middleware only. The import is a normal
+// relative import, so the usual user-import rewrite compiles the util file and its own imports into the build output.
+async function collectServerUtilExports(root: string): Promise<ServerUtilExports[]> {
+  const entries: ServerUtilExports[] = [];
+  for (const file of await discoverSupportTsFiles(root, path.join("server", "utils"))) {
+    const names = collectNamedExportsFromSource(file, await readFile(file, "utf8"));
+    if (names.length > 0) {
+      entries.push({ file, names });
+    }
+  }
+  return entries;
+}
+
+function createServerUtilsImportLines(file: string, source: string, serverUtils: ServerUtilExports[]): string {
+  if (!serverUtils.length) {
+    return "";
+  }
+  const declared = collectSupportModuleTopLevelBindings(file, source);
+  const taken = new Set<string>();
+  const lines: string[] = [];
+  for (const entry of serverUtils) {
+    const names = entry.names.filter((name) => {
+      if (declared.has(name) || taken.has(name) || !new RegExp(`\\b${name}\\b`).test(source)) {
+        return false;
+      }
+      taken.add(name);
+      return true;
+    });
+    if (names.length > 0) {
+      const specifier = relativeImportPath(path.dirname(file), entry.file.replace(/\.[cm]?[tj]s$/, ""));
+      lines.push(`import { ${names.join(", ")} } from ${JSON.stringify(specifier)};`);
+    }
+  }
+  return lines.length ? `${lines.join(" ")} ` : "";
 }
 
 const USER_MODULE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx"]);

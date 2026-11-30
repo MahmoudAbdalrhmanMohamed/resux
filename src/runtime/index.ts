@@ -820,9 +820,9 @@ type ResuxAsyncContextStorage = {
 };
 
 let activeResuxApp: ResuxAppLike | null = null;
-const fallbackResuxError = ref<ResuxError | null>(null);
+const fallbackResuxError = /* @__PURE__ */ ref<ResuxError | null>(null);
 const resuxErrorByApp = new WeakMap<ResuxAppLike, Ref<ResuxError | null>>();
-const resuxAsyncContextStorage = createResuxAsyncContextStorage();
+const resuxAsyncContextStorage = /* @__PURE__ */ createResuxAsyncContextStorage();
 
 function createResuxAsyncContextStorage(): ResuxAsyncContextStorage | null {
   const maybeProcess = typeof process !== "undefined"

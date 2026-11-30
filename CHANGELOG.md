@@ -10,6 +10,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 - `resux prepare` now writes `/// <reference path="./.resux/types/imports.d.ts" />` into the app's `env.d.ts` (and new projects start with it), and the generated `imports.d.ts` declares your auto-imports (functions from `composables`, `utils`, `shared` and `server/utils`) as typed globals. Before, a strict `vue-tsc` run reported `Cannot find name` for them. This is types only: nothing changes at runtime, and the client runtime stays at 91.2 KiB gzip.
 
+### Changed
+
+- A browser bundle that imports a single helper from `resuxjs/runtime` (for example `useRoute`, `createError` or `watch`) no longer keeps the reactivity core alive because of four module-level calls. They are now marked pure. Measured with rolldown, the bundler Vite 8 uses: `useRoute` 3,497 B to 1,315 B gzip, `createError` 3,627 B to 1,449 B, `watch` 3,134 B to 1,250 B. Behavior is unchanged. This does not change the prebuilt `/__resux/runtime-client.mjs` that every page loads.
+
 ## [1.4.3] - 2026-11-30
 
 Patch release. It fixes how server handlers behave in the built output and in static builds, adds `.json` imports for server handlers, and passes attributes through a root component. Install it with `npm install resuxjs@1.4.3`.

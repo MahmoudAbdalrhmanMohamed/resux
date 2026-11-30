@@ -27,6 +27,7 @@ import type { ResuxModuleContributions } from "./core/module-container.js";
 import { createResux } from "./core/resux.js";
 import { normalizeResuxGeneratedPath } from "./core/config.js";
 import { runCreateResux } from "./create.js";
+import { createServerHandlerErrorResponse } from "./server-handler-error.js";
 import { upgradeLegacyNitroHandler } from "./nitro-handler-upgrade.js";
 import {
   applyDeploymentPostBuild,
@@ -5391,9 +5392,22 @@ async function serveServerHandler(
     return false;
   }
 
-  const result = await matched.route.handler(
-    createServerEvent(request, response, requestUrl, matched.params),
-  );
+  let result: unknown;
+  try {
+    result = await matched.route.handler(
+      createServerEvent(request, response, requestUrl, matched.params),
+    );
+  } catch (error) {
+    const errorResponse = createServerHandlerErrorResponse(error);
+    if (!errorResponse || response.headersSent || response.writableEnded) {
+      throw error;
+    }
+    response.writeHead(errorResponse.statusCode, {
+      "content-type": "application/json; charset=utf-8",
+    });
+    response.end(errorResponse.body);
+    return true;
+  }
 
   if (response.writableEnded) {
     return true;

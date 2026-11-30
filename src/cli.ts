@@ -29,6 +29,7 @@ import { normalizeResuxGeneratedPath } from "./core/config.js";
 import { runCreateResux } from "./create.js";
 import { createServerHandlerErrorResponse } from "./server-handler-error.js";
 import { upgradeLegacyNitroHandler } from "./nitro-handler-upgrade.js";
+import { withResuxRouteOwnership } from "./nitro-route-ownership.js";
 import {
   applyDeploymentPostBuild,
   resolveDeployment,
@@ -1974,7 +1975,7 @@ async function upgradeNitroConfigForResux(configFile: string): Promise<void> {
     return;
   }
 
-  let updated = source;
+  let updated = withResuxRouteOwnership(source);
 
   const resuxClientAssetBlock =
     /dir:\s*["']\.resux\/client["']\s*,\s*\n\s*baseURL:\s*["']\/__resux["']\s*\n\s*\}/m;
@@ -2240,8 +2241,8 @@ export default defineNitroConfig({
   // Writes .br and .gz copies of compressible public files, the runtime client included, at build time.
   compressPublicAssets: true,
   // Resux uses top-level /plugins, /modules, and /middleware for app features.
-  // Nitro auto-scans these folders too, so exclude only top-level Resux folders.
-  ignore: ["./plugins/**", "./modules/**", "./middleware/**", "assets/**"],
+  // Nitro auto-scans these folders too. Resux owns api/routes so handlers receive the Resux event shape.
+  ignore: ["./plugins/**", "./modules/**", "./middleware/**", "assets/**", "api/**", "routes/**"],
   // Keep Nitro discovery scoped to the generated adapter directory and server directory.
   scanDirs: [".resux-nitro", "server"],
   plugins: getServerPlugins(),

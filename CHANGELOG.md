@@ -9,6 +9,9 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 ### Added
 
 - Server handlers, server middleware, server plugins and the project files they import can import a `.json` file, for example `import data from "./data.json"`, when the file sits inside `pages`, `components`, `layouts`, `server`, `plugins`, `middleware`, `islands`, `composables`, `utils` or `shared`. These are the folders Halal Core reads, so the file is scanned like the rest of the source (and can be allowed by hash like any data file). The file is copied into the build output and imported with a JSON import attribute. A `.json` anywhere else, behind a symlink, under `node_modules` or larger than the 20 MB scan cap still fails the build with a message that says so.
+### Fixed
+
+- An existing project's generated `.resux-nitro/handler.ts` from an older Resux version is now replaced with the current one when it is unchanged, so relative `/api` fetches during server render and static prerender use the in-process Nitro handler without regenerating the file by hand. A handler that was edited is never touched.
 
 ## [1.4.2] - 2026-11-29
 

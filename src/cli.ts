@@ -27,6 +27,7 @@ import type { ResuxModuleContributions } from "./core/module-container.js";
 import { createResux } from "./core/resux.js";
 import { normalizeResuxGeneratedPath } from "./core/config.js";
 import { runCreateResux } from "./create.js";
+import { upgradeLegacyNitroHandler } from "./nitro-handler-upgrade.js";
 import {
   applyDeploymentPostBuild,
   resolveDeployment,
@@ -1862,13 +1863,16 @@ async function ensureNitroBuildFiles(appRoot: string): Promise<void> {
     await upgradeNitroConfigForResux(nitroConfigFile);
   }
 
-  if (!(await exists(path.join(appRoot, ".resux-nitro", "handler.ts")))) {
+  const nitroHandlerFile = path.join(appRoot, ".resux-nitro", "handler.ts");
+  if (!(await exists(nitroHandlerFile))) {
     await writeDeploymentFile(
       appRoot,
       ".resux-nitro/handler.ts",
       createNitroHandler(),
       false,
     );
+  } else {
+    await upgradeLegacyNitroHandler(nitroHandlerFile, createNitroHandler());
   }
 
   const resolvedBuildDir = normalizeResuxGeneratedPath(await resolveConfiguredBuildDir(appRoot));

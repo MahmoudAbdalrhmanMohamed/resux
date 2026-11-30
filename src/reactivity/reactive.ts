@@ -417,8 +417,8 @@ function createCollectionInstrumentations(isReadonly: boolean): Record<PropertyK
   return instrumentations;
 }
 
-const mutableCollectionInstrumentations = createCollectionInstrumentations(false);
-const readonlyCollectionInstrumentations = createCollectionInstrumentations(true);
+const mutableCollectionInstrumentations = /* @__PURE__ */ createCollectionInstrumentations(false);
+const readonlyCollectionInstrumentations = /* @__PURE__ */ createCollectionInstrumentations(true);
 
 const mutableCollectionHandlers: ProxyHandler<object> = {
   get(target, key, receiver) {

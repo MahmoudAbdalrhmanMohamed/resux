@@ -2002,7 +2002,7 @@ async function upgradeNitroConfigForResux(configFile: string): Promise<void> {
   ) {
     updated = updated.replace(
       /(\s+)\"\/api\/\*\*\":\s*\{/,
-      `    "/__resux/runtime/**": {\n      headers: {\n        "cache-control": "public, max-age=31536000, immutable"\n      }\n    },\n$1"/api/**": {`,
+      `    "/__resux/runtime/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } },\n$1"/api/**": {`,
     );
   }
 
@@ -2300,11 +2300,7 @@ export default defineNitroConfig({
         "cache-control": "public, max-age=31536000, immutable"
       }
     },
-    "/__resux/runtime/**": {
-      headers: {
-        "cache-control": "public, max-age=31536000, immutable"
-      }
-    },
+    "/__resux/runtime/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } },
     "/__resux/client-enhancements.mjs": {
       headers: {
         "cache-control": "public, max-age=31536000, immutable"

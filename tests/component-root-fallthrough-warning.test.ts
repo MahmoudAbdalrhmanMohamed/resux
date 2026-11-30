@@ -3,6 +3,7 @@ import { defineComponent, renderAppAsync, type TemplateNode } from "resuxjs/runt
 
 const el = (tag: string): TemplateNode => ({ type: "element", tag, attrs: [], events: [], children: [{ type: "text", value: "x" }] });
 const attr = (name: string, value: string) => ({ kind: "static" as const, name, value });
+const vifInner = { ...el("Inner"), if: { expression: "true", blockId: "b0" } } as TemplateNode;
 let counter = 0;
 
 async function render(template: TemplateNode[], attrs: any[], extra: Record<string, unknown> = {}) {
@@ -23,20 +24,21 @@ describe("component whose root is another component receiving attributes", () =>
   const messages = () => warn.mock.calls.map((c) => String(c[0])).filter((m) => m.includes("another component as its root"));
 
   it("warns once, naming the component, when attributes are not passed on", async () => {
-    await render([el("Inner")], [attr("class", "p")]);
+    await render([vifInner], [attr("class", "p")]);
     expect(messages()).toHaveLength(1);
     expect(messages()[0]).toContain("<Outer>");
   });
 
-  it("does not warn for a plain element root, inheritAttrs false, or no attributes", async () => {
+  it("does not warn for a plain element root, a root component that takes them, inheritAttrs false, or no attributes", async () => {
     await render([el("div")], [attr("class", "p")]);
     await render([el("Inner")], [attr("class", "p")], { inheritAttrs: false });
+    await render([el("Inner")], [attr("class", "p")]);
     await render([el("Inner")], []);
     expect(messages()).toHaveLength(0);
   });
 
-  it("keeps the output the same (the attribute is still not passed on)", async () => {
-    const result = await render([el("Inner")], [attr("class", "p")]);
+  it("keeps the output the same when the root component cannot take them", async () => {
+    const result = await render([vifInner], [attr("class", "p")]);
     expect(result.html).not.toContain('class="p"');
   });
 

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
 import { copyFile, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync, statSync, writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
@@ -1020,9 +1021,11 @@ function createRuntimeClientFileName(source: string): string {
   return `runtime/runtime-client.${hash.digest("hex").slice(0, 10)}.mjs`;
 }
 
+const moduleRequire = createRequire(import.meta.url);
+
 function readPackageVersion(name: string): string {
   try {
-    return String((require(`${name}/package.json`) as { version?: string }).version ?? "");
+    return String((moduleRequire(`${name}/package.json`) as { version?: string }).version ?? "");
   } catch {
     return "";
   }

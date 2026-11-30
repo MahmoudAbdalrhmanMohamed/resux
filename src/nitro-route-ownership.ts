@@ -7,8 +7,24 @@ export function withResuxRouteOwnership(source: string): string {
   const assignment = file.statements.find(ts.isExportAssignment);
   if (!assignment) return source;
   let expression = assignment.expression;
-  while (ts.isCallExpression(expression) || ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression) || ts.isSatisfiesExpression(expression)) {
-    if (ts.isCallExpression(expression)) {
+  const visited = new Set<string>();
+  const bindings = new Map<string, ts.Expression>();
+  for (const statement of file.statements) {
+    if (!ts.isVariableStatement(statement)) continue;
+    for (const declaration of statement.declarationList.declarations) {
+      if (ts.isIdentifier(declaration.name) && declaration.initializer) bindings.set(declaration.name.text, declaration.initializer);
+    }
+  }
+  while (ts.isIdentifier(expression) || ts.isCallExpression(expression) || ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression) || ts.isSatisfiesExpression(expression)) {
+    if (ts.isIdentifier(expression)) {
+      if (visited.has(expression.text)) return source;
+      visited.add(expression.text);
+      const value = bindings.get(expression.text);
+      if (!value) return source;
+      expression = value;
+    } else if (ts.isCallExpression(expression)) {
+      // A computed object with a trailing spread is wrapped once, not rewritten on each prepare.
+      if (expression.expression.getText(file).includes('ignore: [...ignore, "api/**", "routes/**"]')) return source;
       if (!expression.arguments.length) return source;
       expression = expression.arguments[0];
     } else {
@@ -16,10 +32,16 @@ export function withResuxRouteOwnership(source: string): string {
     }
   }
   if (!ts.isObjectLiteralExpression(expression)) return source;
-  const property = expression.properties.find(property =>
+  const property = [...expression.properties].reverse().find(property =>
     ts.isPropertyAssignment(property) && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) && property.name.text === "ignore",
   );
   const patterns = ["api/**", "routes/**"];
+  const lastSpread = [...expression.properties].reverse().find(ts.isSpreadAssignment);
+  if (lastSpread && (!property || lastSpread.pos > property.pos)) {
+    const original = expression.getText(file);
+    const wrapped = `(({ ignore = [], ...config }) => ({ ...config, ignore: [...ignore, "api/**", "routes/**"] }))(${original})`;
+    return source.slice(0, expression.getStart(file)) + wrapped + source.slice(expression.end);
+  }
   if (property && ts.isPropertyAssignment(property)) {
     const value = property.initializer;
     if (ts.isArrayLiteralExpression(value)) {

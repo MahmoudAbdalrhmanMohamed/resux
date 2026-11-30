@@ -23,3 +23,24 @@ it("adds missing rules without duplicating existing rules", () => {
   expect(result.match(/api\/\*\*/g)).toHaveLength(1);
   expect(result).toContain('"routes/**"');
 });
+
+it("does not let later config spreads or duplicate keys undo route ownership", () => {
+  const source = 'export default { ignore: ["old"], ...custom, ignore: ["current"] }';
+  const result = withResuxRouteOwnership(source);
+  expect(result).toContain('ignore: ["current", "api/**", "routes/**"]');
+});
+
+it("updates a local config variable without touching unrelated objects", () => {
+  const source = 'const other = { ignore: [] }; const config = { ignore: [] }; export default defineNitroConfig(config);';
+  const result = withResuxRouteOwnership(source);
+  expect(result).toContain('const other = { ignore: [] }');
+  expect(result).toContain('const config = { ignore: [ "api/**", "routes/**"] }');
+});
+
+
+it("preserves a trailing spread's effective ignore list without repeating the wrapper", () => {
+  const source = 'export default { ignore: ["old"], ...custom }';
+  const result = withResuxRouteOwnership(source);
+  expect(result).toContain('ignore: [...ignore, "api/**", "routes/**"]');
+  expect(withResuxRouteOwnership(result)).toBe(result);
+});

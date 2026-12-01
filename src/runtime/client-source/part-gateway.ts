@@ -4,6 +4,7 @@ export const clientRuntimeMediaGateway = String.raw`
 const MANAGED_MEDIA_EVENT_TYPES = ["load", "error", "loadedmetadata", "loadeddata", "canplay", "play", "pause"];
 let managedMediaModule = null;
 let managedMediaModulePromise = null;
+let managedMediaLoadWarningShown = false;
 const pendingManagedMediaEvents = [];
 function loadManagedMediaModule() {
   if (!managedMediaModulePromise) {
@@ -14,6 +15,14 @@ function loadManagedMediaModule() {
       }
       module.installManagedMedia(pendingManagedMediaEvents.splice(0));
       return module;
+    }).catch((error) => {
+      // A blocked chunk must not surface as an uncaught error; a later media event retries.
+      managedMediaModulePromise = null;
+      if (!managedMediaLoadWarningShown) {
+        managedMediaLoadWarningShown = true;
+        console.warn("[resux] Media chunk failed to load; images and videos stay as rendered.", error);
+      }
+      return null;
     });
   }
   return managedMediaModulePromise;
@@ -68,6 +77,9 @@ function initializeManagedMediaContent(root = document, options = {}) {
     return;
   }
   void loadManagedMediaModule().then((module) => {
+    if (!module) {
+      return;
+    }
     module.activateDeferredLazyMedia(root);
     module.applyManagedVideoDefaultSpeeds(root);
     module.applyReducedMotionVideoPreference(root);

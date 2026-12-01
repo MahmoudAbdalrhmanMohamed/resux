@@ -1967,6 +1967,21 @@ async function updateNitroConfigPrerenderRoutes(appRoot: string, outDir: string)
   }
 }
 
+const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
+
+/**
+ * Adds a long-cache route rule for a folder whose file names carry a content hash. Hashed names are the only
+ * reason a year-long immutable cache is safe here, so the caller passes a folder that never holds unhashed files.
+ */
+function withImmutableAssetRule(source: string, route: string): string {
+  if (source.includes(`"${route}"`)) return source;
+  const rule = `    "${route}": { headers: { "cache-control": "${IMMUTABLE_CACHE_CONTROL}" } },`;
+  if (source.includes('"/api/**":')) {
+    return source.replace(/(\n[ \t]+)"\/api\/\*\*":[ \t]*\{/, `${rule}$1"/api/**": {`);
+  }
+  return source.replace(/routeRules\s*:\s*\{/, `routeRules: {\n${rule}`);
+}
+
 async function upgradeNitroConfigForResux(configFile: string): Promise<void> {
   let source: string;
   try {
@@ -1997,33 +2012,8 @@ async function upgradeNitroConfigForResux(configFile: string): Promise<void> {
     );
   }
 
-  if (!updated.includes('"/__resux/runtime/**"')) {
-    if (updated.includes('"/api/**":')) {
-      updated = updated.replace(
-        /(\n[ \t]+)"\/api\/\*\*":[ \t]*\{/,
-        `    "/__resux/runtime/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } },$1"/api/**": {`,
-      );
-    } else {
-      updated = updated.replace(
-        /routeRules\s*:\s*\{/,
-        `routeRules: {\n    "/__resux/runtime/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } },`,
-      );
-    }
-  }
-
-  if (!updated.includes('"/__resux/chunks/**"')) {
-    if (updated.includes('"/api/**":')) {
-      updated = updated.replace(
-        /(\n[ \t]+)"\/api\/\*\*":[ \t]*\{/,
-        `    "/__resux/chunks/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } },$1"/api/**": {`,
-      );
-    } else {
-      updated = updated.replace(
-        /routeRules\s*:\s*\{/,
-        `routeRules: {\n    "/__resux/chunks/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } },`,
-      );
-    }
-  }
+  updated = withImmutableAssetRule(updated, "/__resux/runtime/**");
+  updated = withImmutableAssetRule(updated, "/__resux/chunks/**");
 
   if (!/^\s*alias\s*:/m.test(updated)) {
     updated = updated.replace(

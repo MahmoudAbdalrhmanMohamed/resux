@@ -10,6 +10,7 @@ import {
 import type { Stats } from "node:fs";
 import path from "node:path";
 import { neutralizeBlobs } from "./neutralizeBlobs.js";
+import { foldDerivedStrings } from "./foldConstants.js";
 import { isAllowedDataFile, type DataAllowEntry, type DataAllowOutcome } from "./dataAllowlist.js";
 
 const IGNORE_DIRS = new Set([
@@ -221,6 +222,13 @@ function scanEntry(realDirectory: string, file: string, context: ScanContext): v
   }
   for (const chunk of splitIntoChunks(neutralizeBlobs(text))) {
     context.results.push({ file: relativePath, text: chunk });
+  }
+  // Words the code builds at run time from literals ("ca" + "sino", atob("...")).
+  const derived = foldDerivedStrings(file, text);
+  if (derived.length > 0) {
+    for (const chunk of splitIntoChunks(derived.join("\n"))) {
+      context.results.push({ file: relativePath, text: chunk });
+    }
   }
 }
 

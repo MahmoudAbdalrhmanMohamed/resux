@@ -8,6 +8,7 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ### Fixed
 
+- The Halal scanner now also checks words that the code builds from literals, such as `"ca" + "sino"`, template strings, `atob(...)`, `Buffer.from(..., "base64")`, `String.fromCharCode(...)`, `split/reverse/join` and `replace` on literal text. The scanner works out these values from the source without running any code and scans the result. Values that exist only at run time (environment, network, user input) are still outside what a source scan can see.
 - `resux build` now always produces production client output. With `NODE_ENV=development` (exported in a shell or CI, or set in `.env`) the Vue plugin used to emit dev-mode islands that were 41 KB larger and carried the build folder path. The build now sets `NODE_ENV=production` and prints one line when it overrides `development`.
 - New apps now link their `public/favicon.svg` in `resux.config.ts`. Before, the scaffold shipped the file without a link, so every browser asked for `/favicon.ico` and got a 404 on each first visit.
 

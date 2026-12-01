@@ -1015,7 +1015,6 @@ async function buildClientAssets(
         }
       }
     };
-    console.log("resux build client viteConfig:", JSON.stringify(viteConfig, null, 2));
     for (const extender of contributions?.viteConfigExtenders ?? []) {
       await extender(viteConfig);
     }

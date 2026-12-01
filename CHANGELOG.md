@@ -8,6 +8,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ### Fixed
 
+- The Halal scanner now also checks text with JS unicode and hex escapes, CSS escapes, URL encoding, and words split by HTML comments or inline tags. A blocked word written only that way is flagged like the plain word.
+
+### Fixed
+
 - Browser modules no longer contain the absolute path of the folder the app was built in. The same source built in two different folders now produces identical entry hashes and identical bytes. The first deploy after this change is a cold cache because entry hashes change once.
 
 ## [1.4.6] - 2026-12-01

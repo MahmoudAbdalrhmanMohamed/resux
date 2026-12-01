@@ -28,7 +28,7 @@ import { createResux } from "./core/resux.js";
 import { normalizeResuxGeneratedPath } from "./core/config.js";
 import { runCreateResux } from "./create.js";
 import { createServerHandlerErrorResponse } from "./server-handler-error.js";
-import { upgradeLegacyNitroHandler } from "./nitro-handler-upgrade.js";
+import { upgradeLegacyNitroHandler, withResuxGeneratedPlugins } from "./nitro-handler-upgrade.js";
 import { withResuxRouteOwnership } from "./nitro-route-ownership.js";
 import {
   applyDeploymentPostBuild,
@@ -1820,6 +1820,10 @@ async function generateDeploymentFiles(
             relativePath: ".resux-nitro/handler.ts",
             contents: createNitroHandler(),
           },
+          {
+            relativePath: NITRO_HALAL_GUARD_PLUGIN_FILE,
+            contents: createNitroHalalGuardPlugin(),
+          },
         ]
       : []),
     ...(preset === "docker"
@@ -1908,6 +1912,8 @@ async function ensureNitroBuildFiles(appRoot: string, options: { updatePrerender
   } else {
     await upgradeLegacyNitroHandler(nitroHandlerFile, createNitroHandler());
   }
+  // Framework-owned: checks the Halal report when the production server boots, not on the first request.
+  await writeDeploymentFile(appRoot, NITRO_HALAL_GUARD_PLUGIN_FILE, createNitroHalalGuardPlugin(), true);
 
   const resolvedBuildDir = normalizeResuxGeneratedPath(await resolveConfiguredBuildDir(appRoot));
   const outDir = path.resolve(appRoot, resolvedBuildDir);
@@ -2049,6 +2055,8 @@ async function upgradeNitroConfigForResux(configFile: string): Promise<void> {
         `${match}\n  alias: {\n    "@": process.cwd(),\n    "~": process.cwd()\n  },`,
     );
   }
+
+  updated = withResuxGeneratedPlugins(updated);
 
   const cloudflareNodeCompatPattern = /(\bcloudflare\s*:\s*\{[\s\S]*?\bnodeCompat\s*:\s*)(?:true|false)/;
   if (cloudflareNodeCompatPattern.test(updated)) {
@@ -2264,6 +2272,11 @@ function getServerPlugins(): string[] {
     .map((f) => path.join(dir, f));
 }
 
+function getResuxGeneratedPlugins(): string[] {
+  const file = path.resolve(".resux-nitro/plugins/resux-halal-guard.ts");
+  return existsSync(file) ? [file] : [];
+}
+
 export default defineNitroConfig({
   compatibilityDate: "2026-05-02",
   cloudflare: {
@@ -2276,7 +2289,7 @@ export default defineNitroConfig({
   ignore: ["./plugins/**", "./modules/**", "./middleware/**", "assets/**", "api/**", "routes/**"],
   // Keep Nitro discovery scoped to the generated adapter directory and server directory.
   scanDirs: [".resux-nitro", "server"],
-  plugins: getServerPlugins(),
+  plugins: [...getResuxGeneratedPlugins(), ...getServerPlugins()],
   publicAssets: [
     {
       dir: "public",
@@ -2363,6 +2376,21 @@ export default defineNitroConfig({
     crawlLinks: false,
     routes: []
   }
+});
+`;
+}
+
+const NITRO_HALAL_GUARD_PLUGIN_FILE = ".resux-nitro/plugins/resux-halal-guard.ts";
+
+function createNitroHalalGuardPlugin(): string {
+  return `import { defineNitroPlugin } from "nitropack/runtime/plugin";
+import { createResuxNodeHandler } from "resuxjs/node";
+
+// Creating the handler runs the Halal report guard. Doing it here checks the report once, when the server boots,
+// and a report that fails verification stops startup instead of the first request.
+export default defineNitroPlugin(() => {
+  if (import.meta.dev || import.meta.prerender) return;
+  createResuxNodeHandler();
 });
 `;
 }

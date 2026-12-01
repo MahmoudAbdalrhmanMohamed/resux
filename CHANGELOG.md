@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+### Fixed
+
+- Browser modules no longer contain the absolute path of the folder the app was built in. The same source built in two different folders now produces identical entry hashes and identical bytes. The first deploy after this change is a cold cache because entry hashes change once.
+
 ## [1.4.6] - 2026-12-01
 
 Patch release. Handler, plugin, middleware and Vue island modules are served from content-hashed immutable URLs again, so returning visitors reuse them from cache. `resux build` no longer prints the client Vite config.

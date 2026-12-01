@@ -3351,7 +3351,9 @@ function createComponentModuleSource(options: {
     `export default ${factory}({`,
     `id: ${JSON.stringify(options.id)},`,
     `name: ${JSON.stringify(options.name)},`,
-    `file: ${JSON.stringify(normalizePath(options.file))},`,
+    // Browser modules never read the source path, and it would put the build machine's absolute path in every
+    // visitor's download and make the content hash depend on the folder the app was built in.
+    options.client ? "" : `file: ${JSON.stringify(normalizePath(options.file))},`,
     `script: __rx_setup,`,
     `template: __template,`,
     `templateRefs: ${JSON.stringify(options.templateRefs ?? [])},`,

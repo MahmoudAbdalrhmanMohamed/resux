@@ -268,11 +268,17 @@ defineClientEnhancement("imported-helper", async (target) => {
     const enhancementPlugin = result.plugins.find((entry) => entry.file.endsWith("style-demo.client.ts"));
     expect(enhancementPlugin).toBeDefined();
 
-    const pluginModule = await readFile(
+    const hashedPluginDir = path.join(root, ".resux", "client", "runtime", "plugins");
+    const hashedPluginFile = (await readdir(hashedPluginDir)).find((file) => file.startsWith(`${enhancementPlugin!.id}.`));
+    expect(hashedPluginFile).toMatch(new RegExp(`^${enhancementPlugin!.id}\\.[A-Za-z0-9_-]+\\.mjs$`));
+    const pluginModule = await readFile(path.join(hashedPluginDir, hashedPluginFile!), "utf8");
+    expect(pluginModule).toContain("../../chunks/");
+    // The fixed URL stays as a thin re-export, so HTML cached by an earlier release still resolves.
+    const pluginStub = await readFile(
       path.join(root, ".resux", "client", "plugins", `${enhancementPlugin!.id}.mjs`),
       "utf8",
     );
-    expect(pluginModule).toContain("../chunks/");
+    expect(pluginStub).toContain(`../runtime/plugins/${hashedPluginFile}`);
 
     const chunkFiles = await readdir(path.join(root, ".resux", "client", "chunks"));
     expect(chunkFiles.length).toBeGreaterThan(0);
@@ -651,8 +657,12 @@ void loadCompilerDom
     const html = result.components[0].serverSource;
 
     expect(result.vueIslands).toEqual([{ name: "CounterIsland", file: path.join(root, "islands", "vue", "CounterIsland.vue") }]);
-    expect(manifest.vueIslands.CounterIsland).toBe("/__resux/vue-islands/CounterIsland.mjs");
+    expect(manifest.vueIslands.CounterIsland).toMatch(/^\/__resux\/runtime\/vue-islands\/CounterIsland\.[A-Za-z0-9_-]+\.mjs$/);
     expect(html).toContain("VueIsland");
-    await readFile(path.join(root, ".resux", "client", "vue-islands", "CounterIsland.mjs"), "utf8");
+    const hashedIsland = await readFile(path.join(root, ".resux", "client", manifest.vueIslands.CounterIsland.replace("/__resux/", "")), "utf8");
+    expect(hashedIsland).toContain("export");
+    const islandStub = await readFile(path.join(root, ".resux", "client", "vue-islands", "CounterIsland.mjs"), "utf8");
+    expect(islandStub).toContain(manifest.vueIslands.CounterIsland.replace("/__resux/", "../"));
+    expect(islandStub).toContain("export { default }");
   }, 20000);
 });

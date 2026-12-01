@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+### Changed
+
+- Handler, plugin, middleware and Vue island modules are emitted under content-hashed names in `/__resux/runtime/` (for example `/__resux/runtime/handlers/m4.CY57ABBi.mjs`), the folder that is already served `public, max-age=31536000, immutable`. The manifest, the resume boot data and `client-enhancements.mjs` reference the hashed URLs, so a returning visitor reuses unchanged modules from cache and gets a changed module on the next load. The old fixed URLs (`/__resux/handlers/*.mjs`, `/__resux/plugins/*.mjs`, `/__resux/middleware/*.mjs`, `/__resux/vue-islands/*.mjs`) still exist as thin `no-store` re-exports of the hashed files, so HTML cached by an earlier release keeps working and both URLs share one module instance. `/__resux/runtime-client.mjs` and `/__resux/client-enhancements.mjs` stay fixed-name and `no-store`.
+
 ## [1.4.5] - 2026-12-01
 
 Patch release. Cache headers no longer let a returning visitor keep a previous deploy's modules, a blocked media chunk no longer throws, and the static target prerenders from the current config. The compiler also warns about teleport targets the server does not render. The runtime size budgets pass.

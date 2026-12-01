@@ -676,11 +676,12 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
     injectRuntimeBuildCompatibilityId(runtimeConfig, buildCompatibilityId);
 
     let runtimeClientSrc: string | undefined;
+    let entrySrc: Record<string, string> | undefined;
     if (buildOptions.vite === "dev") {
       await writeViteClientRuntime(absoluteOut, packageRegistry);
       await hooks.callHook("vite:compiled", { outDir: absoluteOut, dev: true });
     } else {
-      runtimeClientSrc = await buildClientAssets(
+      const clientAssets = await buildClientAssets(
         absoluteRoot,
         absoluteOut,
         components,
@@ -691,6 +692,9 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
         hooks,
         contributions,
       );
+      runtimeClientSrc = clientAssets.runtimeClientSrc;
+      entrySrc = clientAssets.entrySrc;
+      await writeClientEnhancementManifests(absoluteOut, clientEnhancements, entrySrc);
       await hooks.callHook("vite:compiled", { outDir: absoluteOut, dev: false });
     }
     await ensureServerComponentModules(absoluteOut, components);
@@ -720,7 +724,7 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
     await hooks.callHook("build:manifest", { manifest: runtimeArtifacts.manifest as Record<string, unknown>, outDir: absoluteOut });
     await writeFile(
       path.join(absoluteOut, "server", "manifest.mjs"),
-      createServerManifestSource(routes, components, layouts, plugins, middleware, serverMiddleware, serverHandlers, vueIslands, app, error, runtimeConfig, buildOptions, absoluteRoot, runtimeClientSrc),
+      createServerManifestSource(routes, components, layouts, plugins, middleware, serverMiddleware, serverHandlers, vueIslands, app, error, runtimeConfig, buildOptions, absoluteRoot, runtimeClientSrc, entrySrc),
       "utf8"
     );
     await writeGeneratedArtifacts(absoluteOut, runtimeArtifacts, buildOptions.vite === "dev", absoluteRoot);
@@ -918,7 +922,7 @@ async function buildClientAssets(
   packageRegistry: ClientRuntimePackageRegistry,
   hooks?: ResuxHooks,
   contributions?: ResuxModuleContributions
-): Promise<string> {
+): Promise<{ runtimeClientSrc: string; entrySrc: Record<string, string> }> {
   const inputRoot = path.join(outDir, "vite-client");
   const runtimeInput = await writeViteClientRuntime(outDir, packageRegistry);
   const runtimeClientFile = createRuntimeClientFileName(
@@ -933,6 +937,9 @@ async function buildClientAssets(
   const input: Record<string, string> = {
     "runtime-client": runtimeInput
   };
+  // Entry modules (handlers, plugins, middleware, Vue islands) are emitted under content-hashed names in the
+  // immutable `runtime/` folder; this records which hashed file each fixed entry name became.
+  const emittedEntries: Record<string, string> = {};
 
   for (const component of components) {
     input[`handlers/${component.id}`] = path.join(inputRoot, "handlers", `${component.id}.mjs`);
@@ -970,6 +977,16 @@ async function buildClientAssets(
             return id === RUNTIME_CLIENT_LITERAL_SRC ? { id: runtimeClientSrc, external: true } : null;
           }
         },
+        {
+          name: "resux:record-hashed-entries",
+          generateBundle(_options: unknown, bundle: Record<string, { type: string; isEntry?: boolean; name?: string; fileName: string }>) {
+            for (const chunk of Object.values(bundle)) {
+              if (chunk.type === "chunk" && chunk.isEntry && chunk.name && chunk.name !== "runtime-client") {
+                emittedEntries[chunk.name] = `/__resux/${chunk.fileName}`;
+              }
+            }
+          }
+        },
         ...(contributions?.vitePlugins ?? [])
       ],
       resolve: {
@@ -991,7 +1008,7 @@ async function buildClientAssets(
           external: (id: string) => id === runtimeClientSrc,
           output: {
             format: "es",
-            entryFileNames: (chunk: { name: string }) => chunk.name === "runtime-client" ? runtimeClientFile : "[name].mjs",
+            entryFileNames: (chunk: { name: string }) => chunk.name === "runtime-client" ? runtimeClientFile : "runtime/[name].[hash].mjs",
             chunkFileNames: "chunks/[name]-[hash].mjs",
             assetFileNames: "assets/[name]-[hash][extname]"
           }
@@ -1014,7 +1031,16 @@ async function buildClientAssets(
       `import "./${runtimeClientFile}";\n`,
       "utf8"
     );
-    return runtimeClientSrc;
+    // Entry modules keep their fixed URL as a thin re-export of the hashed file, for the same reason: HTML cached
+    // by an earlier release still resolves, and both URLs share one module instance.
+    for (const [entryName, hashedSrc] of Object.entries(emittedEntries)) {
+      const hashedFile = hashedSrc.replace(/^\/__resux\//, "");
+      const stubFile = path.join(outDir, "client", `${entryName}.mjs`);
+      const target = JSON.stringify(normalizePath(path.relative(path.dirname(stubFile), path.join(outDir, "client", hashedFile))));
+      await mkdir(path.dirname(stubFile), { recursive: true });
+      await writeFile(stubFile, `export * from ${target};\nexport { default } from ${target};\n`, "utf8");
+    }
+    return { runtimeClientSrc, entrySrc: emittedEntries };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`Vite client build failed. Ensure vite is installed. ${message}`);
@@ -1073,9 +1099,9 @@ async function writeViteClientRuntime(
   return runtimeInput;
 }
 
-function createClientEnhancementManifestSource(entries: ClientEnhancementManifestEntry[]): string {
+function createClientEnhancementManifestSource(entries: ClientEnhancementManifestEntry[], entrySrc?: Record<string, string>): string {
   const imports = entries
-    .map((entry) => `import ${JSON.stringify(entry.src)};`)
+    .map((entry) => `import ${JSON.stringify(entrySrc?.[`plugins/${entry.id}`] ?? entry.src)};`)
     .join("\n");
   const names = [...new Set(entries.map((entry) => entry.name))];
   if (imports) {
@@ -1087,11 +1113,14 @@ function createClientEnhancementManifestSource(entries: ClientEnhancementManifes
 async function writeClientEnhancementManifests(
   outDir: string,
   entries: ClientEnhancementManifestEntry[],
+  entrySrc?: Record<string, string>,
 ): Promise<void> {
-  const source = createClientEnhancementManifestSource(entries);
+  const source = createClientEnhancementManifestSource(entries, entrySrc);
   await writeFile(path.join(outDir, "client-enhancements.mjs"), source, "utf8");
-  await writeFile(path.join(outDir, "vite-client", "client-enhancements.mjs"), source, "utf8");
-  await writeFile(path.join(outDir, "client", "client-enhancements.mjs"), source, "utf8");
+  for (const dir of ["vite-client", "client"]) {
+    await mkdir(path.join(outDir, dir), { recursive: true });
+    await writeFile(path.join(outDir, dir, "client-enhancements.mjs"), source, "utf8");
+  }
 }
 
 export async function compileVueFile(file: string, options: { id: string; name?: string; outDir?: string }): Promise<CompiledComponent> {
@@ -3379,8 +3408,11 @@ function createServerManifestSource(
   runtimeConfig: Record<string, unknown> = {},
   buildOptions: BuildOptions = {},
   appRoot = process.cwd(),
-  runtimeClientSrc?: string
+  runtimeClientSrc?: string,
+  entrySrc?: Record<string, string>
 ): string {
+  const entryUrl = (kind: "handlers" | "plugins" | "middleware" | "vue-islands", name: string): string =>
+    entrySrc?.[`${kind}/${name}`] ?? `/__resux/${kind}/${name}.mjs`;
   const importSuffix = buildOptions.vite === "dev" ? `?t=${Date.now()}` : "";
   const serverPlugins = plugins.filter((entry) => entry.mode !== "client");
   const clientPlugins = plugins.filter((entry) => entry.mode !== "server");
@@ -3394,10 +3426,10 @@ function createServerManifestSource(
   const componentEntries = components.map((component) => `${JSON.stringify(component.name)}: ${component.id}`).join(",\n");
   const layoutEntries = layouts.map((layout) => `${JSON.stringify(layoutNameFromFile(layout.file))}: ${layout.id}`).join(",\n");
   const moduleEntries = components
-    .map((component) => `${JSON.stringify(component.id)}: ${JSON.stringify(`/__resux/handlers/${component.id}.mjs`)}`)
+    .map((component) => `${JSON.stringify(component.id)}: ${JSON.stringify(entryUrl("handlers", component.id))}`)
     .join(",\n");
   const vueIslandEntries = vueIslands
-    .map((island) => `${JSON.stringify(island.name)}: ${JSON.stringify(`/__resux/vue-islands/${island.name}.mjs`)}`)
+    .map((island) => `${JSON.stringify(island.name)}: ${JSON.stringify(entryUrl("vue-islands", island.name))}`)
     .join(",\n");
   const pluginEntries = serverPlugins
     .map((plugin) => plugin.id)
@@ -3407,7 +3439,7 @@ function createServerManifestSource(
       id: ${JSON.stringify(plugin.id)},
       file: ${JSON.stringify(normalizePath(plugin.file))},
       mode: ${JSON.stringify(plugin.mode)},
-      src: ${JSON.stringify(`/__resux/plugins/${plugin.id}.mjs`)}
+      src: ${JSON.stringify(entryUrl("plugins", plugin.id))}
     }`)
     .join(",\n");
   const middlewareEntries = serverRouteMiddleware
@@ -3427,7 +3459,7 @@ function createServerManifestSource(
       file: ${JSON.stringify(normalizePath(entry.file))},
       global: ${JSON.stringify(entry.global)},
       mode: ${JSON.stringify(entry.mode)},
-      src: ${JSON.stringify(`/__resux/middleware/${entry.id}.mjs`)}
+      src: ${JSON.stringify(entryUrl("middleware", entry.id))}
     }`)
     .join(",\n");
   const serverMiddlewareEntries = serverMiddleware

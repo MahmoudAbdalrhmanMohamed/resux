@@ -2011,6 +2011,20 @@ async function upgradeNitroConfigForResux(configFile: string): Promise<void> {
     }
   }
 
+  if (!updated.includes('"/__resux/chunks/**"')) {
+    if (updated.includes('"/api/**":')) {
+      updated = updated.replace(
+        /(\n[ \t]+)"\/api\/\*\*":[ \t]*\{/,
+        `    "/__resux/chunks/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } },$1"/api/**": {`,
+      );
+    } else {
+      updated = updated.replace(
+        /routeRules\s*:\s*\{/,
+        `routeRules: {\n    "/__resux/chunks/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } },`,
+      );
+    }
+  }
+
   if (!/^\s*alias\s*:/m.test(updated)) {
     updated = updated.replace(
       /(export\s+default\s+(?:defineNitroConfig\s*\(\s*)?\{)/,
@@ -2306,6 +2320,7 @@ export default defineNitroConfig({
       }
     },
     "/__resux/runtime/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } },
+    "/__resux/chunks/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } },
     "/__resux/client-enhancements.mjs": {
       headers: {
         "cache-control": "public, max-age=31536000, immutable"

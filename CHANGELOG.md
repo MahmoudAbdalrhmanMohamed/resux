@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+### Fixed
+
+- Lazy chunk files under `/__resux/chunks/` are served `public, max-age=31536000, immutable` instead of `no-store`. Every file in that folder carries a content hash in its name, so a rebuild that changes a chunk writes a new URL and the old one returns 404. New and existing Nitro configs get the rule during prepare and build; unhashed paths keep `no-store`.
+
 ## [1.4.4] - 2026-12-01
 
 Patch release. Server handlers now get the documented event in Nitro production builds, and a missing resource returns the handler's 404 instead of a 500. The browser runtime uses a content-hashed URL and loads image/video handling separately. Teleport stays eager, with no timing change.

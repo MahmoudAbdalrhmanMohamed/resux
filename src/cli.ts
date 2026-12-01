@@ -1973,6 +1973,25 @@ const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
  * Adds a long-cache route rule for a folder whose file names carry a content hash. Hashed names are the only
  * reason a year-long immutable cache is safe here, so the caller passes a folder that never holds unhashed files.
  */
+const FIXED_NAME_MODULE_ROUTES = [
+  "/__resux/handlers/**",
+  "/__resux/plugins/**",
+  "/__resux/middleware/**",
+  "/__resux/vue-islands/**",
+  "/__resux/runtime-client.mjs",
+  "/__resux/client-enhancements.mjs",
+] as const;
+
+/**
+ * These folders keep the same file names between builds, so a year-long immutable cache would let a returning
+ * visitor run a previous deploy's component, plugin, middleware or island module. Rewrites the rule to no-store.
+ */
+function withNoStoreModuleRule(source: string, route: string): string {
+  const escaped = route.replace(/[/.*]/g, (character) => `\\${character}`);
+  const pattern = new RegExp(`("${escaped}"\\s*:\\s*\\{[^}]*"cache-control"\\s*:\\s*)"[^"]*"`);
+  return source.replace(pattern, `$1"no-store"`);
+}
+
 function withImmutableAssetRule(source: string, route: string): string {
   if (source.includes(`"${route}"`)) return source;
   const rule = `    "${route}": { headers: { "cache-control": "${IMMUTABLE_CACHE_CONTROL}" } },`;
@@ -2014,6 +2033,9 @@ async function upgradeNitroConfigForResux(configFile: string): Promise<void> {
 
   updated = withImmutableAssetRule(updated, "/__resux/runtime/**");
   updated = withImmutableAssetRule(updated, "/__resux/chunks/**");
+  for (const route of FIXED_NAME_MODULE_ROUTES) {
+    updated = withNoStoreModuleRule(updated, route);
+  }
 
   if (!/^\s*alias\s*:/m.test(updated)) {
     updated = updated.replace(
@@ -2286,34 +2308,34 @@ export default defineNitroConfig({
     },
     "/__resux/handlers/**": {
       headers: {
-        "cache-control": "public, max-age=31536000, immutable"
+        "cache-control": "no-store"
       }
     },
     "/__resux/plugins/**": {
       headers: {
-        "cache-control": "public, max-age=31536000, immutable"
+        "cache-control": "no-store"
       }
     },
     "/__resux/middleware/**": {
       headers: {
-        "cache-control": "public, max-age=31536000, immutable"
+        "cache-control": "no-store"
       }
     },
     "/__resux/vue-islands/**": {
       headers: {
-        "cache-control": "public, max-age=31536000, immutable"
+        "cache-control": "no-store"
       }
     },
     "/__resux/runtime-client.mjs": {
       headers: {
-        "cache-control": "public, max-age=31536000, immutable"
+        "cache-control": "no-store"
       }
     },
     "/__resux/runtime/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } },
     "/__resux/chunks/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } },
     "/__resux/client-enhancements.mjs": {
       headers: {
-        "cache-control": "public, max-age=31536000, immutable"
+        "cache-control": "no-store"
       }
     },
     "/__resux/image": {

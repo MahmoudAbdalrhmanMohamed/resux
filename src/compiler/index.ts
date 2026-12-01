@@ -4583,8 +4583,10 @@ const builtinModules: Record<string, BuiltinResuxModule> = {
       const assetCache = { maxAge };
       resux.addRouteRule("/__resux/runtime-client.mjs", { cache: assetCache });
       resux.addRouteRule("/__resux/runtime/**", { cache: assetCache });
-      resux.addRouteRule("/__resux/handlers/**", { cache: assetCache });
-      resux.addRouteRule("/__resux/vue-islands/**", { cache: assetCache });
+      // Component and island modules keep fixed file names across builds, so a long cache would let a
+      // returning visitor run a previous deploy's module. Only content-hashed paths get assetCache.
+      resux.addRouteRule("/__resux/handlers/**", { cache: false });
+      resux.addRouteRule("/__resux/vue-islands/**", { cache: false });
       resux.addRouteRule("/__resux/image", { cache: assetCache });
       resux.addRouteRule("/__resux/video", { cache: assetCache });
 

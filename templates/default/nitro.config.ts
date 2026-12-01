@@ -51,15 +51,17 @@ export default {
       handler: "./.resux-nitro/handler.ts"
     }
   ],
-  // Hashed file names are the reason a year-long immutable cache is safe; unhashed paths stay no-store.
+  // Only content-hashed files get the year-long cache. Module entries keep fixed names between builds,
+  // so they stay no-store and a returning visitor always runs the current deploy.
   routeRules: {
     "/__resux/route": noStore,
     "/__resux/dev-events": noStore,
-    "/__resux/handlers/**": immutableAsset,
-    "/__resux/plugins/**": immutableAsset,
-    "/__resux/middleware/**": immutableAsset,
-    "/__resux/vue-islands/**": immutableAsset,
-    "/__resux/runtime-client.mjs": immutableAsset,
+    "/__resux/handlers/**": noStore,
+    "/__resux/plugins/**": noStore,
+    "/__resux/middleware/**": noStore,
+    "/__resux/vue-islands/**": noStore,
+    "/__resux/runtime-client.mjs": noStore,
+    "/__resux/client-enhancements.mjs": noStore,
     "/__resux/runtime/**": immutableAsset,
     "/__resux/chunks/**": immutableAsset,
     "/__resux/image": immutableAsset,

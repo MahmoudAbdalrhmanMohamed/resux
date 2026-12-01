@@ -105,7 +105,7 @@ function foldSfc(text: string, extension: string): string[] {
       expressions.push(match[1] ?? "");
     }
     for (const expression of expressions.slice(0, 2000)) {
-      if (/[+`(\[]/.test(expression)) {
+      if (/[+`([]/.test(expression)) {
         add(foldSource(`(${expression});`, false));
       }
     }

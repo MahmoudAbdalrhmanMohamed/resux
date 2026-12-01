@@ -10,6 +10,8 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 - `/__resux/handlers/**`, `/__resux/plugins/**`, `/__resux/middleware/**`, `/__resux/vue-islands/**`, `/__resux/runtime-client.mjs` and `/__resux/client-enhancements.mjs` are served `no-store` instead of a year-long `immutable` cache. Their file names stay the same between builds, so a returning visitor could keep a previous deploy's component, plugin, middleware, island or client entry module. Existing Nitro configs are updated during prepare and build. Only content-hashed paths keep the long cache.
 
+- The compiler warns once per file and target when a `<Teleport>` has a literal `to` other than `#teleports` (and no `disabled`). Only `#teleports` puts the teleported content in the server HTML. Content for `body` or any other target is placed by the browser, so it is not seen without JavaScript or by crawlers. The warning runs at compile time (dev and build). Nothing is added to the runtime or the browser.
+
 ### Fixed
 
 - Lazy chunk files under `/__resux/chunks/` are served `public, max-age=31536000, immutable` instead of `no-store`. Every file in that folder carries a content hash in its name, so a rebuild that changes a chunk writes a new URL and the old one returns 404. New and existing Nitro configs get the rule during prepare and build; unhashed paths keep `no-store`.

@@ -1409,6 +1409,19 @@ function compileTemplate(
   };
 }
 
+// Only `to="#teleports"` puts teleported content in the server HTML. For any other literal target the server writes the
+// content inside a comment and the browser runtime places it, so visitors without JavaScript and crawlers do not see it.
+// A bound `:to` cannot be checked here, and an element with `disabled` renders in place.
+function warnClientPlacedTeleport(node: TemplateNode & { type: "element" }, file: string, seen: Set<string>): void {
+  if (node.tag.toLowerCase() !== "teleport" || node.attrs.some((attr) => attr.name === "disabled")) return;
+  const to = node.attrs.find((attr) => attr.name === "to");
+  if (!to || to.kind !== "static" || to.value.trim() === "#teleports" || seen.has(to.value)) return;
+  seen.add(to.value);
+  console.warn(
+    `\x1b[33m[resux] ${file}: <Teleport to="${to.value}"> content is placed by the browser, so it is not in the server HTML and is not seen without JavaScript or by crawlers. Use to="#teleports" if it must be.\x1b[0m`,
+  );
+}
+
 // A component inside v-for without :key is matched by position (like Vue without :key), so reordering or
 // removing items moves its state onto the wrong item. Built-in tags are skipped: they hold no state of their own.
 const UNKEYED_FOR_WARNING_SKIP = /^(Resux|Nuxt|Router|Icon$|ClientOnly$|Teleport$|Transition|KeepAlive$|Suspense$)/;
@@ -1419,9 +1432,11 @@ function warnUnkeyedForComponents(
   insideFor = false,
   seen: Set<string> = new Set<string>(),
   seenSlots: Set<string> = new Set<string>(),
+  seenTeleports: Set<string> = new Set<string>(),
 ): void {
   for (const node of nodes) {
     if (!node || node.type !== "element") continue;
+    warnClientPlacedTeleport(node, file, seenTeleports);
     const nowInsideFor = insideFor || Boolean(node.for);
     const isStatefulComponent =
       nowInsideFor && ((/^[A-Z]/.test(node.tag) && !UNKEYED_FOR_WARNING_SKIP.test(node.tag)) || node.tag === "component");
@@ -1437,10 +1452,10 @@ function warnUnkeyedForComponents(
         `\x1b[33m[resux] ${file}: <${node.tag}> inside v-for has slot content. Its local state restarts when that slot content changes, and always when a scoped slot is used. Keep state that must survive in the parent.\x1b[0m`,
       );
     }
-    if (Array.isArray(node.children)) warnUnkeyedForComponents(node.children, file, nowInsideFor, seen, seenSlots);
+    if (Array.isArray(node.children)) warnUnkeyedForComponents(node.children, file, nowInsideFor, seen, seenSlots, seenTeleports);
     // Slot content of a component is moved out of children into slots.
     for (const slot of Object.values(node.slots ?? {})) {
-      if (Array.isArray(slot.children)) warnUnkeyedForComponents(slot.children, file, nowInsideFor, seen, seenSlots);
+      if (Array.isArray(slot.children)) warnUnkeyedForComponents(slot.children, file, nowInsideFor, seen, seenSlots, seenTeleports);
     }
   }
 }

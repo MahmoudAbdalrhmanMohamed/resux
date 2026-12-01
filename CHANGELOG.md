@@ -8,6 +8,7 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ### Fixed
 
+- `resux build` now always produces production client output. With `NODE_ENV=development` (exported in a shell or CI, or set in `.env`) the Vue plugin used to emit dev-mode islands that were 41 KB larger and carried the build folder path. The build now sets `NODE_ENV=production` and prints one line when it overrides `development`.
 - New apps now link their `public/favicon.svg` in `resux.config.ts`. Before, the scaffold shipped the file without a link, so every browser asked for `/favicon.ico` and got a 404 on each first visit.
 
 ## [1.4.7] - 2026-12-01

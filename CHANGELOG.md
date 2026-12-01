@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+### Fixed
+
+- New apps now link their `public/favicon.svg` in `resux.config.ts`. Before, the scaffold shipped the file without a link, so every browser asked for `/favicon.ico` and got a 404 on each first visit.
+
 ## [1.4.7] - 2026-12-01
 
 Patch release. Builds are reproducible (the same source gives the same hashes in any folder), the Halal scanner catches escaped and split words, and the production server checks the Halal report when it boots.

@@ -6,16 +6,21 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
-### Changed
+## [1.4.5] - 2026-12-01
 
-- `/__resux/handlers/**`, `/__resux/plugins/**`, `/__resux/middleware/**`, `/__resux/vue-islands/**`, `/__resux/runtime-client.mjs` and `/__resux/client-enhancements.mjs` are served `no-store` instead of a year-long `immutable` cache. Their file names stay the same between builds, so a returning visitor could keep a previous deploy's component, plugin, middleware, island or client entry module. Existing Nitro configs are updated during prepare and build. Only content-hashed paths keep the long cache.
-
-- The compiler warns once per file and target when a `<Teleport>` has a literal `to` other than `#teleports` (and no `disabled`). Only `#teleports` puts the teleported content in the server HTML. Content for `body` or any other target is placed by the browser, so it is not seen without JavaScript or by crawlers. The warning runs at compile time (dev and build). Nothing is added to the runtime or the browser.
+Patch release. Cache headers no longer let a returning visitor keep a previous deploy's modules, a blocked media chunk no longer throws, and the static target prerenders from the current config. The compiler also warns about teleport targets the server does not render. The runtime size budgets pass.
 
 ### Fixed
 
+- A browser that blocks or fails to load the lazy media chunk no longer gets uncaught dynamic-import errors. The page stays as rendered (images and videos keep their server markup), the runtime logs one `[resux] Media chunk failed to load` warning, and a later media event retries the load.
 - `resux build`, `prepare` and `dev` rewrite the `prerender` block of `nitro.config.ts` for the static target only after the compiler has run, so they use the current `deploy.target` and routes. Before, the first step read the previous build's compiled config: after switching from `static` to another target, the next build still rewrote `nitro.config.ts` and prerendered pages. `resux check --fix` no longer rewrites the prerender block.
 - Lazy chunk files under `/__resux/chunks/` are served `public, max-age=31536000, immutable` instead of `no-store`. Every file in that folder carries a content hash in its name, so a rebuild that changes a chunk writes a new URL and the old one returns 404. New and existing Nitro configs get the rule during prepare and build; unhashed paths keep `no-store`.
+
+### Changed
+
+- `/__resux/handlers/**`, `/__resux/plugins/**`, `/__resux/middleware/**`, `/__resux/vue-islands/**`, `/__resux/runtime-client.mjs` and `/__resux/client-enhancements.mjs` are served `no-store` instead of a year-long `immutable` cache. Their file names stay the same between builds, so a returning visitor could keep a previous deploy's component, plugin, middleware, island or client entry module. Existing Nitro configs are updated during prepare and build. Only content-hashed paths keep the long cache.
+- The compiler warns once per file and target when a `<Teleport>` has a literal `to` other than `#teleports` (and no `disabled`). Only `#teleports` puts the teleported content in the server HTML. Content for `body` or any other target is placed by the browser, so it is not seen without JavaScript or by crawlers. The warning runs at compile time (dev and build). Nothing is added to the runtime or the browser.
+- The scaffolded `DEPLOYMENT.md` uses the real scripts: `NITRO_PRESET=<provider> npm run build` and `node .output/server/index.mjs`. It referred to `build:nitro` and `start:nitro`, which the scaffold does not define.
 
 ## [1.4.4] - 2026-12-01
 

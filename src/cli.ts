@@ -417,7 +417,7 @@ export async function runResuxCli(args: string[]): Promise<void> {
       console.log(
         `Built ${result.routes.length} route(s) into ${path.relative(process.cwd(), outDir)}`,
       );
-      await ensureNitroBuildFiles(appRoot);
+      await ensureNitroBuildFiles(appRoot, { updatePrerender: true });
       await runNitroBuild(appRoot, outDir, buildOptions);
     } else if (command === "compile") {
       await enforceBuildGuard(appRoot, outDir);
@@ -500,7 +500,7 @@ export async function runResuxCli(args: string[]): Promise<void> {
       await runCompilerBuild(appRoot, outDir, { ...buildOptions, vite: "build" });
       await ensureGeneratedDirectories(appRoot, outDir, { debug: cliOptions.debug === true });
       await ensureGeneratedPlaceholders(appRoot, outDir);
-      await ensureNitroBuildFiles(appRoot);
+      await ensureNitroBuildFiles(appRoot, { updatePrerender: true });
       await ensureEnvDtsTypeReferences(appRoot, outDir);
       const report = await checkProject(appRoot, outDir, { fix: false, debug: cliOptions.debug });
       if (!report.ok) {
@@ -520,7 +520,7 @@ export async function runResuxCli(args: string[]): Promise<void> {
       const devBuildResult = await runCompilerBuild(appRoot, outDir, { ...buildOptions, vite: "dev" });
       await ensureGeneratedDirectories(appRoot, outDir, { debug: cliOptions.debug === true });
       await ensureGeneratedPlaceholders(appRoot, outDir);
-      await ensureNitroBuildFiles(appRoot);
+      await ensureNitroBuildFiles(appRoot, { updatePrerender: true });
       const vite = await startViteDevServer(outDir, buildOptions, cliOptions, devBuildResult?.contributions);
       startDevWatcher(vite, appRoot, outDir, buildOptions);
       await startServer({
@@ -1881,7 +1881,10 @@ async function ensureEnvDtsTypeReferences(appRoot: string, outDir: string): Prom
   await writeFile(envPath, next, "utf8");
 }
 
-async function ensureNitroBuildFiles(appRoot: string): Promise<void> {
+// `updatePrerender` rewrites the prerender block of nitro.config.ts for the static target. That needs the deploy target
+// and route manifest of THIS build, so only call it after the compiler has run. Before that, `.resux` still holds the
+// previous build's config and routes, and a stale `static` would rewrite the file after the user switched away from it.
+async function ensureNitroBuildFiles(appRoot: string, options: { updatePrerender?: boolean } = {}): Promise<void> {
   const nitroConfigFile = path.join(appRoot, "nitro.config.ts");
   if (!(await exists(nitroConfigFile))) {
     await writeDeploymentFile(
@@ -1908,7 +1911,9 @@ async function ensureNitroBuildFiles(appRoot: string): Promise<void> {
 
   const resolvedBuildDir = normalizeResuxGeneratedPath(await resolveConfiguredBuildDir(appRoot));
   const outDir = path.resolve(appRoot, resolvedBuildDir);
-  await updateNitroConfigPrerenderRoutes(appRoot, outDir);
+  if (options.updatePrerender) {
+    await updateNitroConfigPrerenderRoutes(appRoot, outDir);
+  }
 }
 
 async function updateNitroConfigPrerenderRoutes(appRoot: string, outDir: string): Promise<void> {

@@ -14,6 +14,7 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ### Fixed
 
+- `resux build`, `prepare` and `dev` rewrite the `prerender` block of `nitro.config.ts` for the static target only after the compiler has run, so they use the current `deploy.target` and routes. Before, the first step read the previous build's compiled config: after switching from `static` to another target, the next build still rewrote `nitro.config.ts` and prerendered pages. `resux check --fix` no longer rewrites the prerender block.
 - Lazy chunk files under `/__resux/chunks/` are served `public, max-age=31536000, immutable` instead of `no-store`. Every file in that folder carries a content hash in its name, so a rebuild that changes a chunk writes a new URL and the old one returns 404. New and existing Nitro configs get the rule during prepare and build; unhashed paths keep `no-store`.
 
 ## [1.4.4] - 2026-12-01

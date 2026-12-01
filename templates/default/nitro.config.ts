@@ -9,6 +9,9 @@ function getServerPlugins(): string[] {
     .map((f) => path.join(dir, f));
 }
 
+const immutableAsset = { headers: { "cache-control": "public, max-age=31536000, immutable" } };
+const noStore = { headers: { "cache-control": "no-store" } };
+
 export default {
   compatibilityDate: "2026-05-02",
   // Writes .br and .gz copies of compressible public files, the runtime client included, at build time.
@@ -48,62 +51,20 @@ export default {
       handler: "./.resux-nitro/handler.ts"
     }
   ],
+  // Hashed file names are the reason a year-long immutable cache is safe; unhashed paths stay no-store.
   routeRules: {
-    "/__resux/route": {
-      headers: {
-        "cache-control": "no-store"
-      }
-    },
-    "/__resux/dev-events": {
-      headers: {
-        "cache-control": "no-store"
-      }
-    },
-    "/__resux/handlers/**": {
-      headers: {
-        "cache-control": "public, max-age=31536000, immutable"
-      }
-    },
-    "/__resux/plugins/**": {
-      headers: {
-        "cache-control": "public, max-age=31536000, immutable"
-      }
-    },
-    "/__resux/middleware/**": {
-      headers: {
-        "cache-control": "public, max-age=31536000, immutable"
-      }
-    },
-    "/__resux/vue-islands/**": {
-      headers: {
-        "cache-control": "public, max-age=31536000, immutable"
-      }
-    },
-    "/__resux/runtime-client.mjs": {
-      headers: {
-        "cache-control": "public, max-age=31536000, immutable"
-      }
-    },
-    "/__resux/runtime/**": {
-      headers: {
-        "cache-control": "public, max-age=31536000, immutable"
-      }
-    },
-    "/__resux/image": {
-      headers: {
-        "cache-control": "public, max-age=31536000, immutable"
-      }
-    },
-    "/api/**": {
-      headers: {
-        "cache-control": "no-store"
-      }
-    },
-    "/**": {
-      headers: {
-        "cache-control": "no-store"
-      }
-    }
+    "/__resux/route": noStore,
+    "/__resux/dev-events": noStore,
+    "/__resux/handlers/**": immutableAsset,
+    "/__resux/plugins/**": immutableAsset,
+    "/__resux/middleware/**": immutableAsset,
+    "/__resux/vue-islands/**": immutableAsset,
+    "/__resux/runtime-client.mjs": immutableAsset,
+    "/__resux/runtime/**": immutableAsset,
+    "/__resux/chunks/**": immutableAsset,
+    "/__resux/image": immutableAsset,
+    "/api/**": noStore,
+    "/**": noStore
   },
   prerender: {
     crawlLinks: false,

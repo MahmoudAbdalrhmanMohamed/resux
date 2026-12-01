@@ -5943,7 +5943,7 @@ async function serveResuxAsset(
   response.end(fileContents);
 }
 
-function resolveResuxAssetPath(pathname: string): string | null {
+export function resolveResuxAssetPath(pathname: string): string | null {
   if (pathname === "/__resux/runtime-client.mjs") {
     return "client/runtime-client.mjs";
   }
@@ -5956,7 +5956,7 @@ function resolveResuxAssetPath(pathname: string): string | null {
   }
 
   for (const dir of RESUX_ASSET_PREFIX_DIRS) {
-    if (pathname.startsWith(`/__resux/${dir}/`)) {
+    if (pathname.startsWith(`/__resux/${dir}/`) || pathname.startsWith(`/__resux/runtime/${dir}/`)) {
       return pathname.replace(/^\/__resux\//, "client/");
     }
   }

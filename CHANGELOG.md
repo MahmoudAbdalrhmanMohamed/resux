@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+## [1.4.7] - 2026-12-01
+
+Patch release. Builds are reproducible (the same source gives the same hashes in any folder), the Halal scanner catches escaped and split words, and the production server checks the Halal report when it boots.
+
 ### Fixed
 
 - The Halal scanner now also checks text with JS unicode and hex escapes, CSS escapes, URL encoding, and words split by HTML comments or inline tags. A blocked word written only that way is flagged like the plain word.

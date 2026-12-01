@@ -64,7 +64,7 @@ describe("content-hashed runtime client", () => {
   it("builds the same name twice from the same sources", async () => {
     const first = await buildApp("same-a");
     const second = await buildApp("same-b");
-    const read = async (root: string) => (await readdir(path.join(root, ".resux", "client", "runtime")))[0];
+    const read = async (root: string) => (await readdir(path.join(root, ".resux", "client", "runtime"))).find((name) => /^runtime-client\.[0-9a-f]{10}\.mjs$/.test(name));
     expect(await read(first)).toBe(await read(second));
   }, 120000);
 
@@ -73,11 +73,11 @@ describe("content-hashed runtime client", () => {
       "plugins/hello.client.ts": `export default defineResuxPlugin(() => {})\n`,
     });
     const client = path.join(root, ".resux", "client");
-    const hashed = (await readdir(path.join(client, "runtime")))[0];
+    const hashed = (await readdir(path.join(client, "runtime"))).find((name) => /^runtime-client\.[0-9a-f]{10}\.mjs$/.test(name))!;
     const modules: string[] = [];
     for (const dir of ["handlers", "plugins"]) {
-      for (const name of await readdir(path.join(client, dir)).catch(() => [] as string[])) {
-        modules.push(await readFile(path.join(client, dir, name), "utf8"));
+      for (const name of await readdir(path.join(client, "runtime", dir)).catch(() => [] as string[])) {
+        modules.push(await readFile(path.join(client, "runtime", dir, name), "utf8"));
       }
     }
     expect(modules.length).toBeGreaterThan(0);

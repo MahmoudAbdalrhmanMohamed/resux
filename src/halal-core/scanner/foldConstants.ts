@@ -129,7 +129,8 @@ function foldSource(code: string, jsx: boolean): string[] {
       ts.isVariableDeclaration(node) &&
       ts.isIdentifier(node.name) &&
       node.initializer &&
-      (ts.getCombinedNodeFlags(node) & ts.NodeFlags.Const) !== 0
+      ts.isVariableDeclarationList(node.parent) &&
+      node.parent.getFirstToken(sourceFile)?.kind === ts.SyntaxKind.ConstKeyword
     ) {
       if (consts.has(node.name.text)) {
         ambiguous.add(node.name.text);

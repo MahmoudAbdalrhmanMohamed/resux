@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+## [1.4.6] - 2026-12-01
+
+Patch release. Handler, plugin, middleware and Vue island modules are served from content-hashed immutable URLs again, so returning visitors reuse them from cache. `resux build` no longer prints the client Vite config.
+
 ### Fixed
 
 - `resux build` no longer prints the full client Vite config as JSON to the console on every build.

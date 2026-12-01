@@ -2877,7 +2877,9 @@ function analyzeScript(script: string, file: string, inlineHandlers: GeneratedHa
       importDeclarations.push(statement);
       if (ts.isImportDeclaration(statement)) {
         const clause = statement.importClause;
-        if (clause) {
+        // A type-only import ("import type { X }" or "import { type X }") is erased
+        // when the script compiles, so it must not become a setup binding.
+        if (clause && !clause.isTypeOnly) {
           if (clause.name) {
             bindings.add(clause.name.text);
             importedBindings.add(clause.name.text);
@@ -2888,13 +2890,16 @@ function analyzeScript(script: string, file: string, inlineHandlers: GeneratedHa
               importedBindings.add(clause.namedBindings.name.text);
             } else {
               for (const element of clause.namedBindings.elements) {
+                if (element.isTypeOnly) {
+                  continue;
+                }
                 bindings.add(element.name.text);
                 importedBindings.add(element.name.text);
               }
             }
           }
         }
-      } else if (ts.isImportEqualsDeclaration(statement) && statement.name) {
+      } else if (ts.isImportEqualsDeclaration(statement) && statement.name && !statement.isTypeOnly) {
         bindings.add(statement.name.text);
         importedBindings.add(statement.name.text);
       }
@@ -4369,7 +4374,7 @@ function collectSupportModuleTopLevelBindings(file: string, source: string): Set
   for (const statement of sourceFile.statements) {
     if (ts.isImportDeclaration(statement)) {
       const clause = statement.importClause;
-      if (!clause) {
+      if (!clause || clause.isTypeOnly) {
         continue;
       }
       if (clause.name) {
@@ -4380,7 +4385,9 @@ function collectSupportModuleTopLevelBindings(file: string, source: string): Set
           bindings.add(clause.namedBindings.name.text);
         } else {
           for (const element of clause.namedBindings.elements) {
-            bindings.add(element.name.text);
+            if (!element.isTypeOnly) {
+              bindings.add(element.name.text);
+            }
           }
         }
       }

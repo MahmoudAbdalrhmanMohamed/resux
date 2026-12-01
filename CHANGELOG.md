@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+## [1.4.8] - 2026-12-01
+
+Patch release. `resux start` serves interactive pages again, the Halal scanner checks strings built from literals, and type-only imports in `<script setup>` no longer break the server render.
+
 ### Fixed
 
 - The Halal scanner now also checks words that the code builds from literals, such as `"ca" + "sino"`, template strings, `atob(...)`, `Buffer.from(..., "base64")`, `String.fromCharCode(...)`, `split/reverse/join` and `replace` on literal text. The scanner works out these values from the source without running any code and scans the result. Values that exist only at run time (environment, network, user input) are still outside what a source scan can see.

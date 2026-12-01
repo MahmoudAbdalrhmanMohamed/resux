@@ -102,6 +102,36 @@ export function foldStringConcatenation(text: string): string {
   return current;
 }
 
+// "\\u0063asino", "\\x63asino", "\\63 asino" (CSS) and "ca%73ino" -> plain letters.
+export function decodeEscapes(text: string): string {
+  const code = (value: string, radix: number): string | undefined => {
+    const point = Number.parseInt(value, radix);
+    if (!Number.isFinite(point) || point <= 0 || point > 0x10ffff) return undefined;
+    try {
+      return String.fromCodePoint(point);
+    } catch {
+      return undefined;
+    }
+  };
+  return text
+    .replace(/\\u\{([0-9a-fA-F]{1,6})\}|\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})|\\([0-9a-fA-F]{2,6})[ \t]?|%([0-9a-fA-F]{2})/g,
+      (whole, braced, u4, x2, css, pct) => {
+        const decoded = braced !== undefined ? code(braced, 16)
+          : u4 !== undefined ? code(u4, 16)
+          : x2 !== undefined ? code(x2, 16)
+          : css !== undefined ? code(css, 16)
+          : code(pct, 16);
+        return decoded === undefined ? whole : decoded;
+      });
+}
+
+// "ca<!-- -->sino" and "ca<span></span>sino" -> "casino".
+export function stripMarkupSplits(text: string): string {
+  return text
+    .replace(/<!--[\s\S]{0,2000}?-->/g, "")
+    .replace(/(?<=[A-Za-z])(?:<\/?[A-Za-z][A-Za-z0-9-]{0,20}(?:\s[^<>]{0,200})?>)+(?=[A-Za-z])/g, "");
+}
+
 function mapConfusables(text: string): string {
   let out = "";
   for (const char of text) {
@@ -141,6 +171,15 @@ export function scanVariants(text: string): string[] {
   const collapsed = collapseLetterSpacing(normalized);
   variants.add(collapsed);
   variants.add(undoLeetspeak(collapsed));
+  // Escapes and markup splits are decoded first, then normalized like the plain text.
+  const unescaped = stripMarkupSplits(decodeEscapes(input));
+  if (unescaped !== input) {
+    const unescapedNormalized = normalizeText(unescaped);
+    variants.add(unescaped);
+    variants.add(unescapedNormalized);
+    variants.add(undoLeetspeak(unescapedNormalized));
+    variants.add(collapseLetterSpacing(unescapedNormalized));
+  }
   return [...variants];
 }
 

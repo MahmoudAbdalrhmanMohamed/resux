@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+### Fixed
+
+- `resux build` now always produces production client output. With `NODE_ENV=development` (exported in a shell or CI, or set in `.env`) the Vue plugin used to emit dev-mode islands that were 41 KB larger and carried the build folder path. The build now sets `NODE_ENV=production` and prints one line when it overrides `development`.
+
 ## [1.4.7] - 2026-12-01
 
 Patch release. Builds are reproducible (the same source gives the same hashes in any folder), the Halal scanner catches escaped and split words, and the production server checks the Halal report when it boots.

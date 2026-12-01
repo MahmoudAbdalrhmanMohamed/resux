@@ -273,6 +273,20 @@ export interface ResuxNodeHandlerOptions {
   localFetch?: (input: string, init?: RequestInit) => Promise<Response>;
 }
 
+// `resux build` always produces production client output. A NODE_ENV of "development" (exported in a shell, CI or
+// .env) would otherwise make the Vue plugin emit dev-mode islands that are about 41 KB larger and carry the build path.
+export function forceProductionForBuild(command: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (command !== "build" || env.NODE_ENV === "production") {
+    return false;
+  }
+  const previous = env.NODE_ENV;
+  env.NODE_ENV = "production";
+  if (previous === "development") {
+    console.warn("[resux] NODE_ENV was development. resux build overrides it to production for the client output.");
+  }
+  return true;
+}
+
 export function createResuxNodeHandler(options: ResuxNodeHandlerOptions = {}) {
   const appRoot = path.resolve(options.appRoot ?? process.cwd());
   const outDir = path.resolve(options.outDir ?? path.join(appRoot, ".resux"));
@@ -353,6 +367,7 @@ export async function runResuxCli(args: string[]): Promise<void> {
   const cliOptions = readCliOptions(commandArgs, command);
   const appRoot = path.resolve(cliOptions.appRoot);
   loadProjectDotEnv(appRoot);
+  forceProductionForBuild(command);
   const resolvedBuildDir = normalizeResuxGeneratedPath(await resolveConfiguredBuildDir(appRoot));
   const outDir = path.resolve(appRoot, resolvedBuildDir);
   const buildOptions: BuildOptions = {

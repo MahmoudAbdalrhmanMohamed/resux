@@ -16,3 +16,18 @@ export async function upgradeLegacyNitroHandler(file: string, current: string): 
   await writeFile(file, current, "utf8");
   return true;
 }
+
+// Registers the generated Halal guard plugin in a config that still lists only server/plugins.
+export function withResuxGeneratedPlugins(source: string): string {
+  if (source.includes("getResuxGeneratedPlugins") || !/^\s*plugins:\s*getServerPlugins\(\),/m.test(source)) {
+    return source;
+  }
+  const helper = `function getResuxGeneratedPlugins(): string[] {
+  const file = path.resolve(".resux-nitro/plugins/resux-halal-guard.ts");
+  return existsSync(file) ? [file] : [];
+}
+
+`;
+  const withPlugins = source.replace(/^(\s*)plugins:\s*getServerPlugins\(\),/m, "$1plugins: [...getResuxGeneratedPlugins(), ...getServerPlugins()],");
+  return withPlugins.replace(/^export\s+default\s/m, `${helper}export default `);
+}

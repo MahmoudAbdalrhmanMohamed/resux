@@ -9,10 +9,8 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 ### Fixed
 
 - The Halal scanner now also checks text with JS unicode and hex escapes, CSS escapes, URL encoding, and words split by HTML comments or inline tags. A blocked word written only that way is flagged like the plain word.
-
-### Fixed
-
 - Browser modules no longer contain the absolute path of the folder the app was built in. The same source built in two different folders now produces identical entry hashes and identical bytes. The first deploy after this change is a cold cache because entry hashes change once.
+- The production server now checks the Halal report when it boots. Before, `node .output/server/index.mjs` printed `Listening` and ran the check on the first request, so a tampered or unverifiable report ended the process after it had started accepting connections. Now the process exits during startup. The rules are unchanged: with a signing secret (or `RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED=true`) an invalid report stops the server, and with neither it only warns. The check is registered through a generated `.resux-nitro/plugins/resux-halal-guard.ts` and an updated `nitro.config.ts`. A `nitro.config.ts` with a custom `plugins` list is not changed and keeps the check on the first request.
 
 ## [1.4.6] - 2026-12-01
 

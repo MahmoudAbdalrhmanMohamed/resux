@@ -1190,6 +1190,7 @@ function createStarterResuxConfig(
   ];
 
   const headLinks = [
+    `{ rel: "icon", type: "image/svg+xml", href: "/favicon.svg" }`,
     ...(features.has("tailwind") ? [`{ rel: "stylesheet", href: "/tailwind.css" }`] : []),
     `{ rel: "stylesheet", href: "/styles.css" }`,
     ...(features.has("pwa") ? [`{ rel: "manifest", href: "/manifest.webmanifest" }`] : [])

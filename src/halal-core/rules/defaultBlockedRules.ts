@@ -41,6 +41,7 @@ export function evaluateRules(
     dependencies: Record<string, string>;
     i18nWords: string[];
     contentTexts: Array<{ file: string; text: string }>;
+    dynamicFindings?: Array<{ file: string; construct: string; snippet: string }>;
     endpoints: string[];
     allowedData?: {
       applied: Array<{ path: string; sha256: string; reason: string }>;
@@ -71,6 +72,7 @@ export function evaluateRules(
   const scanExternalLinks = halalConfig.scanExternalLinks !== false;
   const scanDependencies = halalConfig.scanDependencies !== false;
   const scanRuntimeConfig = halalConfig.scanRuntimeConfig !== false;
+  const scanDynamicCode = halalConfig.scanDynamicCode !== false;
 
   let hasBlockViolation = false;
   let hasReviewViolation = false;
@@ -92,6 +94,7 @@ export function evaluateRules(
       case "violence":
       case "violence_harm":
       case "harm":
+      case "dynamicCode":
         return "review";
       default:
         return "warn";
@@ -198,6 +201,15 @@ export function evaluateRules(
       checkHealthHarm(item.text).forEach(m => addMatch("harm", m, item.file, `File content matches health safety risk pattern: "${m}"`));
       checkEnvironmentalHarm(item.text).forEach(m => addMatch("harm", m, item.file, `File content matches environmental harm pattern: "${m}"`));
       checkGeneralHarm(item.text).forEach(m => addMatch("harm", m, item.file, `File content matches general harm pattern: "${m}"`));
+    }
+  }
+
+  // 4b. Flag code that builds or runs text the scanner cannot compute at build
+  // time. The construct is flagged, not a word: eval, new Function, import() of
+  // a data URL, and decoders on run-time values.
+  if (scanDynamicCode) {
+    for (const finding of scannedData.dynamicFindings ?? []) {
+      addMatch("dynamicCode", finding.construct, finding.file, `Code builds or runs text the scanner cannot check at build time: ${finding.construct} in ${finding.file}: "${finding.snippet}"`);
     }
   }
 

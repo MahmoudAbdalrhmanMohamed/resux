@@ -30,6 +30,7 @@ export interface HalalAIConfig {
   scanContent?: boolean;
   scanExternalLinks?: boolean;
   scanRuntimeConfig?: boolean;
+  scanDynamicCode?: boolean;
   scanDependencies?: boolean;
   categories?: Record<string, "block" | "warn" | "review" | "allow">;
   /** Optional model second opinion on ambiguous warnings. Off by default. It can only escalate a warning to review_required. */

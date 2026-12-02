@@ -130,6 +130,8 @@ export interface RouteRuleConfig {
     headers?: string[];
     credentials?: boolean;
   };
+  /** Scan incoming request bodies with the halal rules before the handler runs. Off unless opted in. */
+  halalScanBody?: boolean;
 }
 
 export interface BuildResult {
@@ -3988,7 +3990,8 @@ function createRouteRules(config: Record<string, unknown>): Record<string, Route
         : {}),
       ...(isStatusCode(routeRule.statusCode) ? { statusCode: routeRule.statusCode } : {}),
       ...(normalizeCacheRule(routeRule.cache) !== undefined ? { cache: normalizeCacheRule(routeRule.cache) } : {}),
-      ...(normalizeCorsRule(routeRule.cors) !== undefined ? { cors: normalizeCorsRule(routeRule.cors) } : {})
+      ...(normalizeCorsRule(routeRule.cors) !== undefined ? { cors: normalizeCorsRule(routeRule.cors) } : {}),
+      ...(routeRule.halalScanBody === true ? { halalScanBody: true } : {})
     };
   }
 

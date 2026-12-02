@@ -7,6 +7,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "resuxjs/create": path.resolve(rootDir, "src/create.ts"),
+      "resuxjs/halal": path.resolve(rootDir, "src/halal-core/index.ts"),
       "resuxjs/i18n": path.resolve(rootDir, "src/i18n/index.ts"),
       "resuxjs/reactivity": path.resolve(rootDir, "src/reactivity/index.ts"),
       "resuxjs/runtime": path.resolve(rootDir, "src/runtime/index.ts"),

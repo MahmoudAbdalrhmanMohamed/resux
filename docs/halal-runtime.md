@@ -31,6 +31,33 @@ export default {
 
 Response scanning is the deterministic keyword layer only. The AI classification described below is not applied to responses yet, and handler results returned as a raw `Response` object are not scanned in this version.
 
+## Request bodies
+
+Two opt-in ways to check incoming bodies with the same keyword rules before a handler uses them.
+
+A whole route can opt in through its route rule. The server reads the body first, withholds flagged content with status 451, and the handler's `readBody(event)` works unchanged:
+
+```ts
+export default {
+  routeRules: {
+    "/api/feedback": { halalScanBody: true },
+  },
+};
+```
+
+A handler can also check its own body with `readHalalBody`, the halal-checked twin of `readBody`:
+
+```ts
+import { readHalalBody } from "resuxjs/halal";
+
+export default defineEventHandler(async (event) => {
+  const body = await readHalalBody(event); // throws a 451 error when flagged
+  return { ok: true };
+});
+```
+
+In both cases the refusal never echoes the flagged text, and the route and matched categories are logged on the server.
+
 ## Dynamic pages
 
 ```ts

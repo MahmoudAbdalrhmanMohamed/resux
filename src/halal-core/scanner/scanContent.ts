@@ -78,14 +78,13 @@ const SCAN_EXTENSIONS = new Set([
   ".svelte",
 ]);
 
-// A file is scanned in full up to this size, in chunks of CHUNK_BYTES that
-// overlap a little so a word on a chunk edge is still seen. A larger file has
-// its first and last HALF_CAP_BYTES scanned, so padding cannot push content out
-// of the scan.
+// A file is scanned in full, in chunks of CHUNK_BYTES that overlap a little so a
+// word on a chunk edge is still seen. No part of a file is skipped. A file over
+// MAX_FILE_BYTES cannot be scanned safely, so the scan stops with an error and the
+// build fails, instead of leaving the middle of the file unchecked.
 const CHUNK_BYTES = 100_000;
 const CHUNK_OVERLAP_BYTES = 256;
-const MAX_FILE_BYTES = 20_000_000;
-const HALF_CAP_BYTES = MAX_FILE_BYTES / 2;
+export const MAX_FILE_BYTES = 100_000_000;
 const UNSUPPORTED_GLOB_TOKENS = ["[", "]", "{", "}"];
 
 export interface ScanResult {
@@ -216,7 +215,7 @@ function scanEntry(realDirectory: string, file: string, context: ScanContext): v
     return;
   }
 
-  const text = readScannableText(fullPath, stats.size);
+  const text = readScannableText(fullPath, stats.size, relativePath);
   if (text === null) {
     return;
   }
@@ -232,13 +231,14 @@ function scanEntry(realDirectory: string, file: string, context: ScanContext): v
   }
 }
 
-function readScannableText(file: string, size: number): string | null {
-  if (size <= MAX_FILE_BYTES) {
-    return readFileRange(file, 0, size);
+function readScannableText(file: string, size: number, relativePath: string): string | null {
+  if (size > MAX_FILE_BYTES) {
+    throw new Error(
+      `[resux-halal-core] Cannot scan ${relativePath}: it is ${Math.ceil(size / 1_000_000)} MB and the limit is ${MAX_FILE_BYTES / 1_000_000} MB. `
+      + "Halal Core does not skip part of a file. Remove the file, shrink it, or move it out of the project.",
+    );
   }
-  const head = readFileRange(file, 0, HALF_CAP_BYTES);
-  const tail = readFileRange(file, size - HALF_CAP_BYTES, HALF_CAP_BYTES);
-  return head === null || tail === null ? null : `${head}\n${tail}`;
+  return readFileRange(file, 0, size);
 }
 
 export function splitIntoChunks(text: string): string[] {
@@ -334,8 +334,15 @@ function readFileRange(file: string, position: number, length: number): string |
   try {
     descriptor = openSync(file, "r");
     const buffer = Buffer.allocUnsafe(length);
-    const bytesRead = readSync(descriptor, buffer, 0, length, position);
-    return buffer.toString("utf8", 0, bytesRead);
+    let filled = 0;
+    while (filled < length) {
+      const bytesRead = readSync(descriptor, buffer, filled, length - filled, position + filled);
+      if (bytesRead === 0) {
+        break;
+      }
+      filled += bytesRead;
+    }
+    return buffer.toString("utf8", 0, filled);
   } catch {
     return null;
   } finally {

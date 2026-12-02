@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+### Fixed
+
+- The Halal scanner now reads every byte of a file. Before, a file over 20 MB had only its first and last 10 MB scanned, so the middle was unchecked. A file over 100 MB now stops the scan with an error that names the file, and the build fails, instead of being partly skipped.
+
 ## [1.4.8] - 2026-12-01
 
 Patch release. `resux start` serves interactive pages again, the Halal scanner checks strings built from literals, and type-only imports in `<script setup>` no longer break the server render.

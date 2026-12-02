@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { scanContentFiles } from "../src/halal-core/scanner/scanContent.js";
+import { MAX_FILE_BYTES, scanContentFiles } from "../src/halal-core/scanner/scanContent.js";
 import { scanProject } from "../src/halal-core/scanner/scanProject.js";
 import { evaluateRules } from "../src/halal-core/rules/defaultBlockedRules.js";
 
@@ -75,12 +75,21 @@ describe("Halal Core scan scope", () => {
     expect(joined).toBe(true);
   });
 
-  it("scans the head and the tail of a file over the 20 MB cap", async () => {
-    const pad = Buffer.alloc(21_000_000, "a");
-    const root = await project({ "public/huge.txt": Buffer.concat([Buffer.from("roulette "), pad, Buffer.from(" blackjack")]) });
+  it("scans the middle of a file larger than 20 MB", async () => {
+    const pad = Buffer.alloc(11_000_000, "a");
+    const root = await project({ "public/huge.txt": Buffer.concat([Buffer.from("roulette "), pad, Buffer.from(" blackjack "), pad, Buffer.from(" baccarat")]) });
     const all = scanContentFiles(root, root).map((entry) => entry.text).join("\n");
     expect(all).toContain("roulette");
     expect(all).toContain("blackjack");
+    expect(all).toContain("baccarat");
+  }, 30000);
+
+  it("stops the scan with an error for a file over the size limit, so nothing is skipped", async () => {
+    const root = await project({ "public/ok.txt": "fine" });
+    const big = path.join(root, "public", "big.txt");
+    await writeFile(big, "");
+    await truncate(big, MAX_FILE_BYTES + 1);
+    expect(() => scanContentFiles(root, root)).toThrow(/Cannot scan public\/big\.txt.*limit is 100 MB/);
   });
 
   it("blocks a project whose only violation is in public/ or past 100 KB", () => {

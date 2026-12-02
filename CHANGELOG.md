@@ -9,6 +9,7 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 ### Added
 
 - The Halal scanner now flags code that builds or runs text it cannot compute at build time: `eval`, `new Function`, `import()` of a data URL, and `atob`, `String.fromCharCode` or `Buffer.from(..., "base64")` on run-time values. These become review-required hits, so a project using them needs a signed `review-approval.json` to build. Literal-only versions were already decoded and scanned, and stay unflagged. The check can be tuned with the `dynamicCode` category or switched off with `halalAI.scanDynamicCode: false`.
+- The Halal scanner now runs a final pass over the built `.output` after `resux build`, so bundled dependency code (which the source scan skips inside node_modules) is checked against the keyword rules. Because libraries can contain dictionary words, output hits are review-required and need a signed `review-approval.json`, never an automatic block; an explicit category action in the policy still wins. Turn the pass off with `halalAI.scanBuiltOutput: false`.
 
 ### Fixed
 

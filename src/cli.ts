@@ -58,6 +58,7 @@ export * from "./runtime/index.js";
 import {
   enforceDevGuard,
   enforceBuildGuard,
+  enforceBuiltOutputGuard,
   enforcePreviewGuard,
   enforceProductionServerGuard,
   enforceDeploymentGuard,
@@ -434,6 +435,7 @@ export async function runResuxCli(args: string[]): Promise<void> {
       );
       await ensureNitroBuildFiles(appRoot, { updatePrerender: true });
       await runNitroBuild(appRoot, outDir, buildOptions);
+      await enforceBuiltOutputGuard(appRoot);
     } else if (command === "compile") {
       await enforceBuildGuard(appRoot, outDir);
       await runTailwindBuild(appRoot, tailwind, true);

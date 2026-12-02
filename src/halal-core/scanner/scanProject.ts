@@ -6,7 +6,7 @@ import { scanComponents } from "./scanComponents.js";
 import { scanApiRoutes } from "./scanApiRoutes.js";
 import { scanMetadata } from "./scanMetadata.js";
 import { scanEnvNames } from "./scanEnvNames.js";
-import { scanDependencies } from "./scanDependencies.js";
+import { scanDependencies, scanDependencyMetadata } from "./scanDependencies.js";
 import { scanTranslations } from "./scanTranslations.js";
 import { scanContentFiles } from "./scanContent.js";
 import { scanDomains } from "./scanDomains.js";
@@ -48,6 +48,7 @@ export function scanProject(appRoot: string) {
   const metadata = scanMetadata(appRoot);
   const envNames = scanEnvNames(appRoot);
   const dependencies = scanDependencies(appRoot);
+  const dependencyMetadata = scanDependencyMetadata(appRoot);
   const i18nWords = scanTranslations(appRoot);
   
   const allowlist = loadDataAllowlist(appRoot);
@@ -71,6 +72,7 @@ export function scanProject(appRoot: string) {
     metadata,
     envNames,
     dependencies,
+    dependencyMetadata,
     i18nWords,
     contentTexts,
     endpoints,

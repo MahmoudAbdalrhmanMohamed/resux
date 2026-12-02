@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+### Added
+
+- The Halal scanner now also judges each installed dependency by what its own package.json says: the description and keywords go through the keyword rules, not only the package name. A dependency whose metadata promotes gambling, riba, adult content, intoxicants or fraud blocks the build like any other hit.
+
 ## [1.4.8] - 2026-12-01
 
 Patch release. `resux start` serves interactive pages again, the Halal scanner checks strings built from literals, and type-only imports in `<script setup>` no longer break the server render.

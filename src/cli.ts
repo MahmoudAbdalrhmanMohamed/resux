@@ -5222,20 +5222,24 @@ function normalizeMiddlewareResult(
     && (result as { redirect?: { to?: unknown } }).redirect
     && typeof (result as { redirect: { to: string; statusCode?: number } }).redirect.to === "string"
   ) {
-    const redirect = (result as { redirect: { to: string; statusCode?: number } }).redirect;
+    const redirect = (result as { redirect: { to: string; statusCode?: number; replace?: boolean; viewTransition?: boolean } }).redirect;
     return {
       type: "redirect",
       to: redirect.to,
       statusCode: redirect.statusCode ?? 302,
+      ...(typeof redirect.replace === "boolean" ? { replace: redirect.replace } : {}),
+      ...(typeof redirect.viewTransition === "boolean" ? { viewTransition: redirect.viewTransition } : {}),
     };
   }
 
   if (typeof result === "object" && "type" in result && result.type === "redirect") {
-    const redirect = result as { type: "redirect"; to: string; statusCode?: number };
+    const redirect = result as { type: "redirect"; to: string; statusCode?: number; replace?: boolean; viewTransition?: boolean };
     return {
       type: "redirect",
       to: redirect.to,
       statusCode: redirect.statusCode ?? 302,
+      ...(typeof redirect.replace === "boolean" ? { replace: redirect.replace } : {}),
+      ...(typeof redirect.viewTransition === "boolean" ? { viewTransition: redirect.viewTransition } : {}),
     };
   }
 

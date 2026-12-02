@@ -199,7 +199,9 @@ export function defineClientRouteRedirect(to, options = {}) {
   return {
     type: "redirect",
     to,
-    statusCode: options.statusCode
+    statusCode: options.statusCode,
+    ...(options.replace === undefined ? {} : { replace: options.replace }),
+    ...(options.viewTransition === undefined ? {} : { viewTransition: options.viewTransition })
   };
 }
 
@@ -792,7 +794,9 @@ function normalizeClientMiddlewareResult(result) {
     return {
       type: "redirect",
       to: result.to,
-      statusCode: result.statusCode ?? 302
+      statusCode: result.statusCode ?? 302,
+      ...(typeof result.replace === "boolean" ? { replace: result.replace } : {}),
+      ...(typeof result.viewTransition === "boolean" ? { viewTransition: result.viewTransition } : {})
     };
   }
   if (result.type === "abort") {
@@ -809,7 +813,9 @@ function normalizeClientMiddlewareResult(result) {
     return {
       type: "redirect",
       to: result.redirect.to,
-      statusCode: result.redirect.statusCode ?? 302
+      statusCode: result.redirect.statusCode ?? 302,
+      ...(typeof result.redirect.replace === "boolean" ? { replace: result.redirect.replace } : {}),
+      ...(typeof result.redirect.viewTransition === "boolean" ? { viewTransition: result.redirect.viewTransition } : {})
     };
   }
   return null;

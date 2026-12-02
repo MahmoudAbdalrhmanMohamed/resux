@@ -10,6 +10,7 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 - The Halal scanner now reads every byte of a file. Before, a file over 20 MB had only its first and last 10 MB scanned, so the middle was unchecked. A file over 100 MB now stops the scan with an error that names the file, and the build fails, instead of being partly skipped.
 - The Halal scanner now reads every text file, whatever its extension, including extensionless files. Before, only a fixed list of extensions was scanned, so a blocked word in a `.php`, `.py`, `.ini`, `.mdx`, `.po` or `.properties` file was never seen. Binary is decided by content (magic numbers and NUL bytes), not by name, so images, fonts and archives are still skipped, and a text file behind an unusual extension is still scanned.
+- `navigateTo(to, options)` now accepts `replace` and `viewTransition`, matching the routing guide. Before, the options type only allowed `statusCode`, so TypeScript rejected the documented `navigateTo('/x', { viewTransition: true })`. On client-side navigations a middleware redirect still replaces the history entry by default; pass `replace: false` to push a new entry, and `viewTransition` to control the animated swap. Server-side redirects are unchanged HTTP redirects.
 
 ## [1.4.8] - 2026-12-01
 

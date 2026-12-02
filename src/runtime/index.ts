@@ -477,7 +477,7 @@ export type RouteMiddlewareResult =
   | string
   | false
   | { redirect: string | { to: string; statusCode?: number } }
-  | { type: "redirect"; to: string; statusCode?: number }
+  | { type: "redirect"; to: string; statusCode?: number; replace?: boolean; viewTransition?: boolean }
   | { type: "abort"; message?: string; statusCode?: number };
 
 export type ResuxRouteMiddleware = (
@@ -993,11 +993,13 @@ export function useResuxImage(): ResuxImageBuilder {
   );
 }
 
-export function navigateTo(to: string, options: { statusCode?: number } = {}): RouteMiddlewareResult {
+export function navigateTo(to: string, options: { statusCode?: number; replace?: boolean; viewTransition?: boolean } = {}): RouteMiddlewareResult {
   return {
     type: "redirect",
     to,
-    statusCode: options.statusCode
+    statusCode: options.statusCode,
+    ...(options.replace === undefined ? {} : { replace: options.replace }),
+    ...(options.viewTransition === undefined ? {} : { viewTransition: options.viewTransition })
   };
 }
 

@@ -818,9 +818,9 @@ interface RenderTemplateContext {
   reserveTeleport?: (target: string) => number | undefined;
   commitTeleport?: (reservation: number, html: string) => void;
 }
-type ResuxAsyncContextStorage = {
-  getStore(): ResuxAppLike | undefined;
-  run<T>(store: ResuxAppLike, callback: () => T): T;
+type ResuxAsyncContextStorage<T = ResuxAppLike> = {
+  getStore(): T | undefined;
+  run<R>(store: T, callback: () => R): R;
 };
 
 let activeResuxApp: ResuxAppLike | null = null;
@@ -828,7 +828,7 @@ const fallbackResuxError = /* @__PURE__ */ ref<ResuxError | null>(null);
 const resuxErrorByApp = new WeakMap<ResuxAppLike, Ref<ResuxError | null>>();
 const resuxAsyncContextStorage = /* @__PURE__ */ createResuxAsyncContextStorage();
 
-function createResuxAsyncContextStorage(): ResuxAsyncContextStorage | null {
+function createResuxAsyncContextStorage<T = ResuxAppLike>(): ResuxAsyncContextStorage<T> | null {
   const maybeProcess = typeof process !== "undefined"
     ? process as typeof process & { getBuiltinModule?: (id: string) => unknown }
     : undefined;
@@ -839,13 +839,53 @@ function createResuxAsyncContextStorage(): ResuxAsyncContextStorage | null {
 
   try {
     const asyncHooks = getBuiltinModule.call(maybeProcess, "node:async_hooks") as {
-      AsyncLocalStorage?: new () => ResuxAsyncContextStorage;
+      AsyncLocalStorage?: new () => ResuxAsyncContextStorage<T>;
     } | undefined;
     const AsyncLocalStorage = asyncHooks?.AsyncLocalStorage;
     return AsyncLocalStorage ? new AsyncLocalStorage() : null;
   } catch {
     return null;
   }
+}
+
+let activeSetupContext: SetupContext | null = null;
+const resuxSetupContextStorage = /* @__PURE__ */ createResuxAsyncContextStorage<SetupContext>();
+
+function readActiveSetupContext(): SetupContext | null {
+  return resuxSetupContextStorage?.getStore()
+    ?? activeSetupContext
+    ?? (globalThis as { __RESUX_SETUP_CONTEXT__?: SetupContext }).__RESUX_SETUP_CONTEXT__
+    ?? null;
+}
+
+async function withActiveSetupContext<T>(context: SetupContext, run: () => Promise<T> | T): Promise<T> {
+  // The global mirrors withActiveResuxApp: a module graph can hold two runtime instances (for example a
+  // bundled handler plus source-aliased imports), and the shared global keeps the delegation working.
+  const previousGlobal = (globalThis as { __RESUX_SETUP_CONTEXT__?: SetupContext }).__RESUX_SETUP_CONTEXT__;
+  (globalThis as { __RESUX_SETUP_CONTEXT__?: SetupContext }).__RESUX_SETUP_CONTEXT__ = context;
+  try {
+    if (resuxSetupContextStorage) {
+      return await resuxSetupContextStorage.run(context, () => Promise.resolve(run()));
+    }
+
+    const previous = activeSetupContext;
+    activeSetupContext = context;
+    try {
+      return await run();
+    } finally {
+      activeSetupContext = previous;
+    }
+  } finally {
+    (globalThis as { __RESUX_SETUP_CONTEXT__?: SetupContext }).__RESUX_SETUP_CONTEXT__ = previousGlobal;
+  }
+}
+
+function requireSetupContext(caller: string): SetupContext {
+  const context = readActiveSetupContext();
+  if (context) {
+    return context;
+  }
+  throw new Error(`${caller}() is only available while executing a Resux component setup.`);
 }
 
 function readActiveResuxApp(): ResuxAppLike | null {
@@ -970,6 +1010,33 @@ function readGlobalClientRouter(): ResuxRouter | null {
 
 export function useRoute(): RouteContext {
   return useResuxApp().route;
+}
+
+// Standalone composable exports, so plain modules (shared composables,
+// utilities imported by a page) can use them instead of relying on the
+// auto-imported globals inside <script setup>. Each delegates to the active
+// component setup context, exactly like the global.
+export function useState<T>(key: string, factory?: () => T): Ref<T> {
+  return requireSetupContext("useState").useState(key, factory);
+}
+
+export function useAsyncData<T>(
+  key: string,
+  handler?: (context: AsyncDataHandlerContext) => T | Promise<T>,
+): AsyncDataResource<T> {
+  return requireSetupContext("useAsyncData").useAsyncData(key, handler);
+}
+
+export function useFetch<T>(url: string, init?: ResuxFetchInit): AsyncDataResource<T> {
+  return requireSetupContext("useFetch").useFetch<T>(url, init);
+}
+
+export function useHead(input: HeadInput): void {
+  return requireSetupContext("useHead").useHead(input);
+}
+
+export function useSeoMeta(input: SeoMetaInput): void {
+  return requireSetupContext("useSeoMeta").useSeoMeta(input);
 }
 
 export function useRouter(): ResuxRouter {
@@ -2959,7 +3026,7 @@ class ResuxRenderer {
       this.globalStateRefs,
       globalStateKeys
     );
-    const scope = await withActiveResuxApp(this.resuxApp, () => definition.script(setupContext));
+    const scope = await withActiveResuxApp(this.resuxApp, () => withActiveSetupContext(setupContext, () => definition.script(setupContext)));
 
     this.scopes[scopeId] = {
       id: scopeId,
@@ -7569,7 +7636,7 @@ export class AsyncResuxRenderer {
       this.globalStateRefs,
       globalStateKeys
     );
-    const scope = await withActiveResuxApp(this.resuxApp, () => definition.script(setupContext));
+    const scope = await withActiveResuxApp(this.resuxApp, () => withActiveSetupContext(setupContext, () => definition.script(setupContext)));
 
     this.scopes[scopeId] = {
       id: scopeId,

@@ -5,13 +5,16 @@ const rootDir = import.meta.dirname;
 
 export default defineConfig({
   resolve: {
-    alias: {
-      "resuxjs/create": path.resolve(rootDir, "src/create.ts"),
-      "resuxjs/i18n": path.resolve(rootDir, "src/i18n/index.ts"),
-      "resuxjs/reactivity": path.resolve(rootDir, "src/reactivity/index.ts"),
-      "resuxjs/runtime": path.resolve(rootDir, "src/runtime/index.ts"),
-      "resuxjs/compiler": path.resolve(rootDir, "src/compiler/adapter.ts")
-    }
+    alias: [
+      // Exact root import only; the subpaths below (and unaliased ones like
+      // resuxjs/node, which self-references the package) must not match it.
+      { find: /^resuxjs$/, replacement: path.resolve(rootDir, "src/index.ts") },
+      { find: "resuxjs/create", replacement: path.resolve(rootDir, "src/create.ts") },
+      { find: "resuxjs/i18n", replacement: path.resolve(rootDir, "src/i18n/index.ts") },
+      { find: "resuxjs/reactivity", replacement: path.resolve(rootDir, "src/reactivity/index.ts") },
+      { find: "resuxjs/runtime", replacement: path.resolve(rootDir, "src/runtime/index.ts") },
+      { find: "resuxjs/compiler", replacement: path.resolve(rootDir, "src/compiler/adapter.ts") }
+    ]
   },
   test: {
     environment: "node",

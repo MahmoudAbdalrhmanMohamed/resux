@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+### Added
+
+- `useState`, `useAsyncData`, `useFetch`, `useHead` and `useSeoMeta` can now be imported from the package root (`import { useState } from "resuxjs"`), so plain modules outside `<script setup>` can use them. Each delegates to the component setup currently executing, the same scope the auto-imported global uses, on the server and in the browser.
+
 ### Fixed
 
 - The Halal scanner now reads every byte of a file. Before, a file over 20 MB had only its first and last 10 MB scanned, so the middle was unchecked. A file over 100 MB now stops the scan with an error that names the file, and the build fails, instead of being partly skipped.

@@ -974,7 +974,11 @@ async function buildClientAssets(
           name: "resux:hashed-runtime-client",
           enforce: "pre",
           resolveId(id: string) {
-            return id === RUNTIME_CLIENT_LITERAL_SRC ? { id: runtimeClientSrc, external: true } : null;
+            if (id === RUNTIME_CLIENT_LITERAL_SRC) return { id: runtimeClientSrc, external: true };
+            // Page and shared-module code may import the setup composables from the bare "resuxjs"
+            // specifier; the client runtime exports the same five delegating helpers.
+            if (id === "resuxjs") return { id: runtimeClientSrc, external: true };
+            return null;
           }
         },
         {

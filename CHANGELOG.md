@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+### Added
+
+- The server now scans responses at request time with the Halal keyword rules, closing the gap where content that only exists at run time (database rows, external API data, echoed input) never passed a check. Rendered HTML pages and server-handler results (strings and JSON) are evaluated before they are sent. A response that matches a blocked or review-required pattern is withheld with status 451 and a safe body that does not echo the flagged content; warnings are served and logged. Verdicts are cached by content hash (up to 1000 unique bodies), so a repeated response costs nothing. Bodies over 256,000 characters are refused rather than passed uninspected. Turn the scan off with `halalAI.runtimeScan: false`; change the size limit with `halalAI.runtimeScanMaxCharacters`. The AI classification layer is not wired into response scanning yet.
+
 ## [1.4.8] - 2026-12-01
 
 Patch release. `resux start` serves interactive pages again, the Halal scanner checks strings built from literals, and type-only imports in `<script setup>` no longer break the server render.

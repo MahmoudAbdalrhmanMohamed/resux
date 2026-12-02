@@ -72,6 +72,10 @@ import {
   runHalalSubmitReview,
   runHalalVerifyReview
 } from "./halal-core/index.js";
+import {
+  getHalalResponseScanner,
+  type HalalResponseBodyKind,
+} from "./halal-core/runtime/responseScan.js";
 
 function getResuxVersion(): string {
   try {
@@ -3155,6 +3159,7 @@ async function handleRequest(
       response,
       requestUrl,
       manifest,
+      options.appRoot,
     );
     if (middlewareHandled) {
       return;
@@ -3166,6 +3171,7 @@ async function handleRequest(
       requestUrl,
       manifest,
       routeRule,
+      options.appRoot,
     );
     if (serverHandled) {
       return;
@@ -3214,6 +3220,16 @@ async function handleRequest(
         hooks: options.hooks ?? options.buildOptions?.hooks,
       }),
     );
+
+    const pageScan = await getHalalResponseScanner(options.appRoot).scanResponse({
+      kind: "html",
+      route: requestUrl.pathname,
+      body: html,
+    });
+    if (pageScan.outcome === "refuse") {
+      serveHalalRefusedResponse(response, "html");
+      return;
+    }
 
     if (options.dev && devHalalOverlayScript) {
       html = html.replace("</body>", `<script>${devHalalOverlayScript}</script></body>`);
@@ -5164,6 +5180,7 @@ async function runServerMiddleware(
   response: ServerResponse,
   requestUrl: URL,
   manifest: LoadedManifest,
+  appRoot: string,
 ): Promise<boolean> {
   for (const entry of manifest.serverMiddleware ?? []) {
     const result = await entry.handler(
@@ -5176,6 +5193,10 @@ async function runServerMiddleware(
 
     if (result === undefined || result === null) {
       continue;
+    }
+
+    if (await refuseBlockedServerResult(appRoot, requestUrl.pathname, response, result)) {
+      return true;
     }
 
     await sendServerResult(response, result);
@@ -5484,6 +5505,7 @@ async function serveServerHandler(
   requestUrl: URL,
   manifest: LoadedManifest,
   routeRule: RouteRule | null,
+  appRoot: string,
 ): Promise<boolean> {
   const matched = manifest.matchServerHandler?.(requestUrl.pathname, request.method);
   if (!matched) {
@@ -5511,8 +5533,81 @@ async function serveServerHandler(
     return true;
   }
 
+  if (await refuseBlockedServerResult(appRoot, requestUrl.pathname, response, result)) {
+    return true;
+  }
+
   await sendServerResult(response, result, routeRule?.statusCode ?? 200);
   return true;
+}
+
+function extractScannableResultBody(result: unknown): { kind: "json" | "text"; body: string } | null {
+  if (typeof result === "string") {
+    return { kind: "text", body: result };
+  }
+  if (
+    !result ||
+    result instanceof Response ||
+    isServerRedirectResult(result) ||
+    isServerAbortResult(result)
+  ) {
+    return null;
+  }
+  try {
+    return { kind: "json", body: JSON.stringify(result) };
+  } catch {
+    // sendServerResult fails on the same value and turns it into a 500.
+    return null;
+  }
+}
+
+async function refuseBlockedServerResult(
+  appRoot: string,
+  route: string,
+  response: ServerResponse,
+  result: unknown,
+): Promise<boolean> {
+  const scannable = extractScannableResultBody(result);
+  if (!scannable || response.writableEnded || response.headersSent) {
+    return false;
+  }
+  const verdict = await getHalalResponseScanner(appRoot).scanResponse({
+    kind: scannable.kind,
+    route,
+    body: scannable.body,
+  });
+  if (verdict.outcome !== "refuse") {
+    return false;
+  }
+  serveHalalRefusedResponse(response, scannable.kind);
+  return true;
+}
+
+function serveHalalRefusedResponse(response: ServerResponse, kind: HalalResponseBodyKind): void {
+  if (response.headersSent || response.writableEnded) {
+    return;
+  }
+  const baseHeaders = { "cache-control": "no-store" };
+  if (kind === "html") {
+    response.writeHead(451, { ...baseHeaders, "content-type": "text/html; charset=utf-8" });
+    response.end(
+      "<!doctype html><html><head><meta charset=\"utf-8\"><title>Content unavailable</title></head>" +
+      "<body><main><h1>Content unavailable</h1>" +
+      "<p>This response was withheld because it did not pass the Resux halal compliance check.</p>" +
+      "</main></body></html>",
+    );
+    return;
+  }
+  if (kind === "json") {
+    response.writeHead(451, { ...baseHeaders, "content-type": "application/json; charset=utf-8" });
+    response.end(JSON.stringify({
+      error: "content_withheld",
+      message: "This response was withheld because it did not pass the Resux halal compliance check.",
+    }));
+    return;
+  }
+  response.writeHead(451, { ...baseHeaders, "content-type": "text/plain; charset=utf-8" });
+  response.end("Content unavailable: withheld by the Resux halal compliance check.");
 }
 
 function createServerEvent(

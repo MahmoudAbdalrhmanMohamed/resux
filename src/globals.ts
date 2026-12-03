@@ -97,7 +97,7 @@ declare global {
   const readBody: <T = unknown>(event: EventHandlerEvent) => Promise<T>;
   const getQuery: (event: EventHandlerEvent) => Record<string, string | string[]>;
   const setHeader: (event: EventHandlerEvent, name: string, value: number | string | string[]) => void;
-  const navigateTo: (to: string, options?: { statusCode?: number }) => RouteMiddlewareResult;
+  const navigateTo: (to: string, options?: { statusCode?: number; replace?: boolean; viewTransition?: boolean }) => RouteMiddlewareResult;
   const abortNavigation: (message?: string, options?: { statusCode?: number }) => RouteMiddlewareResult;
   const defineResuxModule: <TOptions = Record<string, unknown>>(module: ResuxModule<TOptions>) => ResuxModule<TOptions>;
 }

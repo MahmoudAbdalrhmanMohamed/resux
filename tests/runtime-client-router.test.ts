@@ -428,6 +428,109 @@ export default defineResuxRouteMiddleware((to, from) => {
     expect(window.document.querySelector('link[data-rx-route-style-preload="true"]')).toBeNull();
   });
 
+  it("honors replace:false on a middleware navigateTo redirect", async () => {
+    const tempDir = path.join(os.tmpdir(), `resux-client-mw-replace-${Date.now()}`);
+    await mkdir(tempDir, { recursive: true });
+    const runtimeFile = path.join(tempDir, "runtime-client.mjs");
+    const middlewareFile = path.join(tempDir, "auth.client.mjs");
+    await writeClientRuntimeModule(runtimeFile);
+    await writeFile(
+      middlewareFile,
+      `import { defineResuxRouteMiddleware, defineClientRouteRedirect as navigateTo } from ${JSON.stringify(pathToFileURL(runtimeFile).href)};
+export default defineResuxRouteMiddleware((to) => {
+  if (to.path === "/protected") {
+    return navigateTo("/login", { replace: false, viewTransition: true });
+  }
+});
+`,
+      "utf8"
+    );
+
+    const window = new Window({ url: "http://localhost/" });
+    window.document.body.innerHTML = `
+      <div id="__resux">
+        <a href="/protected">Protected</a>
+        <main>Home</main>
+      </div>
+      <div data-rx-loading-indicator="true" hidden data-state="idle" aria-live="polite" aria-busy="false" data-duration="2000" data-throttle="0" style="--resux-loader-height: 3px;">
+        <div class="rx-loading-bar" role="progressbar" aria-valuemax="100" aria-valuenow="0" aria-valuetext="Idle"><span class="rx-loading-progress"></span></div>
+      </div>
+    `;
+
+    const middlewareEntry = {
+      id: "w0",
+      name: "auth",
+      file: "middleware/auth.client.ts",
+      global: false,
+      mode: "client",
+      src: pathToFileURL(middlewareFile).href
+    };
+    Object.assign(globalThis, {
+      document: window.document,
+      window,
+      location: window.location,
+      history: window.history,
+      scrollTo: () => undefined,
+      fetch: async (url: string) => {
+        const request = new URL(url, "http://localhost");
+        const routePath = decodeURIComponent(request.searchParams.get("path") ?? "");
+        if (routePath === "/protected") {
+          return new Response(
+            JSON.stringify({
+              html: "<main>Protected</main>",
+              head: { title: "Protected" },
+              payload: {
+                route: { path: "/protected", params: {}, query: {} },
+                scopes: {},
+                modules: {},
+                plugins: [],
+                middleware: [middlewareEntry],
+                pageMeta: { middleware: "auth" }
+              }
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            html: "<main>Login</main>",
+            head: { title: "Login" },
+            payload: {
+              route: { path: "/login", params: {}, query: {} },
+              scopes: {},
+              modules: {},
+              plugins: [],
+              middleware: [middlewareEntry],
+              pageMeta: {}
+            }
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      },
+      __RESUX__: {
+        route: { path: "/", params: {}, query: {} },
+        scopes: {},
+        modules: {},
+        plugins: [],
+        middleware: [middlewareEntry],
+        pageMeta: {}
+      },
+      __RESUX_INSTALLED__: false
+    });
+
+    const pushStateSpy = vi.spyOn(window.history, "pushState");
+    const replaceStateSpy = vi.spyOn(window.history, "replaceState");
+    await import(`${pathToFileURL(runtimeFile).href}?test=${nextRuntimeImportQuery()}`);
+    window.document.querySelector("a")!.dispatchEvent(new window.MouseEvent("click", { bubbles: true, button: 0 }));
+    await waitForHtml(window, "<main>Login</main>");
+
+    expect(window.location.pathname).toBe("/login");
+    const pushedPaths = pushStateSpy.mock.calls.map((call) => String(call[2]));
+    const replacedPaths = replaceStateSpy.mock.calls.map((call) => String(call[2]));
+    expect(pushedPaths.some((url) => url.includes("/login"))).toBe(true);
+    expect(replacedPaths.some((url) => url.includes("/login"))).toBe(false);
+  });
+
   it("aborts pending async data when leaving the current route", async () => {
     const tempDir = path.join(os.tmpdir(), `resux-abort-nav-${Date.now()}`);
     await mkdir(tempDir, { recursive: true });

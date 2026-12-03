@@ -180,6 +180,7 @@ interface RouteRule {
         headers?: string[];
         credentials?: boolean;
       };
+  halalScanBody?: boolean;
 }
 
 type RenderRouteOutcome = RenderResult | RenderRedirect | RenderAbort | null;
@@ -5512,6 +5513,27 @@ async function serveServerHandler(
     return false;
   }
 
+  if (
+    routeRule?.halalScanBody &&
+    request.method &&
+    !["GET", "HEAD", "OPTIONS"].includes(request.method)
+  ) {
+    const rawBody = await readRawRequestBody(request);
+    if (rawBody) {
+      const bodyScan = await getHalalResponseScanner(appRoot).scanResponse({
+        kind: "text",
+        route: requestUrl.pathname,
+        body: rawBody,
+      });
+      if (bodyScan.outcome === "refuse") {
+        serveHalalRefusedResponse(response, "text");
+        return true;
+      }
+    }
+    // The scan consumed the stream; hand the buffered body to readBody.
+    (request as unknown as Record<symbol, unknown>)[Symbol.for("resux.scannedRequestBody")] = rawBody;
+  }
+
   let result: unknown;
   try {
     result = await matched.route.handler(
@@ -5539,6 +5561,16 @@ async function serveServerHandler(
 
   await sendServerResult(response, result, routeRule?.statusCode ?? 200);
   return true;
+}
+
+async function readRawRequestBody(request: IncomingMessage): Promise<string> {
+  const decoder = new TextDecoder("utf-8");
+  let raw = "";
+  for await (const chunk of request) {
+    raw += typeof chunk === "string" ? chunk : decoder.decode(chunk as Uint8Array, { stream: true });
+  }
+  raw += decoder.decode();
+  return raw;
 }
 
 function extractScannableResultBody(result: unknown): { kind: "json" | "text"; body: string } | null {

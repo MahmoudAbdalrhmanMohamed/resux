@@ -136,6 +136,12 @@ export async function enforceBuiltOutputGuard(appRoot: string): Promise<void> {
   if (outputTexts.length === 0) {
     return;
   }
+  // TEMP-DEBUG
+  for (const entry of outputTexts) {
+    const lines = entry.text.split("\n");
+    const hit = lines.filter((l) => /usury|baccarat/i.test(l)).slice(0, 2);
+    if (hit.length) console.error("[dbg302]", entry.file, "lines=" + lines.length, "maxlen=" + Math.max(...lines.map((l) => l.length)), JSON.stringify(hit.map((l) => l.slice(0, 160))));
+  }
 
   const scanned = {
     routes: [],

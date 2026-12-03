@@ -11,6 +11,7 @@ import type { Stats } from "node:fs";
 import path from "node:path";
 import { neutralizeBlobs } from "./neutralizeBlobs.js";
 import { foldDerivedStrings } from "./foldConstants.js";
+import { findDynamicConstructs, type DynamicConstructFinding } from "./dynamicConstructs.js";
 import { isAllowedDataFile, type DataAllowEntry, type DataAllowOutcome } from "./dataAllowlist.js";
 
 const IGNORE_DIRS = new Set([
@@ -124,6 +125,7 @@ interface ScanContext {
   results: ScanResult[];
   allowEntries: Map<string, DataAllowEntry>;
   allowOutcome: DataAllowOutcome;
+  dynamicFindings?: DynamicConstructFinding[];
 }
 
 export function scanContentFiles(
@@ -132,6 +134,7 @@ export function scanContentFiles(
   ignoredPaths: Set<string> = new Set(),
   allowEntries: Map<string, DataAllowEntry> = new Map(),
   allowOutcome: DataAllowOutcome = { applied: [], rejected: [] },
+  dynamicFindings?: DynamicConstructFinding[],
 ): ScanResult[] {
   const results: ScanResult[] = [];
   const roots = resolveScanRoots(dir, appRoot);
@@ -146,6 +149,7 @@ export function scanContentFiles(
     results,
     allowEntries,
     allowOutcome,
+    dynamicFindings,
   };
 
   traverseDirectory(roots.realStart, context);
@@ -240,6 +244,9 @@ function scanEntry(realDirectory: string, file: string, context: ScanContext): v
     context.results.push({ file: relativePath, text: chunk });
   }
   // Words the code builds at run time from literals ("ca" + "sino", atob("...")).
+  if (context.dynamicFindings) {
+    context.dynamicFindings.push(...findDynamicConstructs(file, text));
+  }
   const derived = foldDerivedStrings(file, text);
   if (derived.length > 0) {
     for (const chunk of splitIntoChunks(derived.join("\n"))) {

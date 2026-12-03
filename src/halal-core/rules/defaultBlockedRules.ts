@@ -39,8 +39,10 @@ export function evaluateRules(
     metadata: { title?: string; description?: string; meta?: Record<string, string> };
     envNames: string[];
     dependencies: Record<string, string>;
+    dependencyMetadata?: Array<{ name: string; description: string; keywords: string[] }>;
     i18nWords: string[];
     contentTexts: Array<{ file: string; text: string }>;
+    dynamicFindings?: Array<{ file: string; construct: string; snippet: string }>;
     endpoints: string[];
     allowedData?: {
       applied: Array<{ path: string; sha256: string; reason: string }>;
@@ -71,6 +73,7 @@ export function evaluateRules(
   const scanExternalLinks = halalConfig.scanExternalLinks !== false;
   const scanDependencies = halalConfig.scanDependencies !== false;
   const scanRuntimeConfig = halalConfig.scanRuntimeConfig !== false;
+  const scanDynamicCode = halalConfig.scanDynamicCode !== false;
 
   let hasBlockViolation = false;
   let hasReviewViolation = false;
@@ -92,6 +95,7 @@ export function evaluateRules(
       case "violence":
       case "violence_harm":
       case "harm":
+      case "dynamicCode":
         return "review";
       default:
         return "warn";
@@ -201,11 +205,37 @@ export function evaluateRules(
     }
   }
 
+  // 4b. Flag code that builds or runs text the scanner cannot compute at build
+  // time. The construct is flagged, not a word: eval, new Function, import() of
+  // a data URL, and decoders on run-time values.
+  if (scanDynamicCode) {
+    for (const finding of scannedData.dynamicFindings ?? []) {
+      addMatch("dynamicCode", finding.construct, finding.file, `Code builds or runs text the scanner cannot check at build time: ${finding.construct} in ${finding.file}: "${finding.snippet}"`);
+    }
+  }
+
   // 5. Scan Dependencies
   if (scanDependencies) {
     const depViolations = checkDependencies(scannedData.dependencies);
     for (const dep of depViolations) {
       addMatch(dep.category, dep.name, "package.json", `Prohibited dependency found: "${dep.name}" - ${dep.reason}`);
+    }
+    // Each installed package is also judged by what its own package.json says:
+    // description and keywords go through the keyword rules, not only the name.
+    for (const meta of scannedData.dependencyMetadata ?? []) {
+      const text = `${meta.description}\n${meta.keywords.join("\n")}`;
+      if (!text.trim()) {
+        continue;
+      }
+      const where = `dependency:${meta.name}`;
+      checkRiba(text).forEach(m => addMatch("ribaFinance", m, where, `Dependency ${meta.name} metadata matches riba pattern: "${m}"`));
+      checkGambling(text).forEach(m => addMatch("gambling", m, where, `Dependency ${meta.name} metadata matches gambling pattern: "${m}"`));
+      checkAdult(text).forEach(m => addMatch("adultContent", m, where, `Dependency ${meta.name} metadata matches adult/sexual pattern: "${m}"`));
+      checkAlcoholDrugVape(text).forEach(m => {
+        const isAlcohol = /alcohol|liquor/i.test(m);
+        addMatch(isAlcohol ? "alcohol" : "drugs", m, where, `Dependency ${meta.name} metadata matches substance/intoxicant pattern: "${m}"`);
+      });
+      checkScamFraud(text).forEach(m => addMatch("security", m, where, `Dependency ${meta.name} metadata matches scam/fraud pattern: "${m}"`));
     }
   }
 

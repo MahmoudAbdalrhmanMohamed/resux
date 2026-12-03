@@ -1,0 +1,81 @@
+import { loadProjectPolicy, type ResuxHalalPolicy } from "../config.js";
+import { createError, readBody, type EventHandlerEvent } from "../../runtime/index.js";
+import { evaluateHalalRuntimeContent } from "./guard.js";
+
+/**
+ * Request-body scanning for server handlers.
+ *
+ * `readHalalBody` is the halal-checked twin of `readBody`: the handler gets
+ * the parsed body only after it passes the same keyword rules the build
+ * uses. A blocked or review-required body throws a 451 error with a safe
+ * message that never echoes the flagged content, so the handler never sees
+ * it. Use it on endpoints that accept text from users or external systems.
+ */
+
+export interface ReadHalalBodyOptions {
+  /** Skip the project config lookup (tests). */
+  policy?: ResuxHalalPolicy;
+  /** Bodies longer than this are not fully inspectable and are rejected. */
+  maxContentCharacters?: number;
+}
+
+let defaultPolicyPromise: Promise<ResuxHalalPolicy> | null = null;
+
+function loadDefaultPolicy(): Promise<ResuxHalalPolicy> {
+  if (!defaultPolicyPromise) {
+    defaultPolicyPromise = loadProjectPolicy(process.cwd());
+  }
+  return defaultPolicyPromise;
+}
+
+export async function readHalalBody<T = unknown>(
+  event: EventHandlerEvent,
+  options: ReadHalalBodyOptions = {},
+): Promise<T> {
+  const body = await readBody<T>(event);
+  const text =
+    typeof body === "string"
+      ? body
+      : body === undefined || body === null
+        ? ""
+        : safeSerialize(body);
+
+  if (text) {
+    const policy = options.policy ?? (await loadDefaultPolicy());
+    const decision = await evaluateHalalRuntimeContent(
+      { kind: "user_content", route: event.path, text },
+      {
+        policy,
+        ai: { enabled: false },
+        maxContentCharacters: options.maxContentCharacters,
+      },
+    );
+
+    if (decision.status === "blocked" || decision.status === "review_required") {
+      console.warn(
+        `[resux-halal] request body for ${event.path} withheld (status: ${decision.status}, categories: ${decision.categories.join(", ") || "none"}).`,
+      );
+      throw createError({
+        statusCode: 451,
+        statusMessage: "Unavailable For Legal Reasons",
+        message:
+          "The request body was withheld because it did not pass the Resux halal compliance check.",
+      });
+    }
+    if (decision.status === "warning") {
+      console.warn(
+        `[resux-halal] request body for ${event.path} accepted with warning (categories: ${decision.categories.join(", ") || "none"}).`,
+      );
+    }
+  }
+
+  return body;
+}
+
+function safeSerialize(value: unknown): string {
+  try {
+    return JSON.stringify(value) ?? "";
+  } catch {
+    return "";
+  }
+}

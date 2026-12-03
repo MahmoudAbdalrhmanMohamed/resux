@@ -6,8 +6,24 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+### Added
+
+- `useState`, `useAsyncData`, `useFetch`, `useHead` and `useSeoMeta` can now be imported from the package root (`import { useState } from "resuxjs"`), so plain modules outside `<script setup>` can use them. Each delegates to the component setup currently executing, the same scope the auto-imported global uses, on the server and in the browser.
+- Request bodies can now be checked with the Halal keyword rules before a handler sees them. A route opts in with `routeRules: { "/api/form": { halalScanBody: true } }`; the server reads the body, withholds it with status 451 when it matches a blocked or review-required pattern, and the handler's `readBody(event)` keeps working either way. Handlers that want an explicit check can call the new `readHalalBody(event)` from `resuxjs/halal`, the halal-checked twin of `readBody`, which throws a 451 error for flagged content. Neither path echoes the flagged text back.
+- The server now scans responses at request time with the Halal keyword rules, closing the gap where content that only exists at run time (database rows, external API data, echoed input) never passed a check. Rendered HTML pages and server-handler results (strings and JSON) are evaluated before they are sent. A response that matches a blocked or review-required pattern is withheld with status 451 and a safe body that does not echo the flagged content; warnings are served and logged. Verdicts are cached by content hash (up to 1000 unique bodies), so a repeated response costs nothing. Bodies over 256,000 characters are refused rather than passed uninspected. Turn the scan off with `halalAI.runtimeScan: false`; change the size limit with `halalAI.runtimeScanMaxCharacters`. The AI classification layer is not wired into response scanning yet.
+- The Halal scanner now also judges each installed dependency by what its own package.json says: the description and keywords go through the keyword rules, not only the package name. A dependency whose metadata promotes gambling, riba, adult content, intoxicants or fraud blocks the build like any other hit.
+
+## [1.4.9] - 2026-12-03
+
+Patch release. A page that imports `googleFont` or `localFont` no longer breaks a serverless deployment, and the Halal scanner now reads every byte of every text file and flags text it cannot compute at build time.
+
+### Added
+
+- The Halal scanner now flags code that builds or runs text it cannot compute at build time: `eval`, `new Function`, `import()` of a data URL, and `atob`, `String.fromCharCode` or `Buffer.from(..., "base64")` on run-time values. These become review-required hits, so a project using them needs a signed `review-approval.json` to build. Literal-only versions were already decoded and scanned, and stay unflagged. The check can be tuned with the `dynamicCode` category or switched off with `halalAI.scanDynamicCode: false`.
+
 ### Fixed
 
+- A page that imports `googleFont` or `localFont` from `resuxjs/fonts` no longer crashes a serverless deployment that ships the published package as-is. `resuxjs/fonts` used to import its build-time libraries (`fontaine`, `fontless`) at the top of the module, so every runtime load of the entry needed them installed and packaged. Vercel copies the framework package into the function without them, so the first request failed with `Cannot find package 'fontaine' imported from .../resuxjs/dist/fonts/index.js` and every page returned 500. Both libraries now load only when the build-time paths run, and the fonts module's `setup` is async (the framework already awaits module setup).
 - The Halal scanner now reads every byte of a file. Before, a file over 20 MB had only its first and last 10 MB scanned, so the middle was unchecked. A file over 100 MB now stops the scan with an error that names the file, and the build fails, instead of being partly skipped.
 - The Halal scanner now reads every text file, whatever its extension, including extensionless files. Before, only a fixed list of extensions was scanned, so a blocked word in a `.php`, `.py`, `.ini`, `.mdx`, `.po` or `.properties` file was never seen. Binary is decided by content (magic numbers and NUL bytes), not by name, so images, fonts and archives are still skipped, and a text file behind an unusual extension is still scanned.
 - `navigateTo(to, options)` now accepts `replace` and `viewTransition`, matching the routing guide. Before, the options type only allowed `statusCode`, so TypeScript rejected the documented `navigateTo('/x', { viewTransition: true })`. On client-side navigations a middleware redirect still replaces the history entry by default; pass `replace: false` to push a new entry, and `viewTransition` to control the animated swap. Server-side redirects are unchanged HTTP redirects.

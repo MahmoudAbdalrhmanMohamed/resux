@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+## [1.4.9] - 2026-12-03
+
+Patch release. A page that imports `googleFont` or `localFont` no longer breaks a serverless deployment, and the Halal scanner now reads every byte of every text file and flags text it cannot compute at build time.
+
 ### Added
 
 - The Halal scanner now flags code that builds or runs text it cannot compute at build time: `eval`, `new Function`, `import()` of a data URL, and `atob`, `String.fromCharCode` or `Buffer.from(..., "base64")` on run-time values. These become review-required hits, so a project using them needs a signed `review-approval.json` to build. Literal-only versions were already decoded and scanned, and stay unflagged. The check can be tuned with the `dynamicCode` category or switched off with `halalAI.scanDynamicCode: false`.

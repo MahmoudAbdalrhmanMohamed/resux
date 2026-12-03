@@ -30,6 +30,7 @@ export interface HalalAIConfig {
   scanContent?: boolean;
   scanExternalLinks?: boolean;
   scanRuntimeConfig?: boolean;
+  scanDynamicCode?: boolean;
   scanDependencies?: boolean;
   /** Scan rendered pages and server-handler results at request time. On by default. */
   runtimeScan?: boolean;

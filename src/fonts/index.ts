@@ -1,6 +1,26 @@
-import { generateFontFace, getMetricsForFamily } from "fontaine";
-import { fontless } from "fontless";
 import { defineResuxModule } from "../kit/index.js";
+
+// fontaine and fontless are build-time libraries. Static imports made every
+// runtime import of this entry (for example `googleFont` in a page) require them
+// to be installed and packaged, which serverless targets that ship the published
+// package as-is (Vercel) do not guarantee. Load them only when the build-time
+// code paths actually run.
+type FontaineModule = typeof import("fontaine");
+type FontlessModule = typeof import("fontless");
+type FontFamilyMetrics = Awaited<ReturnType<FontaineModule["getMetricsForFamily"]>>;
+
+let fontaineModulePromise: Promise<FontaineModule> | null = null;
+let fontlessModulePromise: Promise<FontlessModule> | null = null;
+
+function loadFontaine(): Promise<FontaineModule> {
+  fontaineModulePromise ??= import("fontaine");
+  return fontaineModulePromise;
+}
+
+function loadFontless(): Promise<FontlessModule> {
+  fontlessModulePromise ??= import("fontless");
+  return fontlessModulePromise;
+}
 
 export type ResuxFontStrategy = "eager" | "preload" | "lazy";
 export type ResuxFontDisplay = "auto" | "block" | "swap" | "fallback" | "optional";
@@ -566,16 +586,18 @@ function createLazyCustomFontLoader(css: string): string {
   return `(function(){var css=${serializedCss};function load(){if(!css||document.querySelector('style[data-resux-font-lazy-runtime="true"]'))return;var style=document.createElement('style');style.setAttribute('data-resux-font-lazy-runtime','true');style.textContent=css;document.head.appendChild(style);}if(document.readyState==='complete'){load();}else{window.addEventListener('load',load,{once:true});}})();`;
 }
 
-const fontMetricsCache = new Map<string, Promise<Awaited<ReturnType<typeof getMetricsForFamily>>>>();
+const fontMetricsCache = new Map<string, Promise<FontFamilyMetrics | null>>();
 
-function loadCachedFamilyMetrics(
+async function loadCachedFamilyMetrics(
   familyName: string,
-): Promise<Awaited<ReturnType<typeof getMetricsForFamily>>> {
+): Promise<FontFamilyMetrics | null> {
   const cached = fontMetricsCache.get(familyName);
   if (cached) {
     return cached;
   }
-  const lookup = Promise.resolve(getMetricsForFamily(familyName)).catch(() => null);
+  const lookup = loadFontaine()
+    .then(({ getMetricsForFamily }) => Promise.resolve(getMetricsForFamily(familyName)))
+    .catch(() => null);
   fontMetricsCache.set(familyName, lookup);
   return lookup;
 }
@@ -587,6 +609,12 @@ async function resolveFallbackFontRules(
   const entries = families.filter(
     (family) => Array.isArray(family.fallbacks) && family.fallbacks.length > 0,
   );
+
+  if (entries.length === 0) {
+    return rules;
+  }
+
+  const { generateFontFace } = await loadFontaine();
 
   const familyResults = await Promise.all(
     entries.map(async (family) => {
@@ -673,7 +701,7 @@ export default /* @__PURE__ */ defineResuxModule<ResuxFontsModuleOptions>({
     deferUntilPageLoad: false,
     autoScan: true,
   },
-  setup(options, resux) {
+  async setup(options, resux) {
     const legacyGoogleFamilies = Array.isArray(options.google) ? options.google : [];
     const configuredFamilies = Array.isArray(options.families) ? options.families : [];
 
@@ -711,6 +739,7 @@ export default /* @__PURE__ */ defineResuxModule<ResuxFontsModuleOptions>({
         fontlessOptions.families = mappedFamilies;
       }
 
+      const { fontless } = await loadFontless();
       const plugins = fontless(fontlessOptions as any);
       const pluginList = Array.isArray(plugins) ? plugins.flat() : [plugins];
       for (const plugin of pluginList) {

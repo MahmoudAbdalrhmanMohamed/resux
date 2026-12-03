@@ -6,9 +6,10 @@ import { scanComponents } from "./scanComponents.js";
 import { scanApiRoutes } from "./scanApiRoutes.js";
 import { scanMetadata } from "./scanMetadata.js";
 import { scanEnvNames } from "./scanEnvNames.js";
-import { scanDependencies } from "./scanDependencies.js";
+import { scanDependencies, scanDependencyMetadata } from "./scanDependencies.js";
 import { scanTranslations } from "./scanTranslations.js";
 import { scanContentFiles } from "./scanContent.js";
+import type { DynamicConstructFinding } from "./dynamicConstructs.js";
 import { scanDomains } from "./scanDomains.js";
 import { DATA_ALLOWLIST_FILE, loadDataAllowlist, type DataAllowOutcome } from "./dataAllowlist.js";
 
@@ -48,13 +49,15 @@ export function scanProject(appRoot: string) {
   const metadata = scanMetadata(appRoot);
   const envNames = scanEnvNames(appRoot);
   const dependencies = scanDependencies(appRoot);
+  const dependencyMetadata = scanDependencyMetadata(appRoot);
   const i18nWords = scanTranslations(appRoot);
   
   const allowlist = loadDataAllowlist(appRoot);
   const allowedData: DataAllowOutcome = { applied: [], rejected: [...allowlist.rejected] };
   // A valid allowlist file is owner metadata, shown in the report. Its own path and
   // reason text must not be keyword input, or a path like assets/casino.json would block the project.
-  const contentTexts = scanContentFiles(appRoot, appRoot, ignored, allowlist.entries, allowedData)
+  const dynamicFindings: DynamicConstructFinding[] = [];
+  const contentTexts = scanContentFiles(appRoot, appRoot, ignored, allowlist.entries, allowedData, dynamicFindings)
     .filter((item) => !(allowlist.valid && item.file === DATA_ALLOWLIST_FILE));
   for (const entry of allowlist.entries.values()) {
     if (!allowedData.applied.some((a) => a.path === entry.path) && !allowedData.rejected.some((r) => r.path === entry.path)) {
@@ -71,9 +74,11 @@ export function scanProject(appRoot: string) {
     metadata,
     envNames,
     dependencies,
+    dependencyMetadata,
     i18nWords,
     contentTexts,
     endpoints,
     allowedData,
+    dynamicFindings,
   };
 }

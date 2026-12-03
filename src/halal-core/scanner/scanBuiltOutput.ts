@@ -1,7 +1,7 @@
 import path from "node:path";
 import { scanContentFiles, type ScanResult } from "./scanContent.js";
 import type { ResuxHalalPolicy } from "../config.js";
-import { withoutFrameworkOwnLines } from "./frameworkOwnLines.js";
+import { withoutFrameworkOwnLiterals } from "./frameworkOwnLines.js";
 
 // Categories whose default action is "block" in source scans. Built output bundles
 // library code the project does not control, and minified bundles can contain
@@ -28,10 +28,10 @@ const BUILT_OUTPUT_BLOCK_DEFAULT_CATEGORIES = [
  * ScanResult shape as the source scan; the file labels start with `.output/`.
  *
  * A serverless target bundles the framework itself, including its own Halal rule
- * dictionaries, into the server file. Lines that are exactly a line of Resux's own
- * published code are left out so the framework does not fail its own scan. Every
- * other line is scanned, so a changed or added line, in project code or any other
- * dependency, still counts.
+ * dictionaries, into the server file, minified. Literals that sit in a run identical to
+ * a run of literals in Resux's own published code are left out so the framework does
+ * not fail its own scan. Everything else is scanned, so project code and every other
+ * dependency still count, and so does a dictionary entry that was changed or added.
  */
 export function scanBuiltOutput(appRoot: string): ScanResult[] {
   return scanContentFiles(
@@ -41,7 +41,8 @@ export function scanBuiltOutput(appRoot: string): ScanResult[] {
     undefined,
     undefined,
     undefined,
-    (text) => withoutFrameworkOwnLines(text),
+    // Source maps are debugging copies of sources, not code that runs; they repeat every bundled file's source.
+    (text, relativePath) => (relativePath.endsWith(".map") ? null : withoutFrameworkOwnLiterals(text)),
   );
 }
 

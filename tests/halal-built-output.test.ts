@@ -88,34 +88,47 @@ describe("Halal Core built-output scan", () => {
 });
 
 describe("Halal Core built-output scan and the framework's own rule lists", () => {
-  const distRules = path.join(import.meta.dirname, "..", "dist", "halal-core", "rules");
-
-  async function frameworkRuleText(): Promise<string> {
-    const { readdirSync, readFileSync } = await import("node:fs");
-    const files = readdirSync(distRules).filter((name) => name.endsWith(".js"));
-    return files.map((name) => readFileSync(path.join(distRules, name), "utf8")).join("\n");
+  // A real minified bundle of the framework's rules, like the one a serverless target ships.
+  async function minified(_files?: string[]): Promise<string> {
+    const { buildSync } = await import("esbuild");
+    const entry = path.join(import.meta.dirname, "..", "dist", "halal-core", "index.js");
+    const result = buildSync({
+      entryPoints: [entry],
+      bundle: true,
+      minify: true,
+      format: "esm",
+      platform: "node",
+      write: false,
+      logLevel: "silent",
+      external: ["node:*"],
+    });
+    return result.outputFiles[0].text;
   }
 
-  it("does not flag the framework's own rule dictionaries when a target bundles them", async () => {
-    const ruleText = await frameworkRuleText();
-    expect(ruleText.length).toBeGreaterThan(1000);
-    const root = await project({ ".output/server/index.mjs": ruleText });
+  it("does not flag them after a bundler minified them into one line", async () => {
+    const code = await minified();
+    const root = await project({ ".output/server/index.mjs": code });
     expect(evaluateOutput(root).status).toBe("allowed");
   });
 
   it("still flags a blocked word in project code that sits in the same bundle", async () => {
-    const ruleText = await frameworkRuleText();
+    const code = await minified();
     const root = await project({
-      ".output/server/index.mjs": `${ruleText}\nconst userData = { game: "${FLAGGED}" };\n`,
+      ".output/server/index.mjs": `${code}\nconst userData=["${FLAGGED}","x","y"];\n`,
     });
     expect(evaluateOutput(root).status).toBe("review_required");
   });
 
-  it("scans a rule line again once it has been changed", async () => {
-    const ruleText = await frameworkRuleText();
-    const edited = ruleText.replace(/^(\s*)"([a-z][a-z -]+)",$/m, `$1"$2 ${FLAGGED}",`);
-    expect(edited).not.toBe(ruleText);
+  it("scans a dictionary again once an entry was added to it", async () => {
+    const bundle = await minified();
+    expect(bundle).toContain("/casino/i");
+    const edited = bundle.replace("/casino/i", `/casino/i,/${FLAGGED}/i`);
     const root = await project({ ".output/server/index.mjs": edited });
     expect(evaluateOutput(root).status).toBe("review_required");
+  });
+
+  it("leaves source maps out of this pass", async () => {
+    const root = await project({ ".output/server/index.mjs.map": JSON.stringify({ sourcesContent: [`const a="${FLAGGED}"`] }) });
+    expect(scanBuiltOutput(root)).toEqual([]);
   });
 });

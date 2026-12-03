@@ -10,6 +10,7 @@ export default defineConfig({
       // resuxjs/node, which self-references the package) must not match it.
       { find: /^resuxjs$/, replacement: path.resolve(rootDir, "src/index.ts") },
       { find: "resuxjs/create", replacement: path.resolve(rootDir, "src/create.ts") },
+      { find: "resuxjs/halal", replacement: path.resolve(rootDir, "src/halal-core/index.ts") },
       { find: "resuxjs/i18n", replacement: path.resolve(rootDir, "src/i18n/index.ts") },
       { find: "resuxjs/reactivity", replacement: path.resolve(rootDir, "src/reactivity/index.ts") },
       { find: "resuxjs/runtime", replacement: path.resolve(rootDir, "src/runtime/index.ts") },

@@ -1,0 +1,197 @@
+import { createHash } from "node:crypto";
+import { loadProjectPolicy, type ResuxHalalPolicy } from "../config.js";
+import { evaluateHalalRuntimeContent } from "./guard.js";
+import type { HalalRuntimeDecision } from "./types.js";
+
+/**
+ * Runtime response scanning (keyword layer).
+ *
+ * The build-time guard only sees source files. Data that appears while the
+ * server runs - a database row, an external API payload, a query string
+ * echoed into the page - never passes through it. This scanner closes that
+ * gap for the two response shapes Resux sends itself: rendered HTML pages
+ * and server-handler results. Every unique body is evaluated once with the
+ * same rule set the build uses and the verdict is cached by content hash.
+ *
+ * The AI classification layer is deliberately not wired here yet; this is
+ * the deterministic keyword layer only.
+ */
+
+export type HalalResponseBodyKind = "html" | "json" | "text";
+
+export interface HalalResponseScanVerdict {
+  outcome: "allow" | "warn" | "refuse";
+  /** Null when scanning is disabled and nothing was evaluated. */
+  decision: HalalRuntimeDecision | null;
+  cached: boolean;
+  durationMs: number;
+}
+
+export interface HalalResponseScanner {
+  isEnabled(): Promise<boolean>;
+  scanResponse(input: {
+    kind: HalalResponseBodyKind;
+    route: string;
+    body: string;
+  }): Promise<HalalResponseScanVerdict>;
+  cacheSize(): number;
+}
+
+export interface CreateHalalResponseScannerOptions {
+  appRoot: string;
+  /** Skip the project config lookup (tests). */
+  policy?: ResuxHalalPolicy;
+  /** Force on/off regardless of config (tests). */
+  enabled?: boolean;
+  /** Unique bodies kept in the verdict cache. Default 1000. */
+  maxCacheEntries?: number;
+  /**
+   * Bodies longer than this are not fully inspectable and are refused.
+   * Default 256 KB. The keyword engine costs roughly 1-3 ms per KB on
+   * realistic text and degrades on degenerate uniform input, so the cap
+   * bounds how long one uncached response can occupy the event loop.
+   */
+  maxContentCharacters?: number;
+  logger?: (line: string) => void;
+}
+
+const DEFAULT_MAX_CACHE_ENTRIES = 1000;
+const DEFAULT_MAX_CONTENT_CHARACTERS = 256_000;
+
+function verdictFor(decision: HalalRuntimeDecision | null, cached: boolean, durationMs: number): HalalResponseScanVerdict {
+  if (!decision) {
+    return { outcome: "allow", decision, cached, durationMs };
+  }
+  const outcome =
+    decision.status === "blocked" || decision.status === "review_required"
+      ? "refuse"
+      : decision.status === "warning"
+        ? "warn"
+        : "allow";
+  return { outcome, decision, cached, durationMs };
+}
+
+export function createHalalResponseScanner(
+  options: CreateHalalResponseScannerOptions,
+): HalalResponseScanner {
+  const maxCacheEntries = options.maxCacheEntries ?? DEFAULT_MAX_CACHE_ENTRIES;
+  let resolvedMaxCharacters = options.maxContentCharacters ?? null;
+
+  async function resolveMaxContentCharacters(): Promise<number> {
+    if (resolvedMaxCharacters !== null) {
+      return resolvedMaxCharacters;
+    }
+    const policy = await loadPolicy();
+    const configured = policy.halalAI?.runtimeScanMaxCharacters;
+    resolvedMaxCharacters =
+      typeof configured === "number" && Number.isFinite(configured) && configured > 0
+        ? Math.floor(configured)
+        : DEFAULT_MAX_CONTENT_CHARACTERS;
+    return resolvedMaxCharacters;
+  }
+  const log = options.logger ?? ((line: string) => console.warn(line));
+  const cache = new Map<string, HalalRuntimeDecision>();
+
+  let policyPromise: Promise<ResuxHalalPolicy> | null = options.policy
+    ? Promise.resolve(options.policy)
+    : null;
+
+  function loadPolicy(): Promise<ResuxHalalPolicy> {
+    if (!policyPromise) {
+      policyPromise = loadProjectPolicy(options.appRoot);
+    }
+    return policyPromise;
+  }
+
+  async function resolveEnabled(): Promise<boolean> {
+    if (typeof options.enabled === "boolean") {
+      return options.enabled;
+    }
+    const policy = await loadPolicy();
+    return policy.halalAI?.runtimeScan !== false;
+  }
+
+  function readCache(key: string): HalalRuntimeDecision | null {
+    const hit = cache.get(key);
+    if (!hit) {
+      return null;
+    }
+    // Refresh recency so hot bodies survive eviction.
+    cache.delete(key);
+    cache.set(key, hit);
+    return hit;
+  }
+
+  function writeCache(key: string, decision: HalalRuntimeDecision): void {
+    if (cache.has(key)) {
+      cache.delete(key);
+    } else if (cache.size >= maxCacheEntries) {
+      const oldest = cache.keys().next();
+      if (!oldest.done) {
+        cache.delete(oldest.value);
+      }
+    }
+    cache.set(key, decision);
+  }
+
+  return {
+    isEnabled: resolveEnabled,
+
+    cacheSize(): number {
+      return cache.size;
+    },
+
+    async scanResponse(input): Promise<HalalResponseScanVerdict> {
+      const started = Date.now();
+      if (!(await resolveEnabled())) {
+        return verdictFor(null, false, Date.now() - started);
+      }
+
+      const [policy, maxContentCharacters] = await Promise.all([
+        loadPolicy(),
+        resolveMaxContentCharacters(),
+      ]);
+      const key = createHash("sha256").update(input.body).digest("hex");
+      const cachedDecision = readCache(key);
+      if (cachedDecision) {
+        return verdictFor(cachedDecision, true, Date.now() - started);
+      }
+
+      const decision = await evaluateHalalRuntimeContent(
+        {
+          kind: input.kind === "html" ? "dynamic_page" : "api_response",
+          route: input.route,
+          text: input.body,
+        },
+        {
+          policy,
+          ai: { enabled: false },
+          maxContentCharacters,
+        },
+      );
+      writeCache(key, decision);
+
+      const verdict = verdictFor(decision, false, Date.now() - started);
+      if (verdict.outcome !== "allow") {
+        log(
+          `[resux-halal] runtime response scan ${verdict.outcome === "refuse" ? "withheld" : "allowed with warning"} ` +
+          `${input.kind} response for ${input.route} (status: ${decision.status}, categories: ${decision.categories.join(", ") || "none"}).`,
+        );
+      }
+      return verdict;
+    },
+  };
+}
+
+const scannersByRoot = new Map<string, HalalResponseScanner>();
+
+/** One scanner per app root; the server keeps it for the process lifetime. */
+export function getHalalResponseScanner(appRoot: string): HalalResponseScanner {
+  const existing = scannersByRoot.get(appRoot);
+  if (existing) {
+    return existing;
+  }
+  const created = createHalalResponseScanner({ appRoot });
+  scannersByRoot.set(appRoot, created);
+  return created;
+}

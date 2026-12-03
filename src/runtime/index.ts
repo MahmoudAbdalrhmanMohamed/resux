@@ -2273,6 +2273,19 @@ export function defineServerMiddleware(middleware: ServerMiddleware): ServerMidd
 
 export async function readBody<T = unknown>(event: EventHandlerEvent): Promise<T> {
   const req = event.node.req;
+  // A route rule with halalScanBody scans and buffers the body before the
+  // handler runs; the buffered text is stored on the request.
+  const prescanned = (req as unknown as Record<symbol, unknown> | undefined)?.[Symbol.for("resux.scannedRequestBody")];
+  if (typeof prescanned === "string") {
+    if (!prescanned) {
+      return undefined as T;
+    }
+    try {
+      return JSON.parse(prescanned) as T;
+    } catch {
+      return prescanned as T;
+    }
+  }
   if (req && typeof (req as any).on === "function") {
     try {
       return await h3ReadBody(event as unknown as Parameters<typeof h3ReadBody>[0]) as T;

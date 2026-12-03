@@ -11,6 +11,7 @@ import type { Stats } from "node:fs";
 import path from "node:path";
 import { neutralizeBlobs } from "./neutralizeBlobs.js";
 import { foldDerivedStrings } from "./foldConstants.js";
+import { findDynamicConstructs, type DynamicConstructFinding } from "./dynamicConstructs.js";
 import { isAllowedDataFile, type DataAllowEntry, type DataAllowOutcome } from "./dataAllowlist.js";
 
 const IGNORE_DIRS = new Set([
@@ -78,6 +79,23 @@ const SCAN_EXTENSIONS = new Set([
   ".svelte",
 ]);
 
+// A file whose extension is not in SCAN_EXTENSIONS is still scanned when it is
+// text. Binary is decided by content, not by name: the first bytes are checked
+// against a few magic numbers and for NUL bytes, which text never contains.
+const BINARY_SNIFF_BYTES = 8000;
+const BINARY_MAGIC_NUMBERS: number[][] = [
+  [0x89, 0x50, 0x4e, 0x47], // PNG
+  [0xff, 0xd8, 0xff], // JPEG
+  [0x47, 0x49, 0x46, 0x38], // GIF
+  [0x50, 0x4b, 0x03, 0x04], // ZIP and ZIP-based formats
+  [0x1f, 0x8b], // gzip
+  [0x52, 0x49, 0x46, 0x46], // RIFF (WAV, AVI, WebP)
+  [0x77, 0x4f, 0x46, 0x46], // WOFF
+  [0x77, 0x4f, 0x46, 0x32], // WOFF2
+  [0x4f, 0x74, 0x74, 0x4f], // OpenType font
+  [0x00, 0x00, 0x01, 0x00], // ICO
+];
+
 // A file is scanned in full, in chunks of CHUNK_BYTES that overlap a little so a
 // word on a chunk edge is still seen. No part of a file is skipped. A file over
 // MAX_FILE_BYTES cannot be scanned safely, so the scan stops with an error and the
@@ -107,6 +125,7 @@ interface ScanContext {
   results: ScanResult[];
   allowEntries: Map<string, DataAllowEntry>;
   allowOutcome: DataAllowOutcome;
+  dynamicFindings?: DynamicConstructFinding[];
 }
 
 export function scanContentFiles(
@@ -115,6 +134,7 @@ export function scanContentFiles(
   ignoredPaths: Set<string> = new Set(),
   allowEntries: Map<string, DataAllowEntry> = new Map(),
   allowOutcome: DataAllowOutcome = { applied: [], rejected: [] },
+  dynamicFindings?: DynamicConstructFinding[],
 ): ScanResult[] {
   const results: ScanResult[] = [];
   const roots = resolveScanRoots(dir, appRoot);
@@ -129,6 +149,7 @@ export function scanContentFiles(
     results,
     allowEntries,
     allowOutcome,
+    dynamicFindings,
   };
 
   traverseDirectory(roots.realStart, context);
@@ -207,7 +228,7 @@ function scanEntry(realDirectory: string, file: string, context: ScanContext): v
     traverseDirectory(fullPath, context);
     return;
   }
-  if (!isScannableFile(stats, file)) {
+  if (!isScannableFile(stats, file, fullPath)) {
     return;
   }
 
@@ -223,6 +244,9 @@ function scanEntry(realDirectory: string, file: string, context: ScanContext): v
     context.results.push({ file: relativePath, text: chunk });
   }
   // Words the code builds at run time from literals ("ca" + "sino", atob("...")).
+  if (context.dynamicFindings) {
+    context.dynamicFindings.push(...findDynamicConstructs(file, text));
+  }
   const derived = foldDerivedStrings(file, text);
   if (derived.length > 0) {
     for (const chunk of splitIntoChunks(derived.join("\n"))) {
@@ -323,10 +347,55 @@ function isInsideSourceDir(relativePath: string): boolean {
   return SOURCE_DIRS.has(top);
 }
 
-function isScannableFile(stats: Stats, file: string): boolean {
-  return stats.isFile()
-    && file !== "package-lock.json"
-    && SCAN_EXTENSIONS.has(path.extname(file).toLowerCase());
+function isScannableFile(stats: Stats, file: string, fullPath: string): boolean {
+  // package-lock.json is huge and generated. Ignore-mechanism files name paths
+  // that are deliberately left out, so their words must not count as content.
+  if (!stats.isFile() || file === "package-lock.json" || file === ".gitignore" || file === ".gitattributes") {
+    return false;
+  }
+  if (SCAN_EXTENSIONS.has(path.extname(file).toLowerCase())) {
+    return true;
+  }
+  return !looksLikeBinaryFile(fullPath);
+}
+
+function looksLikeBinaryFile(file: string): boolean {
+  let descriptor: number | undefined;
+  try {
+    descriptor = openSync(file, "r");
+    const buffer = Buffer.allocUnsafe(BINARY_SNIFF_BYTES);
+    const bytesRead = readSync(descriptor, buffer, 0, BINARY_SNIFF_BYTES, 0);
+    if (bytesRead === 0) {
+      return false;
+    }
+    const head = buffer.subarray(0, bytesRead);
+    for (const magic of BINARY_MAGIC_NUMBERS) {
+      if (head.length >= magic.length && magic.every((byte, index) => head[index] === byte)) {
+        return true;
+      }
+    }
+    // Text carries almost no control characters beyond tab, line feeds and
+    // form feed. A sample with many of them is binary even without a known
+    // magic number.
+    let suspicious = 0;
+    for (const byte of head) {
+      if (byte === 0x7f || (byte < 0x20 && byte !== 0x09 && byte !== 0x0a && byte !== 0x0c && byte !== 0x0d)) {
+        suspicious += 1;
+      }
+    }
+    return suspicious / bytesRead > 0.1;
+  } catch {
+    // An unreadable file is left out rather than scanned.
+    return true;
+  } finally {
+    if (descriptor !== undefined) {
+      try {
+        closeSync(descriptor);
+      } catch {
+        // Nothing to do.
+      }
+    }
+  }
 }
 
 function readFileRange(file: string, position: number, length: number): string | null {

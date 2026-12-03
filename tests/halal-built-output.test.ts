@@ -86,3 +86,36 @@ describe("Halal Core built-output scan", () => {
     expect(evaluateOutput(root).status).toBe("allowed");
   });
 });
+
+describe("Halal Core built-output scan and the framework's own rule lists", () => {
+  const distRules = path.join(import.meta.dirname, "..", "dist", "halal-core", "rules");
+
+  async function frameworkRuleText(): Promise<string> {
+    const { readdirSync, readFileSync } = await import("node:fs");
+    const files = readdirSync(distRules).filter((name) => name.endsWith(".js"));
+    return files.map((name) => readFileSync(path.join(distRules, name), "utf8")).join("\n");
+  }
+
+  it("does not flag the framework's own rule dictionaries when a target bundles them", async () => {
+    const ruleText = await frameworkRuleText();
+    expect(ruleText.length).toBeGreaterThan(1000);
+    const root = await project({ ".output/server/index.mjs": ruleText });
+    expect(evaluateOutput(root).status).toBe("allowed");
+  });
+
+  it("still flags a blocked word in project code that sits in the same bundle", async () => {
+    const ruleText = await frameworkRuleText();
+    const root = await project({
+      ".output/server/index.mjs": `${ruleText}\nconst userData = { game: "${FLAGGED}" };\n`,
+    });
+    expect(evaluateOutput(root).status).toBe("review_required");
+  });
+
+  it("scans a rule line again once it has been changed", async () => {
+    const ruleText = await frameworkRuleText();
+    const edited = ruleText.replace(/^(\s*)"([a-z][a-z -]+)",$/m, `$1"$2 ${FLAGGED}",`);
+    expect(edited).not.toBe(ruleText);
+    const root = await project({ ".output/server/index.mjs": edited });
+    expect(evaluateOutput(root).status).toBe("review_required");
+  });
+});

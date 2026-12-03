@@ -9,6 +9,19 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 ### Added
 
 - The Halal scanner now also judges each installed dependency by what its own package.json says: the description and keywords go through the keyword rules, not only the package name. A dependency whose metadata promotes gambling, riba, adult content, intoxicants or fraud blocks the build like any other hit.
+## [1.4.9] - 2026-12-03
+
+Patch release. A page that imports `googleFont` or `localFont` no longer breaks a serverless deployment, and the Halal scanner now reads every byte of every text file and flags text it cannot compute at build time.
+
+### Added
+
+- The Halal scanner now flags code that builds or runs text it cannot compute at build time: `eval`, `new Function`, `import()` of a data URL, and `atob`, `String.fromCharCode` or `Buffer.from(..., "base64")` on run-time values. These become review-required hits, so a project using them needs a signed `review-approval.json` to build. Literal-only versions were already decoded and scanned, and stay unflagged. The check can be tuned with the `dynamicCode` category or switched off with `halalAI.scanDynamicCode: false`.
+
+### Fixed
+
+- A page that imports `googleFont` or `localFont` from `resuxjs/fonts` no longer crashes a serverless deployment that ships the published package as-is. `resuxjs/fonts` used to import its build-time libraries (`fontaine`, `fontless`) at the top of the module, so every runtime load of the entry needed them installed and packaged. Vercel copies the framework package into the function without them, so the first request failed with `Cannot find package 'fontaine' imported from .../resuxjs/dist/fonts/index.js` and every page returned 500. Both libraries now load only when the build-time paths run, and the fonts module's `setup` is async (the framework already awaits module setup).
+- The Halal scanner now reads every byte of a file. Before, a file over 20 MB had only its first and last 10 MB scanned, so the middle was unchecked. A file over 100 MB now stops the scan with an error that names the file, and the build fails, instead of being partly skipped.
+- The Halal scanner now reads every text file, whatever its extension, including extensionless files. Before, only a fixed list of extensions was scanned, so a blocked word in a `.php`, `.py`, `.ini`, `.mdx`, `.po` or `.properties` file was never seen. Binary is decided by content (magic numbers and NUL bytes), not by name, so images, fonts and archives are still skipped, and a text file behind an unusual extension is still scanned.
 
 ## [1.4.8] - 2026-12-01
 

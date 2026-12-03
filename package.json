@@ -1,6 +1,6 @@
 {
   "name": "resuxjs",
-  "version": "1.4.8",
+  "version": "1.4.9",
   "private": false,
   "description": "Resumable web framework with Vue-like SFC routing and a custom SSR/runtime pipeline.",
   "type": "module",

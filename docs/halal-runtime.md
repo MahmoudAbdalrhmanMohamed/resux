@@ -116,8 +116,9 @@ A model can be wrong, and it can be talked at by the text it reads. That is why 
 
 The build scanner reads project text files, including `public/` and `assets/`. It skips `node_modules`, `.git`, `.github`, `.output`, `.nitro`, `.resux`, `dist` and `build`, anything in `.gitignore`, and `package-lock.json`.
 
-- File types: `.ts .js .mjs .cjs .mts .cts .jsx .tsx .vue .astro .svelte .html .htm .json .md .txt .css .scss .sass .less .svg .xml .yml .yaml .csv .toml .webmanifest`. Images, fonts and other binary files are not read.
-- Large files are read in full, in 100 KB chunks that overlap a little. A file over 20 MB has its first 10 MB and last 10 MB scanned.
+- File types: every text file is read, whatever its extension, including extensionless files. Binary is decided by content (magic numbers and NUL bytes), not by name, so images, fonts, archives and videos are not read, while a text file behind an unusual extension still is. `package-lock.json` stays skipped.
+- Large files are read in full, in 100 KB chunks that overlap a little. Every byte of a file is scanned. A file over 100 MB stops the scan with an error and the build fails, so nothing is skipped silently.
 - Embedded base64 is judged by what it is. A text data URI (HTML, JSON, XML, SVG, JavaScript) or a long readable base64 run is decoded and scanned. A binary one (an image, a font) is left out, so random letters inside it cannot trigger a rule.
+- Code that builds or runs text the scanner cannot compute is flagged for review instead of being skipped silently: `eval`, `new Function`, `import()` of a data URL, and `atob`, `String.fromCharCode` or `Buffer.from(..., "base64")` on values that only exist at run time. Literal-only versions are decoded and scanned, not flagged. A flagged project needs a signed `review-approval.json` to build, the same as any review-required rule hit.
 
-Still not covered, and not claimed: strings built at runtime, content fetched from another server, text inside images, and paraphrases a keyword rule cannot see. Use the runtime guard for dynamic content.
+Still not covered, and not claimed: strings that only exist at run time (the code constructs that build them are flagged for review, but the values themselves cannot be checked), content fetched from another server, text inside images, and paraphrases a keyword rule cannot see. Use the runtime guard for dynamic content.

@@ -9,6 +9,7 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 ### Added
 
 - The Halal scanner now also judges each installed dependency by what its own package.json says: the description and keywords go through the keyword rules, not only the package name. A dependency whose metadata promotes gambling, riba, adult content, intoxicants or fraud blocks the build like any other hit.
+
 ## [1.4.9] - 2026-12-03
 
 Patch release. A page that imports `googleFont` or `localFont` no longer breaks a serverless deployment, and the Halal scanner now reads every byte of every text file and flags text it cannot compute at build time.

@@ -104,7 +104,10 @@ async function initializeClientRuntime() {
   mountManagedTeleports(document, { deferMissingTarget: true });
   const middlewareResult = await runClientRouteMiddleware(payload, { path: "", params: {}, query: {} });
   if (middlewareResult?.type === "redirect") {
-    await navigateTo(middlewareResult.to, { replace: true });
+    await navigateTo(middlewareResult.to, {
+      replace: middlewareResult.replace ?? true,
+      ...(typeof middlewareResult.viewTransition === "boolean" ? { viewTransition: middlewareResult.viewTransition } : {})
+    });
     return;
   }
   if (middlewareResult?.type === "abort") {

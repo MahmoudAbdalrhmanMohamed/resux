@@ -130,6 +130,8 @@ export interface RouteRuleConfig {
     headers?: string[];
     credentials?: boolean;
   };
+  /** Scan incoming request bodies with the halal rules before the handler runs. Off unless opted in. */
+  halalScanBody?: boolean;
 }
 
 export interface BuildResult {
@@ -974,7 +976,11 @@ async function buildClientAssets(
           name: "resux:hashed-runtime-client",
           enforce: "pre",
           resolveId(id: string) {
-            return id === RUNTIME_CLIENT_LITERAL_SRC ? { id: runtimeClientSrc, external: true } : null;
+            if (id === RUNTIME_CLIENT_LITERAL_SRC) return { id: runtimeClientSrc, external: true };
+            // Page and shared-module code may import the setup composables from the bare "resuxjs"
+            // specifier; the client runtime exports the same five delegating helpers.
+            if (id === "resuxjs") return { id: runtimeClientSrc, external: true };
+            return null;
           }
         },
         {
@@ -3988,7 +3994,8 @@ function createRouteRules(config: Record<string, unknown>): Record<string, Route
         : {}),
       ...(isStatusCode(routeRule.statusCode) ? { statusCode: routeRule.statusCode } : {}),
       ...(normalizeCacheRule(routeRule.cache) !== undefined ? { cache: normalizeCacheRule(routeRule.cache) } : {}),
-      ...(normalizeCorsRule(routeRule.cors) !== undefined ? { cors: normalizeCorsRule(routeRule.cors) } : {})
+      ...(normalizeCorsRule(routeRule.cors) !== undefined ? { cors: normalizeCorsRule(routeRule.cors) } : {}),
+      ...(routeRule.halalScanBody === true ? { halalScanBody: true } : {})
     };
   }
 

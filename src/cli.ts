@@ -72,6 +72,10 @@ import {
   runHalalSubmitReview,
   runHalalVerifyReview
 } from "./halal-core/index.js";
+import {
+  getHalalResponseScanner,
+  type HalalResponseBodyKind,
+} from "./halal-core/runtime/responseScan.js";
 
 function getResuxVersion(): string {
   try {
@@ -80,10 +84,10 @@ function getResuxVersion(): string {
       : undefined;
     if (fileUrl) {
       const req = createRequire(fileUrl);
-      return (req("../package.json") as { version?: string }).version ?? "1.4.8";
+      return (req("../package.json") as { version?: string }).version ?? "1.4.9";
     }
   } catch {}
-  return "1.4.8";
+  return "1.4.9";
 }
 const version = getResuxVersion();
 let activeDevBuild: Promise<void> | null = null;
@@ -176,6 +180,7 @@ interface RouteRule {
         headers?: string[];
         credentials?: boolean;
       };
+  halalScanBody?: boolean;
 }
 
 type RenderRouteOutcome = RenderResult | RenderRedirect | RenderAbort | null;
@@ -3155,6 +3160,7 @@ async function handleRequest(
       response,
       requestUrl,
       manifest,
+      options.appRoot,
     );
     if (middlewareHandled) {
       return;
@@ -3166,6 +3172,7 @@ async function handleRequest(
       requestUrl,
       manifest,
       routeRule,
+      options.appRoot,
     );
     if (serverHandled) {
       return;
@@ -3214,6 +3221,16 @@ async function handleRequest(
         hooks: options.hooks ?? options.buildOptions?.hooks,
       }),
     );
+
+    const pageScan = await getHalalResponseScanner(options.appRoot).scanResponse({
+      kind: "html",
+      route: requestUrl.pathname,
+      body: html,
+    });
+    if (pageScan.outcome === "refuse") {
+      serveHalalRefusedResponse(response, "html");
+      return;
+    }
 
     if (options.dev && devHalalOverlayScript) {
       html = html.replace("</body>", `<script>${devHalalOverlayScript}</script></body>`);
@@ -5164,6 +5181,7 @@ async function runServerMiddleware(
   response: ServerResponse,
   requestUrl: URL,
   manifest: LoadedManifest,
+  appRoot: string,
 ): Promise<boolean> {
   for (const entry of manifest.serverMiddleware ?? []) {
     const result = await entry.handler(
@@ -5176,6 +5194,10 @@ async function runServerMiddleware(
 
     if (result === undefined || result === null) {
       continue;
+    }
+
+    if (await refuseBlockedServerResult(appRoot, requestUrl.pathname, response, result)) {
+      return true;
     }
 
     await sendServerResult(response, result);
@@ -5222,20 +5244,24 @@ function normalizeMiddlewareResult(
     && (result as { redirect?: { to?: unknown } }).redirect
     && typeof (result as { redirect: { to: string; statusCode?: number } }).redirect.to === "string"
   ) {
-    const redirect = (result as { redirect: { to: string; statusCode?: number } }).redirect;
+    const redirect = (result as { redirect: { to: string; statusCode?: number; replace?: boolean; viewTransition?: boolean } }).redirect;
     return {
       type: "redirect",
       to: redirect.to,
       statusCode: redirect.statusCode ?? 302,
+      ...(typeof redirect.replace === "boolean" ? { replace: redirect.replace } : {}),
+      ...(typeof redirect.viewTransition === "boolean" ? { viewTransition: redirect.viewTransition } : {}),
     };
   }
 
   if (typeof result === "object" && "type" in result && result.type === "redirect") {
-    const redirect = result as { type: "redirect"; to: string; statusCode?: number };
+    const redirect = result as { type: "redirect"; to: string; statusCode?: number; replace?: boolean; viewTransition?: boolean };
     return {
       type: "redirect",
       to: redirect.to,
       statusCode: redirect.statusCode ?? 302,
+      ...(typeof redirect.replace === "boolean" ? { replace: redirect.replace } : {}),
+      ...(typeof redirect.viewTransition === "boolean" ? { viewTransition: redirect.viewTransition } : {}),
     };
   }
 
@@ -5484,10 +5510,32 @@ async function serveServerHandler(
   requestUrl: URL,
   manifest: LoadedManifest,
   routeRule: RouteRule | null,
+  appRoot: string,
 ): Promise<boolean> {
   const matched = manifest.matchServerHandler?.(requestUrl.pathname, request.method);
   if (!matched) {
     return false;
+  }
+
+  if (
+    routeRule?.halalScanBody &&
+    request.method &&
+    !["GET", "HEAD", "OPTIONS"].includes(request.method)
+  ) {
+    const rawBody = await readRawRequestBody(request);
+    if (rawBody) {
+      const bodyScan = await getHalalResponseScanner(appRoot).scanResponse({
+        kind: "text",
+        route: requestUrl.pathname,
+        body: rawBody,
+      });
+      if (bodyScan.outcome === "refuse") {
+        serveHalalRefusedResponse(response, "text");
+        return true;
+      }
+    }
+    // The scan consumed the stream; hand the buffered body to readBody.
+    (request as unknown as Record<symbol, unknown>)[Symbol.for("resux.scannedRequestBody")] = rawBody;
   }
 
   let result: unknown;
@@ -5511,8 +5559,91 @@ async function serveServerHandler(
     return true;
   }
 
+  if (await refuseBlockedServerResult(appRoot, requestUrl.pathname, response, result)) {
+    return true;
+  }
+
   await sendServerResult(response, result, routeRule?.statusCode ?? 200);
   return true;
+}
+
+async function readRawRequestBody(request: IncomingMessage): Promise<string> {
+  const decoder = new TextDecoder("utf-8");
+  let raw = "";
+  for await (const chunk of request) {
+    raw += typeof chunk === "string" ? chunk : decoder.decode(chunk as Uint8Array, { stream: true });
+  }
+  raw += decoder.decode();
+  return raw;
+}
+
+function extractScannableResultBody(result: unknown): { kind: "json" | "text"; body: string } | null {
+  if (typeof result === "string") {
+    return { kind: "text", body: result };
+  }
+  if (
+    !result ||
+    result instanceof Response ||
+    isServerRedirectResult(result) ||
+    isServerAbortResult(result)
+  ) {
+    return null;
+  }
+  try {
+    return { kind: "json", body: JSON.stringify(result) };
+  } catch {
+    // sendServerResult fails on the same value and turns it into a 500.
+    return null;
+  }
+}
+
+async function refuseBlockedServerResult(
+  appRoot: string,
+  route: string,
+  response: ServerResponse,
+  result: unknown,
+): Promise<boolean> {
+  const scannable = extractScannableResultBody(result);
+  if (!scannable || response.writableEnded || response.headersSent) {
+    return false;
+  }
+  const verdict = await getHalalResponseScanner(appRoot).scanResponse({
+    kind: scannable.kind,
+    route,
+    body: scannable.body,
+  });
+  if (verdict.outcome !== "refuse") {
+    return false;
+  }
+  serveHalalRefusedResponse(response, scannable.kind);
+  return true;
+}
+
+function serveHalalRefusedResponse(response: ServerResponse, kind: HalalResponseBodyKind): void {
+  if (response.headersSent || response.writableEnded) {
+    return;
+  }
+  const baseHeaders = { "cache-control": "no-store" };
+  if (kind === "html") {
+    response.writeHead(451, { ...baseHeaders, "content-type": "text/html; charset=utf-8" });
+    response.end(
+      "<!doctype html><html><head><meta charset=\"utf-8\"><title>Content unavailable</title></head>" +
+      "<body><main><h1>Content unavailable</h1>" +
+      "<p>This response was withheld because it did not pass the Resux halal compliance check.</p>" +
+      "</main></body></html>",
+    );
+    return;
+  }
+  if (kind === "json") {
+    response.writeHead(451, { ...baseHeaders, "content-type": "application/json; charset=utf-8" });
+    response.end(JSON.stringify({
+      error: "content_withheld",
+      message: "This response was withheld because it did not pass the Resux halal compliance check.",
+    }));
+    return;
+  }
+  response.writeHead(451, { ...baseHeaders, "content-type": "text/plain; charset=utf-8" });
+  response.end("Content unavailable: withheld by the Resux halal compliance check.");
 }
 
 function createServerEvent(

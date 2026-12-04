@@ -69,6 +69,14 @@ async function isFile(file) {
   }
 }
 
+async function isDirectory(directory) {
+  try {
+    return (await stat(directory)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 async function readJson(file) {
   try {
     return JSON.parse(await readFile(file, "utf8"));
@@ -208,10 +216,27 @@ export async function findUnresolvedRuntimeImports(functionRoot) {
     queue.push({ file: entry, own: false });
   }
 
+  // The bundler already resolved the function's real modules (index.mjs, chunks), and bundled library code is
+  // full of import-like text in comments and strings. The page modules are the part it cannot see, so those are
+  // the starting points: the payload modules under `.resux/server`.
   const ownFiles = [];
-  await collectOwnModules(functionRoot, ownFiles);
+  const payloadRoot = path.join(functionRoot, ".resux", "server");
+  if (await isDirectory(payloadRoot)) {
+    await collectOwnModules(payloadRoot, ownFiles);
+  }
   for (const file of ownFiles) {
     queue.push({ file, own: true });
+  }
+  if (process.env.RESUX_GUARD_DEBUG === "1") {
+    const specifiers = new Set();
+    for (const file of ownFiles) {
+      const found = extractSpecifiers(await readFile(file, "utf8"));
+      for (const entry of [...found.static, ...found.dynamic]) {
+        specifiers.add(entry);
+      }
+    }
+    console.log(`[guard-debug] payload files=${ownFiles.length} specifiers=${[...specifiers].join(",")}`);
+    console.log(`[guard-debug] node_modules=${(await readdir(path.join(functionRoot, "node_modules")).catch(() => [])).join(",")}`);
   }
 
   while (queue.length > 0) {

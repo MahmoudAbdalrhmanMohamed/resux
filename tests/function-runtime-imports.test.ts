@@ -46,6 +46,12 @@ describe("serverless function runtime imports", () => {
     expect([...found.static].sort()).toEqual(["resuxjs/fonts", "side-effect"]);
   });
 
+  it("does not read the bundler's own output, which holds import-like text in comments and strings", async () => {
+    const root = await functionWith({ fontaine: true });
+    await write(root, "index.mjs", '// import mod from "mod"\nconst docs = "import x from \\"x\\"";\nexport default docs;\n');
+    expect(await findUnresolvedRuntimeImports(root)).toEqual([]);
+  });
+
   it("ignores relative paths and Node built-ins", () => {
     const found = extractSpecifiers('import a from "./a.js"; import fs from "node:fs"; import path from "path"; import b from "b";');
     expect([...found.static]).toEqual(["b"]);
@@ -79,9 +85,9 @@ describe("serverless function runtime imports", () => {
     expect(await findUnresolvedRuntimeImports(root)).toEqual([]);
   });
 
-  it("fails when the page's own module imports a package lazily and it is missing", async () => {
+  it("fails when a page module imports a package lazily and it is missing", async () => {
     const root = await functionWith({ fontaine: true });
-    await write(root, "chunks/lazy.mjs", 'export const load = () => import("missing-lib");\n');
+    await write(root, ".resux/server/lazy.mjs", 'export const load = () => import("missing-lib");\n');
     const problems = await findUnresolvedRuntimeImports(root);
     expect(problems.map((problem: { specifier: string }) => problem.specifier)).toEqual(["missing-lib"]);
   });

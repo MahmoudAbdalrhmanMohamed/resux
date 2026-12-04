@@ -236,6 +236,11 @@ export async function findUnresolvedRuntimeImports(functionRoot) {
       }
     }
     console.log(`[guard-debug] payload files=${ownFiles.length} specifiers=${[...specifiers].join(",")}`);
+    const { spawnSync } = await import("node:child_process");
+    for (const spec of ["resuxjs/runtime", "resuxjs/fonts"]) {
+      const run = spawnSync(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(spec)}); console.log("ok")`], { cwd: functionRoot, encoding: "utf8" });
+      console.log(`[guard-debug] import ${spec} from function: exit=${run.status} ${(run.stdout + run.stderr).split("\n").filter(Boolean).slice(0, 3).join(" | ").slice(0, 300)}`);
+    }
     console.log(`[guard-debug] node_modules=${(await readdir(path.join(functionRoot, "node_modules")).catch(() => [])).join(",")}`);
   }
 

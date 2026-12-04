@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -300,6 +300,32 @@ export default fromNodeMiddleware((req, res, next) => {
     ["install", "--no-audit", "--no-fund", "--package-lock=false"],
     { cwd: appRoot, label: `${deployTarget} fixture install` },
   );
+  await materializeFrameworkPackage(appRoot);
+}
+
+// npm installs a "file:" dependency as a symlink, but a registry install is a real directory. Vercel's file
+// tracer follows a real directory into the framework package's imports and copies what it finds (that is how
+// h3, which the framework runtime imports, reaches the function); through a symlink it stops at the link, so
+// the fixture would deploy a function that cannot load its own page modules. Materialize the published files
+// so the fixture matches the shape users install.
+async function materializeFrameworkPackage(appRoot) {
+  const target = path.join(appRoot, "node_modules", "resuxjs");
+  const link = await lstat(target).catch(() => null);
+  if (!link?.isSymbolicLink()) {
+    return;
+  }
+  const publishedFiles = [
+    "package.json",
+    ...(Array.isArray(frameworkPackage.files) ? frameworkPackage.files : []),
+  ];
+  await rm(target, { recursive: true, force: true });
+  await mkdir(target, { recursive: true });
+  for (const entry of publishedFiles) {
+    const source = path.join(rootDir, entry);
+    if (await exists(source)) {
+      await cp(source, path.join(target, entry), { recursive: true });
+    }
+  }
 }
 
 async function assertNodeOutput(appRoot) {

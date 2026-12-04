@@ -6,6 +6,7 @@ import ts from "typescript";
 
 // Literals are compared in runs of this many, so a lone word in project code never matches.
 const RUN_LENGTH = 3;
+const LONG_LITERAL_LENGTH = 40;
 const MAX_FRAMEWORK_FILE_BYTES = 8_000_000;
 
 let cachedRuns: Set<string> | null = null;
@@ -117,6 +118,14 @@ function forEachRun(tokens: LiteralToken[], callback: (hash: string, indexes: nu
         indexes.push(index);
       }
     });
+    if (kind === "literal") {
+      // A long prose literal (a prompt, a message) is exact framework text on its own, so it needs no neighbours.
+      for (const index of indexes) {
+        if (tokens[index].key.length >= LONG_LITERAL_LENGTH) {
+          callback(createHash("sha1").update(`long\u0000${tokens[index].key}`).digest("hex"), [index]);
+        }
+      }
+    }
     for (let from = 0; from + length <= indexes.length; from += 1) {
       const window = indexes.slice(from, from + length);
       const hash = createHash("sha1")

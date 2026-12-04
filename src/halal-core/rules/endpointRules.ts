@@ -1,3 +1,11 @@
+import { matchBlockedDomain } from "./blockedDomains.js";
+
+const BLOCKED_DOMAIN_LABELS = {
+  gambling: "gambling",
+  adultContent: "adult",
+  security: "scam",
+} as const;
+
 export const BLOCKED_ENDPOINTS = [
   /api\.casino/i,
   /betting[\s_-]?gateway/i,
@@ -17,6 +25,15 @@ export function checkEndpoints(endpoints: string[]): Array<{
   const violations: Array<{ endpoint: string; category: string; reason: string }> = [];
 
   for (const endpoint of endpoints) {
+    const domainHit = matchBlockedDomain(endpoint);
+    if (domainHit) {
+      violations.push({
+        endpoint,
+        category: domainHit.category,
+        reason: `Domain is on the bundled ${BLOCKED_DOMAIN_LABELS[domainHit.category]} blocklist: ${domainHit.domain}`
+      });
+      continue;
+    }
     for (const pattern of BLOCKED_ENDPOINTS) {
       if (pattern.test(endpoint)) {
         violations.push({

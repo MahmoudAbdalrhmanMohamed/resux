@@ -83,7 +83,7 @@ export async function ensureResuxFrameworkRuntime(
   );
   const frameworkRuntimeDependencies = [...new Set([...distDependencyNames, ...reachableDependencies])]
     .filter((dependency) => !buildOnlyDependencies.has(dependency))
-    .sort();
+    .sort((left, right) => left.localeCompare(right));
 
   for (const runtimeRoot of runtimeRoots) {
     const targetRoot = path.join(runtimeRoot, "node_modules", "resuxjs");

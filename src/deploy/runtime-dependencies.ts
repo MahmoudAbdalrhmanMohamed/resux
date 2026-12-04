@@ -208,34 +208,49 @@ export async function collectRuntimeEntryDependencyNames(
     }
     seen.add(file);
 
-    const source = await readFile(file, "utf8").catch(() => null);
-    if (source === null) {
-      continue;
+    const { packages, relative } = await readStaticSpecifierTargets(file);
+    for (const packageName of packages) {
+      dependencyNames.add(packageName);
     }
-    const sourceFile = ts.createSourceFile(
-      file,
-      source,
-      ts.ScriptTarget.Latest,
-      false,
-      ts.ScriptKind.JS,
-    );
-
-    for (const specifier of collectStaticModuleSpecifiers(sourceFile)) {
-      if (specifier.startsWith(".")) {
-        const resolved = await resolveRelativeModuleFile(path.dirname(file), specifier);
-        if (resolved?.startsWith(packageRoot)) {
-          pending.push(resolved);
-        }
-        continue;
-      }
-      const packageName = packageNameFromSpecifier(specifier);
-      if (packageName && packageName !== "resuxjs" && packageName !== "resux") {
-        dependencyNames.add(packageName);
+    for (const specifier of relative) {
+      const resolved = await resolveRelativeModuleFile(path.dirname(file), specifier);
+      if (resolved?.startsWith(packageRoot)) {
+        pending.push(resolved);
       }
     }
   }
 
-  return [...dependencyNames].sort();
+  return [...dependencyNames].sort((left, right) => left.localeCompare(right));
+}
+
+async function readStaticSpecifierTargets(
+  file: string,
+): Promise<{ packages: string[]; relative: string[] }> {
+  const source = await readFile(file, "utf8").catch(() => null);
+  if (source === null) {
+    return { packages: [], relative: [] };
+  }
+  const sourceFile = ts.createSourceFile(
+    file,
+    source,
+    ts.ScriptTarget.Latest,
+    false,
+    ts.ScriptKind.JS,
+  );
+
+  const packages: string[] = [];
+  const relative: string[] = [];
+  for (const specifier of collectStaticModuleSpecifiers(sourceFile)) {
+    if (specifier.startsWith(".")) {
+      relative.push(specifier);
+      continue;
+    }
+    const packageName = packageNameFromSpecifier(specifier);
+    if (packageName && packageName !== "resuxjs" && packageName !== "resux") {
+      packages.push(packageName);
+    }
+  }
+  return { packages, relative };
 }
 
 function resolveResuxPackageRequire(

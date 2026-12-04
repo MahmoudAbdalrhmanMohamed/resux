@@ -89,13 +89,13 @@ describe("Halal Core built-output scan", () => {
 
 describe("Halal Core built-output scan and the framework's own rule lists", () => {
   // A real minified bundle of the framework's rules, like the one a serverless target ships.
-  async function minified(_files?: string[]): Promise<string> {
+  async function minified(minify = true): Promise<string> {
     const { buildSync } = await import("esbuild");
     const entry = path.join(import.meta.dirname, "..", "dist", "halal-core", "index.js");
     const result = buildSync({
       entryPoints: [entry],
       bundle: true,
-      minify: true,
+      minify,
       format: "esm",
       platform: "node",
       write: false,
@@ -108,6 +108,11 @@ describe("Halal Core built-output scan and the framework's own rule lists", () =
   it("does not flag them after a bundler minified them into one line", async () => {
     const code = await minified();
     const root = await project({ ".output/server/index.mjs": code });
+    expect(evaluateOutput(root).status).toBe("allowed");
+  });
+
+  it("does not flag them in an unminified bundle that kept names and comments", async () => {
+    const root = await project({ ".output/server/index.mjs": await minified(false) });
     expect(evaluateOutput(root).status).toBe("allowed");
   });
 

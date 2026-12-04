@@ -10,21 +10,35 @@ const MAX_FRAMEWORK_FILE_BYTES = 8_000_000;
 
 let cachedRuns: Set<string> | null = null;
 
+type TokenKind = "literal" | "name" | "comment";
+
 interface LiteralToken {
   start: number;
   end: number;
   key: string;
+  kind: TokenKind;
 }
 
 // Reads the literals out of JavaScript with the TypeScript parser, so regex-versus-division and template
 // nesting are decided by the grammar. Bundlers minify code but keep the text inside literals and the names of
 // object keys and properties, so the same literals read the same from the framework's own files and from a
 // minified bundle. Comments are never tokens. Text that does not parse cleanly still yields the tokens found.
+// A bundler writes a `// path/to/file.js` banner before each module, and the path depends on the build. Such a
+// comment is compared by file name only; every other comment is compared as written.
+function commentKey(comment: string): string {
+  const trimmed = comment.trim();
+  const banner = /^\/\/\s*([\w@.\-/]+)$/.exec(trimmed);
+  if (banner) {
+    return `c/${path.basename(banner[1]).replace(/\.(?:[cm]?[jt]s)$/, "")}`;
+  }
+  return `c${trimmed}`;
+}
+
 function lexLiterals(text: string): LiteralToken[] {
   const tokens: LiteralToken[] = [];
   const source = ts.createSourceFile("bundle.js", text, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
   const add = (node: ts.Node, key: string): void => {
-    tokens.push({ start: node.getStart(source), end: node.end, key });
+    tokens.push({ start: node.getStart(source), end: node.end, key, kind: "literal" });
   };
   const visit = (node: ts.Node): void => {
     switch (node.kind) {
@@ -68,16 +82,49 @@ function lexLiterals(text: string): LiteralToken[] {
     ts.forEachChild(node, visit);
   };
   visit(source);
+  // Unminified bundles also keep identifier names and comments, which hold words such as `checkRiba` or a file
+  // path. Names are compared as runs too (a bundler's `$1` suffix is ignored); comments must match exactly.
+  const commentStarts = new Set<number>();
+  const visitAll = (node: ts.Node): void => {
+    if (ts.isIdentifier(node)) {
+      tokens.push({ start: node.getStart(source), end: node.end, key: node.text.replace(/\$?\d+$/, ""), kind: "name" });
+    }
+    if (!commentStarts.has(node.pos)) {
+      commentStarts.add(node.pos);
+      for (const range of ts.getLeadingCommentRanges(text, node.pos) ?? []) {
+        tokens.push({ start: range.pos, end: range.end, key: commentKey(text.slice(range.pos, range.end)), kind: "comment" });
+      }
+    }
+    ts.forEachChild(node, visitAll);
+  };
+  visitAll(source);
+  for (const range of ts.getTrailingCommentRanges(text, source.endOfFileToken.pos) ?? []) {
+    tokens.push({ start: range.pos, end: range.end, key: commentKey(text.slice(range.pos, range.end)), kind: "comment" });
+  }
   tokens.sort((left, right) => left.start - right.start);
   return tokens;
 }
 
-function runKey(tokens: LiteralToken[], from: number): string {
-  const parts: string[] = [];
-  for (let offset = 0; offset < RUN_LENGTH; offset += 1) {
-    parts.push(tokens[from + offset].key);
+const RUN_LENGTH_BY_KIND: Record<TokenKind, number> = { literal: RUN_LENGTH, name: 4, comment: 1 };
+
+// Calls back with the hash and token indexes of every run of consecutive same-kind tokens.
+function forEachRun(tokens: LiteralToken[], callback: (hash: string, indexes: number[]) => void): void {
+  for (const kind of ["literal", "name", "comment"] as const) {
+    const length = RUN_LENGTH_BY_KIND[kind];
+    const indexes: number[] = [];
+    tokens.forEach((token, index) => {
+      if (token.kind === kind) {
+        indexes.push(index);
+      }
+    });
+    for (let from = 0; from + length <= indexes.length; from += 1) {
+      const window = indexes.slice(from, from + length);
+      const hash = createHash("sha1")
+        .update(`${kind}\u0000${window.map((index) => tokens[index].key).join("\u0000")}`)
+        .digest("hex");
+      callback(hash, window);
+    }
   }
-  return createHash("sha1").update(parts.join("\u0000")).digest("hex");
 }
 
 function findFrameworkRoot(): string | null {
@@ -149,10 +196,7 @@ export function getFrameworkOwnLiteralRuns(): Set<string> {
       } catch {
         continue;
       }
-      const tokens = lexLiterals(text);
-      for (let index = 0; index + RUN_LENGTH <= tokens.length; index += 1) {
-        runs.add(runKey(tokens, index));
-      }
+      forEachRun(lexLiterals(text), (hash) => runs.add(hash));
     }
   }
   cachedRuns = runs;
@@ -170,20 +214,27 @@ export function withoutFrameworkOwnLiterals(text: string, runs: Set<string> = ge
   }
   const tokens = lexLiterals(text);
   const exempt = new Uint8Array(tokens.length);
-  for (let index = 0; index + RUN_LENGTH <= tokens.length; index += 1) {
-    if (runs.has(runKey(tokens, index))) {
-      for (let offset = 0; offset < RUN_LENGTH; offset += 1) {
-        exempt[index + offset] = 1;
+  forEachRun(tokens, (hash, indexes) => {
+    if (runs.has(hash)) {
+      for (const index of indexes) {
+        exempt[index] = 1;
       }
     }
-  }
+  });
+  // Tokens can overlap (a property name is both a key and a name), so blank merged ranges.
+  const ranges = tokens
+    .filter((_, index) => exempt[index])
+    .map((token) => [token.start, token.end] as const)
+    .sort((left, right) => left[0] - right[0]);
   let output = "";
   let cursor = 0;
-  tokens.forEach((token, index) => {
-    if (exempt[index]) {
-      output += text.slice(cursor, token.start) + " ".repeat(token.end - token.start);
-      cursor = token.end;
+  for (const [start, end] of ranges) {
+    if (end <= cursor) {
+      continue;
     }
-  });
+    const from = Math.max(start, cursor);
+    output += text.slice(cursor, from) + " ".repeat(end - from);
+    cursor = end;
+  }
   return output + text.slice(cursor);
 }

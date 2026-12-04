@@ -227,26 +227,6 @@ export async function findUnresolvedRuntimeImports(functionRoot) {
   for (const file of ownFiles) {
     queue.push({ file, own: true });
   }
-  if (process.env.RESUX_GUARD_DEBUG === "1") {
-    const specifiers = new Set();
-    for (const file of ownFiles) {
-      const found = extractSpecifiers(await readFile(file, "utf8"));
-      for (const entry of [...found.static, ...found.dynamic]) {
-        specifiers.add(entry);
-      }
-    }
-    console.log(`[guard-debug] payload files=${ownFiles.length} specifiers=${[...specifiers].join(",")}`);
-    const { spawnSync } = await import("node:child_process");
-    const { cpSync, mkdtempSync } = await import("node:fs");
-    const os = await import("node:os");
-    const isolated = path.join(mkdtempSync(path.join(os.tmpdir(), "guard-iso-")), "fn");
-    cpSync(functionRoot, isolated, { recursive: true, dereference: true });
-    for (const spec of ["resuxjs/runtime", "resuxjs/fonts"]) {
-      const run = spawnSync(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(spec)}); console.log("ok")`], { cwd: isolated, encoding: "utf8" });
-      console.log(`[guard-debug] import ${spec} from ISOLATED function copy: exit=${run.status} ${(run.stdout + run.stderr).split("\n").filter(Boolean).slice(0, 3).join(" | ").slice(0, 300)}`);
-    }
-    console.log(`[guard-debug] node_modules=${(await readdir(path.join(functionRoot, "node_modules")).catch(() => [])).join(",")}`);
-  }
 
   while (queue.length > 0) {
     const { file, own } = queue.shift();

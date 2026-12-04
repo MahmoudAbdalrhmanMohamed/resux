@@ -324,7 +324,6 @@ async function assertStaticOutput(appRoot) {
 // Every package the function imports at run time, including through the page modules that Resux compiles to
 // source strings, must be inside the function. A missing one is an ERR_MODULE_NOT_FOUND in production.
 async function assertFunctionRuntimeImports(functionRoot, label) {
-  process.env.RESUX_GUARD_DEBUG = "1"; // TEMP-DEBUG
   const problems = await findUnresolvedRuntimeImports(functionRoot);
   if (problems.length) {
     fail(formatUnresolvedImports(label, problems));

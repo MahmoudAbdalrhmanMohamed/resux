@@ -3116,11 +3116,54 @@ function readPropertyName(name: ts.PropertyName, sourceFile: ts.SourceFile, file
   throw new ResuxCompileError("Only simple property names are supported here.", locationFromTsNode(file, sourceFile, name));
 }
 
+// Vue instance properties that a Vue template can reach but a Resux template does not provide. Naming the
+// replacement is the difference between a fixable error and a puzzling one.
+const RESUX_UNSUPPORTED_INSTANCE_MEMBERS: Record<string, string> = {
+  $emit: 'declare the event in <script setup> with const emit = defineEmits(["save"]) and call emit("save") from a top-level function',
+  $attrs: "read the attributes in <script setup> and return what the template needs from a top-level function",
+  $slots: "read the slots in <script setup> and return what the template needs from a top-level function",
+  $refs: "use a template ref declared in <script setup>",
+  $props: "use the props returned by defineProps",
+  $el: "use a template ref declared in <script setup>",
+  $parent: "pass what the component needs as a prop",
+};
+
+function unsupportedInstanceMember(handler: string): string | null {
+  const match = /^\$[A-Za-z]+/.exec(handler.trim());
+  return match ? match[0] : null;
+}
+
+function unsupportedHandlerMessage(handler: string): string {
+  const member = unsupportedInstanceMember(handler);
+  const replacement = member ? RESUX_UNSUPPORTED_INSTANCE_MEMBERS[member] : undefined;
+  if (member && replacement) {
+    return unsupportedInstanceMemberMessage(handler, member, replacement);
+  }
+  if (member) {
+    return unsupportedInstanceMemberMessage(handler, member, "move the call into a top-level function in <script setup>");
+  }
+  return `Handler "${handler}" must be a top-level function or arrow function.`;
+}
+
+function unsupportedInstanceMemberMessage(handler: string, member: string, replacement: string): string {
+  return `"${member}" is not available in Resux templates. Instead, ${replacement}. (handler "${handler}")`;
+}
+
+// A handler that reaches a Vue instance property is reported as an unsupported capture, so the same naming has to
+// happen there; otherwise the user is told to access "globalThis.$emit".
+function unsupportedCaptureMessage(handler: string, capture: string): string {
+  const replacement = RESUX_UNSUPPORTED_INSTANCE_MEMBERS[capture];
+  if (replacement) {
+    return unsupportedInstanceMemberMessage(handler, capture, replacement);
+  }
+  return `Handler "${handler}" captures "${capture}", which is not resumable in Resux. If this is a client or browser API, access it via "globalThis.${capture}" or move client-only logic into onMounted() or useClientEnhancement(). See https://resux.dev/guide/resumability-handlers for allowed globals and resumability rules.`;
+}
+
 function validateTemplateHandlers(events: TemplateEvent[], analysis: ScriptAnalysis, file: string, fullSource: string, templateLocals: string[] = []): void {
   const allowedHandlers = new Set([...analysis.handlerNames, ...templateLocals]);
   for (const event of events) {
     if (!allowedHandlers.has(event.handler)) {
-      throw new ResuxCompileError(`Handler "${event.handler}" must be a top-level function or arrow function.`, locationFromOffset(file, fullSource, 0));
+      throw new ResuxCompileError(unsupportedHandlerMessage(event.handler), locationFromOffset(file, fullSource, 0));
     }
 
     const handlerNode = analysis.handlers.get(event.handler);
@@ -3132,7 +3175,7 @@ function validateTemplateHandlers(events: TemplateEvent[], analysis: ScriptAnaly
     const unsupportedCapture = findUnsupportedCapture(handlerNode, event.handler, analysis, locals);
     if (unsupportedCapture) {
       throw new ResuxCompileError(
-        `Handler "${event.handler}" captures "${unsupportedCapture}", which is not resumable in Resux. If this is a client or browser API, access it via "globalThis.${unsupportedCapture}" or move client-only logic into onMounted() or useClientEnhancement(). See https://resux.dev/guide/resumability-handlers for allowed globals and resumability rules.`,
+        unsupportedCaptureMessage(event.handler, unsupportedCapture),
         locationFromTsNode(file, analysis.sourceFile, handlerNode)
       );
     }

@@ -16,5 +16,6 @@ export { verifyCoreIntegrity } from "./tamper/verifyCoreIntegrity.js";
 
 // Scanner, rules, and overlay utilities
 export { scanProject } from "./scanner/scanProject.js";
+export { scanBuiltOutput, withBuiltOutputReviewPolicy } from "./scanner/scanBuiltOutput.js";
 export { evaluateRules } from "./rules/defaultBlockedRules.js";
 export { formatBrowserOverlayScript } from "./report/formatBrowserOverlay.js";

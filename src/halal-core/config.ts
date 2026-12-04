@@ -32,6 +32,8 @@ export interface HalalAIConfig {
   scanRuntimeConfig?: boolean;
   scanDynamicCode?: boolean;
   scanDependencies?: boolean;
+  /** Final pass over the built `.output` (catches bundled dependency code). On by default; hits are review-required, never an automatic block. */
+  scanBuiltOutput?: boolean;
   /** Scan rendered pages and server-handler results at request time. On by default. */
   runtimeScan?: boolean;
   /** Responses longer than this are refused instead of passing uninspected. Default 256000. */

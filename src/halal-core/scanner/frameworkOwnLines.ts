@@ -27,6 +27,18 @@ interface LiteralToken {
 // nesting are decided by the grammar. Bundlers minify code but keep the text inside literals and the names of
 // object keys and properties, so the same literals read the same from the framework's own files and from a
 // minified bundle. Comments are never tokens. Text that does not parse cleanly still yields the tokens found.
+// A bundler adds a numeric suffix (`name$1`, `name2`) to keep merged module names apart.
+function stripBundlerSuffix(name: string): string {
+  let end = name.length;
+  while (end > 0 && name.charCodeAt(end - 1) >= 48 && name.charCodeAt(end - 1) <= 57) {
+    end -= 1;
+  }
+  if (end === name.length) {
+    return name;
+  }
+  return end > 0 && name[end - 1] === "$" ? name.slice(0, end - 1) : name.slice(0, end);
+}
+
 // A bundler writes a `// path/to/file.js` banner before each module, and the path depends on the build. Such a
 // comment is compared by file name only; every other comment is compared as written.
 function commentKey(comment: string): string {
@@ -91,7 +103,7 @@ function lexLiterals(text: string): LiteralToken[] {
   const commentStarts = new Set<number>();
   const visitAll = (node: ts.Node): void => {
     if (ts.isIdentifier(node)) {
-      tokens.push({ start: node.getStart(source), end: node.end, key: node.text.replace(/\$?\d+$/, ""), kind: "name" });
+      tokens.push({ start: node.getStart(source), end: node.end, key: stripBundlerSuffix(node.text), kind: "name" });
     }
     if (!commentStarts.has(node.pos)) {
       commentStarts.add(node.pos);
@@ -198,7 +210,7 @@ export function recordFrameworkRuns(distHalalCore: string): { runs: string[]; fi
   for (const file of files) {
     forEachRun(lexLiterals(readFileSync(file, "utf8")), (hash) => runs.add(hash));
   }
-  return { runs: [...runs].sort(), files: files.length };
+  return { runs: [...runs].sort((left, right) => left.localeCompare(right)), files: files.length };
 }
 
 export function frameworkRunsManifestPath(): string | null {

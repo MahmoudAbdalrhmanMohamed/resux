@@ -1,4 +1,5 @@
 import { scanProject } from "./scanner/scanProject.js";
+import { scanBuiltOutput, withBuiltOutputReviewPolicy } from "./scanner/scanBuiltOutput.js";
 import { evaluateRules } from "./rules/defaultBlockedRules.js";
 import { isSecondOpinionEnabled, runSecondOpinion } from "./ai/secondOpinion.js";
 import { loadProjectPolicy } from "./config.js";
@@ -115,6 +116,61 @@ export async function enforceBuildGuard(
   } else if (report.status === "warning" && isStrict) {
     console.error(formatTerminalReport(report));
     console.error("\x1b[31m[resux-halal-core] Build failed: Strict mode enabled and warnings found.\x1b[0m");
+    process.exit(1);
+  }
+}
+
+/**
+ * Final build pass over `.output`: the source scan skips node_modules, so this is
+ * what sees bundled dependency code. Hits are review-required, never an automatic
+ * block (libraries can contain dictionary words), and the signed review file
+ * covers them. Off with `halalAI.scanBuiltOutput: false`.
+ */
+export async function enforceBuiltOutputGuard(appRoot: string): Promise<void> {
+  const policy = await loadProjectPolicy(appRoot);
+  if (policy.halalAI?.scanBuiltOutput === false) {
+    return;
+  }
+
+  const outputTexts = scanBuiltOutput(appRoot);
+  if (outputTexts.length === 0) {
+    return;
+  }
+
+  const scanned = {
+    routes: [],
+    pages: [],
+    components: [],
+    apiRoutes: [],
+    metadata: {},
+    envNames: [],
+    dependencies: {},
+    i18nWords: [],
+    contentTexts: outputTexts,
+    endpoints: [],
+    allowedData: { applied: [], rejected: [] },
+  };
+  const report = evaluateRules(scanned, withBuiltOutputReviewPolicy(policy));
+  if (report.status === "allowed") {
+    return;
+  }
+
+  if (report.status === "warning") {
+    console.warn(formatTerminalReport(report));
+    if (policy.halalAI?.strict === true) {
+      console.error("\x1b[31m[resux-halal-core] Build failed: Strict mode enabled and built-output warnings found.\x1b[0m");
+      process.exit(1);
+    }
+    return;
+  }
+
+  const checkReview = verifyReviewApproval(appRoot, report.status, {
+    projectName: policy.projectName,
+    evidenceHash: createReviewEvidenceHash(report),
+  });
+  if (!checkReview.approved) {
+    console.error(formatTerminalReport(report));
+    console.error(`\x1b[31m[resux-halal-core] Build failed: the built output needs review (${checkReview.reason}). The hit is in .output, which bundles dependency code; approve it with a signed review-approval.json, or turn this pass off with halalAI.scanBuiltOutput: false.\x1b[0m`);
     process.exit(1);
   }
 }

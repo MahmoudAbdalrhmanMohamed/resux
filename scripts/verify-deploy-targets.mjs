@@ -3,6 +3,7 @@ import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { findUnresolvedRuntimeImports, formatUnresolvedImports } from "./lib/function-runtime-imports.mjs";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const cliPath = path.join(rootDir, "dist", "bin.js");
@@ -223,6 +224,21 @@ async function createFixtureApp(appRoot, deployTarget) {
     "<template><main>Docs</main></template>",
     "utf8",
   );
+  if (deployTarget === "vercel" || deployTarget === "netlify") {
+    // The exact shape that broke 1.4.4 to 1.4.8 in production: a page that imports a framework subpath whose
+    // module imports a library. The function must contain that library.
+    await writeFile(
+      path.join(appRoot, "pages", "fonts.vue"),
+      `<script setup>
+import { googleFont } from "resuxjs/fonts";
+const font = googleFont({ name: "Inter", weights: [400, 700] });
+</script>
+
+<template><main>{{ font.name }}</main></template>
+`,
+      "utf8",
+    );
+  }
   await writeFile(
     path.join(appRoot, "resux.config.ts"),
     `export default defineResuxConfig({ deploy: { target: "${deployTarget}" } });\n`,
@@ -305,6 +321,15 @@ async function assertStaticOutput(appRoot) {
   await assertNoNodeBuiltinImports(outputRoot, "static output");
 }
 
+// Every package the function imports at run time, including through the page modules that Resux compiles to
+// source strings, must be inside the function. A missing one is an ERR_MODULE_NOT_FOUND in production.
+async function assertFunctionRuntimeImports(functionRoot, label) {
+  const problems = await findUnresolvedRuntimeImports(functionRoot);
+  if (problems.length) {
+    fail(formatUnresolvedImports(label, problems));
+  }
+}
+
 async function assertNetlifyOutput(appRoot) {
   await assertPaths(appRoot, "netlify", [
     "dist/__resux/runtime-client.mjs",
@@ -339,6 +364,7 @@ async function assertNetlifyOutput(appRoot) {
 
   for (const entry of resuxFunctions) {
     await runIsolatedSharpSmoke(entry.root, `netlify function ${entry.name}`);
+    await assertFunctionRuntimeImports(entry.root, `netlify function ${entry.name}`);
   }
 }
 
@@ -393,6 +419,7 @@ async function assertVercelOutput(appRoot) {
       ".resux/server/manifest.mjs",
     ]);
     await runIsolatedSharpSmoke(functionRoot, `vercel function ${fn.name}`);
+    await assertFunctionRuntimeImports(functionRoot, `vercel function ${fn.name}`);
   }
 }
 

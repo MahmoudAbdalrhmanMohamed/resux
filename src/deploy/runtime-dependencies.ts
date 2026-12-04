@@ -1,4 +1,4 @@
-import { cp, mkdir, readFile, readdir, rm } from "node:fs/promises";
+import { cp, mkdir, readFile, readdir, rm, stat } from "node:fs/promises";
 import { builtinModules, createRequire } from "node:module";
 import path from "node:path";
 import ts from "typescript";
@@ -120,6 +120,114 @@ export async function collectServerRuntimeDependencyNames(
     );
 
     for (const specifier of collectModuleSpecifiers(sourceFile)) {
+      const packageName = packageNameFromSpecifier(specifier);
+      if (packageName && packageName !== "resuxjs" && packageName !== "resux") {
+        dependencyNames.add(packageName);
+      }
+    }
+  }
+
+  return [...dependencyNames].sort();
+}
+
+function collectStaticModuleSpecifiers(sourceFile: ts.SourceFile): string[] {
+  const specifiers: string[] = [];
+
+  function visit(node: ts.Node): void {
+    if (
+      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node))
+      && node.moduleSpecifier
+      && ts.isStringLiteralLike(node.moduleSpecifier)
+    ) {
+      specifiers.push(node.moduleSpecifier.text);
+    }
+
+    ts.forEachChild(node, visit);
+  }
+
+  visit(sourceFile);
+  return specifiers;
+}
+
+async function findPackageRootForFile(file: string): Promise<string | null> {
+  let current = path.dirname(file);
+
+  while (true) {
+    if (await pathExists(path.join(current, "package.json"))) {
+      return current;
+    }
+    const parent = path.dirname(current);
+    if (parent === current) {
+      return null;
+    }
+    current = parent;
+  }
+}
+
+async function resolveRelativeModuleFile(
+  fromDirectory: string,
+  specifier: string,
+): Promise<string | null> {
+  const base = path.resolve(fromDirectory, specifier);
+  for (const candidate of [base, `${base}.js`, `${base}.mjs`, `${base}.cjs`, path.join(base, "index.js")]) {
+    if (!(await pathExists(candidate))) {
+      continue;
+    }
+    const stats = await stat(candidate).catch(() => null);
+    if (stats?.isFile()) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+/**
+ * Collects the packages one entry module reaches through static imports only.
+ *
+ * Deployment packaging uses this to copy the framework's own request-time dependencies: the runtime entry
+ * imports "h3", whose package dependencies (uncrypto, radix3, ...) come with it through
+ * copyRuntimeDependencyTree. Relative imports are followed inside the package; lazy `import()` calls are not,
+ * because the framework loads build-time libraries that way and they must not be shipped to a function.
+ */
+export async function collectRuntimeEntryDependencyNames(
+  entryFile: string,
+): Promise<string[]> {
+  const packageRoot = await findPackageRootForFile(entryFile);
+  if (!packageRoot || !(await pathExists(entryFile))) {
+    return [];
+  }
+
+  const dependencyNames = new Set<string>();
+  const seen = new Set<string>();
+  const pending = [entryFile];
+
+  while (pending.length > 0 && seen.size < 5000) {
+    const file = pending.shift();
+    if (!file || seen.has(file)) {
+      continue;
+    }
+    seen.add(file);
+
+    const source = await readFile(file, "utf8").catch(() => null);
+    if (source === null) {
+      continue;
+    }
+    const sourceFile = ts.createSourceFile(
+      file,
+      source,
+      ts.ScriptTarget.Latest,
+      false,
+      ts.ScriptKind.JS,
+    );
+
+    for (const specifier of collectStaticModuleSpecifiers(sourceFile)) {
+      if (specifier.startsWith(".")) {
+        const resolved = await resolveRelativeModuleFile(path.dirname(file), specifier);
+        if (resolved?.startsWith(packageRoot)) {
+          pending.push(resolved);
+        }
+        continue;
+      }
       const packageName = packageNameFromSpecifier(specifier);
       if (packageName && packageName !== "resuxjs" && packageName !== "resux") {
         dependencyNames.add(packageName);

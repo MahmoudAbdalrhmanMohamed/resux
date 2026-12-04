@@ -942,6 +942,10 @@ async function buildClientAssets(
   // Entry modules (handlers, plugins, middleware, Vue islands) are emitted under content-hashed names in the
   // immutable `runtime/` folder; this records which hashed file each fixed entry name became.
   const emittedEntries: Record<string, string> = {};
+  // Chunks the bundler built only from installed packages, with the hash of their bytes. The Halal built-output
+  // scan reads this to tell dependency code from code the project wrote. The origin comes from the bundler's own
+  // module list for each chunk, not from a file path in the output.
+  const dependencyChunks: Record<string, { sha256: string }> = {};
 
   for (const component of components) {
     input[`handlers/${component.id}`] = path.join(inputRoot, "handlers", `${component.id}.mjs`);
@@ -985,10 +989,16 @@ async function buildClientAssets(
         },
         {
           name: "resux:record-hashed-entries",
-          generateBundle(_options: unknown, bundle: Record<string, { type: string; isEntry?: boolean; name?: string; fileName: string }>) {
+          generateBundle(_options: unknown, bundle: Record<string, { type: string; isEntry?: boolean; name?: string; fileName: string; code?: string; moduleIds?: string[]; modules?: Record<string, unknown> }>) {
             for (const chunk of Object.values(bundle)) {
               if (chunk.type === "chunk" && chunk.isEntry && chunk.name && chunk.name !== "runtime-client") {
                 emittedEntries[chunk.name] = `/__resux/${chunk.fileName}`;
+              }
+              if (chunk.type === "chunk" && typeof chunk.code === "string") {
+                const moduleIds = chunk.moduleIds ?? Object.keys(chunk.modules ?? {});
+                if (isDependencyOnlyChunk(moduleIds)) {
+                  dependencyChunks[chunk.fileName] = { sha256: createHash("sha256").update(chunk.code).digest("hex") };
+                }
               }
             }
           }
@@ -1028,6 +1038,7 @@ async function buildClientAssets(
       await hooks.callHook("vite:extendConfig", { config: viteConfig, dev: false });
     }
     await viteBuild(viteConfig as Parameters<typeof viteBuild>[0]);
+    await writeDependencyChunkManifest(outDir, dependencyChunks);
     // The fixed name stays as a thin re-import of the hashed file: pages cached by an earlier release
     // keep working, and old HTML plus fresh HTML share one runtime instance instead of evaluating two.
     // A byte copy would break whenever the entry imports sibling chunks through depth-relative specifiers.
@@ -1052,6 +1063,32 @@ async function buildClientAssets(
   } finally {
     await rm(inputRoot, { recursive: true, force: true });
   }
+}
+
+// A chunk counts as dependency code only when the bundler built it from installed packages and nothing else:
+// every module is under a node_modules folder (or a bundler helper such as `\0vite/preload-helper`), and at
+// least one is a package module. A single module the project wrote makes the whole chunk the project's.
+export function isDependencyOnlyChunk(moduleIds: readonly string[]): boolean {
+  let packageModules = 0;
+  for (const id of moduleIds) {
+    if (id.startsWith("\0")) {
+      continue;
+    }
+    const file = id.split("?")[0].replace(/\\/g, "/");
+    if (!/(^|\/)node_modules\//.test(file)) {
+      return false;
+    }
+    packageModules += 1;
+  }
+  return packageModules > 0;
+}
+
+export const DEPENDENCY_CHUNKS_MANIFEST = path.join("manifest", "dependency-chunks.json");
+
+async function writeDependencyChunkManifest(outDir: string, chunks: Record<string, { sha256: string }>): Promise<void> {
+  const file = path.join(outDir, DEPENDENCY_CHUNKS_MANIFEST);
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, `${JSON.stringify({ version: 1, chunks }, null, 2)}\n`, "utf8");
 }
 
 const RUNTIME_CLIENT_LITERAL_SRC = "/__resux/runtime-client.mjs";

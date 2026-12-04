@@ -18,13 +18,13 @@ The server scans its own responses at request time with the same keyword rules t
 - A response that matches a blocked or review-required pattern is withheld: the client receives status 451 and a safe body that never echoes the flagged content, and the server logs the route and matched categories.
 - A response with a warning is served and logged.
 - Verdicts are cached by content hash (up to 1000 unique bodies), so a repeated response is essentially free. The first scan of a unique body costs on the order of 1-3 ms per KB.
-- A body longer than 256,000 characters cannot be fully inspected within a bounded time and is refused. This fail-closed default keeps uninspected content from passing.
+- A body longer than 500,000 characters cannot be fully inspected within a bounded time and is refused. This fail-closed default keeps uninspected content from passing.
 
 ```ts
 export default {
   halalAI: {
     runtimeScan: true,              // default; set false to turn response scanning off
-    runtimeScanMaxCharacters: 256000, // default; bodies beyond this are refused
+    runtimeScanMaxCharacters: 500000, // default; bodies beyond this are refused
   },
 };
 ```

@@ -37,7 +37,7 @@ export interface HalalAIConfig {
   scanBuiltOutput?: boolean;
   /** Scan rendered pages and server-handler results at request time. On by default. */
   runtimeScan?: boolean;
-  /** Responses longer than this are refused instead of passing uninspected. Default 256000. */
+  /** Responses longer than this are refused instead of passing uninspected. Default 500000. */
   runtimeScanMaxCharacters?: number;
   categories?: Record<string, "block" | "warn" | "review" | "allow">;
   /** Optional model second opinion on ambiguous warnings. Off by default. It can only escalate a warning to review_required. */

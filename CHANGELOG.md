@@ -21,6 +21,7 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 ### Fixed
 
 - A template handler that reaches for a Vue instance property now says what Resux supports instead of pointing at a global that does not exist. `@click="$emit('save')"` failed with `Handler "__rx_inline_0" captures "$emit", which is not resumable in Resux ... access it via "globalThis.$emit"`; it now reads `"$emit" is not available in Resux templates. Instead, declare the event in <script setup> with const emit = defineEmits(["save"]) and call emit("save") from a top-level function.` `$attrs`, `$slots`, `$refs`, `$props`, `$el` and `$parent` get the same treatment, and a capture that is not a Vue instance property keeps the resumability message unchanged.
+- A clean build could fail the Halal built-output scan by chance. Nitro writes a content-hash ETag (a 27-character base64 string) for every bundled asset into the server file, and the four letters of a child-safety term, in mixed case, turned up inside one. The scan now ignores the ETag value in the exact shape Nitro writes it (hex size, dash, 27 base64 characters, then the mtime field). No rule changed: the same letters as real text, or inside a string that only imitates an ETag, are still flagged.
 
 ## [1.4.9] - 2026-12-03
 

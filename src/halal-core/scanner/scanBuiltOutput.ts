@@ -21,6 +21,18 @@ const BUILT_OUTPUT_BLOCK_DEFAULT_CATEGORIES = [
   "haram_business",
 ] as const;
 
+// Nitro writes every bundled asset into the server file with a content-hash ETag: the file size in hex, a dash
+// and the 27-character base64 SHA-1 of the file (`"etag":"\"790-njNj...\"","mtime":"..."`). The hash is a machine
+// value, not text anyone wrote, and it changes whenever the asset changes. Any four letters appear in some hash
+// now and then (about 2 in 100,000 per ETag for a four-letter term, case ignored), so a clean build could fail on
+// one. Only this exact shape is blanked: hex size, dash, 27 base64 characters, then the mtime field Nitro writes
+// right after it. Text that does not have that whole shape is scanned as before.
+const ASSET_ETAG = /"etag":[ \t]*"\\"[0-9a-f]{1,12}-[A-Za-z0-9+/]{27}\\"",\s*"mtime":/g;
+
+export function withoutAssetEtags(text: string): string {
+  return text.includes('"etag"') ? text.replace(ASSET_ETAG, '"etag":"[etag]","mtime":') : text;
+}
+
 /**
  * Scans the final built output (`.output`, client and server chunks). This is the
  * catch-all pass: it sees exactly what ships, including the used part of
@@ -42,7 +54,7 @@ export function scanBuiltOutput(appRoot: string): ScanResult[] {
     undefined,
     undefined,
     // Source maps are debugging copies of sources, not code that runs; they repeat every bundled file's source.
-    (text, relativePath) => (relativePath.endsWith(".map") ? null : withoutFrameworkOwnLiterals(text)),
+    (text, relativePath) => (relativePath.endsWith(".map") ? null : withoutFrameworkOwnLiterals(withoutAssetEtags(text))),
   );
 }
 

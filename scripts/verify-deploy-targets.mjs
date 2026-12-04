@@ -198,7 +198,7 @@ async function runBuild(appRoot, deployTarget) {
   });
 }
 
-async function createFixtureApp(appRoot, deployTarget) {
+async function createFixtureApp(appRoot, deployTarget, options = {}) {
   await mkdir(path.join(appRoot, "pages", "docs"), { recursive: true });
 
   await writeFile(
@@ -300,7 +300,9 @@ export default fromNodeMiddleware((req, res, next) => {
     ["install", "--no-audit", "--no-fund", "--package-lock=false"],
     { cwd: appRoot, label: `${deployTarget} fixture install` },
   );
-  await materializeFrameworkPackage(appRoot);
+  if (!options.keepFrameworkSymlink) {
+    await materializeFrameworkPackage(appRoot);
+  }
 }
 
 // npm installs a "file:" dependency as a symlink, but a registry install is a real directory. Vercel's file
@@ -494,12 +496,29 @@ async function assertPaths(root, targetName, relativePaths) {
   }
 }
 
+// npm installs a "file:" dependency as a symlink, and monorepo or workspace users deploy exactly that shape. The
+// framework runtime's own dependencies must reach the function there too, not only from a registry install.
+async function verifySymlinkFrameworkInstall() {
+  const appRoot = await mkdtemp(path.join(os.tmpdir(), "resux-deploy-target-vercel-symlink-"));
+  try {
+    await createFixtureApp(appRoot, "vercel", { keepFrameworkSymlink: true });
+    await runBuild(appRoot, "vercel");
+    await assertVercelOutput(appRoot);
+    console.log("[verify:deploy-targets] vercel symlinked framework install PASS");
+  } finally {
+    await rm(appRoot, { recursive: true, force: true });
+  }
+}
+
 async function verifyTarget(deployTarget, assertOutput) {
   const appRoot = await mkdtemp(path.join(os.tmpdir(), `resux-deploy-target-${deployTarget}-`));
   try {
     await createFixtureApp(appRoot, deployTarget);
     await runBuild(appRoot, deployTarget);
     await assertOutput(appRoot);
+    if (deployTarget === "vercel") {
+      await verifySymlinkFrameworkInstall();
+    }
     console.log(`[verify:deploy-targets] ${deployTarget} PASS`);
   } finally {
     await rm(appRoot, { recursive: true, force: true });

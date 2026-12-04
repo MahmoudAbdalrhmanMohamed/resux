@@ -2,7 +2,11 @@ import { cp, mkdir, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { pathExists, readJsonRecord } from "./common.js";
-import { collectServerRuntimeDependencyNames, ensureRuntimeDependencyTrees } from "./runtime-dependencies.js";
+import {
+  collectRuntimeEntryDependencyNames,
+  collectServerRuntimeDependencyNames,
+  ensureRuntimeDependencyTrees,
+} from "./runtime-dependencies.js";
 
 interface PackageRecord extends Record<string, unknown> {
   name?: unknown;
@@ -66,7 +70,20 @@ export async function ensureResuxFrameworkRuntime(
     );
   }
 
-  const frameworkRuntimeDependencies = await collectServerRuntimeDependencyNames(distRoot);
+  // The runtime entry is what every page module imports, so the packages it reaches through static imports are
+  // the framework's request-time dependencies. The dist-wide scan stays as well: it is what keeps the Vue runtime
+  // that the packaged components import, and the allowlist below is what keeps build-time libraries out.
+  const runtimeEntryPath = path.join(distRoot, "runtime", "index.js");
+  const distDependencyNames = await collectServerRuntimeDependencyNames(distRoot);
+  const reachableDependencies = (await pathExists(runtimeEntryPath))
+    ? await collectRuntimeEntryDependencyNames(runtimeEntryPath)
+    : [];
+  const buildOnlyDependencies = readBuildOnlyDependencies(
+    (await readJsonRecord(packageJsonPath)) as PackageRecord | null,
+  );
+  const frameworkRuntimeDependencies = [...new Set([...distDependencyNames, ...reachableDependencies])]
+    .filter((dependency) => !buildOnlyDependencies.has(dependency))
+    .sort((left, right) => left.localeCompare(right));
 
   for (const runtimeRoot of runtimeRoots) {
     const targetRoot = path.join(runtimeRoot, "node_modules", "resuxjs");
@@ -80,15 +97,27 @@ export async function ensureResuxFrameworkRuntime(
     });
   }
 
-  // Resux UI/icons are optional runtime surfaces. Only include Vue when the
-  // packaged framework build actually imports it, so server-only/minimal
-  // framework fixtures and consumers do not gain an unconditional dependency.
-  if (frameworkRuntimeDependencies.includes("vue")) {
+  for (const dependency of frameworkRuntimeDependencies) {
     await ensureRuntimeDependencyTrees(
       appRoot,
       runtimeRoots,
-      "vue",
-      "Resux framework Vue runtime",
+      dependency,
+      `Resux framework runtime "${dependency}"`,
     );
   }
+}
+
+// Resux declares the libraries it imports only while building in its own package.json, so the packager can copy
+// the runtime's dependency tree without shipping build-time code (font compilers, the bundler, TypeScript,
+// image tooling) into every function.
+function readBuildOnlyDependencies(packageJson: PackageRecord | null): Set<string> {
+  const deploy = packageJson?.deploy;
+  if (!deploy || typeof deploy !== "object") {
+    return new Set();
+  }
+  const declared = (deploy as Record<string, unknown>).buildOnlyDependencies;
+  if (!Array.isArray(declared)) {
+    return new Set();
+  }
+  return new Set(declared.filter((entry): entry is string => typeof entry === "string"));
 }

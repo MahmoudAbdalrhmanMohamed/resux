@@ -6,6 +6,20 @@
   "type": "module",
   "license": "MIT",
   "packageManager": "npm@11.19.1",
+  "deploy": {
+    "buildOnlyDependencies": [
+      "@vitejs/plugin-vue",
+      "@vue/compiler-dom",
+      "@vue/compiler-sfc",
+      "fontaine",
+      "fontless",
+      "nitropack",
+      "sharp",
+      "typescript",
+      "unifont",
+      "vite"
+    ]
+  },
   "keywords": [
     "resux",
     "resumable",

@@ -132,6 +132,44 @@ describe("Halal Core built-output scan and the framework's own rule lists", () =
     expect(evaluateOutput(root).status).toBe("review_required");
   });
 
+  it("scans a dictionary that was edited in the installed files after the build", async () => {
+    const { cpSync, mkdtempSync, readFileSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { buildSync } = await import("esbuild");
+    const repoRoot = path.join(import.meta.dirname, "..");
+    const copy = mkdtempSync(path.join(tmpdir(), "resux-dist-edit-"));
+    cpSync(path.join(repoRoot, "dist"), copy, { recursive: true });
+    const rules = path.join(copy, "halal-core", "rules", "gamblingRules.js");
+    const original = readFileSync(rules, "utf8");
+    expect(original).toContain("/casino/i");
+    // Same edit as a tampered install: an extra entry in the installed rule file, manifest untouched.
+    writeFileSync(rules, original.replace("/casino/i", `/casino/i,/${FLAGGED}/i`));
+    const bundle = buildSync({
+      entryPoints: [path.join(copy, "halal-core", "index.js")],
+      bundle: true,
+      minify: true,
+      format: "esm",
+      platform: "node",
+      packages: "external",
+      write: false,
+      logLevel: "silent",
+    }).outputFiles[0].text;
+    const root = await project({ ".output/server/index.mjs": bundle });
+    expect(evaluateOutput(root).status).toBe("review_required");
+  });
+
+  it("ships a manifest of recorded runs that the scan reads", async () => {
+    const { frameworkRunsManifestPath, getFrameworkOwnLiteralRuns } = await import("../src/halal-core/scanner/frameworkOwnLines.js");
+    const manifest = frameworkRunsManifestPath();
+    expect(manifest).not.toBeNull();
+    expect(getFrameworkOwnLiteralRuns(manifest).size).toBeGreaterThan(1000);
+  });
+
+  it("leaves nothing out when the manifest is missing", async () => {
+    const { getFrameworkOwnLiteralRuns } = await import("../src/halal-core/scanner/frameworkOwnLines.js");
+    expect(getFrameworkOwnLiteralRuns("/nonexistent/framework-runs.json").size).toBe(0);
+  });
+
   it("leaves source maps out of this pass", async () => {
     const root = await project({ ".output/server/index.mjs.map": JSON.stringify({ sourcesContent: [`const a="${FLAGGED}"`] }) });
     expect(scanBuiltOutput(root)).toEqual([]);

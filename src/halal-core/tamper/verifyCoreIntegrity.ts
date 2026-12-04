@@ -27,5 +27,14 @@ export function verifyCoreIntegrity(appRoot: string): boolean {
     }
   }
 
+  // In a built package the recorded literal-run manifest must ship with the rules it was recorded from.
+  if (cleanPath.endsWith(".js")) {
+    const manifest = path.join(normalizedDir, "..", "scanner", "framework-runs.json");
+    if (!existsSync(manifest)) {
+      console.error("[resux-halal-core] Critical framework security file missing: scanner/framework-runs.json");
+      return false;
+    }
+  }
+
   return true;
 }

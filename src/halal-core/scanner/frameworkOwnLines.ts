@@ -7,9 +7,12 @@ import ts from "typescript";
 // Literals are compared in runs of this many, so a lone word in project code never matches.
 const RUN_LENGTH = 3;
 const LONG_LITERAL_LENGTH = 40;
+const HASH_LENGTH = 16;
+export const FRAMEWORK_RUNS_MANIFEST = "framework-runs.json";
 const MAX_FRAMEWORK_FILE_BYTES = 8_000_000;
 
 let cachedRuns: Set<string> | null = null;
+let cachedManifestPath: string | null = null;
 
 type TokenKind = "literal" | "name" | "comment";
 
@@ -122,7 +125,7 @@ function forEachRun(tokens: LiteralToken[], callback: (hash: string, indexes: nu
       // A long prose literal (a prompt, a message) is exact framework text on its own, so it needs no neighbours.
       for (const index of indexes) {
         if (tokens[index].key.length >= LONG_LITERAL_LENGTH) {
-          callback(createHash("sha1").update(`long\u0000${tokens[index].key}`).digest("hex"), [index]);
+          callback(createHash("sha1").update(`long\u0000${tokens[index].key}`).digest("hex").slice(0, HASH_LENGTH), [index]);
         }
       }
     }
@@ -130,7 +133,8 @@ function forEachRun(tokens: LiteralToken[], callback: (hash: string, indexes: nu
       const window = indexes.slice(from, from + length);
       const hash = createHash("sha1")
         .update(`${kind}\u0000${window.map((index) => tokens[index].key).join("\u0000")}`)
-        .digest("hex");
+        .digest("hex")
+        .slice(0, HASH_LENGTH);
       callback(hash, window);
     }
   }
@@ -184,31 +188,46 @@ function collectJavaScriptFiles(directory: string, found: string[]): void {
 }
 
 /**
- * Hashes of every run of consecutive literals in Resux's own published JavaScript (`dist`). The built-output scan
- * uses them to leave out the framework's own rule dictionaries, which a serverless target bundles into the server
- * file. If `dist` cannot be found the set is empty and nothing is left out.
+ * Hashes of every run of literals, names and comments in the JavaScript under `dist/halal-core`. The package
+ * build calls this once (scripts/record-halal-runs.mjs) and ships the result as `framework-runs.json`.
  */
-export function getFrameworkOwnLiteralRuns(): Set<string> {
-  if (cachedRuns) {
+export function recordFrameworkRuns(distHalalCore: string): { runs: string[]; files: number } {
+  const runs = new Set<string>();
+  const files: string[] = [];
+  collectJavaScriptFiles(distHalalCore, files);
+  for (const file of files) {
+    forEachRun(lexLiterals(readFileSync(file, "utf8")), (hash) => runs.add(hash));
+  }
+  return { runs: [...runs].sort(), files: files.length };
+}
+
+export function frameworkRunsManifestPath(): string | null {
+  const root = findFrameworkRoot();
+  return root ? path.join(root, "dist", "halal-core", "scanner", FRAMEWORK_RUNS_MANIFEST) : null;
+}
+
+/**
+ * The runs recorded when this version of the framework was built. They are read from the shipped manifest and
+ * never rebuilt from the installed files, so a rule file edited after the build no longer matches and is
+ * scanned. If the manifest is missing or unreadable the set is empty and nothing is left out.
+ */
+export function getFrameworkOwnLiteralRuns(manifestPath: string | null = frameworkRunsManifestPath()): Set<string> {
+  if (cachedRuns && cachedManifestPath === manifestPath) {
     return cachedRuns;
   }
-  const runs = new Set<string>();
-  const root = findFrameworkRoot();
-  const dist = root ? path.join(root, "dist") : null;
-  if (dist && existsSync(dist)) {
-    const files: string[] = [];
-    collectJavaScriptFiles(dist, files);
-    for (const file of files) {
-      let text: string;
-      try {
-        text = readFileSync(file, "utf8");
-      } catch {
-        continue;
+  let runs = new Set<string>();
+  if (manifestPath && existsSync(manifestPath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(manifestPath, "utf8")) as { runs?: unknown };
+      if (Array.isArray(parsed.runs)) {
+        runs = new Set(parsed.runs.filter((entry): entry is string => typeof entry === "string"));
       }
-      forEachRun(lexLiterals(text), (hash) => runs.add(hash));
+    } catch {
+      runs = new Set<string>();
     }
   }
   cachedRuns = runs;
+  cachedManifestPath = manifestPath;
   return runs;
 }
 

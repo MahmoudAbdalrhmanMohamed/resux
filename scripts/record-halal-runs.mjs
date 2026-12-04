@@ -1,0 +1,18 @@
+// Records the literal-run hashes of the framework's own Halal Core files into dist, right after the build.
+// The built-output scan leaves out only runs that appear in this manifest, so a rule file changed after the
+// build no longer matches it and is scanned.
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const halalCore = path.join(rootDir, "dist", "halal-core");
+const { recordFrameworkRuns, FRAMEWORK_RUNS_MANIFEST } = await import(
+  path.join(halalCore, "scanner", "frameworkOwnLines.js")
+);
+
+const { runs, files } = recordFrameworkRuns(halalCore);
+const target = path.join(halalCore, "scanner", FRAMEWORK_RUNS_MANIFEST);
+await mkdir(path.dirname(target), { recursive: true });
+await writeFile(target, `${JSON.stringify({ version: 1, files, runs })}\n`);
+console.log(`[record-halal-runs] ${runs.length} runs from ${files} files -> ${path.relative(rootDir, target)}`);

@@ -31,6 +31,7 @@ export interface HalalAIConfig {
   scanExternalLinks?: boolean;
   scanRuntimeConfig?: boolean;
   scanDynamicCode?: boolean;
+  scanSegmentedStems?: boolean;
   scanDependencies?: boolean;
   /** Final pass over the built `.output` (catches bundled dependency code). On by default; hits are review-required, never an automatic block. */
   scanBuiltOutput?: boolean;

@@ -14,6 +14,7 @@ import { checkGeneralHarm as rawCheckGeneralHarm } from "./generalHarmRules.js";
 import { checkDependencies } from "./dependencyRules.js";
 import { checkEndpoints } from "./endpointRules.js";
 import { withVariants } from "./scanVariants.js";
+import { checkSegmentedStems as rawCheckSegmentedStems, STEM_CATEGORIES, type GuardedStem } from "./segmentedStems.js";
 import type { HalalCheckResult, HalalGuardStatus } from "../status.js";
 import type { ResuxHalalPolicy } from "../config.js";
 
@@ -30,6 +31,7 @@ const checkSelfHarm = withVariants(rawCheckSelfHarm);
 const checkHealthHarm = withVariants(rawCheckHealthHarm);
 const checkEnvironmentalHarm = withVariants(rawCheckEnvironmentalHarm);
 const checkGeneralHarm = withVariants(rawCheckGeneralHarm);
+const checkSegmentedStems = withVariants(rawCheckSegmentedStems);
 
 export function evaluateRules(
   scannedData: {
@@ -74,6 +76,7 @@ export function evaluateRules(
   const scanDependencies = halalConfig.scanDependencies !== false;
   const scanRuntimeConfig = halalConfig.scanRuntimeConfig !== false;
   const scanDynamicCode = halalConfig.scanDynamicCode !== false;
+  const scanSegmentedStems = halalConfig.scanSegmentedStems !== false;
 
   let hasBlockViolation = false;
   let hasReviewViolation = false;
@@ -146,6 +149,22 @@ export function evaluateRules(
     }
   };
 
+  // A7: flag words glued around a guarded short stem (ribamortgage,
+  // bettingexpert). Only a token whose whole length parses into real words
+  // plus the stem is flagged, so Guariba, abetting and Whitman stay clean.
+  const addSegmented = (text: string, file: string) => {
+    if (!scanSegmentedStems) {
+      return;
+    }
+    for (const token of checkSegmentedStems(text)) {
+      const stem = (Object.keys(STEM_CATEGORIES) as GuardedStem[]).find((candidate) => token.includes(candidate));
+      if (!stem) {
+        continue;
+      }
+      addMatch(STEM_CATEGORIES[stem], token, file, `Text joins the "${stem}" stem into the glued word "${token}"`);
+    }
+  };
+
   // 1. Scan Routes
   if (scanRoutes) {
     for (const route of scannedData.routes) {
@@ -153,6 +172,7 @@ export function evaluateRules(
       checkGambling(route).forEach(m => addMatch("gambling", m, `route:${route}`, `Route matches gambling pattern: ${m}`));
       checkAdult(route).forEach(m => addMatch("adultContent", m, `route:${route}`, `Route matches adult/sexual pattern: ${m}`));
       checkScamFraud(route).forEach(m => addMatch("security", m, `route:${route}`, `Route matches scam/phishing pattern: ${m}`));
+      addSegmented(route, `route:${route}`);
     }
   }
 
@@ -173,11 +193,17 @@ export function evaluateRules(
       checkGambling(title).forEach(m => addMatch("gambling", m, "metadata:title", `Title matches gambling pattern: ${m}`));
       checkAdult(title).forEach(m => addMatch("adultContent", m, "metadata:title", `Title matches adult pattern: ${m}`));
     }
+    if (title) {
+      addSegmented(title, "metadata:title");
+    }
     const description = scannedData.metadata.description;
     if (description) {
       checkRiba(description).forEach(m => addMatch("ribaFinance", m, "metadata:description", `Description matches riba pattern: ${m}`));
       checkGambling(description).forEach(m => addMatch("gambling", m, "metadata:description", `Description matches gambling pattern: ${m}`));
       checkAdult(description).forEach(m => addMatch("adultContent", m, "metadata:description", `Description matches adult pattern: ${m}`));
+    }
+    if (description) {
+      addSegmented(description, "metadata:description");
     }
   }
 
@@ -202,6 +228,7 @@ export function evaluateRules(
       checkHealthHarm(item.text).forEach(m => addMatch("harm", m, item.file, `File content matches health safety risk pattern: "${m}"`));
       checkEnvironmentalHarm(item.text).forEach(m => addMatch("harm", m, item.file, `File content matches environmental harm pattern: "${m}"`));
       checkGeneralHarm(item.text).forEach(m => addMatch("harm", m, item.file, `File content matches general harm pattern: "${m}"`));
+      addSegmented(item.text, item.file);
     }
   }
 

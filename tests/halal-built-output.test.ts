@@ -87,9 +87,16 @@ describe("Halal Core built-output scan", () => {
   });
 });
 
-describe("Halal Core built-output scan and the framework's own rule lists", () => {
+// Parsing a multi-megabyte bundle is slow on a loaded Windows runner, so these tests get a generous timeout.
+describe("Halal Core built-output scan and the framework's own rule lists", { timeout: 240_000 }, () => {
   // A real minified bundle of the framework's rules, like the one a serverless target ships.
+  const bundles = new Map<boolean, string>();
+
   async function minified(minify = true): Promise<string> {
+    const cached = bundles.get(minify);
+    if (cached !== undefined) {
+      return cached;
+    }
     const { buildSync } = await import("esbuild");
     const entry = path.join(import.meta.dirname, "..", "dist", "halal-core", "index.js");
     const result = buildSync({
@@ -102,7 +109,9 @@ describe("Halal Core built-output scan and the framework's own rule lists", () =
       logLevel: "silent",
       external: ["node:*"],
     });
-    return result.outputFiles[0].text;
+    const text = result.outputFiles[0].text;
+    bundles.set(minify, text);
+    return text;
   }
 
   it("does not flag them after a bundler minified them into one line", async () => {

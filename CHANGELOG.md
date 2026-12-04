@@ -6,6 +6,11 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+### Fixed
+
+- The Halal built-output scan no longer fails a build on words inside installed packages. The client build records which chunks it built only from files under `node_modules` (with the SHA-256 of each chunk), and the scan skips the keyword rules for exactly those chunks while their bytes still match. A chunk that holds any module the project wrote, a chunk whose bytes changed after the build, and every other file in `.output` are scanned as before. Before, a full syntax-highlighter language bundle (highlight.js) made `resux build` ask for a review approval.
+- A built-output hit now prints the file and character offset of each match, never the matched text, so a hit that looks random can be found in an editor.
+
 ## [1.4.10] - 2026-12-04
 
 Patch release. Halal Core's AI review fails closed, and the Halal scanner gained built-output, blocklist and compound checks. Serverless functions now carry the runtime's dependency tree.

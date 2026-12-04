@@ -154,7 +154,7 @@ describe("halal runtime security regressions", () => {
     expect(decision.reasons[0]).toContain("reviewer-02");
   });
 
-  it("keeps optional dynamic AI failures advisory", async () => {
+  it("holds dynamic content when configured AI fails, even when AI is not required", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("AI service offline")));
     const guard = createHalalRuntimeGuard({
       ai: {
@@ -169,9 +169,9 @@ describe("halal runtime security regressions", () => {
       payload: { books: [{ title: "Learning TypeScript" }] },
     });
 
-    expect(decision.status).toBe("allowed");
-    expect(decision.allowed).toBe(true);
-    expect(decision.source).toBe("local_rules");
+    expect(decision.status).toBe("review_required");
+    expect(decision.allowed).toBe(false);
+    expect(decision.categories).toContain("ai_network_error");
   });
 
   it("keeps confidence attached to the dominant AI decision", async () => {

@@ -82,9 +82,17 @@ export async function enforceBuildGuard(
     }
   }
 
-  const secondOpinion = isSecondOpinionEnabled(policy)
-    ? await runSecondOpinion(evaluateRules(scanned, policy), scanned, policy, { cacheDir: outDir })
-    : null;
+  let secondOpinion: Awaited<ReturnType<typeof runSecondOpinion>> = null;
+  if (isSecondOpinionEnabled(policy)) {
+    try {
+      secondOpinion = await runSecondOpinion(evaluateRules(scanned, policy), scanned, policy, { cacheDir: outDir });
+    } catch (error) {
+      // The AI review is part of this build and it did not complete: fail the build, never pass it.
+      const cause = error instanceof Error ? error.message.slice(0, 200) : "unknown error";
+      console.error(`\x1b[31m[resux-halal-core] Build failed: the AI review is enabled and could not complete (${cause}).\x1b[0m`);
+      process.exit(1);
+    }
+  }
   const report = generateHalalReport(scanned, policy, outDir, {
     requireAuthenticated: requireAuth,
     signingSecret,

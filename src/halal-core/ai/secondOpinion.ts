@@ -105,7 +105,12 @@ export function parseSecondOpinion(raw: unknown): { verdict: "benign" | "violati
   if (typeof raw !== "string" || !raw.trim() || raw.length > MAX_RESPONSE_CHARS) {
     throw new Error("empty or oversized model answer");
   }
-  const parsed = JSON.parse(raw.trim()) as unknown;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw.trim());
+  } catch {
+    throw new Error("model answer is not valid JSON");
+  }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error("model answer is not a JSON object");
   }
@@ -227,7 +232,7 @@ export function applySecondOpinion(report: HalalCheckResult, outcome: SecondOpin
   const withRecord: HalalCheckResult = { ...report, secondOpinion: outcome.record };
   if (!outcome.escalate || report.status !== "warning") return withRecord;
   const why = outcome.record.verdict === "error"
-    ? "the model check could not be completed"
+    ? `the model check could not be completed (${outcome.record.failure ?? "unknown cause"})`
     : outcome.record.verdict === "violation"
     ? "the model judged an excerpt to be a real violation"
     : "the model was unsure or not confident enough that the excerpts are benign";

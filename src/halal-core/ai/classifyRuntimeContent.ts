@@ -38,20 +38,26 @@ export async function classifyRuntimeContentWithAi(
     return null;
   }
 
-  const required = requiresRuntimeAi(content, options);
   const endpoint = options.endpoint || process.env.RESUX_AI_ENDPOINT;
   const apiKey = options.apiKey || process.env.RESUX_AI_API_KEY;
-  if (!endpoint || !apiKey) {
+  // Fail closed: once AI review is configured, it either gives an answer or the content is held with the
+  // cause named. Only a project that never configured AI (neither endpoint nor key) skips this pass; the
+  // caller still holds required content (ads by default) when no answer exists.
+  if (!endpoint && !apiKey) {
     return null;
+  }
+  if (!endpoint || !apiKey) {
+    return runtimeClassificationFailure(
+      new Error(`AI review is partly configured: ${endpoint ? "RESUX_AI_API_KEY" : "RESUX_AI_ENDPOINT"} is missing.`),
+      "ai_configuration_error",
+    );
   }
 
   let endpointUrl: URL;
   try {
     endpointUrl = validateAiEndpoint(endpoint);
   } catch (error) {
-    return required
-      ? runtimeClassificationFailure(error, "ai_configuration_error")
-      : null;
+    return runtimeClassificationFailure(error, "ai_configuration_error");
   }
 
   const timeoutMs = resolveAiTimeoutMs();
@@ -103,15 +109,8 @@ export async function classifyRuntimeContentWithAi(
       throw new Error("AI API response did not contain a runtime classification message.");
     }
 
-    const result = validateAiResponse(messageContent);
-    if (!required && result.status === "review_required" && result.categories.includes("ai_error")) {
-      return null;
-    }
-    return result;
+    return validateAiResponse(messageContent);
   } catch (error) {
-    if (!required) {
-      return null;
-    }
     if (controller.signal.aborted) {
       return runtimeClassificationFailure(
         new Error(`AI request exceeded ${timeoutMs}ms.`),
@@ -122,15 +121,6 @@ export async function classifyRuntimeContentWithAi(
   } finally {
     clearTimeout(timeoutId);
   }
-}
-
-function requiresRuntimeAi(
-  content: HalalRuntimeContent,
-  options: HalalRuntimeAiOptions,
-): boolean {
-  return content.kind === "advertisement"
-    ? options.requireForAds !== false
-    : options.requireForDynamicContent === true;
 }
 
 function runtimeClassificationFailure(error: unknown, category: string): HalalCheckResult {

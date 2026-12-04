@@ -3,12 +3,12 @@
 // build no longer matches it and is scanned.
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const halalCore = path.join(rootDir, "dist", "halal-core");
 const { recordFrameworkRuns, FRAMEWORK_RUNS_MANIFEST } = await import(
-  path.join(halalCore, "scanner", "frameworkOwnLines.js")
+  pathToFileURL(path.join(halalCore, "scanner", "frameworkOwnLines.js")).href
 );
 
 const { runs, files } = recordFrameworkRuns(halalCore);

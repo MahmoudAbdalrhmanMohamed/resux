@@ -8,7 +8,13 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ### Changed
 
+- The request-time Halal response scan is faster and its default size limit is higher. `halalAI.runtimeScanMaxCharacters` now defaults to 500,000 characters (was 256,000). A body over the limit is still refused, so nothing passes uninspected. Measured on a 950,000-character server-rendered page: the first scan took 6.2 s before and 2.4 s now; scans of later requests for the same body still come from the cache.
 - Wrappers that Resux adds for `v-if`, `v-for` and transitions no longer carry an inline `style="display: contents"`. The built-in style block now holds one rule for `[data-rx-block]`, `[data-rx-child]` and `[data-rx-contents]`, so the wrappers still do not affect layout, and a strict CSP no longer needs `style-src 'unsafe-inline'` for them. The built-in style block has a stable SHA-256 hash, exported as `getBuiltinStyleCspHash()`. Measured in Chrome on a page with flex and grid containers, `v-if`, `v-for`, components and a transition: element positions, sizes and computed display are identical before and after in all four states checked.
+
+### Fixed
+
+- A response body that is one long run of letters (for example 64,000 characters of "a") no longer holds the server for seconds. The email redaction step that runs on every scanned body took time that grew with the square of the run (2 s at 64,000 characters; over 25 s at the old 256,000 limit). It now takes about 0.1 s at 256,000 and finds exactly the same addresses.
+- The text variants the keyword rules scan (lookalike letters and leetspeak) are produced faster. The variants themselves are unchanged, checked against the previous code on 40,000 random texts.
 
 ## [1.4.11] - 2026-12-04
 

@@ -47,7 +47,7 @@ export interface CreateHalalResponseScannerOptions {
   maxCacheEntries?: number;
   /**
    * Bodies longer than this are not fully inspectable and are refused.
-   * Default 256 KB. The keyword engine costs roughly 1-3 ms per KB on
+   * Default 500,000 characters. The keyword engine costs roughly 2-3 ms per KB on
    * realistic text and degrades on degenerate uniform input, so the cap
    * bounds how long one uncached response can occupy the event loop.
    */
@@ -56,7 +56,7 @@ export interface CreateHalalResponseScannerOptions {
 }
 
 const DEFAULT_MAX_CACHE_ENTRIES = 1000;
-const DEFAULT_MAX_CONTENT_CHARACTERS = 256_000;
+const DEFAULT_MAX_CONTENT_CHARACTERS = 500_000;
 
 function verdictFor(decision: HalalRuntimeDecision | null, cached: boolean, durationMs: number): HalalResponseScanVerdict {
   if (!decision) {

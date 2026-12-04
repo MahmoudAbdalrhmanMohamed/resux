@@ -1,4 +1,5 @@
-const EMAIL_PATTERN = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
+// The text after the "@" of an address. Sticky, so it is only tried at one position.
+const EMAIL_DOMAIN_PATTERN = /[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/y;
 const PRIVATE_KEY_PATTERN = /-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----[\s\S]*?-----END \1-----/g;
 const BEARER_TOKEN_PATTERN = new RegExp(String.raw`\bBearer\s+[a-z0-9._~+/-]+=*`, "gi");
 const JWT_PATTERN = /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g;
@@ -23,7 +24,7 @@ export function redactSensitiveData(text: string): string {
   // Redact URL user information before email matching can consume the
   // password-and-host portion and leave a username or token behind.
   redacted = redacted.replace(URL_TOKEN_PATTERN, redactUrlCredentials);
-  redacted = redacted.replace(EMAIL_PATTERN, "[EMAIL_REDACTED]");
+  redacted = redactEmails(redacted, "[EMAIL_REDACTED]");
   redacted = redacted.replace(PRIVATE_KEY_PATTERN, "[PRIVATE_KEY_REDACTED]");
   redacted = redacted.replace(BEARER_TOKEN_PATTERN, "Bearer [TOKEN_REDACTED]");
   redacted = redacted.replace(JWT_PATTERN, "[JWT_REDACTED]");
@@ -31,6 +32,43 @@ export function redactSensitiveData(text: string): string {
   redacted = redacted.replace(API_KEY_PATTERN, "[API_KEY_REDACTED]");
 
   return redacted;
+}
+
+function isEmailLocalCharacter(code: number): boolean {
+  return (code >= 97 && code <= 122) || (code >= 65 && code <= 90) || (code >= 48 && code <= 57)
+    || code === 46 || code === 95 || code === 37 || code === 43 || code === 45;
+}
+
+/**
+ * Replaces every address the pattern /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g matches, with the same
+ * matches. That pattern retries from every start of a long run of letters and digits that has no "@" after it, so
+ * its time grows with the square of the run (64,000 letters took 2 s). This scans each "@" once: the local part is
+ * the run of address characters in front of it, the domain is tried once behind it.
+ */
+export function redactEmails(text: string, replacement: string): string {
+  let output = "";
+  let cursor = 0;
+  let at = text.indexOf("@");
+  while (at >= 0) {
+    let start = at;
+    while (start > cursor && isEmailLocalCharacter(text.charCodeAt(start - 1))) {
+      start -= 1;
+    }
+    if (start === at) {
+      at = text.indexOf("@", at + 1);
+      continue;
+    }
+    EMAIL_DOMAIN_PATTERN.lastIndex = at + 1;
+    const domain = EMAIL_DOMAIN_PATTERN.exec(text);
+    if (!domain) {
+      at = text.indexOf("@", at + 1);
+      continue;
+    }
+    output += text.slice(cursor, start) + replacement;
+    cursor = at + 1 + domain[0].length;
+    at = text.indexOf("@", cursor);
+  }
+  return cursor === 0 ? text : output + text.slice(cursor);
 }
 
 function redactAssignments(text: string): string {

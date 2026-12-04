@@ -42,6 +42,9 @@ const LEET: Record<string, string> = {
   "@": "a", "$": "s", "!": "i", "|": "l",
 };
 
+const LEET_TOKEN =
+  /(?<![A-Za-z0-9@$!|])(?=[A-Za-z0-9@$!|]*[0-9@$!|])[A-Za-z0-9@$!|]{3,}/g;
+
 const MAX_TEXT_LENGTH = 2_000_000;
 
 export function decodeEntities(text: string): string {
@@ -132,12 +135,13 @@ export function stripMarkupSplits(text: string): string {
     .replace(/(?<=[A-Za-z])(?:<\/?[A-Za-z][A-Za-z0-9-]{0,20}(?:\s[^<>]{0,200})?>)+(?=[A-Za-z])/g, "");
 }
 
-function mapConfusables(text: string): string {
-  let out = "";
-  for (const char of text) {
-    out += CONFUSABLES[char] ?? char;
-  }
-  return out;
+const CONFUSABLE_CHARS = new RegExp(`[${Object.keys(CONFUSABLES).join("")}]`, "g");
+const CONFUSABLE_PROBE = new RegExp(CONFUSABLE_CHARS.source);
+
+// Text with no lookalike letter (almost every page) is returned as is; only the lookalikes are rewritten.
+export function mapConfusables(text: string): string {
+  if (!CONFUSABLE_PROBE.test(text)) return text;
+  return text.replace(CONFUSABLE_CHARS, (char) => CONFUSABLES[char] ?? char);
 }
 
 export function normalizeText(text: string): string {
@@ -148,12 +152,10 @@ export function normalizeText(text: string): string {
 
 // Leetspeak only inside tokens that mix letters with digit/symbol stand-ins.
 export function undoLeetspeak(text: string): string {
-  return text.replace(/[A-Za-z0-9@$!|]{3,}/g, (token) => {
-    if (!/[A-Za-z]/.test(token) || !/[0-9@$!|]/.test(token)) {
-      return token;
-    }
-    return token.replace(/[0-9@$!|]/g, (char) => LEET[char] ?? char);
-  });
+  // Matches only a whole run of 3+ token characters that holds a stand-in, so the callback never runs for the
+  // plain words that make up most of a page. A run without a letter (a number) is left alone.
+  return text.replace(LEET_TOKEN, (token) =>
+    /[A-Za-z]/.test(token) ? token.replace(/[0-9@$!|]/g, (char) => LEET[char] ?? char) : token);
 }
 
 // "b a c c a r a t", "c.a.s.i.n.o", "b-e-t-t-i-n-g" -> joined letters.

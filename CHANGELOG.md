@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+### Changed
+
+- Halal Core's AI review now fails closed. Once an AI endpoint or key is configured, the runtime guard holds the content (`review_required`, not rendered) whenever the review cannot complete: a missing endpoint or key, a bad endpoint, a network error, a timeout, an HTTP error, an empty answer or a malformed answer. Before, dynamic content that did not require AI passed on local rules alone when the AI call failed. The failure reason names the cause and never repeats the model's text. `requireForDynamicContent: false` and `requireForAds: false` no longer let a failed review through. A build with the optional second opinion enabled now names the cause in its review reason and fails if the check throws. A project that never configured AI is unchanged.
+
 ### Added
 
 - `useState`, `useAsyncData`, `useFetch`, `useHead` and `useSeoMeta` can now be imported from the package root (`import { useState } from "resuxjs"`), so plain modules outside `<script setup>` can use them. Each delegates to the component setup currently executing, the same scope the auto-imported global uses, on the server and in the browser.

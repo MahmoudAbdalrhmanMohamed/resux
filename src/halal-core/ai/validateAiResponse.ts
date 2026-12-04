@@ -50,13 +50,14 @@ export function validateAiResponse(responseStr: string): HalalCheckResult {
       recommendedAction,
     };
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    // Fixed wording only: a parser error can repeat the model's own text.
+    const cause = error instanceof SyntaxError ? "the answer was not valid JSON" : "the answer did not match the classification schema";
     return {
       status: "review_required",
       riskLevel: "medium",
       categories: ["ai_error"],
       confidence: 0,
-      reasons: [`Failed to validate AI classification: ${message}`],
+      reasons: [`Failed to validate AI classification: ${cause}.`],
       matchedFiles: [],
       matchedSnippets: [],
       recommendedAction: "Fallback to human review due to an invalid AI response.",

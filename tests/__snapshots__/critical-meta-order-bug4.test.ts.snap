@@ -2,7 +2,9 @@
 
 exports[`bug 4: critical meta order in head > renders charset first, http-equiv second, and viewport third before links and styles 1`] = `
 "<meta data-rx-head="true" charset="utf-8"><meta data-rx-head="true" http-equiv="Content-Security-Policy" content="default-src 'self'"><meta data-rx-head="true" http-equiv="X-UA-Compatible" content="IE=edge"><meta data-rx-head="true" name="viewport" content="width=device-width, initial-scale=1"><title>Ordering Test</title><link data-rx-head="true" rel="preload" href="/hero.jpg" as="image"><meta data-rx-head="true" name="description" content="A test description"><link data-rx-head="true" rel="stylesheet" href="/app.css"><style data-rx-head="true" data-rx-style="custom">body { margin: 0; }</style><script data-rx-head="true" src="/app.js" defer></script><style>
-[data-rx-block] {
+[data-rx-block],
+[data-rx-child],
+[data-rx-contents] {
   display: contents !important;
 }
 [data-rx-video-shell="true"] {

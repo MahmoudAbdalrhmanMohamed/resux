@@ -2520,10 +2520,16 @@ export function shouldLoadClientRuntime(result: RenderResult): boolean {
   return getClientRuntimeBootPlan(result).mode !== "none";
 }
 
-function getBuiltinFrameworkStyles(nonce?: string): string {
-  const nonceAttr = nonce ? ` nonce="${escapeAttribute(nonce)}"` : "";
-  return `<style${nonceAttr}>
-[data-rx-block] {
+/**
+ * The text inside the built-in `<style>` element every Resux page carries. It is the same on every page and every
+ * request (the nonce is an attribute, not part of the text), so its SHA-256 is a stable `style-src` hash source:
+ * see `getBuiltinStyleCspHash()` in `resuxjs/runtime/resume-csp`.
+ */
+export function getBuiltinFrameworkStyleSource(): string {
+  return `
+[data-rx-block],
+[data-rx-child],
+[data-rx-contents] {
   display: contents !important;
 }
 [data-rx-video-shell="true"] {
@@ -2821,7 +2827,12 @@ html[dir="rtl"] [data-rx-loading-indicator] .rx-loading-progress {
     transition: none;
   }
 }
-</style>`;
+`;
+}
+
+function getBuiltinFrameworkStyles(nonce?: string): string {
+  const nonceAttr = nonce ? ` nonce="${escapeAttribute(nonce)}"` : "";
+  return `<style${nonceAttr}>${getBuiltinFrameworkStyleSource()}</style>`;
 }
 
 function createDefaultHtmlContext(
@@ -4279,14 +4290,14 @@ function renderTemplateNode(node: TemplateNode, context: RenderTemplateContext, 
       })
       .join("");
 
-    return `<span data-rx-block="${context.scopeId}:${node.for.blockId}" style="display: contents;">${rendered}</span>`;
+    return `<span data-rx-block="${context.scopeId}:${node.for.blockId}">${rendered}</span>`;
   }
 
   if (node.if) {
     const rendered = evaluateExpression(node.if.expression, context.scope, locals)
       ? renderElement({ ...node, if: undefined }, context, locals)
       : "";
-    return `<span data-rx-block="${context.scopeId}:${node.if.blockId}" style="display: contents;">${rendered}</span>`;
+    return `<span data-rx-block="${context.scopeId}:${node.if.blockId}">${rendered}</span>`;
   }
 
   return renderElement(node, context, locals);
@@ -4477,7 +4488,7 @@ function renderTransitionBoundary(
     }
   }
 
-  if (tag === "span") attrs.push('style="display: contents;"');
+  if (tag === "span") attrs.push('data-rx-contents="true"');
   return `<${tag} ${attrs.join(" ")}>${children}${closingTag(tag)}`;
 }
 
@@ -4842,14 +4853,14 @@ async function renderTemplateNodeAsync(
       );
     }
 
-    return `<span data-rx-block="${context.scopeId}:${node.for.blockId}" style="display: contents;">${rendered.join("")}</span>`;
+    return `<span data-rx-block="${context.scopeId}:${node.for.blockId}">${rendered.join("")}</span>`;
   }
 
   if (node.if) {
     const rendered = evaluateExpression(node.if.expression, context.scope, locals)
       ? await renderElementAsync({ ...node, if: undefined }, { ...context, inBlock: true, blockPositions: new Map<string, number>() }, renderComponent, locals)
       : "";
-    return `<span data-rx-block="${context.scopeId}:${node.if.blockId}" style="display: contents;">${rendered}</span>`;
+    return `<span data-rx-block="${context.scopeId}:${node.if.blockId}">${rendered}</span>`;
   }
 
   return renderElementAsync(node, context, renderComponent, locals);

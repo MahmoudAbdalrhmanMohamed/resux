@@ -1,5 +1,6 @@
 import { scanProject } from "./scanner/scanProject.js";
-import { scanBuiltOutput, withBuiltOutputReviewPolicy } from "./scanner/scanBuiltOutput.js";
+import { scanBuiltOutputParts, withBuiltOutputReviewPolicy } from "./scanner/scanBuiltOutput.js";
+import { scanDomains } from "./scanner/scanDomains.js";
 import { evaluateRules } from "./rules/defaultBlockedRules.js";
 import { isSecondOpinionEnabled, runSecondOpinion } from "./ai/secondOpinion.js";
 import { loadProjectPolicy } from "./config.js";
@@ -9,6 +10,8 @@ import { createReviewEvidenceHash } from "./review/signedReviewFile.js";
 import { verifyReviewApproval } from "./review/verifyReviewApproval.js";
 import { checkOnDiskReportSignature } from "./tamper/verifyReportSignature.js";
 import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { verifyCoreIntegrity } from "./tamper/verifyCoreIntegrity.js";
 
 export async function enforceDevGuard(appRoot: string, outDir: string): Promise<void> {
@@ -134,14 +137,14 @@ export async function enforceBuildGuard(
  * block (libraries can contain dictionary words), and the signed review file
  * covers them. Off with `halalAI.scanBuiltOutput: false`.
  */
-export async function enforceBuiltOutputGuard(appRoot: string): Promise<void> {
+export async function enforceBuiltOutputGuard(appRoot: string, outDir?: string): Promise<void> {
   const policy = await loadProjectPolicy(appRoot);
   if (policy.halalAI?.scanBuiltOutput === false) {
     return;
   }
 
-  const outputTexts = scanBuiltOutput(appRoot);
-  if (outputTexts.length === 0) {
+  const { appTexts: outputTexts, dependencyTexts } = scanBuiltOutputParts(appRoot, outDir);
+  if (outputTexts.length === 0 && dependencyTexts.length === 0) {
     return;
   }
 
@@ -155,7 +158,8 @@ export async function enforceBuiltOutputGuard(appRoot: string): Promise<void> {
     dependencies: {},
     i18nWords: [],
     contentTexts: outputTexts,
-    endpoints: [],
+    // Dependency-only chunks skip the keyword rules but not the domain check.
+    endpoints: scanDomains(dependencyTexts),
     allowedData: { applied: [], rejected: [] },
   };
   const report = evaluateRules(scanned, withBuiltOutputReviewPolicy(policy));
@@ -165,6 +169,7 @@ export async function enforceBuiltOutputGuard(appRoot: string): Promise<void> {
 
   if (report.status === "warning") {
     console.warn(formatTerminalReport(report));
+    printBuiltOutputHitLocations(appRoot, report, console.warn);
     if (policy.halalAI?.strict === true) {
       console.error("\x1b[31m[resux-halal-core] Build failed: Strict mode enabled and built-output warnings found.\x1b[0m");
       process.exit(1);
@@ -178,9 +183,54 @@ export async function enforceBuiltOutputGuard(appRoot: string): Promise<void> {
   });
   if (!checkReview.approved) {
     console.error(formatTerminalReport(report));
+    printBuiltOutputHitLocations(appRoot, report, console.error);
     console.error(`\x1b[31m[resux-halal-core] Build failed: the built output needs review (${checkReview.reason}). The hit is in .output, which bundles dependency code; approve it with a signed review-approval.json, or turn this pass off with halalAI.scanBuiltOutput: false.\x1b[0m`);
     process.exit(1);
   }
+}
+
+const MAX_LOCATED_FILES = 10;
+const MAX_OFFSETS_PER_FILE = 5;
+
+/**
+ * Prints where in `.output` each hit sits: the file and character offsets only, never the matched text, so a
+ * hit that looks random can be found with an editor and judged without the report repeating it. A hit that came
+ * from a normalized form of the text (spaced letters, lookalike characters, joined literals) has no offset in
+ * the raw file and is counted without one.
+ */
+export function printBuiltOutputHitLocations(
+  appRoot: string,
+  report: { matchedFiles: string[]; matchedSnippets: string[] },
+  log: (message: string) => void,
+): void {
+  const files = report.matchedFiles.filter((file) => file.startsWith(".output/")).slice(0, MAX_LOCATED_FILES);
+  if (files.length === 0) {
+    return;
+  }
+  const needles = Array.from(new Set(report.matchedSnippets.map((snippet) => snippet.toLowerCase()).filter((snippet) => snippet.length > 0)));
+  const lines = ["[resux-halal-core] Where the built-output hits are (file and character offset; the text is left out):"];
+  for (const file of files) {
+    let raw: string;
+    try {
+      raw = readFileSync(path.join(appRoot, file), "utf8").toLowerCase();
+    } catch {
+      lines.push(`- ${file}: could not be read again`);
+      continue;
+    }
+    const offsets: number[] = [];
+    for (const needle of needles) {
+      let from = 0;
+      for (let at = raw.indexOf(needle, from); at !== -1 && offsets.length < MAX_OFFSETS_PER_FILE; at = raw.indexOf(needle, from)) {
+        offsets.push(at);
+        from = at + needle.length;
+      }
+    }
+    offsets.sort((a, b) => a - b);
+    lines.push(offsets.length > 0
+      ? `- ${file}: offset ${offsets.join(", ")} of ${raw.length} characters`
+      : `- ${file}: no offset in the raw file (the hit came from a normalized form of the text)`);
+  }
+  log(lines.join("\n"));
 }
 
 export function enforcePreviewGuard(outDir: string): void {

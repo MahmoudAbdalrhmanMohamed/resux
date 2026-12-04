@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { scanContentFiles, type ScanResult } from "./scanContent.js";
 import type { ResuxHalalPolicy } from "../config.js";
@@ -33,6 +35,44 @@ export function withoutAssetEtags(text: string): string {
   return text.includes('"etag"') ? text.replace(ASSET_ETAG, '"etag":"[etag]","mtime":') : text;
 }
 
+export interface BuiltOutputScan {
+  /** Output the project owns, plus any file whose origin is not recorded. Every keyword rule runs on these. */
+  appTexts: ScanResult[];
+  /** Chunks the bundler built only from installed packages. The keyword rules do not run on these. */
+  dependencyTexts: ScanResult[];
+}
+
+const DEPENDENCY_CHUNKS_MANIFEST = path.join("manifest", "dependency-chunks.json");
+
+// The client build records which chunks it made only from installed packages, with the SHA-256 of each chunk's
+// bytes (`<outDir>/manifest/dependency-chunks.json`). The origin is the bundler's own module list for the chunk.
+// A file is treated as dependency code only when it sits at the recorded chunk path in the shipped client folder
+// AND its bytes still hash to the recorded value, so an edited, swapped or unrecorded file is scanned in full.
+function readDependencyChunks(outDir: string | undefined): Map<string, string> {
+  const known = new Map<string, string>();
+  if (!outDir) {
+    return known;
+  }
+  const file = path.join(outDir, DEPENDENCY_CHUNKS_MANIFEST);
+  if (!existsSync(file)) {
+    return known;
+  }
+  try {
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as { version?: number; chunks?: Record<string, { sha256?: unknown }> };
+    if (parsed.version !== 1 || !parsed.chunks || typeof parsed.chunks !== "object") {
+      return known;
+    }
+    for (const [fileName, entry] of Object.entries(parsed.chunks)) {
+      if (typeof entry?.sha256 === "string" && /^[0-9a-f]{64}$/.test(entry.sha256) && !fileName.includes("..") && !path.isAbsolute(fileName)) {
+        known.set(`.output/public/__resux/${fileName.replace(/\\/g, "/")}`, entry.sha256);
+      }
+    }
+  } catch {
+    // An unreadable record exempts nothing.
+  }
+  return known;
+}
+
 /**
  * Scans the final built output (`.output`, client and server chunks). This is the
  * catch-all pass: it sees exactly what ships, including the used part of
@@ -44,9 +84,16 @@ export function withoutAssetEtags(text: string): string {
  * a run of literals in Resux's own published code are left out so the framework does
  * not fail its own scan. Everything else is scanned, so project code and every other
  * dependency still count, and so does a dictionary entry that was changed or added.
+ *
+ * Client chunks that the bundler built only from installed packages (for example a whole
+ * syntax-highlighter language bundle) are returned apart in `dependencyTexts`: their words are
+ * the library's vocabulary, not text the project wrote. A chunk that holds even one module the
+ * project wrote stays in `appTexts`.
  */
-export function scanBuiltOutput(appRoot: string): ScanResult[] {
-  return scanContentFiles(
+export function scanBuiltOutputParts(appRoot: string, outDir?: string): BuiltOutputScan {
+  const dependencyChunks = readDependencyChunks(outDir);
+  const dependencyTexts: ScanResult[] = [];
+  const all = scanContentFiles(
     path.join(appRoot, ".output"),
     appRoot,
     new Set(),
@@ -54,8 +101,24 @@ export function scanBuiltOutput(appRoot: string): ScanResult[] {
     undefined,
     undefined,
     // Source maps are debugging copies of sources, not code that runs; they repeat every bundled file's source.
-    (text, relativePath) => (relativePath.endsWith(".map") ? null : withoutFrameworkOwnLiterals(withoutAssetEtags(text))),
+    (text, relativePath) => {
+      if (relativePath.endsWith(".map")) {
+        return null;
+      }
+      const recorded = dependencyChunks.get(relativePath.replace(/\\/g, "/"));
+      if (recorded !== undefined && createHash("sha256").update(text).digest("hex") === recorded) {
+        // Kept apart, not dropped: the caller still checks it for domains.
+        dependencyTexts.push({ file: relativePath, text });
+        return null;
+      }
+      return withoutFrameworkOwnLiterals(withoutAssetEtags(text));
+    },
   );
+  return { appTexts: all, dependencyTexts };
+}
+
+export function scanBuiltOutput(appRoot: string, outDir?: string): ScanResult[] {
+  return scanBuiltOutputParts(appRoot, outDir).appTexts;
 }
 
 /**

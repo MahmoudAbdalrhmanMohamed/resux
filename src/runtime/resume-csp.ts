@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { getBuiltinFrameworkStyleSource } from "./index.js";
 import { getStaticResumeBootstrapSource } from "./resume.js";
 
 /**
@@ -16,4 +17,17 @@ export function getResumeBootstrapCspHashes(): string[] {
     const digest = createHash("sha256").update(getStaticResumeBootstrapSource(deferred), "utf8").digest("base64");
     return `'sha256-${digest}'`;
   });
+}
+
+/**
+ * The `style-src` hash source of the built-in `<style>` element Resux puts in every page. It carries the layout
+ * rules for `v-if`/`v-for` wrappers and the media player, and it is identical on every request, so one hash covers
+ * it:
+ *
+ *   style-src 'self' ${getBuiltinStyleCspHash()}
+ *
+ * The hash changes when the built-in styles change (a framework upgrade), so compute it at build time.
+ */
+export function getBuiltinStyleCspHash(): string {
+  return `'sha256-${createHash("sha256").update(getBuiltinFrameworkStyleSource(), "utf8").digest("base64")}'`;
 }

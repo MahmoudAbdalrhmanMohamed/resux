@@ -769,13 +769,13 @@ function renderNode(node, scope, locals, styleScopeId, scopeId, moduleId) {
         }).join("")
       : "";
     clientRenderInFor = previousInFor;
-    return '<span data-rx-block="' + scopeId + ':' + node.for.blockId + '" style="display: contents;">' + rendered + '</span>';
+    return '<span data-rx-block="' + scopeId + ':' + node.for.blockId + '">' + rendered + '</span>';
   }
   if (node.if) {
     const rendered = evaluateExpression(node.if.expression, scope, locals)
       ? renderElement({ ...node, if: undefined }, scope, locals, styleScopeId, scopeId, moduleId)
       : "";
-    return '<span data-rx-block="' + scopeId + ':' + node.if.blockId + '" style="display: contents;">' + rendered + '</span>';
+    return '<span data-rx-block="' + scopeId + ':' + node.if.blockId + '">' + rendered + '</span>';
   }
   return renderElement(node, scope, locals, styleScopeId, scopeId, moduleId);
 }
@@ -880,7 +880,7 @@ function renderClientChildPlaceholder(node, moduleId, scope, locals, styleScopeI
   }
   const id = "c" + (++clientChildCounter);
   pendingClientChildren.set(id, { moduleId, tag: node.tag, props, key, hasKey, slotHtml, provider, emits, rootAttrs, fallthrough, parentScopeId: scopeId, parentStyleScopeId: styleScopeId });
-  return '<span data-rx-child="' + id + '" style="display: contents;"></span>';
+  return '<span data-rx-child="' + id + '"></span>';
 }
 
 // Mirrors the server: undeclared attributes of a component tag fall through to the child's root element.

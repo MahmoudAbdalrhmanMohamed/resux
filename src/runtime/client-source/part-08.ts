@@ -127,7 +127,7 @@ function renderElement(node, scope, locals, styleScopeId, scopeId, moduleId) {
         children = children.replace(/^<span[^>]*>|<\/span>$/g, "");
       }
     }
-    if (tag === "span") attrs.push('style="display: contents;"');
+    if (tag === "span") attrs.push('data-rx-contents="true"');
     return "<" + tag + " " + attrs.join(" ") + ">" + children + "</" + tag + ">";
   }
   if (node.tag === "ResuxImg") {

@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+### Changed
+
+- Wrappers that Resux adds for `v-if`, `v-for` and transitions no longer carry an inline `style="display: contents"`. The built-in style block now holds one rule for `[data-rx-block]`, `[data-rx-child]` and `[data-rx-contents]`, so the wrappers still do not affect layout, and a strict CSP no longer needs `style-src 'unsafe-inline'` for them. The built-in style block has a stable SHA-256 hash, exported as `getBuiltinStyleCspHash()`. Measured in Chrome on a page with flex and grid containers, `v-if`, `v-for`, components and a transition: element positions, sizes and computed display are identical before and after in all four states checked.
+
 ## [1.4.11] - 2026-12-04
 
 Patch release. The Halal built-output scan no longer refuses builds over words inside installed packages.

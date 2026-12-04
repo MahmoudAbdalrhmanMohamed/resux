@@ -6,12 +6,18 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+## [1.4.10] - 2026-12-04
+
+Patch release. Halal Core's AI review fails closed, and the Halal scanner gained built-output, blocklist and compound checks. Serverless functions now carry the runtime's dependency tree.
+
 ### Changed
 
 - Halal Core's AI review now fails closed. Once an AI endpoint or key is configured, the runtime guard holds the content (`review_required`, not rendered) whenever the review cannot complete: a missing endpoint or key, a bad endpoint, a network error, a timeout, an HTTP error, an empty answer or a malformed answer. Before, dynamic content that did not require AI passed on local rules alone when the AI call failed. The failure reason names the cause and never repeats the model's text. `requireForDynamicContent: false` and `requireForAds: false` no longer let a failed review through. A build with the optional second opinion enabled now names the cause in its review reason and fails if the check throws. A project that never configured AI is unchanged.
 
 ### Added
 
+- The Halal scanner now catches the guarded short stems (`riba`, `zina`, `betting`, `hitman`) glued into made-up compounds like `ribadeals` or `bettingexpert`, which no word-boundary rule or affix list could name. A run of letters is flagged only when its whole length parses into real words plus a stem, so Guariba, abetting and Whitman stay clean. Hits map to the stem's usual category and action, and the check can be switched off with `halalAI.scanSegmentedStems: false`.
+- The Halal scanner now matches domains found in scanned text against a bundled list of known gambling, adult and scam services. A link to a listed service (or any of its subdomains) is flagged with its content category and blocked by default, even when the service name carries no keyword the pattern rules would catch. Policy category overrides apply the same way as for content hits, and the check shares the `halalAI.scanExternalLinks` switch with the existing endpoint patterns.
 - `useState`, `useAsyncData`, `useFetch`, `useHead` and `useSeoMeta` can now be imported from the package root (`import { useState } from "resuxjs"`), so plain modules outside `<script setup>` can use them. Each delegates to the component setup currently executing, the same scope the auto-imported global uses, on the server and in the browser.
 - Request bodies can now be checked with the Halal keyword rules before a handler sees them. A route opts in with `routeRules: { "/api/form": { halalScanBody: true } }`; the server reads the body, withholds it with status 451 when it matches a blocked or review-required pattern, and the handler's `readBody(event)` keeps working either way. Handlers that want an explicit check can call the new `readHalalBody(event)` from `resuxjs/halal`, the halal-checked twin of `readBody`, which throws a 451 error for flagged content. Neither path echoes the flagged text back.
 - The server now scans responses at request time with the Halal keyword rules, closing the gap where content that only exists at run time (database rows, external API data, echoed input) never passed a check. Rendered HTML pages and server-handler results (strings and JSON) are evaluated before they are sent. A response that matches a blocked or review-required pattern is withheld with status 451 and a safe body that does not echo the flagged content; warnings are served and logged. Verdicts are cached by content hash (up to 1000 unique bodies), so a repeated response costs nothing. Bodies over 256,000 characters are refused rather than passed uninspected. Turn the scan off with `halalAI.runtimeScan: false`; change the size limit with `halalAI.runtimeScanMaxCharacters`. The AI classification layer is not wired into response scanning yet.
@@ -20,6 +26,8 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ### Fixed
 
+- `navigateTo(to, options)` now accepts `replace` and `viewTransition`, matching the routing guide. Before, the options type only allowed `statusCode`, so TypeScript rejected the documented `navigateTo('/x', { viewTransition: true })`. On client-side navigations a middleware redirect still replaces the history entry by default; pass `replace: false` to push a new entry, and `viewTransition` to control the animated swap. Server-side redirects are unchanged HTTP redirects.
+- A serverless function (Vercel, Netlify) could ship without a package the framework runtime imports, and fail at run time with a missing module. `resux build` now copies the dependency tree the runtime entry reaches into each function, minus build-only libraries, which the framework lists under `deploy.buildOnlyDependencies` in its own package.json. The copy adds about 1.2 MB raw (310 KB gzip) to each Vercel and Netlify function (measured).
 - A template handler that reaches for a Vue instance property now says what Resux supports instead of pointing at a global that does not exist. `@click="$emit('save')"` failed with `Handler "__rx_inline_0" captures "$emit", which is not resumable in Resux ... access it via "globalThis.$emit"`; it now reads `"$emit" is not available in Resux templates. Instead, declare the event in <script setup> with const emit = defineEmits(["save"]) and call emit("save") from a top-level function.` `$attrs`, `$slots`, `$refs`, `$props`, `$el` and `$parent` get the same treatment, and a capture that is not a Vue instance property keeps the resumability message unchanged.
 - A clean build could fail the Halal built-output scan by chance. Nitro writes a content-hash ETag (a 27-character base64 string) for every bundled asset into the server file, and the four letters of a child-safety term, in mixed case, turned up inside one. The scan now ignores the ETag value in the exact shape Nitro writes it (hex size, dash, 27 base64 characters, then the mtime field). No rule changed: the same letters as real text, or inside a string that only imitates an ETag, are still flagged.
 
@@ -31,15 +39,11 @@ Patch release. A page that imports `googleFont` or `localFont` no longer breaks 
 
 - The Halal scanner now flags code that builds or runs text it cannot compute at build time: `eval`, `new Function`, `import()` of a data URL, and `atob`, `String.fromCharCode` or `Buffer.from(..., "base64")` on run-time values. These become review-required hits, so a project using them needs a signed `review-approval.json` to build. Literal-only versions were already decoded and scanned, and stay unflagged. The check can be tuned with the `dynamicCode` category or switched off with `halalAI.scanDynamicCode: false`.
 
-- The Halal scanner now catches the guarded short stems (`riba`, `zina`, `betting`, `hitman`) glued into made-up compounds like `ribadeals` or `bettingexpert`, which no word-boundary rule or affix list could name. A run of letters is flagged only when its whole length parses into real words plus a stem, so Guariba, abetting and Whitman stay clean. Hits map to the stem's usual category and action, and the check can be switched off with `halalAI.scanSegmentedStems: false`.
-- The Halal scanner now matches domains found in scanned text against a bundled list of known gambling, adult and scam services. A link to a listed service (or any of its subdomains) is flagged with its content category and blocked by default, even when the service name carries no keyword the pattern rules would catch. Policy category overrides apply the same way as for content hits, and the check shares the `halalAI.scanExternalLinks` switch with the existing endpoint patterns.
-
 ### Fixed
 
 - A page that imports `googleFont` or `localFont` from `resuxjs/fonts` no longer crashes a serverless deployment that ships the published package as-is. `resuxjs/fonts` used to import its build-time libraries (`fontaine`, `fontless`) at the top of the module, so every runtime load of the entry needed them installed and packaged. Vercel copies the framework package into the function without them, so the first request failed with `Cannot find package 'fontaine' imported from .../resuxjs/dist/fonts/index.js` and every page returned 500. Both libraries now load only when the build-time paths run, and the fonts module's `setup` is async (the framework already awaits module setup).
 - The Halal scanner now reads every byte of a file. Before, a file over 20 MB had only its first and last 10 MB scanned, so the middle was unchecked. A file over 100 MB now stops the scan with an error that names the file, and the build fails, instead of being partly skipped.
 - The Halal scanner now reads every text file, whatever its extension, including extensionless files. Before, only a fixed list of extensions was scanned, so a blocked word in a `.php`, `.py`, `.ini`, `.mdx`, `.po` or `.properties` file was never seen. Binary is decided by content (magic numbers and NUL bytes), not by name, so images, fonts and archives are still skipped, and a text file behind an unusual extension is still scanned.
-- `navigateTo(to, options)` now accepts `replace` and `viewTransition`, matching the routing guide. Before, the options type only allowed `statusCode`, so TypeScript rejected the documented `navigateTo('/x', { viewTransition: true })`. On client-side navigations a middleware redirect still replaces the history entry by default; pass `replace: false` to push a new entry, and `viewTransition` to control the animated swap. Server-side redirects are unchanged HTTP redirects.
 
 ## [1.4.8] - 2026-12-01
 
@@ -112,7 +116,6 @@ Patch release. Server handlers now get the documented event in Nitro production 
 ### Correction about `resux init`
 
 #269 changed the config generator, but initially missed the template copied by `resux init`. #270 fixed that template too. 1.4.4 includes compression in both paths. Earlier compression measurements were taken before the media split and must not be presented as the final 1.4.4 chunk sizes.
-
 
 ## [1.4.3] - 2026-11-30
 
@@ -285,7 +288,6 @@ Second release candidate for 1.0. Install it with `npm install resuxjs@next`; `l
 ## [1.0.0-rc.1] - 2026-11-27
 
 First release candidate for 1.0. It adds one change on top of 0.5.0. Install it with `npm install resuxjs@next`; `latest` stays on 0.5.0 until 1.0.0.
-
 
 ### Changed
 
@@ -466,7 +468,6 @@ First stable release of the 0.4 line. It includes everything from the 0.4.0 beta
 ### Validation
 
 - Revalidated Production Quality Gates, Node.js 20.19 and 22, Windows and macOS portability, all template suites, and Node/static/Vercel/Netlify/Cloudflare deployment targets.
-
 
 ## [0.4.0-beta.3] - 2026-09-28
 

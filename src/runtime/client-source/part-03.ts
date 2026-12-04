@@ -199,7 +199,9 @@ export function defineClientRouteRedirect(to, options = {}) {
   return {
     type: "redirect",
     to,
-    statusCode: options.statusCode
+    statusCode: options.statusCode,
+    ...(options.replace === undefined ? {} : { replace: options.replace }),
+    ...(options.viewTransition === undefined ? {} : { viewTransition: options.viewTransition })
   };
 }
 
@@ -792,7 +794,9 @@ function normalizeClientMiddlewareResult(result) {
     return {
       type: "redirect",
       to: result.to,
-      statusCode: result.statusCode ?? 302
+      statusCode: result.statusCode ?? 302,
+      ...(typeof result.replace === "boolean" ? { replace: result.replace } : {}),
+      ...(typeof result.viewTransition === "boolean" ? { viewTransition: result.viewTransition } : {})
     };
   }
   if (result.type === "abort") {
@@ -809,7 +813,9 @@ function normalizeClientMiddlewareResult(result) {
     return {
       type: "redirect",
       to: result.redirect.to,
-      statusCode: result.redirect.statusCode ?? 302
+      statusCode: result.redirect.statusCode ?? 302,
+      ...(typeof result.redirect.replace === "boolean" ? { replace: result.redirect.replace } : {}),
+      ...(typeof result.redirect.viewTransition === "boolean" ? { viewTransition: result.redirect.viewTransition } : {})
     };
   }
   return null;
@@ -1234,6 +1240,42 @@ function bindTemplateRefs(scope, definition, scopeId) {
   }
 }
 
+// Tracks the setup context currently executing so plain module code (shared utilities) can import
+// useState/useAsyncData/useFetch/useHead/useSeoMeta from the bare "resuxjs" specifier and reach the
+// active scope, mirroring the server runtime. Scope creation is awaited sequentially everywhere in
+// this runtime, so a single active reference stays correct across the awaits inside setup.
+let __rxActiveSetupContext = null;
+async function withActiveSetupContext(setupContext, execute) {
+  const previous = __rxActiveSetupContext;
+  __rxActiveSetupContext = setupContext;
+  try {
+    return await execute();
+  } finally {
+    __rxActiveSetupContext = previous;
+  }
+}
+function requireActiveSetupContext(name) {
+  if (!__rxActiveSetupContext) {
+    throw new Error(name + "() is only available while executing a Resux component setup.");
+  }
+  return __rxActiveSetupContext;
+}
+export function useState(...args) {
+  return requireActiveSetupContext("useState").useState(...args);
+}
+export function useAsyncData(...args) {
+  return requireActiveSetupContext("useAsyncData").useAsyncData(...args);
+}
+export function useFetch(...args) {
+  return requireActiveSetupContext("useFetch").useFetch(...args);
+}
+export function useHead(...args) {
+  return requireActiveSetupContext("useHead").useHead(...args);
+}
+export function useSeoMeta(...args) {
+  return requireActiveSetupContext("useSeoMeta").useSeoMeta(...args);
+}
+
 export function createClientComponent(definition) {
   return {
     declaredProps: definition.declaredProps,
@@ -1423,7 +1465,7 @@ export function createClientComponent(definition) {
         },
         $device: useDevice()
       };
-      const scope = await definition.script(setupContext);
+      const scope = await withActiveSetupContext(setupContext, () => definition.script(setupContext));
       bindTemplateRefs(scope, definition, serializedScope.id);
       serializedScope.globalStateKeys = [...globalStateKeys];
       await Promise.allSettled(mountedCallbacks.map((callback) => callback()));

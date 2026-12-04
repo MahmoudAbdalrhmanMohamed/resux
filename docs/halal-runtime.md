@@ -10,6 +10,54 @@ It combines:
 
 The guard is an engineering policy mechanism. It does not issue fatwas or replace qualified Islamic review.
 
+## Automatic response scanning
+
+The server scans its own responses at request time with the same keyword rules the build uses. No setup is required; it is on by default.
+
+- Rendered HTML pages and server-handler results (strings and JSON objects) are checked before they are sent.
+- A response that matches a blocked or review-required pattern is withheld: the client receives status 451 and a safe body that never echoes the flagged content, and the server logs the route and matched categories.
+- A response with a warning is served and logged.
+- Verdicts are cached by content hash (up to 1000 unique bodies), so a repeated response is essentially free. The first scan of a unique body costs on the order of 1-3 ms per KB.
+- A body longer than 256,000 characters cannot be fully inspected within a bounded time and is refused. This fail-closed default keeps uninspected content from passing.
+
+```ts
+export default {
+  halalAI: {
+    runtimeScan: true,              // default; set false to turn response scanning off
+    runtimeScanMaxCharacters: 256000, // default; bodies beyond this are refused
+  },
+};
+```
+
+Response scanning is the deterministic keyword layer only. The AI classification described below is not applied to responses yet, and handler results returned as a raw `Response` object are not scanned in this version.
+
+## Request bodies
+
+Two opt-in ways to check incoming bodies with the same keyword rules before a handler uses them.
+
+A whole route can opt in through its route rule. The server reads the body first, withholds flagged content with status 451, and the handler's `readBody(event)` works unchanged:
+
+```ts
+export default {
+  routeRules: {
+    "/api/feedback": { halalScanBody: true },
+  },
+};
+```
+
+A handler can also check its own body with `readHalalBody`, the halal-checked twin of `readBody`:
+
+```ts
+import { readHalalBody } from "resuxjs/halal";
+
+export default defineEventHandler(async (event) => {
+  const body = await readHalalBody(event); // throws a 451 error when flagged
+  return { ok: true };
+});
+```
+
+In both cases the refusal never echoes the flagged text, and the route and matched categories are logged on the server.
+
 ## Dynamic pages
 
 ```ts

@@ -1,6 +1,6 @@
 {
   "name": "create-resuxjs",
-  "version": "1.4.8",
+  "version": "1.4.9",
   "private": false,
   "type": "module",
   "description": "Create a Resux app.",
@@ -27,7 +27,7 @@
     "create-resuxjs": "index.js"
   },
   "dependencies": {
-    "resuxjs": "^1.4.8"
+    "resuxjs": "^1.4.9"
   },
   "engines": {
     "node": ">=22.19.0"

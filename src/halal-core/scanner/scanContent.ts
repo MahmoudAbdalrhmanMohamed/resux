@@ -126,6 +126,7 @@ interface ScanContext {
   allowEntries: Map<string, DataAllowEntry>;
   allowOutcome: DataAllowOutcome;
   dynamicFindings?: DynamicConstructFinding[];
+  textFilter?: (text: string, relativePath: string) => string | null;
 }
 
 export function scanContentFiles(
@@ -135,6 +136,7 @@ export function scanContentFiles(
   allowEntries: Map<string, DataAllowEntry> = new Map(),
   allowOutcome: DataAllowOutcome = { applied: [], rejected: [] },
   dynamicFindings?: DynamicConstructFinding[],
+  textFilter?: (text: string, relativePath: string) => string | null,
 ): ScanResult[] {
   const results: ScanResult[] = [];
   const roots = resolveScanRoots(dir, appRoot);
@@ -150,6 +152,7 @@ export function scanContentFiles(
     allowEntries,
     allowOutcome,
     dynamicFindings,
+    textFilter,
   };
 
   traverseDirectory(roots.realStart, context);
@@ -236,7 +239,11 @@ function scanEntry(realDirectory: string, file: string, context: ScanContext): v
     return;
   }
 
-  const text = readScannableText(fullPath, stats.size, relativePath);
+  const rawText = readScannableText(fullPath, stats.size, relativePath);
+  if (rawText === null) {
+    return;
+  }
+  const text = context.textFilter ? context.textFilter(rawText, relativePath) : rawText;
   if (text === null) {
     return;
   }

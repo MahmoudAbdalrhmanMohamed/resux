@@ -1,6 +1,6 @@
 {
   "name": "resuxjs",
-  "version": "1.4.8",
+  "version": "1.4.9",
   "private": false,
   "description": "Resumable web framework with Vue-like SFC routing and a custom SSR/runtime pipeline.",
   "type": "module",
@@ -66,7 +66,7 @@
   "scripts": {
     "typecheck": "tsc -b",
     "lint": "eslint src",
-    "build": "npm run typecheck && tsdown && node scripts/prepare-compiler-entry.mjs",
+    "build": "npm run typecheck && tsdown && node scripts/prepare-compiler-entry.mjs && node scripts/record-halal-runs.mjs",
     "test": "vitest run",
     "test:types": "npm run typecheck",
     "test:e2e": "vitest run tests/runtime-ssr-core.test.ts tests/runtime-ssr-teleport.test.ts tests/runtime-ssr-media.test.ts tests/runtime-server-event-helpers.test.ts tests/runtime-client-core.test.ts tests/runtime-client-enhancements.test.ts tests/runtime-client-teleport.test.ts tests/runtime-client-media.test.ts tests/runtime-client-router.test.ts",

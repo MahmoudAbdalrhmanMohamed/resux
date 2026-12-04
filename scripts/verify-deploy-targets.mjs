@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { findUnresolvedRuntimeImports, formatUnresolvedImports } from "./lib/function-runtime-imports.mjs";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const cliPath = path.join(rootDir, "dist", "bin.js");
@@ -223,6 +224,21 @@ async function createFixtureApp(appRoot, deployTarget) {
     "<template><main>Docs</main></template>",
     "utf8",
   );
+  if (deployTarget === "vercel" || deployTarget === "netlify") {
+    // The exact shape that broke 1.4.4 to 1.4.8 in production: a page that imports a framework subpath whose
+    // module imports a library. The function must contain that library.
+    await writeFile(
+      path.join(appRoot, "pages", "fonts.vue"),
+      `<script setup>
+import { googleFont } from "resuxjs/fonts";
+const font = googleFont({ name: "Inter", weights: [400, 700] });
+</script>
+
+<template><main>{{ font.name }}</main></template>
+`,
+      "utf8",
+    );
+  }
   await writeFile(
     path.join(appRoot, "resux.config.ts"),
     `export default defineResuxConfig({ deploy: { target: "${deployTarget}" } });\n`,
@@ -284,6 +300,32 @@ export default fromNodeMiddleware((req, res, next) => {
     ["install", "--no-audit", "--no-fund", "--package-lock=false"],
     { cwd: appRoot, label: `${deployTarget} fixture install` },
   );
+  await materializeFrameworkPackage(appRoot);
+}
+
+// npm installs a "file:" dependency as a symlink, but a registry install is a real directory. Vercel's file
+// tracer follows a real directory into the framework package's imports and copies what it finds (that is how
+// h3, which the framework runtime imports, reaches the function); through a symlink it stops at the link, so
+// the fixture would deploy a function that cannot load its own page modules. Materialize the published files
+// so the fixture matches the shape users install.
+async function materializeFrameworkPackage(appRoot) {
+  const target = path.join(appRoot, "node_modules", "resuxjs");
+  const link = await lstat(target).catch(() => null);
+  if (!link?.isSymbolicLink()) {
+    return;
+  }
+  const publishedFiles = [
+    "package.json",
+    ...(Array.isArray(frameworkPackage.files) ? frameworkPackage.files : []),
+  ];
+  await rm(target, { recursive: true, force: true });
+  await mkdir(target, { recursive: true });
+  for (const entry of publishedFiles) {
+    const source = path.join(rootDir, entry);
+    if (await exists(source)) {
+      await cp(source, path.join(target, entry), { recursive: true });
+    }
+  }
 }
 
 async function assertNodeOutput(appRoot) {
@@ -303,6 +345,15 @@ async function assertStaticOutput(appRoot) {
 
   await assertNoSharpRuntimeLeak(outputRoot, "static output");
   await assertNoNodeBuiltinImports(outputRoot, "static output");
+}
+
+// Every package the function imports at run time, including through the page modules that Resux compiles to
+// source strings, must be inside the function. A missing one is an ERR_MODULE_NOT_FOUND in production.
+async function assertFunctionRuntimeImports(functionRoot, label) {
+  const problems = await findUnresolvedRuntimeImports(functionRoot);
+  if (problems.length) {
+    fail(formatUnresolvedImports(label, problems));
+  }
 }
 
 async function assertNetlifyOutput(appRoot) {
@@ -339,6 +390,7 @@ async function assertNetlifyOutput(appRoot) {
 
   for (const entry of resuxFunctions) {
     await runIsolatedSharpSmoke(entry.root, `netlify function ${entry.name}`);
+    await assertFunctionRuntimeImports(entry.root, `netlify function ${entry.name}`);
   }
 }
 
@@ -393,6 +445,7 @@ async function assertVercelOutput(appRoot) {
       ".resux/server/manifest.mjs",
     ]);
     await runIsolatedSharpSmoke(functionRoot, `vercel function ${fn.name}`);
+    await assertFunctionRuntimeImports(functionRoot, `vercel function ${fn.name}`);
   }
 }
 

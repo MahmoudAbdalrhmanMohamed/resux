@@ -85,7 +85,12 @@ async function readJson(file) {
   }
 }
 
-// Picks the file an export target points to, preferring the import, node and default conditions.
+// Conditions Node applies when it imports a module: a package's export map is walked in its own key order and
+// the first key in this set wins. Browser, worker and require targets are never selected for a Node ESM import,
+// so a package that ships them resolves to its node file even when it lists a browser file first.
+const NODE_IMPORT_CONDITIONS = new Set(["node", "import", "default"]);
+
+// Picks the file an export target points to, the way Node resolves it.
 function pickExportTarget(target) {
   if (typeof target === "string") {
     return target;
@@ -100,12 +105,13 @@ function pickExportTarget(target) {
     return null;
   }
   if (target && typeof target === "object") {
-    for (const condition of ["import", "node", "default", "module"]) {
-      if (condition in target) {
-        const picked = pickExportTarget(target[condition]);
-        if (picked) {
-          return picked;
-        }
+    for (const [condition, value] of Object.entries(target)) {
+      if (!NODE_IMPORT_CONDITIONS.has(condition)) {
+        continue;
+      }
+      const picked = pickExportTarget(value);
+      if (picked) {
+        return picked;
       }
     }
   }

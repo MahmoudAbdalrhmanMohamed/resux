@@ -91,4 +91,29 @@ describe("serverless function runtime imports", () => {
     const problems = await findUnresolvedRuntimeImports(root);
     expect(problems.map((problem: { specifier: string }) => problem.specifier)).toEqual(["missing-lib"]);
   });
+
+  it("resolves a package the way Node does when it lists browser files before its node conditions", async () => {
+    const root = await functionWith({ fontaine: true });
+    await write(root, ".resux/server/m2.mjs", 'export default "import { hash } from \\"uncrypto\\";";\n');
+    await write(
+      root,
+      "node_modules/uncrypto/package.json",
+      JSON.stringify({
+        name: "uncrypto",
+        type: "module",
+        exports: {
+          ".": {
+            browser: "./dist/crypto.web.mjs",
+            worker: "./dist/crypto.web.mjs",
+            node: { require: "./dist/crypto.node.cjs", import: "./dist/crypto.node.mjs" },
+            require: "./dist/crypto.web.cjs",
+            import: "./dist/crypto.web.mjs",
+          },
+        },
+      }),
+    );
+    await write(root, "node_modules/uncrypto/dist/crypto.node.mjs", "export const hash = () => 1;\n");
+    expect(await findUnresolvedRuntimeImports(root)).toEqual([]);
+  });
+
 });

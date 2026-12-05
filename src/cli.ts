@@ -442,6 +442,9 @@ export async function runResuxCli(args: string[]): Promise<void> {
       );
       await ensureNitroBuildFiles(appRoot, { updatePrerender: true });
       await runNitroBuild(appRoot, outDir, buildOptions);
+      // Fires after Nitro, when the prerendered HTML and the copied public files exist: a module that needs rendered
+      // pages (llms-full.txt, an AI delivery report) cannot act earlier, because Nitro replaces .output/public.
+      await buildOptions.hooks?.callHook("build:finished", { appRoot, outDir, mode: "build" });
       await enforceBuiltOutputGuard(appRoot, outDir);
     } else if (command === "compile") {
       await enforceBuildGuard(appRoot, outDir);

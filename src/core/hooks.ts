@@ -29,6 +29,8 @@ export interface ResuxHookPayloads {
   "build:before": { appRoot: string; outDir: string; mode: "dev" | "build" };
   "build:manifest": { manifest: Record<string, unknown>; outDir: string };
   "build:done": { appRoot: string; outDir: string; mode: "dev" | "build" };
+  /** After the Nitro build, so the prerendered HTML and the copied public files are on disk. */
+  "build:finished": { appRoot: string; outDir: string; mode: "build" };
   "build:error": { appRoot: string; outDir: string; mode: "dev" | "build"; error: unknown };
   "nitro:config": { config: Record<string, unknown> };
   "nitro:init": { appRoot: string };

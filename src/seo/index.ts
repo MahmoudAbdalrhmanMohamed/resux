@@ -60,7 +60,7 @@ function buildEntries(
       variantsByBase.set(resolved.basePath, list);
     }
   }
-  return [...kept].sort().map((route) => {
+  return [...kept].sort((left, right) => left.localeCompare(right)).map((route) => {
     const resolved = i18n ? resolveI18nRoute(route, i18n) : null;
     const variants = resolved ? variantsByBase.get(resolved.basePath) ?? [] : [];
     const alternates = variants.length > 1

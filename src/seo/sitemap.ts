@@ -92,7 +92,7 @@ export function resolveSitemapPaths(routes: string[], options: SitemapOptions): 
     .filter((route) => !route.includes("[") && !route.includes(":"))
     .filter((route) => include.some((pattern) => matchesRoutePattern(route, pattern)))
     .filter((route) => !exclude.some((pattern) => matchesRoutePattern(route, pattern)));
-  return [...new Set(known)].sort();
+  return [...new Set(known)].sort((left, right) => left.localeCompare(right));
 }
 
 const absoluteUrl = (origin: string, route: string): string => `${origin}${route === "/" ? "/" : route}`;

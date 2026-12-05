@@ -4681,8 +4681,20 @@ const seoBuiltinModule: BuiltinResuxModule = {
   }
 };
 
+const aeoBuiltinModule: BuiltinResuxModule = {
+  async setup(options, resux) {
+    const imported = await import("../aeo/index.js");
+    const module = imported.default ?? imported;
+    const setup = getModuleSetup(module);
+    await setup(options, resux);
+  }
+};
+
 const builtinModules: Record<string, BuiltinResuxModule> = {
   i18n: i18nBuiltinModule,
+  aeo: aeoBuiltinModule,
+  "resuxjs/aeo": aeoBuiltinModule,
+  "@resuxjs/aeo": aeoBuiltinModule,
   seo: seoBuiltinModule,
   "resuxjs/seo": seoBuiltinModule,
   "@resuxjs/seo": seoBuiltinModule,

@@ -28,7 +28,7 @@ import { createResux } from "./core/resux.js";
 import { normalizeResuxGeneratedPath } from "./core/config.js";
 import { runCreateResux } from "./create.js";
 import { createServerHandlerErrorResponse } from "./server-handler-error.js";
-import { upgradeLegacyNitroHandler, withModuleHandlers, withResuxGeneratedPlugins, type NitroHandlerContribution } from "./nitro-handler-upgrade.js";
+import { upgradeLegacyNitroHandler, assertUniqueModuleHandlers, withModuleHandlers, withResuxGeneratedPlugins, type NitroHandlerContribution } from "./nitro-handler-upgrade.js";
 import { withResuxRouteOwnership } from "./nitro-route-ownership.js";
 import {
   applyDeploymentPostBuild,
@@ -2099,7 +2099,16 @@ async function applyModuleHandlers(appRoot: string, buildOptions: BuildOptions):
       handler: inside ? `./${relative.split(path.sep).join("/")}` : entry.handler,
     };
   });
+  assertUniqueModuleHandlers(entries);
   const updated = withModuleHandlers(source, entries);
+  if (entries.length > 0 && !updated.includes("resux:module-handlers:start")) {
+    // The config has no line-start `handlers: [` array to put the block in. Say so instead of reporting a route that
+    // was never registered.
+    throw new Error(
+      `nitro.config.ts has no multi-line "handlers: [" array, so the module route(s) ${entries.map((entry) => entry.route).join(", ")} `
+      + "could not be registered. Put `handlers: [` on its own line in nitro.config.ts and rebuild.",
+    );
+  }
   if (updated === source) {
     return;
   }

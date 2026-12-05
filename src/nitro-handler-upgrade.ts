@@ -55,3 +55,20 @@ export function withModuleHandlers(source: string, entries: NitroHandlerContribu
   }
   return source.replace(/^(\s*)handlers:\s*\[/m, (match) => `${match}\n${block}`);
 }
+
+// Nitro serves the first match, so a second module on the same route would be dead and which one wins would depend on
+// module order. Fail the build instead of picking a winner silently.
+export function assertUniqueModuleHandlers(entries: NitroHandlerContribution[]): void {
+  const owners = new Map<string, string>();
+  for (const entry of entries) {
+    const key = `${(entry.method ?? "").toLowerCase()} ${entry.route}`;
+    const existing = owners.get(key);
+    if (existing !== undefined) {
+      throw new Error(
+        `Two modules registered the Nitro route ${entry.method ? `${entry.method.toUpperCase()} ` : ""}${entry.route}: `
+        + `${existing} and ${entry.handler}. A route can have one handler; remove or rename one.`,
+      );
+    }
+    owners.set(key, entry.handler);
+  }
+}

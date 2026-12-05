@@ -31,3 +31,27 @@ export function withResuxGeneratedPlugins(source: string): string {
   const withPlugins = source.replace(/^(\s*)plugins:\s*getServerPlugins\(\),/m, "$1plugins: [...getResuxGeneratedPlugins(), ...getServerPlugins()],");
   return withPlugins.replace(/^export\s+default\s/m, `${helper}export default `);
 }
+
+// Module-contributed route handlers live in a managed block at the top of the Nitro handlers array, ahead of the Resux
+// catch-all. The block is rebuilt from the `nitro:handlers` hook on every build, so it always matches the modules that
+// are active in this build and never accumulates entries from a module the app removed.
+export type NitroHandlerContribution = { route: string; handler: string; method?: string };
+
+const MODULE_HANDLERS_BLOCK = /^[ \t]*\/\/ resux:module-handlers:start[\s\S]*?\/\/ resux:module-handlers:end\n/m;
+
+export function withModuleHandlers(source: string, entries: NitroHandlerContribution[]): string {
+  const block = entries.length === 0
+    ? ""
+    : `    // resux:module-handlers:start\n${entries.map((entry) => `    ${JSON.stringify(entry)},\n`).join("")}    // resux:module-handlers:end\n`;
+  if (MODULE_HANDLERS_BLOCK.test(source)) {
+    if (block) {
+      return source.replace(MODULE_HANDLERS_BLOCK, block);
+    }
+    // Removing the block leaves the blank line it was inserted after, so close that gap too.
+    return source.replace(MODULE_HANDLERS_BLOCK, "").replace(/(handlers:\s*\[)\n\n/m, "$1\n");
+  }
+  if (!block) {
+    return source;
+  }
+  return source.replace(/^(\s*)handlers:\s*\[/m, (match) => `${match}\n${block}`);
+}

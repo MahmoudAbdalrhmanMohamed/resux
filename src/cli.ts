@@ -28,7 +28,7 @@ import { createResux } from "./core/resux.js";
 import { normalizeResuxGeneratedPath } from "./core/config.js";
 import { runCreateResux } from "./create.js";
 import { createServerHandlerErrorResponse } from "./server-handler-error.js";
-import { upgradeLegacyNitroHandler, withResuxGeneratedPlugins } from "./nitro-handler-upgrade.js";
+import { upgradeLegacyNitroHandler, withModuleHandlers, withResuxGeneratedPlugins, type NitroHandlerContribution } from "./nitro-handler-upgrade.js";
 import { withResuxRouteOwnership } from "./nitro-route-ownership.js";
 import {
   applyDeploymentPostBuild,
@@ -2077,6 +2077,38 @@ function withResuxGeneratedPublicAssets(source: string): string {
   return source;
 }
 
+// Modules register Nitro routes through the `nitro:handlers` hook. The entries are written into nitro.config.ts before
+// the Nitro CLI runs, because that file is the only place Nitro reads route handlers from. Handler paths inside the app
+// root become relative so the config stays portable.
+async function applyModuleHandlers(appRoot: string, buildOptions: BuildOptions): Promise<void> {
+  const handlers: NitroHandlerContribution[] = [];
+  await buildOptions.hooks?.callHook("nitro:handlers", { handlers });
+  const configFile = path.join(appRoot, "nitro.config.ts");
+  if (!(await exists(configFile))) {
+    if (handlers.length === 0) {
+      return;
+    }
+    throw new Error("nitro.config.ts is missing, so module Nitro handlers cannot be registered.");
+  }
+  const source = await readFile(configFile, "utf8");
+  const entries = handlers.map((entry) => {
+    const relative = path.relative(appRoot, entry.handler);
+    const inside = !relative.startsWith("..") && !path.isAbsolute(relative);
+    return {
+      ...entry,
+      handler: inside ? `./${relative.split(path.sep).join("/")}` : entry.handler,
+    };
+  });
+  const updated = withModuleHandlers(source, entries);
+  if (updated === source) {
+    return;
+  }
+  await writeFile(configFile, updated, "utf8");
+  if (entries.length > 0) {
+    console.log(`Registered ${entries.length} module Nitro handler(s): ${entries.map((entry) => entry.route).join(", ")}`);
+  }
+}
+
 async function upgradeNitroConfigForResux(configFile: string): Promise<void> {
   let source: string;
   try {
@@ -2153,6 +2185,7 @@ async function runNitroBuild(
   buildOptions: BuildOptions,
 ): Promise<void> {
   await buildOptions.hooks?.callHook("nitro:init", { appRoot });
+  await applyModuleHandlers(appRoot, buildOptions);
   const nitroPackageJson = require.resolve("nitropack/package.json");
   const nitroCli = path.join(
     path.dirname(nitroPackageJson),

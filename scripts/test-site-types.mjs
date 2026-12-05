@@ -15,19 +15,26 @@ const env = {
   ...process.env,
   RESUX_HALAL_REPORT_SIGNING_SECRET: "resux-site-types-verification-secret-not-for-production",
 };
-const npm = "npm";
+// Run npm through the node binary and the npm CLI that launched this script, so no PATH lookup is involved.
+const npmCli = process.env.npm_execpath;
+if (!npmCli) {
+  console.error("Run this script through `npm run test:site-types` so npm_execpath is set.");
+  process.exit(1);
+}
+const npm = process.execPath;
+const npmArgs = (args) => [npmCli, ...args];
 
 if (!existsSync(path.join(repoRoot, "dist"))) {
   console.error("Missing dist. Run `npm run build` before the site-types check.");
   process.exit(1);
 }
 
-const pack = spawnSync(npm, ["pack"], { cwd: repoRoot, env, encoding: "utf8" });
+const pack = spawnSync(npm, npmArgs(["pack"]), { cwd: repoRoot, env, encoding: "utf8" });
 if (pack.status !== 0) {
   process.stderr.write(`${pack.stderr}${pack.stdout}`);
   process.exit(pack.status ?? 1);
 }
-const tarball = path.resolve(repoRoot, pack.stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop());
+const tarball = path.resolve(repoRoot, pack.stdout.split(/\r?\n/).map((l) => l.trim()).findLast(Boolean));
 const work = await mkdtemp(path.join(os.tmpdir(), "resux-site-types-"));
 const app = path.join(work, "app");
 const failures = [];
@@ -39,8 +46,8 @@ try {
   const pkg = JSON.parse(await readFile(pkgPath, "utf8"));
   pkg.dependencies.resuxjs = `file:${tarball.replaceAll("\\", "/")}`;
   await writeFile(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
-  run("npm install", npm, ["install", "--no-audit", "--no-fund", "--package-lock=false", "--legacy-peer-deps"]);
-  run("npm run build", npm, ["run", "build"]);
+  run("npm install", npm, npmArgs(["install", "--no-audit", "--no-fund", "--package-lock=false", "--legacy-peer-deps"]));
+  run("npm run build", npm, npmArgs(["run", "build"]));
 
   const port = await freePort();
   server = spawn(process.execPath, [path.join(app, ".output", "server", "index.mjs")], {
@@ -52,12 +59,14 @@ try {
   await waitReady(`${base}/`);
 
   const routes = ["/", "/blog", "/docs", "/shop", "/dashboard", "/landing", "/portfolio", "/news", "/auth", "/i18n", "/chat", "/admin"];
-  const pages = new Map();
-  for (const route of routes) {
+  const results = await Promise.all(routes.map(async (route) => {
     const res = await fetch(base + route);
-    const html = await res.text();
+    return [route, res.status, await res.text()];
+  }));
+  const pages = new Map();
+  for (const [route, status, html] of results) {
     pages.set(route, html);
-    check(res.status === 200, `${route} returns 200 (got ${res.status})`);
+    check(status === 200, `${route} returns 200 (got ${status})`);
     console.log(`${route} raw=${Buffer.byteLength(html)} gzip=${gzipSync(html).length} inline_js=${inlineScriptBytes(html)} external_scripts=${externalScripts(html)}`);
   }
 
@@ -81,7 +90,7 @@ try {
 } catch (error) {
   failures.push(error instanceof Error ? error.message : String(error));
 } finally {
-  if (server && server.exitCode === null) server.kill("SIGTERM");
+  if (server?.exitCode === null) server.kill("SIGTERM");
   await rm(tarball, { force: true });
   if (failures.length === 0) await rm(work, { recursive: true, force: true });
 }
@@ -117,18 +126,12 @@ function externalScripts(html) {
   return [...html.matchAll(/<script[^>]*\ssrc="[^"]*runtime-client[^"]*"/g)].length;
 }
 
-async function waitReady(url) {
-  const started = Date.now();
-  while (Date.now() - started < 60_000) {
-    try {
-      const res = await fetch(url);
-      if (res.status < 500) return;
-    } catch {
-      // keep polling
-    }
-    await new Promise((r) => setTimeout(r, 500));
-  }
-  throw new Error("Fixture server did not become ready.");
+async function waitReady(url, deadline = Date.now() + 60_000) {
+  const ready = await fetch(url).then((res) => res.status < 500, () => false);
+  if (ready) return;
+  if (Date.now() > deadline) throw new Error("Fixture server did not become ready.");
+  await new Promise((r) => setTimeout(r, 500));
+  return waitReady(url, deadline);
 }
 
 async function freePort() {

@@ -6,5 +6,5 @@ function send() { if (draft.value) { messages.value = [...messages.value, { id: 
 </script>
 
 <template>
-  <main><h1>Chat</h1><div class="card" v-for="m in messages" :key="m.id"><strong>{{ m.from }}</strong> {{ m.text }}</div><input v-model="draft" placeholder="message"><button @click="send">Send</button></main>
+  <main><h1>Chat</h1><div class="card" v-for="m in messages" :key="m.id"><strong>{{ m.from }}</strong> {{ m.text }}</div><input v-model="draft" aria-label="Message" placeholder="message"><button @click="send">Send</button></main>
 </template>

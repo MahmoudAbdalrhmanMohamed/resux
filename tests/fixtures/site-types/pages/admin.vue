@@ -11,5 +11,5 @@ const shown = computed(() => usersRows.value.filter((u: any) => !removed.value.i
 </script>
 
 <template>
-  <main><h1>Admin</h1><input v-model="q" placeholder="search"><p rx-if="usersPending">Loading</p><p rx-if="usersError">Failed to load</p><table><thead><tr><th>Name</th><th>Email</th><th>On</th><th></th></tr></thead><tbody><tr v-for="u in shown" :key="u.id"><td>{{ u.name }}</td><td>{{ u.email }}</td><td><button @click="flip(u.id)">{{ flipped.includes(u.id) ? !u.on : u.on }}</button></td><td><button @click="remove(u.id)">Delete</button></td></tr></tbody></table></main>
+  <main><h1>Admin</h1><input v-model="q" aria-label="Search users" placeholder="search"><p rx-if="usersPending">Loading</p><p rx-if="usersError">Failed to load</p><table><thead><tr><th>Name</th><th>Email</th><th>On</th><th></th></tr></thead><tbody><tr v-for="u in shown" :key="u.id"><td>{{ u.name }}</td><td>{{ u.email }}</td><td><button @click="flip(u.id)">{{ flipped.includes(u.id) ? !u.on : u.on }}</button></td><td><button @click="remove(u.id)">Delete</button></td></tr></tbody></table></main>
 </template>

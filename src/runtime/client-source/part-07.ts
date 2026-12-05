@@ -686,11 +686,11 @@ function collectPatches(nodes, scope, locals, patches, styleScopeId, scopeId, mo
       continue;
     }
     if (node.for) {
-      patches.push({ type: "block", id: node.for.blockId, value: renderNode(node, scope, locals, styleScopeId, scopeId, moduleId).replace(/^<span[^>]*>|<\/span>$/g, "") });
+      patches.push({ type: "block", id: node.for.blockId, value: renderNode(node, scope, locals, styleScopeId, scopeId, moduleId).replace(BLOCK_WRAPPER_PATTERN, "") });
       continue;
     }
     if (node.if) {
-      patches.push({ type: "block", id: node.if.blockId, value: renderNode(node, scope, locals, styleScopeId, scopeId, moduleId).replace(/^<span[^>]*>|<\/span>$/g, "") });
+      patches.push({ type: "block", id: node.if.blockId, value: renderNode(node, scope, locals, styleScopeId, scopeId, moduleId).replace(BLOCK_WRAPPER_PATTERN, "") });
       continue;
     }
     if (node.html) {
@@ -769,13 +769,13 @@ function renderNode(node, scope, locals, styleScopeId, scopeId, moduleId) {
         }).join("")
       : "";
     clientRenderInFor = previousInFor;
-    return '<span data-rx-block="' + scopeId + ':' + node.for.blockId + '">' + rendered + '</span>';
+    return wrapRenderedBlock(node.tag, scopeId, node.for.blockId, rendered);
   }
   if (node.if) {
     const rendered = evaluateExpression(node.if.expression, scope, locals)
       ? renderElement({ ...node, if: undefined }, scope, locals, styleScopeId, scopeId, moduleId)
       : "";
-    return '<span data-rx-block="' + scopeId + ':' + node.if.blockId + '">' + rendered + '</span>';
+    return wrapRenderedBlock(node.tag, scopeId, node.if.blockId, rendered);
   }
   return renderElement(node, scope, locals, styleScopeId, scopeId, moduleId);
 }
@@ -957,17 +957,86 @@ async function mountClientChild(placeholder) {
   }
 }
 
+// A block normally renders inside <span data-rx-block>. Table rows, cells and sections cannot sit in a span (the
+// HTML parser moves it out of the table), so those blocks use a comment range instead.
+const TABLE_BLOCK_TAGS = new Set(["thead", "tbody", "tfoot", "tr", "td", "th", "caption", "colgroup", "col"]);
+const BLOCK_WRAPPER_PATTERN = /^(?:<span[^>]*>|<!--rx-block:[^>]*-->)|(?:<\/span>|<!--\/rx-block-->)$/g;
+
+function wrapRenderedBlock(tag, scopeId, blockId, rendered) {
+  if (TABLE_BLOCK_TAGS.has(String(tag).toLowerCase())) {
+    return "<!--rx-block:" + scopeId + ":" + blockId + "-->" + rendered + "<!--/rx-block-->";
+  }
+  return '<span data-rx-block="' + scopeId + ':' + blockId + '">' + rendered + '</span>';
+}
+
+// Where a comment-range block (table rows, cells and sections) sits: the nodes between <!--rx-block:KEY--> and its
+// matching <!--/rx-block-->. The same key can appear more than once when the block is inside another v-for.
+function findBlockRanges(key) {
+  const ranges = [];
+  const walker = document.createTreeWalker(document, 128);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.data !== "rx-block:" + key) continue;
+    const nodes = [];
+    let depth = 0;
+    let end = null;
+    for (let next = node.nextSibling; next; next = next.nextSibling) {
+      if (next.nodeType === 8) {
+        if (next.data.startsWith("rx-block:")) depth++;
+        else if (next.data === "/rx-block") {
+          if (depth === 0) { end = next; break; }
+          depth--;
+        }
+      }
+      nodes.push(next);
+    }
+    if (end) ranges.push({ start: node, end, nodes });
+  }
+  return ranges;
+}
+
+function blockScopeContains(block, node) {
+  if (!Array.isArray(block)) return block.contains(node);
+  return block.some((root) => root === node || (root.nodeType === 1 && root.contains(node)));
+}
+
+function rangeNodesBetween(start, end) {
+  const nodes = [];
+  for (let node = start.nextSibling; node && node !== end; node = node.nextSibling) nodes.push(node);
+  return nodes;
+}
+
+// Re-renders one comment-range block: the old nodes go, the new markup is parsed in the parent's own context (so
+// <tr> and <td> survive) and put back between the markers. Client children held across the patch are restored.
+function patchBlockRange(range, value) {
+  const parent = range.start.parentNode;
+  const held = clientChildRoots.size > 0 || globalThis.__RESUX__?.componentIds ? holdClientChildrenOfBlock(range.nodes) : null;
+  for (const node of range.nodes) {
+    if (node.nodeType === 1) {
+      cleanupManagedTeleports(node);
+      unmountVueIslands(node);
+    }
+    node.remove();
+  }
+  const host = parent.cloneNode(false);
+  host.innerHTML = value;
+  while (host.firstChild) parent.insertBefore(host.firstChild, range.end);
+  reconcileDefaultTeleportTarget();
+  if (held) restoreClientChildrenOfBlock(rangeNodesBetween(range.start, range.end), held);
+}
+
 // A block patch re-renders the whole block. Client-created children inside it are held aside in a
 // fragment, then put back in place of their new placeholder when the key (or, unkeyed, the position
 // among same-tag siblings) and the props match, so their state survives unrelated updates and reorders.
 function holdClientChildrenOfBlock(block) {
   adoptServerChildrenOfBlock(block);
   const held = [];
+  const range = Array.isArray(block);
   for (const [id, nodes] of clientChildRoots) {
     const first = nodes[0];
-    if (!first || !first.isConnected || !block.contains(first)) continue;
+    if (!first || !first.isConnected || !blockScopeContains(block, first)) continue;
     const owner = first.parentNode && first.parentNode.closest ? first.parentNode.closest("[data-rx-block]") : null;
-    if (owner !== block) continue;
+    // A range block (table rows) has no wrapper element, so its children belong to it unless a span block inside it owns them.
+    if (range ? owner && blockScopeContains(block, owner) : owner !== block) continue;
     held.push({ id, nodes, meta: clientChildMeta.get(id) });
   }
   if (held.length === 0) return held;
@@ -987,11 +1056,18 @@ function holdClientChildrenOfBlock(block) {
 function adoptServerChildrenOfBlock(block) {
   const payload = globalThis.__RESUX__;
   if (!payload || !payload.scopes || typeof document.createTreeWalker !== "function") return;
-  const walker = document.createTreeWalker(block, 128);
+  const range = Array.isArray(block);
+  const comments = [];
+  for (const root of range ? block : [block]) {
+    if (range && root.nodeType === 8) comments.push(root);
+    if (root.nodeType !== 1) continue;
+    const walker = document.createTreeWalker(root, 128);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) comments.push(node);
+  }
   const found = [];
   let open = null;
   let depth = 0;
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+  for (const node of comments) {
     const data = node.data;
     if (data.startsWith("rx-c:")) {
       if (depth === 0) open = node;
@@ -1011,7 +1087,7 @@ function adoptServerChildrenOfBlock(block) {
     for (let node = start.nextSibling; node && node !== end; node = node.nextSibling) nodes.push(node);
     start.remove();
     end.remove();
-    if (!scope || (owner && owner !== block) || nodes.length === 0 || scope.slots || clientChildRoots.has(id)) continue;
+    if (!scope || (range ? owner && blockScopeContains(block, owner) : owner && owner !== block) || nodes.length === 0 || scope.slots || clientChildRoots.has(id)) continue;
     // "rx-c:SCOPE::TAG:N" marks an unkeyed child: it is matched by position among same-tag siblings.
     const byPosition = parts.length === 5 && parts[2] === "";
     let key = parts.slice(2).join(":");
@@ -1057,7 +1133,13 @@ function restoreClientChildrenOfBlock(block, held) {
   }
   const seen = new Map();
   const updates = [];
-  for (const placeholder of Array.from(block.querySelectorAll("[data-rx-child]"))) {
+  const placeholders = [];
+  for (const root of Array.isArray(block) ? block : [block]) {
+    if (root.nodeType !== 1) continue;
+    if (Array.isArray(block) && root.hasAttribute("data-rx-child")) placeholders.push(root);
+    placeholders.push(...root.querySelectorAll("[data-rx-child]"));
+  }
+  for (const placeholder of placeholders) {
     const id = placeholder.getAttribute("data-rx-child");
     const pending = pendingClientChildren.get(id);
     if (!pending) continue;

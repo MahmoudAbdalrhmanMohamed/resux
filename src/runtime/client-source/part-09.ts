@@ -1074,6 +1074,13 @@ function applyPatches(scopeId, patches, options = {}) {
       });
       continue;
     }
+    if (patch.type === "block" && elements.length === 0) {
+      for (const range of findBlockRanges(scopeId + ":" + patch.id)) patchBlockRange(range, patch.value);
+      void mountVueIslands(document);
+      needsLazyImageActivation = true;
+      needsDelegatedEventRegistration = true;
+      continue;
+    }
     elements.forEach((element) => {
       const held = patch.type === "block" && (clientChildRoots.size > 0 || globalThis.__RESUX__?.componentIds) ? holdClientChildrenOfBlock(element) : null;
       if (patch.type === "block" && element.hasAttribute("data-rx-fall")) {

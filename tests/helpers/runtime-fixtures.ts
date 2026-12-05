@@ -70,7 +70,10 @@ export async function createClientRuntimeFixture(
   prefix: string,
   moduleSource: (runtimeUrl: string) => string,
 ): Promise<{ runtimeUrl: string; handlerUrl: string }> {
-  const tempDir = path.join(os.tmpdir(), `${prefix}-${Date.now()}-${runtimeImportCounter + 1}`);
+  // nextRuntimeImportQuery() increments the counter, so two fixtures with the same prefix never share a directory,
+  // even when they are created in the same millisecond. Reading the counter without bumping it let both land in one
+  // directory, where the second would import the first one's cached runtime module.
+  const tempDir = path.join(os.tmpdir(), `${prefix}-${nextRuntimeImportQuery()}`);
   await mkdir(tempDir, { recursive: true });
   const runtimeFile = path.join(tempDir, "runtime-client.mjs");
   const handlerFile = path.join(tempDir, "handler.mjs");

@@ -18,6 +18,18 @@ export interface SitemapOptions {
   lastmod?: string | false;
 }
 
+/** One `hreflang` alternate of a page: the language code and the absolute URL. */
+export interface SitemapAlternate {
+  hreflang: string;
+  href: string;
+}
+
+/** A sitemap entry: a path, with the alternates of the same page in other locales when the app has them. */
+export interface SitemapEntry {
+  path: string;
+  alternates?: SitemapAlternate[];
+}
+
 export interface RobotsOptions {
   siteUrl: string;
   /** Paths to disallow for every crawler. */
@@ -83,19 +95,36 @@ export function resolveSitemapPaths(routes: string[], options: SitemapOptions): 
   return [...new Set(known)].sort();
 }
 
-/** A sitemap for the given paths. `lastmod` is written only when it is a date string. */
-export function buildSitemapXml(paths: string[], options: SitemapOptions): string {
+const absoluteUrl = (origin: string, route: string): string => `${origin}${route === "/" ? "/" : route}`;
+
+/**
+ * A sitemap for the given paths. `lastmod` is written only when it is a date string. An entry that carries
+ * alternates gets one `<xhtml:link rel="alternate">` per language, itself included, which is what search engines
+ * expect for a translated page.
+ */
+export function buildSitemapXml(entries: Array<string | SitemapEntry>, options: SitemapOptions): string {
   const origin = normalizeOrigin(options.siteUrl);
   const lastmod = typeof options.lastmod === "string" && options.lastmod.trim() ? options.lastmod.trim() : "";
-  const urls = paths.map((route) => {
-    const loc = escapeXml(`${origin}${route === "/" ? "/" : route}`);
-    return lastmod
-      ? `  <url><loc>${loc}</loc><lastmod>${escapeXml(lastmod)}</lastmod></url>`
-      : `  <url><loc>${loc}</loc></url>`;
+  const normalized: SitemapEntry[] = entries.map((entry) => (typeof entry === "string" ? { path: entry } : entry));
+  const hasAlternates = normalized.some((entry) => entry.alternates && entry.alternates.length > 0);
+  const urls = normalized.map((entry) => {
+    const loc = escapeXml(absoluteUrl(origin, entry.path));
+    const parts = [`<loc>${loc}</loc>`];
+    if (lastmod) {
+      parts.push(`<lastmod>${escapeXml(lastmod)}</lastmod>`);
+    }
+    for (const alternate of entry.alternates ?? []) {
+      parts.push(
+        `<xhtml:link rel="alternate" hreflang="${escapeXml(alternate.hreflang)}" href="${escapeXml(alternate.href)}"/>`,
+      );
+    }
+    return `  <url>${parts.join("")}</url>`;
   });
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    hasAlternates
+      ? '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">'
+      : '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
     ...urls,
     "</urlset>",
     "",

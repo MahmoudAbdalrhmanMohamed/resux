@@ -98,23 +98,58 @@ describe("buildRobotsTxt", () => {
   });
 });
 
+describe("hreflang alternates", () => {
+  it("lists every locale of a page on each of its URLs, itself included", () => {
+    const xml = buildSitemapXml([
+      { path: "/about", alternates: [
+        { hreflang: "ar", href: "https://example.com/ar/about" },
+        { hreflang: "en", href: "https://example.com/about" },
+      ] },
+      "/plain",
+    ], options);
+    expect(xml).toContain('xmlns:xhtml="http://www.w3.org/1999/xhtml"');
+    expect(xml).toContain('<xhtml:link rel="alternate" hreflang="ar" href="https://example.com/ar/about"/>');
+    expect(xml).toContain('<xhtml:link rel="alternate" hreflang="en" href="https://example.com/about"/>');
+    expect(xml).toContain("  <url><loc>https://example.com/plain</loc></url>");
+  });
+
+  it("keeps the plain urlset namespace when nothing is translated", () => {
+    expect(buildSitemapXml(["/a"], options)).not.toContain("xhtml");
+  });
+});
+
 describe("resux:seo module wiring", () => {
-  it("writes sitemap.xml and robots.txt from the compiled routes", async () => {
-    const { mkdtemp, readFile, rm } = await import("node:fs/promises");
-    const os = await import("node:os");
-    const path = await import("node:path");
-    const seoModule = (await import("../src/seo/index.js")).default as any;
+  const makeContext = (options: Record<string, unknown>, buildDir: string) => {
     const hooks = new Map<string, (payload: unknown) => unknown>();
     const context = {
+      rootDir: buildDir,
+      buildDir,
+      options,
       hook(name: string, handler: (payload: unknown) => unknown) {
         hooks.set(name, handler);
       },
     };
-    await seoModule.setup({ ...seoModule.defaults, siteUrl: "https://example.com", lastmod: "2026-12-05" }, context);
-    await hooks.get("pages:resolved")!({ pages: [{ path: "/" }, { path: "/blog" }, { path: "/404" }, { path: "/blog/[slug]" }] });
-    const dir = await mkdtemp(path.join(os.tmpdir(), "resux-seo-"));
+    return { hooks, context };
+  };
+
+  it("writes both files into a registered public asset directory", async () => {
+    const { mkdtemp, readFile, rm } = await import("node:fs/promises");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const seoModule = (await import("../src/seo/index.js")).default as any;
+    const buildDir = await mkdtemp(path.join(os.tmpdir(), "resux-seo-build-"));
     try {
-      await hooks.get("nitro:build:public-assets")!({ publicDir: dir });
+      const { hooks, context } = makeContext({}, buildDir);
+      await seoModule.setup({ ...seoModule.defaults, siteUrl: "https://example.com", lastmod: "2026-12-05" }, context);
+      await hooks.get("pages:resolved")!({
+        pages: [
+          { id: "r0", path: "/" },
+          { id: "r1", path: "/blog" },
+          { id: "r2", path: "/404" },
+          { id: "r3", path: "/blog/[slug]" },
+        ],
+      });
+      const dir = path.join(buildDir, "public");
       const sitemap = await readFile(path.join(dir, "sitemap.xml"), "utf8");
       const robots = await readFile(path.join(dir, "robots.txt"), "utf8");
       expect(sitemap).toContain("<loc>https://example.com/</loc>");
@@ -124,7 +159,37 @@ describe("resux:seo module wiring", () => {
       expect(sitemap).toContain("<lastmod>2026-12-05</lastmod>");
       expect(robots).toContain("Sitemap: https://example.com/sitemap.xml");
     } finally {
-      await rm(dir, { recursive: true, force: true });
+      await rm(buildDir, { recursive: true, force: true });
+    }
+  });
+
+  it("groups the locale variants of one page into alternates", async () => {
+    const { mkdtemp, readFile, rm } = await import("node:fs/promises");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const seoModule = (await import("../src/seo/index.js")).default as any;
+    const buildDir = await mkdtemp(path.join(os.tmpdir(), "resux-seo-i18n-"));
+    try {
+      const { hooks, context } = makeContext(
+        { i18n: { defaultLocale: "en", locales: [{ code: "en" }, { code: "ar" }], strategy: "prefix_except_default" } },
+        buildDir,
+      );
+      await seoModule.setup({ ...seoModule.defaults, siteUrl: "https://example.com", lastmod: "2026-12-05" }, context);
+      await hooks.get("pages:resolved")!({
+        pages: [
+          { id: "p-about", path: "/about" },
+          { id: "p-about", path: "/ar/about" },
+          { id: "p-blog", path: "/blog" },
+          { id: "p-blog", path: "/ar/blog" },
+        ],
+      });
+      const sitemap = await readFile(path.join(buildDir, "public", "sitemap.xml"), "utf8");
+      expect(sitemap).toContain('<xhtml:link rel="alternate" hreflang="ar" href="https://example.com/ar/about"/>');
+      expect(sitemap).toContain('<xhtml:link rel="alternate" hreflang="en" href="https://example.com/about"/>');
+      expect(sitemap).toContain('<xhtml:link rel="alternate" hreflang="ar" href="https://example.com/ar/blog"/>');
+      expect(sitemap.match(/<url>/g)!.length).toBe(4);
+    } finally {
+      await rm(buildDir, { recursive: true, force: true });
     }
   });
 

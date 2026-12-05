@@ -1,10 +1,16 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdirSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
+import { defineResuxModule, type ResuxModuleContext } from "../runtime/index.js";
+import { normalizeI18nRuntimeConfig, resolveI18nRoute } from "../i18n/shared.js";
 import {
-  defineResuxModule,
-  type ResuxModuleContext,
-} from "../runtime/index.js";
-import { buildRobotsTxt, buildSitemapXml, resolveSitemapPaths, type RobotsOptions, type SitemapOptions } from "./sitemap.js";
+  buildRobotsTxt,
+  buildSitemapXml,
+  resolveSitemapPaths,
+  type RobotsOptions,
+  type SitemapEntry,
+  type SitemapOptions,
+} from "./sitemap.js";
 
 export interface ResuxSeoModuleOptions {
   /** Absolute origin of the site, for example `https://example.com`. Without it neither file is written. */
@@ -23,13 +29,51 @@ export interface ResuxSeoModuleOptions {
   allow?: string[];
 }
 
-const pagePaths = (pages: Array<Record<string, unknown>>): string[] =>
+const pageRecords = (pages: Array<Record<string, unknown>>): Array<{ id: string; path: string }> =>
   pages
-    .map((page) => (typeof page.path === "string" ? page.path : ""))
-    .filter((value): value is string => value.length > 0);
+    .map((page) => ({
+      id: typeof page.id === "string" ? page.id : "",
+      path: typeof page.path === "string" ? page.path : "",
+    }))
+    .filter((page) => page.path.length > 0);
 
 const isEnabled = (value: boolean | undefined, siteUrl: string): boolean =>
   value === undefined ? siteUrl.length > 0 : value;
+
+/**
+ * Sitemap entries: the kept paths, each with the alternates of the same page in the other locales when the app
+ * configures `resux:i18n`. Locale variants are grouped by the path they share once the locale prefix is removed.
+ */
+function buildEntries(
+  pages: Array<{ id: string; path: string }>,
+  options: SitemapOptions,
+  i18n: ReturnType<typeof normalizeI18nRuntimeConfig>,
+): SitemapEntry[] {
+  const kept = new Set(resolveSitemapPaths(pages.map((page) => page.path), options));
+  const origin = options.siteUrl.trim().replace(/\/+$/, "");
+  const variantsByBase = new Map<string, Array<{ path: string; locale: string }>>();
+  if (i18n) {
+    for (const route of kept) {
+      const resolved = resolveI18nRoute(route, i18n);
+      const list = variantsByBase.get(resolved.basePath) ?? [];
+      list.push({ path: route, locale: resolved.locale.code });
+      variantsByBase.set(resolved.basePath, list);
+    }
+  }
+  return [...kept].sort().map((route) => {
+    const resolved = i18n ? resolveI18nRoute(route, i18n) : null;
+    const variants = resolved ? variantsByBase.get(resolved.basePath) ?? [] : [];
+    const alternates = variants.length > 1
+      ? variants
+        .map((variant) => ({
+          hreflang: variant.locale,
+          href: `${origin}${variant.path === "/" ? "/" : variant.path}`,
+        }))
+        .sort((left, right) => left.hreflang.localeCompare(right.hreflang))
+      : [];
+    return alternates.length > 0 ? { path: route, alternates } : { path: route };
+  });
+}
 
 export default /* @__PURE__ */ defineResuxModule<ResuxSeoModuleOptions>({
   defaults: {
@@ -48,25 +92,23 @@ export default /* @__PURE__ */ defineResuxModule<ResuxSeoModuleOptions>({
     if (!siteUrl) {
       return;
     }
-
     const sitemapEnabled = isEnabled(options.sitemap, siteUrl);
     const robotsEnabled = isEnabled(options.robots, siteUrl);
     if (!sitemapEnabled && !robotsEnabled) {
       return;
     }
 
-    let routes: string[] = [];
+    // Both files go into the build's generated public directory, which Nitro serves like `public/` on every target,
+    // static included, because it is indexed at build time rather than after it.
+    const publicDir = path.join(resux.buildDir, "public");
+    mkdirSync(publicDir, { recursive: true });
 
-    resux.hook("pages:resolved", (payload) => {
-      const pages = (payload as { pages?: Array<Record<string, unknown>> }).pages ?? [];
-      routes = pagePaths(pages);
-    });
+    const i18nConfig = normalizeI18nRuntimeConfig(
+      (resux.options as Record<string, unknown> | undefined)?.i18n ?? null,
+    );
 
-    resux.hook("nitro:build:public-assets", async (payload) => {
-      const publicDir = String((payload as { publicDir?: string }).publicDir ?? "");
-      if (!publicDir) {
-        return;
-      }
+    resux.hook("pages:resolved", async (payload) => {
+      const pages = pageRecords(((payload as { pages?: Array<Record<string, unknown>> }).pages ?? []));
       const lastmod = options.lastmod === false
         ? false
         : typeof options.lastmod === "string"
@@ -85,11 +127,9 @@ export default /* @__PURE__ */ defineResuxModule<ResuxSeoModuleOptions>({
         allow: options.allow,
         sitemap: sitemapEnabled,
       };
-
-      await mkdir(publicDir, { recursive: true });
       if (sitemapEnabled) {
-        const paths = resolveSitemapPaths(routes, sitemapOptions);
-        await writeFile(path.join(publicDir, "sitemap.xml"), buildSitemapXml(paths, sitemapOptions), "utf8");
+        const entries = buildEntries(pages, sitemapOptions, i18nConfig);
+        await writeFile(path.join(publicDir, "sitemap.xml"), buildSitemapXml(entries, sitemapOptions), "utf8");
       }
       if (robotsEnabled) {
         await writeFile(path.join(publicDir, "robots.txt"), buildRobotsTxt(robotsOptions), "utf8");

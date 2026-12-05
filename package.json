@@ -68,6 +68,7 @@
     "./build": { "types": "./dist/build/index.d.ts", "import": "./dist/build/index.js", "default": "./dist/build/index.js" },
     "./create": { "types": "./dist/create.d.ts", "import": "./dist/create.js", "default": "./dist/create.js" },
     "./i18n": { "types": "./dist/i18n/index.d.ts", "import": "./dist/i18n/index.js", "default": "./dist/i18n/index.js" },
+    "./seo": { "types": "./dist/seo/index.d.ts", "import": "./dist/seo/index.js", "default": "./dist/seo/index.js" },
     "./ui": { "types": "./dist/ui/index.d.ts", "import": "./dist/ui/index.js", "default": "./dist/ui/index.js" },
     "./icons": { "types": "./dist/icons/index.d.ts", "import": "./dist/icons/index.js", "default": "./dist/icons/index.js" },
     "./fonts": { "types": "./dist/fonts/index.d.ts", "import": "./dist/fonts/index.js", "default": "./dist/fonts/index.js" },

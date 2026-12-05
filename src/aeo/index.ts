@@ -1,5 +1,5 @@
 import { mkdirSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   defineResuxModule,
@@ -20,7 +20,7 @@ import {
   type AeoBreadcrumbItem,
   type AeoFaqItem,
 } from "./jsonld.js";
-import { buildLlmsTxt, type LlmsTxtEntry } from "./llms.js";
+import { buildLlmsFullTxt, buildLlmsTxt, htmlToText, type LlmsTxtEntry } from "./llms.js";
 
 export interface ResuxAeoModuleOptions {
   /** Absolute origin of the site, for example `https://example.com`. Without it the module does nothing. */
@@ -144,6 +144,35 @@ export default /* @__PURE__ */ defineResuxModule<ResuxAeoModuleOptions>({
     resux.addHead({ script: [jsonLdScript(organization), jsonLdScript(website)] });
     resux.extendRuntimeConfig({ public: { aeo: { siteUrl: origin, name } } });
 
+    if (options.llmsFullTxt !== false) {
+      // Runs after the Nitro build, when the prerendered HTML is on disk. Writing at build:done loses the file: Nitro
+      // replaces .output/public afterwards.
+      resux.hook("build:finished", async (payload) => {
+        const { appRoot } = payload as { appRoot: string };
+        const outputPublic = path.join(appRoot, ".output", "public");
+        const files = await collectHtmlFiles(outputPublic);
+        if (files.length === 0) {
+          console.log(
+            "[resux:aeo] No rendered HTML in .output/public, so llms-full.txt was not written. "
+            + "This target renders per request; the server handler serves the full text instead.",
+          );
+          return;
+        }
+        const pages: Array<{ path: string; text: string }> = [];
+        for (const file of files.sort()) {
+          pages.push({ path: routeFromFile(outputPublic, file), text: htmlToText(await readFile(file, "utf8")) });
+        }
+        await writeFile(path.join(outputPublic, "llms-full.txt"), buildLlmsFullTxt({
+          name,
+          summary: options.description,
+          siteUrl: origin,
+          pages,
+        }), "utf8");
+        const rendered = pages.filter((page) => page.text.length > 0).length;
+        console.log(`[resux:aeo] llms-full.txt: ${rendered} rendered page(s) of ${pages.length}`);
+      });
+    }
+
     if (options.llmsTxt === false) {
       return;
     }
@@ -161,3 +190,29 @@ export default /* @__PURE__ */ defineResuxModule<ResuxAeoModuleOptions>({
 
   },
 });
+
+/** Route path for a file under the public directory: `index.html` is the directory route. */
+function routeFromFile(publicDir: string, file: string): string {
+  const relative = path.relative(publicDir, file).split(path.sep).join("/");
+  const withoutIndex = relative.replace(/(^|\/)index\.html$/, "");
+  const withoutExtension = withoutIndex.replace(/\.html$/, "");
+  return `/${withoutExtension}`.replace(/\/+$/, "") || "/";
+}
+
+async function collectHtmlFiles(dir: string, found: string[] = []): Promise<string[]> {
+  let entries;
+  try {
+    entries = await readdir(dir, { withFileTypes: true });
+  } catch {
+    return found;
+  }
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      await collectHtmlFiles(full, found);
+    } else if (entry.name.endsWith(".html")) {
+      found.push(full);
+    }
+  }
+  return found;
+}

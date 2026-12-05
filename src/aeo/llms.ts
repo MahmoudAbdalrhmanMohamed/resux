@@ -52,3 +52,55 @@ export function buildLlmsTxt(options: LlmsTxtOptions): string {
   }
   return `${lines.join("\n")}\n`;
 }
+
+export interface LlmsFullPage {
+  path: string;
+  text: string;
+}
+
+export interface LlmsFullTxtOptions {
+  name: string;
+  summary?: string;
+  siteUrl: string;
+  pages: LlmsFullPage[];
+}
+
+/** Visible text of a rendered page: scripts, styles and tags removed, whitespace collapsed. */
+export function htmlToText(html: string): string {
+  const withoutHidden = html
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ");
+  const main = withoutHidden.match(/<main[^>]*>([\s\S]*?)<\/main>/i)?.[1] ?? withoutHidden;
+  return main
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * The whole site in one file, built from pages that were actually rendered, never from a template or a guess. A page
+ * with no visible text is left out: an empty section tells a reader the page is empty, which is a lie about a page that
+ * simply had not rendered.
+ */
+export function buildLlmsFullTxt(options: LlmsFullTxtOptions): string {
+  const lines: string[] = [`# ${options.name.trim()}`];
+  const summary = options.summary?.trim();
+  if (summary) {
+    lines.push("", `> ${summary}`);
+  }
+  const pages = options.pages
+    .map((page) => ({ path: page.path, text: page.text.trim() }))
+    .filter((page) => page.text.length > 0)
+    .sort((left, right) => left.path.localeCompare(right.path));
+  for (const page of pages) {
+    lines.push("", `## ${page.path === "/" ? "/" : page.path}`, "", page.text);
+  }
+  return `${lines.join("\n")}\n`;
+}

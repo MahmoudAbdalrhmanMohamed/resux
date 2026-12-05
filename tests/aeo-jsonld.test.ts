@@ -8,7 +8,7 @@ import {
   buildWebsiteJsonLd,
   jsonLdScript,
 } from "../src/aeo/jsonld.js";
-import { buildLlmsTxt } from "../src/aeo/llms.js";
+import { buildLlmsFullTxt, buildLlmsTxt, htmlToText } from "../src/aeo/llms.js";
 
 const siteUrl = "https://example.com";
 
@@ -181,5 +181,31 @@ describe("resux:aeo module wiring", () => {
     });
     expect(hooks.size).toBe(0);
     expect(head).toHaveLength(0);
+  });
+});
+
+describe("llms-full.txt", () => {
+  it("reads the visible text of a rendered page", () => {
+    const text = htmlToText(
+      "<html><head><style>body{}</style><script>var x = 1;</script></head>"
+      + "<body><nav>menu</nav><main><h1>Hello</h1><p>Body &amp; more.</p></main></body></html>",
+    );
+    expect(text).toBe("Hello Body & more.");
+    expect(text).not.toContain("menu");
+    expect(text).not.toContain("var x");
+  });
+
+  it("writes one section per rendered page, in path order, and leaves empty pages out", () => {
+    const file = buildLlmsFullTxt({
+      name: "Acme",
+      summary: "We ship things.",
+      siteUrl,
+      pages: [{ path: "/docs", text: "Docs text." }, { path: "/", text: "Home text." }, { path: "/blank", text: "   " }],
+    });
+    expect(file.startsWith("# Acme\n\n> We ship things.\n")).toBe(true);
+    expect(file).toContain("## /\n\nHome text.");
+    expect(file).toContain("## /docs\n\nDocs text.");
+    expect(file).not.toContain("/blank");
+    expect(file.indexOf("## /\n")).toBeLessThan(file.indexOf("## /docs"));
   });
 });

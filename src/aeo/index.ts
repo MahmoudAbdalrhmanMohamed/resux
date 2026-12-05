@@ -32,6 +32,11 @@ export interface ResuxAeoModuleOptions {
   sameAs?: string[];
   /** Write `llms.txt` from the route manifest. Defaults to true. */
   llmsTxt?: boolean;
+  /**
+   * Write `llms-full.txt` from the rendered pages. Defaults to true. Needs the rendered HTML, which a build does not
+   * have until Nitro has prerendered, so the writer has to run after the Nitro build; see the module notes.
+   */
+  llmsFullTxt?: boolean;
   /** Per-page summaries for `llms.txt`, keyed by path. */
   pages?: Record<string, { title?: string; description?: string }>;
 }
@@ -111,6 +116,7 @@ export default /* @__PURE__ */ defineResuxModule<ResuxAeoModuleOptions>({
     logo: "",
     sameAs: [],
     llmsTxt: true,
+    llmsFullTxt: true,
     pages: {},
   },
   setup(options, resux: ResuxModuleContext) {
@@ -152,5 +158,6 @@ export default /* @__PURE__ */ defineResuxModule<ResuxAeoModuleOptions>({
       const file = buildLlmsTxt({ name, summary: options.description, siteUrl: origin, entries });
       await writeFile(path.join(publicDir, "llms.txt"), file, "utf8");
     });
+
   },
 });

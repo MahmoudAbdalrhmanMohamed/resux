@@ -67,9 +67,15 @@ export async function scanAiDelivery(publicDir: string): Promise<AiDeliveryRepor
   return { rows, empty: rows.filter((row) => row.content === "empty").length };
 }
 
-export function formatAiDeliveryReport(report: AiDeliveryReport): string {
+export function formatAiDeliveryReport(report: AiDeliveryReport, bypassAgents: string[] = []): string {
+  const bypassNote = bypassAgents.length === 0
+    ? []
+    : [`[resux:geo] robots.txt cannot stop ${bypassAgents.join(", ")}: their operators document that they may not follow it.`];
   if (report.rows.length === 0) {
-    return "[resux:geo] No rendered HTML in .output/public. This target renders per request, so there is no build-time HTML to check.";
+    return [
+      "[resux:geo] No rendered HTML in .output/public. This target renders per request, so there is no build-time HTML to check.",
+      ...bypassNote,
+    ].join("\n");
   }
   const width = Math.max(5, ...report.rows.map((row) => row.route.length));
   const lines = [
@@ -80,6 +86,7 @@ export function formatAiDeliveryReport(report: AiDeliveryReport): string {
     report.empty === 0
       ? `[resux:geo] ${report.rows.length} page(s), all carry text in their HTML.`
       : `[resux:geo] ${report.empty} of ${report.rows.length} page(s) have no text in their HTML: a crawler that does not run JavaScript sees them empty.`,
+    ...bypassNote,
   ];
   return lines.join("\n");
 }

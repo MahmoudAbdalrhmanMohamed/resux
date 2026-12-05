@@ -1,3 +1,5 @@
+import { boundedStem } from "./wordBoundary.js";
+
 export const SCAM_FRAUD_PATTERNS = [
   /phishing/i,
   /card[\s_-]?stealer/i,
@@ -14,7 +16,10 @@ export const SCAM_FRAUD_PATTERNS = [
   /counterfeit[\s_-]?goods/i,
   /stolen[\s_-]?card/i,
   /\bcarding[\s_-]?(?:forum|site|method|tutorial|guide|group|shop|cashout|clone|bin|tool|software|cvv|hack|carder)\b/i,
-  /dumps/i,
+  // Word-bounded: a plain substring also matched "dumpster" (Font Awesome's .fa-dumpster icon classes, waste
+  // services). "dumps" as its own word, in a compound the text marks ("card-dumps", "CardDumps") or glued to a
+  // card-fraud word ("carddumps", "dumpsshop") still matches.
+  boundedStem("dumps", { prefixes: ["card", "cc", "cvv", "bank", "atm", "track", "ssn", "fullz"], suffixes: ["shop", "store", "market", "sale", "forsale", "seller", "online"] }),
   /cvv[\s_-]?shop/i
 ];
 

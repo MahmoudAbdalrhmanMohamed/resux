@@ -1,3 +1,4 @@
+import { robotsBypassAgents } from "./geo/crawlers.js";
 import { formatAiDeliveryReport, scanAiDelivery } from "./geo/delivery.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import { readdirSync, statSync, watch } from "node:fs";
@@ -524,7 +525,8 @@ export async function runResuxCli(args: string[]): Promise<void> {
           }
         }
         if (aiDelivery) {
-          console.log(`\nAI delivery\n${formatAiDeliveryReport(aiDelivery)}`);
+          // The check does not load the app config, so it cannot know the policy; the note about agents robots.txt cannot stop applies to any policy but "open".
+          console.log(`\nAI delivery\n${formatAiDeliveryReport(aiDelivery, robotsBypassAgents("closed"))}`);
         }
       }
       if (!report.ok) {

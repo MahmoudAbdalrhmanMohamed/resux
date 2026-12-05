@@ -8,7 +8,7 @@ import {
 import { buildRobotsTxt } from "../seo/sitemap.js";
 import { mkdirSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
-import { isAiCrawlerPolicy, resolveAiCrawlerGroups, type AiCrawlerPolicy } from "./crawlers.js";
+import { isAiCrawlerPolicy, resolveAiCrawlerGroups, robotsBypassAgents, type AiCrawlerPolicy } from "./crawlers.js";
 import { formatAiDeliveryReport, scanAiDelivery } from "./delivery.js";
 
 export { AI_CRAWLERS, resolveAiCrawlerGroups, type AiCrawlerPolicy } from "./crawlers.js";
@@ -55,7 +55,7 @@ export default /* @__PURE__ */ defineResuxModule<ResuxGeoModuleOptions>({
     if (options.deliveryReport !== false) {
       resux.hook("build:finished", async (payload) => {
         const { appRoot } = payload as { appRoot: string };
-        console.log(formatAiDeliveryReport(await scanAiDelivery(path.join(appRoot, ".output", "public"))));
+        console.log(formatAiDeliveryReport(await scanAiDelivery(path.join(appRoot, ".output", "public")), robotsBypassAgents(policy)));
       });
     }
   },

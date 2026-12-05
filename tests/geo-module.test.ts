@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { AI_CRAWLERS, resolveAiCrawlerGroups } from "../src/geo/crawlers.js";
+import { AI_CRAWLERS, resolveAiCrawlerGroups, robotsBypassAgents } from "../src/geo/crawlers.js";
 import { analyzeHtml, formatAiDeliveryReport, scanAiDelivery } from "../src/geo/delivery.js";
 import { buildRobotsTxt } from "../src/seo/sitemap.js";
 
@@ -57,6 +57,40 @@ describe("resux:geo crawler policy", () => {
   it("lists each crawler once", () => {
     const names = AI_CRAWLERS.map((crawler) => crawler.userAgent);
     expect(new Set(names).size).toBe(names.length);
+  });
+});
+
+describe("resux:geo answer-time agents", () => {
+  const answer = ["OAI-SearchBot", "ChatGPT-User", "PerplexityBot", "Claude-SearchBot", "Claude-User", "Perplexity-User", "Amzn-SearchBot", "Amzn-User", "Meta-ExternalFetcher"];
+
+  it("classifies the search and user-triggered agents as answer-time", () => {
+    for (const name of answer) {
+      expect(AI_CRAWLERS.find((crawler) => crawler.userAgent === name)?.purpose, name).toBe("answer");
+    }
+    expect(AI_CRAWLERS.filter((crawler) => crawler.purpose === "answer")).toHaveLength(answer.length);
+  });
+
+  it("search-only allows every answer-time agent, closed blocks every one", () => {
+    const searchOnly = buildRobotsTxt({ siteUrl: "https://example.com", groups: resolveAiCrawlerGroups("search-only") });
+    const closed = buildRobotsTxt({ siteUrl: "https://example.com", groups: resolveAiCrawlerGroups("closed") });
+    for (const name of answer) {
+      expect(searchOnly, name).toContain(`User-agent: ${name}\nAllow: /`);
+      expect(closed, name).toContain(`User-agent: ${name}\nDisallow: /`);
+    }
+  });
+
+  it("names the agents whose operators say they may not follow robots.txt, and only under a policy", () => {
+    expect(robotsBypassAgents("open")).toEqual([]);
+    expect(robotsBypassAgents("search-only")).toEqual(["Amzn-User", "Meta-ExternalFetcher"]);
+    expect(robotsBypassAgents("closed")).toEqual(["Amzn-User", "Meta-ExternalFetcher"]);
+  });
+
+  it("says so in the delivery report, with and without built HTML", () => {
+    const empty = formatAiDeliveryReport({ rows: [], empty: 0 }, ["Amzn-User", "Meta-ExternalFetcher"]);
+    expect(empty).toContain("robots.txt cannot stop Amzn-User, Meta-ExternalFetcher");
+    const withRows = formatAiDeliveryReport({ rows: [analyzeHtml("/", "<main>Hi there</main>")], empty: 0 }, ["Amzn-User"]);
+    expect(withRows).toContain("robots.txt cannot stop Amzn-User");
+    expect(formatAiDeliveryReport({ rows: [], empty: 0 })).not.toContain("cannot stop");
   });
 });
 

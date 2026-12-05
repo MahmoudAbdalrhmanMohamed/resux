@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -21,6 +21,8 @@ import {
   type AeoFaqItem,
 } from "./jsonld.js";
 import { buildLlmsFullTxt, buildLlmsTxt, htmlToText, type LlmsTxtEntry } from "./llms.js";
+
+export { buildLlmsFullTxt, buildLlmsTxt, htmlToText } from "./llms.js";
 
 export interface ResuxAeoModuleOptions {
   /** Absolute origin of the site, for example `https://example.com`. Without it the module does nothing. */
@@ -145,6 +147,53 @@ export default /* @__PURE__ */ defineResuxModule<ResuxAeoModuleOptions>({
     resux.extendRuntimeConfig({ public: { aeo: { siteUrl: origin, name } } });
 
     if (options.llmsFullTxt !== false) {
+      // Server targets render per request, so no prerendered HTML exists at build time. The module contributes a Nitro
+      // route through the `nitro:handlers` hook: it renders each route once through Nitro's in-process $fetch, builds
+      // the text with the same builder the static path uses, and caches it for the process. On a static target the
+      // file written below at build:finished is served as a public asset ahead of this route.
+      let routes: string[] = [];
+      resux.hook("pages:resolved", (payload) => {
+        routes = pageRecords((payload as { pages?: Array<Record<string, unknown>> }).pages ?? []).map((page) => page.path);
+      });
+      resux.hook("nitro:handlers", (payload) => {
+        const appRoot = path.dirname(resux.buildDir);
+        const file = path.join(appRoot, ".resux-nitro", "modules", "aeo-llms-full.mjs");
+        mkdirSync(path.dirname(file), { recursive: true });
+        writeFileSync(
+          file,
+          `import { buildLlmsFullTxt, htmlToText } from "resuxjs/aeo";
+
+const ROUTES = ${JSON.stringify(routes)};
+const NAME = ${JSON.stringify(name)};
+const SUMMARY = ${JSON.stringify(options.description ?? "")};
+const SITE_URL = ${JSON.stringify(origin)};
+let cached = null;
+
+export default async function aeoLlmsFullHandler(event) {
+  if (cached === null) {
+    const pages = [];
+    for (const route of ROUTES) {
+      try {
+        const html = await $fetch(route, { responseType: "text" });
+        pages.push({ path: route, text: htmlToText(html) });
+      } catch {
+        // A route that cannot be rendered (a dynamic route, an error page) is left out rather than written empty.
+      }
+    }
+    cached = buildLlmsFullTxt({ name: NAME, summary: SUMMARY, siteUrl: SITE_URL, pages });
+  }
+  event.node.res.setHeader("content-type", "text/plain; charset=utf-8");
+  return cached;
+}
+`,
+          "utf8",
+        );
+        (payload as { handlers: Array<{ route: string; handler: string }> }).handlers.push({
+          route: "/llms-full.txt",
+          handler: file,
+        });
+      });
+
       // Runs after the Nitro build, when the prerendered HTML is on disk. Writing at build:done loses the file: Nitro
       // replaces .output/public afterwards.
       resux.hook("build:finished", async (payload) => {
@@ -154,12 +203,12 @@ export default /* @__PURE__ */ defineResuxModule<ResuxAeoModuleOptions>({
         if (files.length === 0) {
           console.log(
             "[resux:aeo] No rendered HTML in .output/public, so llms-full.txt was not written. "
-            + "This target renders per request; the server handler serves the full text instead.",
+            + "This target renders per request; /llms-full.txt is served by the request-time handler instead.",
           );
           return;
         }
         const pages: Array<{ path: string; text: string }> = [];
-        for (const file of files.sort()) {
+        for (const file of files.sort((left, right) => left.localeCompare(right))) {
           pages.push({ path: routeFromFile(outputPublic, file), text: htmlToText(await readFile(file, "utf8")) });
         }
         await writeFile(path.join(outputPublic, "llms-full.txt"), buildLlmsFullTxt({

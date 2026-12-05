@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { getBuiltinFrameworkStyleSource } from "./index.js";
 import { getStaticResumeBootstrapSource } from "./resume.js";
+import { inlineScriptCspHash } from "../head/csp-hash.js";
 
 /**
  * The `script-src` hash sources of the two inline resume bootstrap scripts Resux can put in a page (one for pages
@@ -30,4 +31,17 @@ export function getResumeBootstrapCspHashes(): string[] {
  */
 export function getBuiltinStyleCspHash(): string {
   return `'sha256-${createHash("sha256").update(getBuiltinFrameworkStyleSource(), "utf8").digest("base64")}'`;
+}
+
+/**
+ * The `script-src` hash source of an inline script you add through `useHead`, `app.head.script` or a module:
+ *
+ *   script-src 'self' ${getInlineScriptCspHash(snippet)}
+ *
+ * Resux drops an inline head script when the page's Content-Security-Policy does not allow it. With this hash in
+ * the policy the script is kept and runs. Pass the same text you give as `innerHTML` (or `textContent`); the hash
+ * is taken over the text as Resux emits it. Change one character of the snippet and the hash changes.
+ */
+export function getInlineScriptCspHash(source: string): string {
+  return inlineScriptCspHash(source);
 }

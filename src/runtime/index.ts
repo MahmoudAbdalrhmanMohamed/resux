@@ -1010,6 +1010,12 @@ function readGlobalClientRouter(): ResuxRouter | null {
 }
 
 export function useRoute(): RouteContext {
+  // Inside a component setup the setup context owns the route; a plain module (a shared composable, a helper imported
+  // by a page) has no app of its own and would otherwise throw. Falls back to the active app for server middleware.
+  const setup = readActiveSetupContext();
+  if (setup) {
+    return setup.useRoute();
+  }
   return useResuxApp().route;
 }
 
@@ -1049,6 +1055,11 @@ export function useRouter(): ResuxRouter {
 }
 
 export function useRuntimeConfig(): RuntimeConfig {
+  // Same rule as useRoute(): inside a component setup the setup context owns the config.
+  const setup = readActiveSetupContext();
+  if (setup) {
+    return setup.useRuntimeConfig();
+  }
   return useResuxApp().$config;
 }
 

@@ -1,3 +1,4 @@
+import { formatAiDeliveryReport, scanAiDelivery } from "./geo/delivery.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import { readdirSync, statSync, watch } from "node:fs";
 import {
@@ -261,6 +262,7 @@ interface CliOptions {
   deployPreset: DeployPreset;
   force: boolean;
   fix: boolean;
+  aiDelivery: boolean;
 }
 
 interface TailwindPipeline {
@@ -469,8 +471,11 @@ export async function runResuxCli(args: string[]): Promise<void> {
       await inspectProject(appRoot, outDir, buildOptions, cliOptions.json, cliOptions.inspectTarget);
     } else if (command === "check") {
       const report = await checkProject(appRoot, outDir, { fix: cliOptions.fix, debug: cliOptions.debug });
+      const aiDelivery = cliOptions.aiDelivery
+        ? await scanAiDelivery(path.join(appRoot, ".output", "public"))
+        : null;
       if (cliOptions.json) {
-        console.log(JSON.stringify(report, null, 2));
+        console.log(JSON.stringify(aiDelivery ? { ...report, aiDelivery } : report, null, 2));
       } else {
         console.log(`Resux check: ${report.ok ? "ok" : "issues found"}`);
         console.log(`Root: ${report.appRoot}`);
@@ -517,6 +522,9 @@ export async function runResuxCli(args: string[]): Promise<void> {
           for (const warning of report.warnings) {
             console.log(`  - ${warning}`);
           }
+        }
+        if (aiDelivery) {
+          console.log(`\nAI delivery\n${formatAiDeliveryReport(aiDelivery)}`);
         }
       }
       if (!report.ok) {
@@ -810,6 +818,7 @@ function readCliOptions(args: string[], command?: string): CliOptions {
   let deployPreset: DeployPreset = "node";
   let force = false;
   let fix = false;
+  let aiDelivery = false;
   const inspectTargets = new Set(["routes", "plugins", "enhancements", "middleware", "imports", "components", "build", "images", "server", "packages", "templates", "bundles", "seo"]);
 
   for (let index = 0; index < args.length; index++) {
@@ -830,6 +839,8 @@ function readCliOptions(args: string[], command?: string): CliOptions {
       force = true;
     } else if (arg === "--fix") {
       fix = true;
+    } else if (arg === "--ai-delivery") {
+      aiDelivery = true;
     } else if (arg === "--port" || arg === "-p") {
       port = readRequiredOptionValue(args[++index], arg);
     } else if (arg.startsWith("--port=")) {
@@ -881,6 +892,7 @@ function readCliOptions(args: string[], command?: string): CliOptions {
     deployPreset,
     force,
     fix,
+    aiDelivery,
   };
 }
 
@@ -3072,6 +3084,7 @@ Options:
   --preset <preset>   Deployment preset for deploy: node, docker, or nitro
   --force             Overwrite existing deployment files
   --fix               Apply safe autofixes for check/dev/build/prepare missing files
+  --ai-delivery       With check: report what a crawler that does not run JavaScript receives for each built page
   -p, --port <port>   Set the server port, default 3000 or PORT
   --host <host>       Set the server host
   -v, --version       Print the Resux version

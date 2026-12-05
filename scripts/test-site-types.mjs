@@ -62,13 +62,16 @@ try {
   }
 
   // Framework APIs: ResuxImg, useAsyncData, resux:i18n.
-  check(/<img[^>]+srcset=/.test(pages.get("/blog")), "/blog ResuxImg renders a srcset");
+  check(/<img[^>]+srcset="[^"]*480w[^"]*1200w/.test(pages.get("/blog")), "/blog ResuxImg renders a srcset with the 480 and 1200 widths");
   check(/<img[^>]+srcset=/.test(pages.get("/portfolio")), "/portfolio ResuxImg renders a srcset");
   check(pages.get("/news").includes("Failed to load") === false && /<article class="card"/.test(pages.get("/news")), "/news renders useAsyncData rows on the server");
   check(/<tr[ >]/.test(pages.get("/admin")), "/admin renders useAsyncData rows on the server");
   const ar = await (await fetch(`${base}/ar/i18n`)).text();
   check(/<html[^>]+dir="rtl"/.test(ar) && /<html[^>]+lang="ar"/.test(ar), "/ar/i18n is lang=ar dir=rtl");
-  check(/href="\/ar\/i18n"/.test(ar) || /href="\/i18n"/.test(ar), "/ar/i18n renders a locale switch link");
+  check(ar.includes("صفحة الترجمة"), "/ar/i18n renders the Arabic messages");
+  check(/href="\/i18n"/.test(ar), "/ar/i18n switchLocalePath('en') links to /i18n");
+  check(/href="\/ar\/i18n"/.test(pages.get("/i18n")), "/i18n switchLocalePath('ar') links to /ar/i18n");
+  check(pages.get("/i18n").includes("Current locale: en"), "/i18n renders the default locale messages");
 
   // Known failing case: a v-for over table rows must not be wrapped in an element the HTML parser
   // removes from the table. This stays red until table-row blocks are fixed.

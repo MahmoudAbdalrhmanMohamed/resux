@@ -1151,7 +1151,6 @@ function resolveClientImageRenderInput(node, scope, locals, scopeId) {
     : readClientBooleanProp(props.lazy, true);
   const lazy = explicitLazy ?? (explicitLoading ? explicitLoading === "lazy" : !priority);
   const loading = explicitLoading || (lazy ? "lazy" : "eager");
-  const deferLazy = explicitLoading === "lazy" || explicitLazy === true;
   const lazyRootMargin = readClientStringProp(props.rootMargin) || "0px 0px";
   const lazyThresholdRaw = Number(props.threshold);
   const lazyThreshold = Number.isFinite(lazyThresholdRaw)
@@ -1167,6 +1166,16 @@ function resolveClientImageRenderInput(node, scope, locals, scopeId) {
   const src = readClientStringProp(props.src)
     || readClientStringProp(props.fallbackSrc ?? props.fallback)
     || "";
+  // Native loading="lazy" needs no script; the runtime lazy path is only for images that need more than that.
+  const needsRuntimeLazy = Boolean(
+    resolveClientPlaceholderSource(props.placeholder)
+    || readClientStringProp(props.fallbackSrc ?? props.fallback)
+    || readClientStringProp(props.placeholderClass)
+    || readClientStringProp(props.placeholderStyle)
+    || props.rootMargin !== undefined
+    || props.threshold !== undefined
+  );
+  const deferLazy = (explicitLoading === "lazy" || explicitLazy === true) && needsRuntimeLazy;
   return {
     src,
     alt: readClientStringProp(props.alt) || "",
@@ -1197,6 +1206,7 @@ function resolveClientImageRenderInput(node, scope, locals, scopeId) {
     ),
     preload,
     deferLazy,
+    needsRuntime: needsRuntimeLazy,
     lazyRootMargin,
     lazyThreshold
   };

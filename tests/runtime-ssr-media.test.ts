@@ -183,7 +183,7 @@ describe("runtime SSR: media", () => {
     ]));
   });
 
-  it("defers explicit lazy image loading until client runtime reveals sources", async () => {
+  it("defers lazy image loading to the client runtime when the image needs it (custom rootMargin)", async () => {
     const page = defineComponent({
       id: "m-image-lazy",
       name: "ImageLazyPage",
@@ -201,6 +201,7 @@ describe("runtime SSR: media", () => {
             { kind: "static", name: "alt", value: "Lazy" },
             { kind: "static", name: "width", value: "320" },
             { kind: "static", name: "loading", value: "lazy" },
+            { kind: "static", name: "rootMargin", value: "0px 0px" },
           ],
           events: [],
           children: [],
@@ -213,6 +214,7 @@ describe("runtime SSR: media", () => {
             { kind: "static", name: "alt", value: "Lazy picture" },
             { kind: "static", name: "formats", value: "avif,webp" },
             { kind: "static", name: "loading", value: "lazy" },
+            { kind: "static", name: "rootMargin", value: "0px 0px" },
             { kind: "static", name: "widths", value: "320,640" },
           ],
           events: [],
@@ -243,6 +245,62 @@ describe("runtime SSR: media", () => {
     expect(result.html).toContain('data-rx-lazy-srcset="/__resux/image?src=%2Fimages%2Flazy-picture.webp&amp;original=%2Fimages%2Flazy-picture.jpg&amp;w=320&amp;q=75&amp;f=webp 320w, /__resux/image?src=%2Fimages%2Flazy-picture.webp&amp;original=%2Fimages%2Flazy-picture.jpg&amp;w=640&amp;q=75&amp;f=webp 640w"');
     expect(result.html).not.toContain('<source type="image/avif" srcset=');
     expect(result.html).not.toContain('<source type="image/webp" srcset=');
+  });
+
+  it("leaves loading=lazy images to the browser: real src, srcset and sizes, no runtime lazy attributes", async () => {
+    const page = defineComponent({
+      id: "m-image-native-lazy",
+      name: "ImageNativeLazyPage",
+      file: "ImageNativeLazyPage.vue",
+      handlers: [],
+      async script() {
+        return {};
+      },
+      template: [
+        {
+          type: "element",
+          tag: "ResuxImg",
+          attrs: [
+            { kind: "static", name: "src", value: "/images/native.jpg" },
+            { kind: "static", name: "alt", value: "Native" },
+            { kind: "static", name: "width", value: "640" },
+            { kind: "static", name: "widths", value: "320,640" },
+            { kind: "static", name: "sizes", value: "(min-width: 768px) 50vw, 100vw" },
+            { kind: "static", name: "loading", value: "lazy" },
+          ],
+          events: [],
+          children: [],
+        },
+        {
+          type: "element",
+          tag: "ResuxPicture",
+          attrs: [
+            { kind: "static", name: "src", value: "/images/native-picture.jpg" },
+            { kind: "static", name: "alt", value: "Native picture" },
+            { kind: "static", name: "formats", value: "webp" },
+            { kind: "static", name: "loading", value: "lazy" },
+            { kind: "static", name: "widths", value: "320,640" },
+          ],
+          events: [],
+          children: [],
+        },
+      ],
+    });
+
+    const result = await renderApp({
+      page,
+      route: { path: "/", params: {}, query: {} },
+      runtimeConfig: { public: { image: { quality: 75 } } },
+    });
+
+    expect(result.html).toContain('loading="lazy"');
+    expect(result.html).toMatch(/<img[^>]+ srcset="[^"]*320w[^"]*640w"/);
+    expect(result.html).toContain('sizes="(min-width: 768px) 50vw, 100vw"');
+    expect(result.html).toMatch(/<source type="image\/webp" srcset="/);
+    expect(result.html).not.toContain("data-rx-lazy");
+    expect(result.html).not.toContain("data-resux-lazy");
+    expect(result.html).not.toContain("R0lGODlhAQABAIAAAAAAAP");
+    expect(result.html).not.toMatch(/data-src(set)?=/);
   });
 
   it("reserves media aspect ratio from explicit width and height to reduce CLS", async () => {

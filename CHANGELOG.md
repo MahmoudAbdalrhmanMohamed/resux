@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+## [1.4.12] - 2026-12-05
+
+Patch release. The Halal response scan is faster, and the built-in layout style no longer needs an inline style attribute.
+
 ### Changed
 
 - The request-time Halal response scan is faster and its default size limit is higher. `halalAI.runtimeScanMaxCharacters` now defaults to 500,000 characters (was 256,000). A body over the limit is still refused, so nothing passes uninspected. Measured on a 950,000-character server-rendered page: the first scan took 6.2 s before and 2.4 s now; scans of later requests for the same body still come from the cache.

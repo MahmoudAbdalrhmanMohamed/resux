@@ -54,3 +54,11 @@ export function cspDirectiveSources(csp: string, names: string[]): string[] | nu
   }
   return null;
 }
+
+/**
+ * Makes inline script text safe to put between `<script>` tags: a closing script tag inside the text would end
+ * the element early. The result is exactly the text the browser hashes for a CSP `'sha256-...'` source.
+ */
+export function escapeScriptContent(source: string): string {
+  return source.replace(/<\/script/gi, "<\\/script");
+}

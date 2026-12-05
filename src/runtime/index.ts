@@ -1,6 +1,7 @@
 import { getQuery as h3GetQuery, readBody as h3ReadBody, setHeader as h3SetHeader } from "h3";
 import { iconRegistry, type IconData } from "../icons/registry.js";
-import { cspDirectiveSources, dedupeHeadScripts } from "../head/utils.js";
+import { cspAllowsInlineScriptHash } from "../head/csp-hash.js";
+import { cspDirectiveSources, dedupeHeadScripts, escapeScriptContent } from "../head/utils.js";
 import {
   buildLocalePath,
   normalizeI18nRuntimeConfig,
@@ -8383,7 +8384,8 @@ function renderHeadScript(
   if (isInline && options.csp) {
     const hasNonce = Boolean(attributes.nonce);
     const inlineAllowed = allowsInlineScriptElementForCsp(options.csp);
-    if (!hasNonce && !inlineAllowed) {
+    // A script the policy allows by its SHA-256 hash is kept: the hash is checked against the text as emitted.
+    if (!hasNonce && !inlineAllowed && !cspAllowsInlineScriptHash(options.csp, escapeScriptContent(content))) {
       return "";
     }
   }
@@ -8412,10 +8414,6 @@ function renderHeadNoscript(entry: Record<string, unknown> | string): string {
     ? ""
     : escapeNoscriptContent(String(entry.innerHTML));
   return `<noscript data-rx-head="true">${links}${raw}</noscript>`;
-}
-
-function escapeScriptContent(source: string): string {
-  return source.replace(/<\/script/gi, "<\\/script");
 }
 
 function escapeNoscriptContent(source: string): string {

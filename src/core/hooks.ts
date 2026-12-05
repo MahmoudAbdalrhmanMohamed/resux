@@ -33,6 +33,11 @@ export interface ResuxHookPayloads {
   "build:finished": { appRoot: string; outDir: string; mode: "build" };
   "build:error": { appRoot: string; outDir: string; mode: "dev" | "build"; error: unknown };
   "nitro:config": { config: Record<string, unknown> };
+  /**
+   * Nitro route handlers contributed by modules. Push entries into `handlers`; they are written into nitro.config.ts
+   * ahead of the Resux catch-all on every build, so a handler whose module stops contributing is dropped.
+   */
+  "nitro:handlers": { handlers: NitroHandlerContribution[] };
   "nitro:init": { appRoot: string };
   "nitro:build:before": { appRoot: string; preset?: string };
   "nitro:build:public-assets": { appRoot: string; publicDir: string };
@@ -111,3 +116,10 @@ export class ResuxHooks {
 export function createResuxHooks(): ResuxHooks {
   return new ResuxHooks();
 }
+
+/** A Nitro route handler a module contributes through the `nitro:handlers` hook. */
+export type NitroHandlerContribution = {
+  route: string;
+  handler: string;
+  method?: string;
+};

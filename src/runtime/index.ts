@@ -1010,6 +1010,12 @@ function readGlobalClientRouter(): ResuxRouter | null {
 }
 
 export function useRoute(): RouteContext {
+  // Inside a component setup the setup context owns the route; a plain module (a shared composable, a helper imported
+  // by a page) has no app of its own and would otherwise throw. Falls back to the active app for server middleware.
+  const setup = readActiveSetupContext();
+  if (setup) {
+    return setup.useRoute();
+  }
   return useResuxApp().route;
 }
 
@@ -1049,6 +1055,11 @@ export function useRouter(): ResuxRouter {
 }
 
 export function useRuntimeConfig(): RuntimeConfig {
+  // Same rule as useRoute(): inside a component setup the setup context owns the config.
+  const setup = readActiveSetupContext();
+  if (setup) {
+    return setup.useRuntimeConfig();
+  }
   return useResuxApp().$config;
 }
 
@@ -8166,6 +8177,31 @@ function mergeHead(entries: HeadEntry[]): HeadEntry {
   merged.meta = dedupeHeadMeta(metaSources);
   merged.link = sortHeadLinksForPriority(merged.link ?? []);
   merged.script = dedupeHeadScripts((merged.script ?? []) as Array<Record<string, unknown>>);
+
+  // One canonical per page and one alternate per language, whatever modules and pages each contribute. The last entry
+  // wins, the same rule the meta tags follow, so a page that sets its own canonical keeps it over a module default.
+  const seenCanonical = new Set<string>();
+  const seenAlternate = new Set<string>();
+  merged.link = [...(merged.link ?? [])].reverse().filter((link) => {
+    const rel = String(link.rel ?? "").toLowerCase();
+    if (rel === "canonical") {
+      if (seenCanonical.size > 0) {
+        return false;
+      }
+      seenCanonical.add(String(link.href ?? ""));
+      return true;
+    }
+    if (rel === "alternate" && typeof link.hreflang === "string") {
+      // Keyed by language alone, not by language and URL: two writers that disagree about the URL for one language is
+      // exactly the duplicate the rule exists to stop, and keeping both would ship conflicting alternates.
+      const key = link.hreflang.toLowerCase();
+      if (seenAlternate.has(key)) {
+        return false;
+      }
+      seenAlternate.add(key);
+    }
+    return true;
+  }).reverse();
 
   return merged;
 }

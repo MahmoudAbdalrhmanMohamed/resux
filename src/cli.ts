@@ -5,7 +5,7 @@ import {
   type IncomingMessage,
   type ServerResponse,
 } from "node:http";
-import { cp, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -428,6 +428,8 @@ export async function runResuxCli(args: string[]): Promise<void> {
 
     if (command === "build") {
       await enforceBuildGuard(appRoot, outDir);
+      // Module-emitted public files are rebuilt from scratch, so a file whose module was removed does not survive the build.
+      await rm(path.join(path.resolve(outDir), "public"), { recursive: true, force: true });
       await runTailwindBuild(appRoot, tailwind, true);
       const result = await runCompilerBuild(appRoot, outDir, {
         ...buildOptions,
@@ -1402,6 +1404,7 @@ function generatedDirectoryPaths(appRoot: string, outDir: string): string[] {
     path.join(absoluteOutDir, "types"),
     path.join(absoluteOutDir, "manifest"),
     path.join(absoluteOutDir, "vite-client"),
+    path.join(absoluteOutDir, "public"),
     resuxNitroDir,
     path.join(resuxNitroDir, "cache"),
     path.join(resuxNitroDir, "types"),
@@ -2034,6 +2037,43 @@ function withImmutableAssetRule(source: string, route: string): string {
   return source.replace(/routeRules\s*:\s*\{/, `routeRules: {\n${rule}`);
 }
 
+// Modules emit public files into `.resux/public`; Nitro only serves a directory listed in `publicAssets`, so the entry is
+// added to configs written by older Resux versions as well. Idempotent: a config that already lists the directory is left alone.
+function withResuxGeneratedPublicAssets(source: string): string {
+  if (/dir:\s*["']\.resux\/public["']/.test(source)) {
+    return source;
+  }
+  const clientEntry = /(\n\s*\{\s*\n\s*dir:\s*["']\.resux\/client["'])/;
+  const entry = `
+    {
+      dir: ".resux/public",
+      baseURL: "/",
+      fallthrough: true
+    },`;
+  if (clientEntry.test(source)) {
+    return source.replace(clientEntry, (match) => `${entry}${match}`);
+  }
+  const list = /publicAssets:\s*\[/;
+  if (list.test(source)) {
+    return source.replace(list, (match) => `${match}${entry}`);
+  }
+  const block = [
+    "",
+    "  publicAssets: [",
+    "    {",
+    '      dir: ".resux/public",',
+    '      baseURL: "/",',
+    "      fallthrough: true",
+    "    }",
+    "  ],",
+  ].join("\n");
+  const opened = /(export\s+default\s+(?:defineNitroConfig\s*\(\s*)?\{)/;
+  if (opened.test(source)) {
+    return source.replace(opened, (match) => `${match}${block}`);
+  }
+  return source;
+}
+
 async function upgradeNitroConfigForResux(configFile: string): Promise<void> {
   let source: string;
   try {
@@ -2079,6 +2119,7 @@ async function upgradeNitroConfigForResux(configFile: string): Promise<void> {
   }
 
   updated = withResuxGeneratedPlugins(updated);
+  updated = withResuxGeneratedPublicAssets(updated);
 
   const cloudflareNodeCompatPattern = /(\bcloudflare\s*:\s*\{[\s\S]*?\bnodeCompat\s*:\s*)(?:true|false)/;
   if (cloudflareNodeCompatPattern.test(updated)) {
@@ -2316,6 +2357,11 @@ export default defineNitroConfig({
     {
       dir: "public",
       baseURL: "/"
+    },
+    {
+      dir: ".resux/public",
+      baseURL: "/",
+      fallthrough: true
     },
     {
       dir: ".resux/client",

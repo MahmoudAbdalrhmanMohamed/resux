@@ -4672,8 +4672,20 @@ const i18nBuiltinModule: BuiltinResuxModule = {
   }
 };
 
+const seoBuiltinModule: BuiltinResuxModule = {
+  async setup(options, resux) {
+    const imported = await import("../seo/index.js");
+    const module = imported.default ?? imported;
+    const setup = getModuleSetup(module);
+    await setup(options, resux);
+  }
+};
+
 const builtinModules: Record<string, BuiltinResuxModule> = {
   i18n: i18nBuiltinModule,
+  seo: seoBuiltinModule,
+  "resuxjs/seo": seoBuiltinModule,
+  "@resuxjs/seo": seoBuiltinModule,
   "resuxjs/i18n": i18nBuiltinModule,
   "@resuxjs/i18n": i18nBuiltinModule,
   security: {

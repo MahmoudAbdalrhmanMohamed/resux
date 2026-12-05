@@ -5096,6 +5096,8 @@ interface ResuxImageRenderInput {
   formats: string[];
   preload: boolean;
   deferLazy: boolean;
+  /** The image needs the runtime (placeholder, fallback, custom root margin or threshold); a plain loading="lazy" image does not. */
+  needsRuntime: boolean;
   lazyRootMargin: string;
   lazyThreshold: number;
   placeholderSrc?: string;
@@ -6404,7 +6406,6 @@ function resolveResuxImageRenderInput(
     : readBooleanProp(props.lazy, true);
   const lazy = explicitLazy ?? (explicitLoading ? explicitLoading === "lazy" : !priority);
   const loading = explicitLoading ?? (lazy ? "lazy" : "eager");
-  const deferLazy = explicitLoading === "lazy" || explicitLazy === true;
   const lazyRootMargin = readStringProp(props.rootMargin) ?? "0px 0px";
   const lazyThresholdRaw = Number(props.threshold);
   const lazyThreshold = Number.isFinite(lazyThresholdRaw)
@@ -6428,6 +6429,18 @@ function resolveResuxImageRenderInput(
   const alt = readStringProp(props.alt) ?? "";
   const placeholderSrc = resolveMediaPlaceholderSource(props.placeholder);
   const fallbackSrc = readStringProp(props.fallbackSrc ?? props.fallback);
+  // The browser lazy-loads a plain <img loading="lazy"> with its real src, srcset and sizes and no script. The runtime
+  // lazy path (placeholder src, data-* attributes, an IntersectionObserver) is only for images that need something
+  // native loading cannot do: a placeholder, a fallback source, or a custom root margin or threshold.
+  const needsRuntimeLazy = Boolean(
+    placeholderSrc
+    || fallbackSrc
+    || readStringProp(props.placeholderClass)
+    || readStringProp(props.placeholderStyle)
+    || props.rootMargin !== undefined
+    || props.threshold !== undefined,
+  );
+  const deferLazy = (explicitLoading === "lazy" || explicitLazy === true) && needsRuntimeLazy;
 
   return {
     src,
@@ -6450,6 +6463,7 @@ function resolveResuxImageRenderInput(
     formats: explicitFormats,
     preload,
     deferLazy,
+    needsRuntime: needsRuntimeLazy,
     lazyRootMargin,
     lazyThreshold,
     placeholderSrc,
@@ -6730,6 +6744,8 @@ function renderResuxImgTag(
 ): string {
   const attrs: string[] = [];
   const isDeferredLazy = input.deferLazy && input.loading.toLowerCase() === "lazy";
+  // A plain loading="lazy" image is loaded by the browser. Without data-resux-img the page does not load the client runtime for it.
+  const nativeLazy = !isDeferredLazy && !input.needsRuntime && input.loading.toLowerCase() === "lazy";
   const placeholderSrc = input.placeholderSrc;
   const placeholderClass = input.placeholderClass;
   const placeholderStyle = input.placeholderStyle;
@@ -6756,8 +6772,8 @@ function renderResuxImgTag(
     loading: input.loading,
     decoding: input.decoding,
     "data-resux-media": "img",
-    "data-resux-img": isDeferredLazy ? "idle" : "loading",
-    ...(!isDeferredLazy ? { "data-resux-loading": "true" } : {}),
+    ...(nativeLazy ? {} : { "data-resux-img": isDeferredLazy ? "idle" : "loading" }),
+    ...(!isDeferredLazy && !nativeLazy ? { "data-resux-loading": "true" } : {}),
     ...(isDeferredLazy ? { "data-rx-lazy-image": "true" } : {}),
     ...(isDeferredLazy ? { "data-resux-lazy": "true" } : {}),
     ...(isDeferredLazy ? { "data-rx-lazy-src": src, "data-src": src } : {}),

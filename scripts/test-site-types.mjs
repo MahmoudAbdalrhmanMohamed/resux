@@ -71,8 +71,11 @@ try {
   }
 
   // Framework APIs: ResuxImg, useAsyncData, resux:i18n.
-  check(/<img[^>]+srcset="[^"]*480w[^"]*1200w/.test(pages.get("/blog")), "/blog ResuxImg renders a srcset with the 480 and 1200 widths");
-  check(/<img[^>]+srcset=/.test(pages.get("/portfolio")), "/portfolio ResuxImg renders a srcset");
+  check(/<img[^>]+ srcset="[^"]*480w[^"]*1200w/.test(pages.get("/blog")), "/blog ResuxImg renders a srcset with the 480 and 1200 widths");
+  check(/<img[^>]+ srcset="[^"]*480w[^"]*1200w/.test(pages.get("/portfolio")), "/portfolio ResuxImg renders a native srcset");
+  // loading="lazy" images are loaded by the browser: no runtime script and no inline bootstrap on a page with no interaction.
+  check(!pages.get("/portfolio").includes("data-rx-lazy"), "/portfolio images carry no runtime lazy attributes");
+  check(inlineScriptBytes(pages.get("/portfolio")) === 0 && externalScripts(pages.get("/portfolio")) === 0, "/portfolio ships 0 B of JavaScript");
   check(pages.get("/news").includes("Failed to load") === false && /<article class="card"/.test(pages.get("/news")), "/news renders useAsyncData rows on the server");
   check(/<tr[ >]/.test(pages.get("/admin")), "/admin renders useAsyncData rows on the server");
   const ar = await (await fetch(`${base}/ar/i18n`)).text();

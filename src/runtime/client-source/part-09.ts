@@ -157,6 +157,7 @@ function resolveClientImageCandidateHeight(input, width) {
 function renderClientResuxImgTag(input, src, srcset, styleScopeId) {
   const attrs = [];
   const isDeferredLazy = input.deferLazy && String(input.loading || "").toLowerCase() === "lazy";
+  const nativeLazy = !isDeferredLazy && !input.needsRuntime && String(input.loading || "").toLowerCase() === "lazy";
   const placeholderSrc = input.placeholderSrc;
   const placeholderClass = input.placeholderClass;
   const placeholderStyle = input.placeholderStyle;
@@ -183,8 +184,8 @@ function renderClientResuxImgTag(input, src, srcset, styleScopeId) {
     loading: input.loading,
     decoding: input.decoding,
     "data-resux-media": "img",
-    "data-resux-img": isDeferredLazy ? "idle" : "loading",
-    ...(!isDeferredLazy ? { "data-resux-loading": "true" } : {}),
+    ...(nativeLazy ? {} : { "data-resux-img": isDeferredLazy ? "idle" : "loading" }),
+    ...(!isDeferredLazy && !nativeLazy ? { "data-resux-loading": "true" } : {}),
     ...(isDeferredLazy ? { "data-rx-lazy-image": "true" } : {}),
     ...(isDeferredLazy ? { "data-resux-lazy": "true" } : {}),
     ...(isDeferredLazy ? { "data-rx-lazy-src": src, "data-src": src } : {}),

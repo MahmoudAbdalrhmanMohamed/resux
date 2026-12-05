@@ -1,4 +1,4 @@
-// Builds the 12-route "site types" fixture (tests/fixtures/site-types) against the packed framework, serves it,
+// Builds the 12-route "site types" fixture (tests/apps/site-types) against the packed framework, serves it,
 // and checks what the server sends for each route. It exercises useResuxImage/ResuxImg, useAsyncData and the
 // resux:i18n module together. Run `npm run build` first.
 import { spawn, spawnSync } from "node:child_process";
@@ -10,7 +10,7 @@ import path from "node:path";
 import { gzipSync } from "node:zlib";
 
 const repoRoot = process.cwd();
-const fixtureRoot = path.join(repoRoot, "tests", "fixtures", "site-types");
+const fixtureRoot = path.join(repoRoot, "tests", "apps", "site-types");
 const env = {
   ...process.env,
   RESUX_HALAL_REPORT_SIGNING_SECRET: "resux-site-types-verification-secret-not-for-production",

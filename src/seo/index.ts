@@ -3,6 +3,7 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { defineResuxModule, type ResuxModuleContext } from "../runtime/index.js";
 import { normalizeI18nRuntimeConfig, resolveI18nRoute } from "../i18n/shared.js";
+import { claimRobotsWriter, readRobotsGroups } from "./robots-registry.js";
 import {
   buildRobotsTxt,
   buildSitemapXml,
@@ -103,6 +104,11 @@ export default /* @__PURE__ */ defineResuxModule<ResuxSeoModuleOptions>({
     const publicDir = path.join(resux.buildDir, "public");
     mkdirSync(publicDir, { recursive: true });
 
+    if (robotsEnabled) {
+      // The single writer of robots.txt. Other modules (resux:geo) contribute groups through the registry.
+      claimRobotsWriter(resux.buildDir);
+    }
+
     const i18nConfig = normalizeI18nRuntimeConfig(
       (resux.options as Record<string, unknown> | undefined)?.i18n ?? null,
     );
@@ -126,6 +132,7 @@ export default /* @__PURE__ */ defineResuxModule<ResuxSeoModuleOptions>({
         disallow: options.disallow,
         allow: options.allow,
         sitemap: sitemapEnabled,
+        groups: readRobotsGroups(resux.buildDir),
       };
       if (sitemapEnabled) {
         const entries = buildEntries(pages, sitemapOptions, i18nConfig);

@@ -4690,8 +4690,20 @@ const aeoBuiltinModule: BuiltinResuxModule = {
   }
 };
 
+const geoBuiltinModule: BuiltinResuxModule = {
+  async setup(options, resux) {
+    const imported = await import("../geo/index.js");
+    const module = imported.default ?? imported;
+    const setup = getModuleSetup(module);
+    await setup(options, resux);
+  }
+};
+
 const builtinModules: Record<string, BuiltinResuxModule> = {
   i18n: i18nBuiltinModule,
+  geo: geoBuiltinModule,
+  "resuxjs/geo": geoBuiltinModule,
+  "@resuxjs/geo": geoBuiltinModule,
   aeo: aeoBuiltinModule,
   "resuxjs/aeo": aeoBuiltinModule,
   "@resuxjs/aeo": aeoBuiltinModule,

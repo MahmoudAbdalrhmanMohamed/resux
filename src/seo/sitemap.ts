@@ -5,6 +5,8 @@
  * `./index.ts` collects the routes and writes the two files into the public assets of the build.
  */
 
+import type { RobotsGroup } from "./robots-registry.js";
+
 export interface SitemapOptions {
   /** Absolute origin of the site, for example `https://example.com`. Required to write absolute URLs. */
   siteUrl: string;
@@ -38,6 +40,8 @@ export interface RobotsOptions {
   allow?: string[];
   /** Write the `Sitemap:` line. */
   sitemap?: boolean;
+  /** Extra per-crawler groups from other modules, written after the `*` group. */
+  groups?: RobotsGroup[];
 }
 
 const normalizeOrigin = (siteUrl: string): string => siteUrl.trim().replace(/\/+$/, "");
@@ -139,6 +143,15 @@ export function buildRobotsTxt(options: RobotsOptions): string {
   }
   for (const path of options.disallow ?? []) {
     lines.push(`Disallow: ${normalizePath(path)}`);
+  }
+  for (const group of options.groups ?? []) {
+    lines.push("", `User-agent: ${group.userAgent}`);
+    for (const path of group.allow ?? []) {
+      lines.push(`Allow: ${normalizePath(path)}`);
+    }
+    for (const path of group.disallow ?? []) {
+      lines.push(`Disallow: ${normalizePath(path)}`);
+    }
   }
   if (options.sitemap !== false) {
     lines.push("", `Sitemap: ${normalizeOrigin(options.siteUrl)}/sitemap.xml`);

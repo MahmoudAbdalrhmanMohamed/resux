@@ -70,6 +70,18 @@ describe("canonical and alternate links in the head", () => {
     expect(head).not.toContain("https://example.com/from-app");
   });
 
+  it("keeps one alternate per language even when two writers disagree about the url", async () => {
+    const result = await renderApp({
+      page: pageWith([{ rel: "alternate", hreflang: "ar", href: "https://example.com/ar/" }]),
+      route: { path: "/", params: {}, query: {} },
+      appHead: { link: [{ rel: "alternate", hreflang: "ar", href: "https://example.com/ar" }] },
+    });
+    const head = renderDocument(result, "T");
+    expect((head.match(/hreflang="ar"/g) ?? [])).toHaveLength(1);
+    expect(head).toContain("https://example.com/ar/");
+    expect(head).not.toContain('href="https://example.com/ar"');
+  });
+
   it("keeps one alternate per language and url, and leaves unrelated links alone", async () => {
     const alternates = [
       { rel: "alternate", hreflang: "ar", href: "https://example.com/ar" },

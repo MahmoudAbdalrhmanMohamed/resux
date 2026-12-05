@@ -8192,7 +8192,9 @@ function mergeHead(entries: HeadEntry[]): HeadEntry {
       return true;
     }
     if (rel === "alternate" && typeof link.hreflang === "string") {
-      const key = `${link.hreflang}|${link.href ?? ""}`;
+      // Keyed by language alone, not by language and URL: two writers that disagree about the URL for one language is
+      // exactly the duplicate the rule exists to stop, and keeping both would ship conflicting alternates.
+      const key = link.hreflang.toLowerCase();
       if (seenAlternate.has(key)) {
         return false;
       }

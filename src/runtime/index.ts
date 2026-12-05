@@ -4269,6 +4269,20 @@ function runtimeOrigin(runtimeConfig: RuntimeConfig): string | undefined {
   return undefined;
 }
 
+// A block normally renders inside <span data-rx-block>. Table rows, cells and sections cannot sit in a span: the
+// HTML parser moves the span out of the table, the block loses its wrapper and later patches find nothing. Blocks
+// whose element is one of these tags are wrapped in a comment range instead, which is legal anywhere in a table.
+const TABLE_BLOCK_TAGS = new Set(["thead", "tbody", "tfoot", "tr", "td", "th", "caption", "colgroup", "col"]);
+
+function wrapRenderedBlock(tag: string, scopeId: string, blockId: string, rendered: string): string {
+  if (TABLE_BLOCK_TAGS.has(String(tag).toLowerCase())) {
+    return `<!--rx-block:${scopeId}:${blockId}-->${rendered}<!--/rx-block-->`;
+  }
+  return `<span data-rx-block="${scopeId}:${blockId}">${rendered}</span>`;
+}
+
+const BLOCK_WRAPPER_PATTERN = /^(?:<span[^>]*>|<!--rx-block:[^>]*-->)|(?:<\/span>|<!--\/rx-block-->)$/g;
+
 function renderTemplateNodes(nodes: TemplateNode[], context: RenderTemplateContext, locals: Record<string, unknown> = {}): string {
   let html = "";
 
@@ -4302,14 +4316,14 @@ function renderTemplateNode(node: TemplateNode, context: RenderTemplateContext, 
       })
       .join("");
 
-    return `<span data-rx-block="${context.scopeId}:${node.for.blockId}">${rendered}</span>`;
+    return wrapRenderedBlock(node.tag, context.scopeId, node.for.blockId, rendered);
   }
 
   if (node.if) {
     const rendered = evaluateExpression(node.if.expression, context.scope, locals)
       ? renderElement({ ...node, if: undefined }, context, locals)
       : "";
-    return `<span data-rx-block="${context.scopeId}:${node.if.blockId}">${rendered}</span>`;
+    return wrapRenderedBlock(node.tag, context.scopeId, node.if.blockId, rendered);
   }
 
   return renderElement(node, context, locals);
@@ -4865,14 +4879,14 @@ async function renderTemplateNodeAsync(
       );
     }
 
-    return `<span data-rx-block="${context.scopeId}:${node.for.blockId}">${rendered.join("")}</span>`;
+    return wrapRenderedBlock(node.tag, context.scopeId, node.for.blockId, rendered.join(""));
   }
 
   if (node.if) {
     const rendered = evaluateExpression(node.if.expression, context.scope, locals)
       ? await renderElementAsync({ ...node, if: undefined }, { ...context, inBlock: true, blockPositions: new Map<string, number>() }, renderComponent, locals)
       : "";
-    return `<span data-rx-block="${context.scopeId}:${node.if.blockId}">${rendered}</span>`;
+    return wrapRenderedBlock(node.tag, context.scopeId, node.if.blockId, rendered);
   }
 
   return renderElementAsync(node, context, renderComponent, locals);
@@ -8871,7 +8885,7 @@ function collectPatches(
           components: {},
           layouts: {},
           pageMeta: {}
-        }, locals).replace(/^<span[^>]*>|<\/span>$/g, "")
+        }, locals).replace(BLOCK_WRAPPER_PATTERN, "")
       });
       continue;
     }
@@ -8890,7 +8904,7 @@ function collectPatches(
           components: {},
           layouts: {},
           pageMeta: {}
-        }, locals).replace(/^<span[^>]*>|<\/span>$/g, "")
+        }, locals).replace(BLOCK_WRAPPER_PATTERN, "")
       });
       continue;
     }

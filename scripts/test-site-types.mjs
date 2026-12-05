@@ -76,6 +76,10 @@ try {
   // loading="lazy" images are loaded by the browser: no runtime script and no inline bootstrap on a page with no interaction.
   check(!pages.get("/portfolio").includes("data-rx-lazy"), "/portfolio images carry no runtime lazy attributes");
   check(inlineScriptBytes(pages.get("/portfolio")) === 0 && externalScripts(pages.get("/portfolio")) === 0, "/portfolio ships 0 B of JavaScript");
+  // A disclosure the browser can do natively (details/summary) costs nothing: no bootstrap, no payload, no runtime.
+  check(/<details>/.test(pages.get("/blog")), "/blog renders its disclosure as native details/summary");
+  check(!pages.get("/blog").includes("data-resux-img"), "/blog images carry no runtime image attributes");
+  check(!/<script/i.test(pages.get("/blog")), "/blog ships no script tags at all");
   check(pages.get("/news").includes("Failed to load") === false && /<article class="card"/.test(pages.get("/news")), "/news renders useAsyncData rows on the server");
   check(/<tr[ >]/.test(pages.get("/admin")), "/admin renders useAsyncData rows on the server");
   const ar = await (await fetch(`${base}/ar/i18n`)).text();
@@ -85,8 +89,8 @@ try {
   check(/href="\/ar\/i18n"/.test(pages.get("/i18n")), "/i18n switchLocalePath('ar') links to /ar/i18n");
   check(pages.get("/i18n").includes("Current locale: en"), "/i18n renders the default locale messages");
 
-  // Known failing case: a v-for over table rows must not be wrapped in an element the HTML parser
-  // removes from the table. This stays red until table-row blocks are fixed.
+  // Guard for the table-row fix: a v-for over table rows must not be wrapped in an element the HTML parser
+  // removes from the table.
   const admin = pages.get("/admin");
   check(!/<(?:tbody|thead|tfoot|table|tr)(?:\s[^>]*)?>\s*<span data-rx-block/i.test(admin),
     "/admin v-for rows are not wrapped in a <span> inside <tbody> (table rows never re-render in the browser)");

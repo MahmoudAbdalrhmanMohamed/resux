@@ -1,0 +1,118 @@
+/**
+ * Sitemap and robots.txt text for a Resux app, built from the routes the compiler already knows.
+ *
+ * Everything here is a pure function over strings so the output can be tested without a build. The module in
+ * `./index.ts` collects the routes and writes the two files into the public assets of the build.
+ */
+
+export interface SitemapOptions {
+  /** Absolute origin of the site, for example `https://example.com`. Required to write absolute URLs. */
+  siteUrl: string;
+  /** Routes to keep. `/**` and `*` work as they do in route rules. Defaults to every route. */
+  include?: string[];
+  /** Routes to drop, checked after `include`. */
+  exclude?: string[];
+  /** Extra URLs for pages the compiler cannot enumerate, such as `/blog/[slug]` entries. */
+  routes?: string[];
+  /** `lastmod` for every URL: an ISO date, or `false` to leave it out. */
+  lastmod?: string | false;
+}
+
+export interface RobotsOptions {
+  siteUrl: string;
+  /** Paths to disallow for every crawler. */
+  disallow?: string[];
+  /** Paths to allow for every crawler. */
+  allow?: string[];
+  /** Write the `Sitemap:` line. */
+  sitemap?: boolean;
+}
+
+const normalizeOrigin = (siteUrl: string): string => siteUrl.trim().replace(/\/+$/, "");
+
+const normalizePath = (route: string): string => {
+  const trimmed = route.trim();
+  if (!trimmed) {
+    return "/";
+  }
+  return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+};
+
+/**
+ * Same shape as a route rule pattern: `**` spans segments, `*` stays inside one. A pattern that ends in `/**` also
+ * matches the prefix itself, so `/blog/**` covers `/blog` and `/blog/post`.
+ */
+export function matchesRoutePattern(path: string, pattern: string): boolean {
+  const target = normalizePath(path);
+  const normalized = normalizePath(pattern);
+  if (normalized.endsWith("/**")) {
+    const base = normalized.slice(0, -3);
+    if (!base || base === "/") {
+      return true;
+    }
+    return target === base || target.startsWith(`${base}/`);
+  }
+  const source = `^${normalized
+    .split("**")
+    .map((part) => part.split("*").map((segment) => segment.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[^/]*"))
+    .join(".*")}$`;
+  return new RegExp(source).test(target);
+}
+
+const escapeXml = (value: string): string =>
+  value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+
+/**
+ * The URLs of the sitemap: compiled routes plus the explicit ones, minus the excluded, without duplicates, sorted.
+ * A dynamic route such as `/blog/[slug]` is skipped because its URL is not known at build time; list the real URLs
+ * in `routes` instead.
+ */
+export function resolveSitemapPaths(routes: string[], options: SitemapOptions): string[] {
+  const include = options.include?.length ? options.include : ["/**"];
+  const exclude = options.exclude ?? [];
+  const known = [...routes, ...(options.routes ?? [])]
+    .map(normalizePath)
+    .filter((route) => !route.includes("[") && !route.includes(":"))
+    .filter((route) => include.some((pattern) => matchesRoutePattern(route, pattern)))
+    .filter((route) => !exclude.some((pattern) => matchesRoutePattern(route, pattern)));
+  return [...new Set(known)].sort();
+}
+
+/** A sitemap for the given paths. `lastmod` is written only when it is a date string. */
+export function buildSitemapXml(paths: string[], options: SitemapOptions): string {
+  const origin = normalizeOrigin(options.siteUrl);
+  const lastmod = typeof options.lastmod === "string" && options.lastmod.trim() ? options.lastmod.trim() : "";
+  const urls = paths.map((route) => {
+    const loc = escapeXml(`${origin}${route === "/" ? "/" : route}`);
+    return lastmod
+      ? `  <url><loc>${loc}</loc><lastmod>${escapeXml(lastmod)}</lastmod></url>`
+      : `  <url><loc>${loc}</loc></url>`;
+  });
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ...urls,
+    "</urlset>",
+    "",
+  ].join("\n");
+}
+
+/** robots.txt with the sitemap line and optional per-crawler paths. */
+export function buildRobotsTxt(options: RobotsOptions): string {
+  const lines = ["User-agent: *"];
+  for (const path of options.allow ?? []) {
+    lines.push(`Allow: ${normalizePath(path)}`);
+  }
+  for (const path of options.disallow ?? []) {
+    lines.push(`Disallow: ${normalizePath(path)}`);
+  }
+  if (options.sitemap !== false) {
+    lines.push("", `Sitemap: ${normalizeOrigin(options.siteUrl)}/sitemap.xml`);
+  }
+  return `${lines.join("\n")}\n`;
+}

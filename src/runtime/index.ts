@@ -8178,6 +8178,29 @@ function mergeHead(entries: HeadEntry[]): HeadEntry {
   merged.link = sortHeadLinksForPriority(merged.link ?? []);
   merged.script = dedupeHeadScripts((merged.script ?? []) as Array<Record<string, unknown>>);
 
+  // One canonical per page and one alternate per language, whatever modules and pages each contribute. The last entry
+  // wins, the same rule the meta tags follow, so a page that sets its own canonical keeps it over a module default.
+  const seenCanonical = new Set<string>();
+  const seenAlternate = new Set<string>();
+  merged.link = [...(merged.link ?? [])].reverse().filter((link) => {
+    const rel = String(link.rel ?? "").toLowerCase();
+    if (rel === "canonical") {
+      if (seenCanonical.size > 0) {
+        return false;
+      }
+      seenCanonical.add(String(link.href ?? ""));
+      return true;
+    }
+    if (rel === "alternate" && typeof link.hreflang === "string") {
+      const key = `${link.hreflang}|${link.href ?? ""}`;
+      if (seenAlternate.has(key)) {
+        return false;
+      }
+      seenAlternate.add(key);
+    }
+    return true;
+  }).reverse();
+
   return merged;
 }
 

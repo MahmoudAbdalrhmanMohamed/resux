@@ -6184,6 +6184,11 @@ function renderResuxIcon(node: ElementTemplateNode, context: RenderTemplateConte
   const props = collectComponentProps(node, context.scope, locals);
   const iconName = String(props.name ?? props.icon ?? "").trim().toLowerCase();
   const iconSize = String(props.size ?? "").trim();
+  // The colour the caller asked for is applied to the icon itself, and the glyph inherits it through currentColor, so
+  // an icon with a hardcoded fill would silently ignore it.
+  const iconColor = String(props.color ?? "").trim();
+  // Same meaning as the resuxjs/ui Icon: drop the framework's own class and nothing else.
+  const unstyled = readBooleanProp(props.unstyled, false);
   const className = stringifyAttributeValue("class", props.class ?? "").trim();
   const customStyle = stringifyAttributeValue("style", props.style ?? "").trim();
   const registryData = iconRegistry[iconName];
@@ -6195,12 +6200,15 @@ function renderResuxIcon(node: ElementTemplateNode, context: RenderTemplateConte
   const sizeStyle = iconSize
     ? `font-size: ${iconSize}; width: ${iconSize}; height: ${iconSize};`
     : "";
-  const mergedStyle = [sizeStyle, customStyle].filter(Boolean).join(" ");
+  const colorStyle = iconColor ? `color: ${iconColor};` : "";
+  const mergedStyle = [sizeStyle, colorStyle, customStyle].filter(Boolean).join(" ");
+  const iconClasses = unstyled ? className : ["resux-icon", className].filter(Boolean).join(" ");
 
-  const attrs: string[] = [
-    `class="${escapeAttribute(["resux-icon", className].filter(Boolean).join(" "))}"`,
-    `data-icon-name="${escapeAttribute(iconName)}"`
-  ];
+  const attrs: string[] = [];
+  if (iconClasses) {
+    attrs.push(`class="${escapeAttribute(iconClasses)}"`);
+  }
+  attrs.push(`data-icon-name="${escapeAttribute(iconName)}"`);
   if (!registryData) {
     attrs.push('data-icon-fallback="true"');
   }
@@ -6220,7 +6228,7 @@ function renderResuxIcon(node: ElementTemplateNode, context: RenderTemplateConte
         `clip-rule="${escapeAttribute(entry.clipRule || data.clipRule || "nonzero")}"`,
       ];
       if (entry.opacity) pathAttrs.push(`opacity="${escapeAttribute(entry.opacity)}"`);
-      if (entry.fill) pathAttrs.push(`fill="${escapeAttribute(entry.fill)}"`);
+      if (entry.fill && !iconColor) pathAttrs.push(`fill="${escapeAttribute(entry.fill)}"`);
       if (entry.stroke) pathAttrs.push(`stroke="${escapeAttribute(entry.stroke)}"`);
       if (entry.strokeWidth) pathAttrs.push(`stroke-width="${escapeAttribute(entry.strokeWidth)}"`);
       if (entry.strokeLinecap) pathAttrs.push(`stroke-linecap="${escapeAttribute(entry.strokeLinecap)}"`);
@@ -6233,7 +6241,7 @@ function renderResuxIcon(node: ElementTemplateNode, context: RenderTemplateConte
     `viewBox="${escapeAttribute(data.viewBox || "0 0 24 24")}"`,
     'width="1em"',
     'height="1em"',
-    `fill="${escapeAttribute(data.fill || "currentColor")}"`,
+    `fill="${escapeAttribute(iconColor ? "currentColor" : (data.fill || "currentColor"))}"`,
     'aria-hidden="true"',
   ];
   if (data.stroke) svgAttrs.push(`stroke="${escapeAttribute(data.stroke)}"`);

@@ -2949,6 +2949,7 @@ async function fetchAndTransformMediaSource(
   ) => Promise<ResuxMediaTransformResult | null>,
   transformFailureMessage: string,
   fallbackContentType: string,
+  fallbackUrl: URL | null = null,
 ): Promise<{ body: Buffer; contentType: string } | null> {
   const upstream = await fetchMediaSourceOrRespond(
     request,
@@ -2961,6 +2962,9 @@ async function fetchAndTransformMediaSource(
     return null;
   }
   if (!upstream.response.ok) {
+    if (fallbackUrl && await serveResuxImageFallback(request, response, fallbackUrl, requestOrigin)) {
+      return null;
+    }
     respondMediaJsonError(
       response,
       upstream.response.status,
@@ -2973,6 +2977,9 @@ async function fetchAndTransformMediaSource(
   const sourceContentType = upstream.response.headers.get("content-type");
   const transformed = await transform(sourceBuffer, sourceContentType);
   if (needsTransform && !transformed) {
+    if (fallbackUrl && await serveResuxImageFallback(request, response, fallbackUrl, requestOrigin)) {
+      return null;
+    }
     respondMediaJsonError(response, 501, transformFailureMessage);
     return null;
   }
@@ -2989,6 +2996,7 @@ function fetchAndTransformImageSource(
   sourceUrl: URL,
   requestOrigin: string,
   options: ResuxImageRequestOptions,
+  fallbackUrl: URL | null,
 ): Promise<{ body: Buffer; contentType: string } | null> {
   return fetchAndTransformMediaSource(
     request,
@@ -3002,7 +3010,72 @@ function fetchAndTransformImageSource(
     sharpFactoryLoadError
       ?? "Image transform failed. Verify source format and requested modifiers.",
     "application/octet-stream",
+    fallbackUrl,
   );
+}
+
+/**
+ * The fallback an image request may name. Only this origin is fetched, so a request cannot turn the endpoint into a
+ * proxy for another host. A relative path resolves against the request origin; an absolute URL has to match it.
+ */
+function resolveResuxImageFallback(rawFallback: string | null, requestOrigin: string): URL | null {
+  const fallback = (rawFallback ?? "").trim();
+  if (!fallback || fallback.startsWith("//")) {
+    return null;
+  }
+  if (fallback.startsWith("/")) {
+    return new URL(fallback, requestOrigin);
+  }
+  try {
+    const parsed = new URL(fallback);
+    if (parsed.origin === new URL(requestOrigin).origin) {
+      return parsed;
+    }
+  } catch {
+    // An invalid URL is not a fallback this endpoint will fetch.
+  }
+  return null;
+}
+
+/**
+ * Serves a configured fallback in place of an error, so a failed transform or a missing source still answers with an
+ * image. The response is cached briefly rather than immutably: the same request can start succeeding once the source
+ * or the transform is fixed, and a year-long cache would hide the fix.
+ */
+async function serveResuxImageFallback(
+  request: IncomingMessage,
+  response: ServerResponse,
+  fallbackUrl: URL,
+  requestOrigin: string,
+): Promise<boolean> {
+  try {
+    // A fallback that hangs must not hang the image response: give up and let the caller report the real error.
+    const fetched = await fetch(fallbackUrl.href, {
+      headers: { accept: "image/*" },
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!fetched.ok) {
+      return false;
+    }
+    const body = Buffer.from(await fetched.arrayBuffer());
+    if (body.length === 0) {
+      return false;
+    }
+    response.writeHead(200, {
+      "content-type": fetched.headers.get("content-type") ?? "application/octet-stream",
+      "cache-control": "public, max-age=60",
+      "x-resux-image-fallback": "1",
+      vary: "Accept",
+    });
+    if ((request.method ?? "GET") === "HEAD") {
+      response.end();
+      return true;
+    }
+    response.end(body);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function fetchAndTransformVideoSource(
@@ -4760,6 +4833,7 @@ async function serveResuxImage(
     sourceUrl,
     requestOrigin,
     options,
+    resolveResuxImageFallback(requestUrl.searchParams.get("fallback"), requestOrigin),
   );
   if (!media) {
     return;
@@ -4918,6 +4992,7 @@ async function serveGeneratedResuxImage(
       sourceUrl,
       requestOrigin,
       options,
+      resolveResuxImageFallback(requestUrl.searchParams.get("fallback"), requestOrigin),
     ),
     (expiresAt): ResuxGeneratedImageCacheMetadata => ({
       version: 1,

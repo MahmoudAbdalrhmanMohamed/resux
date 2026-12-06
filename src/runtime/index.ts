@@ -6441,6 +6441,11 @@ function resolveResuxImageRenderInput(
     || props.threshold !== undefined,
   );
   const deferLazy = (explicitLoading === "lazy" || explicitLazy === true) && needsRuntimeLazy;
+  // A configured fallback travels with the transform request, so the endpoint can answer with it instead of an error
+  // when the source is missing or the transform fails. Without one the endpoint keeps answering with its JSON error.
+  if (fallbackSrc) {
+    modifiers.fallback = fallbackSrc;
+  }
 
   return {
     src,

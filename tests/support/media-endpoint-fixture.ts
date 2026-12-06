@@ -25,6 +25,7 @@ export interface MediaEndpointFixture {
 export async function startMediaEndpointFixture(
   name: string,
   files: Record<string, string | Buffer>,
+  options: { page?: string } = {},
 ): Promise<MediaEndpointFixture> {
   const root = await mkdtemp(path.join(os.tmpdir(), `resux-${name}-`));
   const cleanup: Array<() => Promise<unknown>> = [() => rm(root, { recursive: true, force: true })];
@@ -36,7 +37,8 @@ export async function startMediaEndpointFixture(
     );
     await writeFile(
       path.join(root, "pages/index.vue"),
-      '<template><main><ResuxImg src="/img/source.png" alt="a" fallback-src="/img/fallback.png" loading="lazy" /></main></template>',
+      options.page
+        ?? '<template><main><ResuxImg src="/img/source.png" alt="a" fallback-src="/img/fallback.png" loading="lazy" /></main></template>',
     );
     for (const [relative, contents] of Object.entries(files)) {
       const target = path.join(root, relative);

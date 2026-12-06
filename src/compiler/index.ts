@@ -1996,6 +1996,8 @@ function compileTemplateNode(
     }
   }
 
+  validateStaticMediaAttributes(node.tag, attrs, state.file, node);
+
   if (isComponentTagName(node.tag)) {
     assignComponentSlots(element, state);
   }
@@ -2059,6 +2061,150 @@ const BUILT_IN_CHILDREN_TAGS = new Set([
   "ResuxPicture", "NuxtPicture", "ResuxVideo", "ResuxIcon", "Icon", "NuxtIcon", "ClientEnhance",
   "ResuxClientEnhance", "ResuxLoadingIndicator", "VueIsland", "Teleport"
 ]);
+
+// A literal media prop is checked while the page compiles, so a page that asks for something the runtime can never
+// honour fails the build instead of shipping an image or video that quietly differs from the request.
+const MEDIA_IMAGE_TAGS = new Set(["ResuxImg", "NuxtImg", "NuxtImage", "ResuxPicture", "NuxtPicture"]);
+const MEDIA_VIDEO_TAGS = new Set(["ResuxVideo", "NuxtVideo"]);
+const MEDIA_IMAGE_FORMATS = new Set(["avif", "gif", "jpeg", "jpg", "png", "webp"]);
+const MEDIA_IMAGE_FORMATS_LABEL = "webp, avif, png, jpeg, gif";
+const MEDIA_IMAGE_FITS = new Set(["cover", "contain", "fill", "inside", "outside"]);
+const MEDIA_IMAGE_FITS_LABEL = "cover, contain, fill, inside, outside";
+const MEDIA_IMAGE_WIDTH_RANGE = { min: 1, max: 8192 };
+const MEDIA_IMAGE_QUALITY_RANGE = { min: 1, max: 100 };
+const MEDIA_VIDEO_FORMATS = new Set(["mp4", "video/mp4", "webm", "video/webm"]);
+const MEDIA_VIDEO_FORMATS_LABEL = "mp4, webm";
+const MEDIA_VIDEO_QUALITY_RANGE = { min: 144, max: 4320 };
+
+function mediaStaticAttributes(attrs: TemplateAttribute[]): Map<string, string> {
+  const values = new Map<string, string>();
+  for (const attr of attrs) {
+    if (attr.kind === "static") {
+      values.set(attr.name, attr.value);
+    }
+  }
+  return values;
+}
+
+function mediaPropEntries(value: string | undefined): string[] {
+  if (value === undefined) {
+    return [];
+  }
+  return value
+    .split(",")
+    .map((entry) => entry.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+function validateMediaNumberAttribute(
+  values: Map<string, string>,
+  key: string,
+  label: string,
+  range: { min: number; max: number },
+  fail: (message: string) => never,
+  warn: (message: string) => void,
+): void {
+  const raw = values.get(key)?.trim();
+  if (!raw) {
+    return;
+  }
+  const numericText = /^\d+(\.\d+)?p$/i.test(raw) ? raw.slice(0, -1) : raw;
+  const numeric = Number(numericText);
+  if (!Number.isFinite(numeric)) {
+    fail(`${label} "${raw}" is not a number.`);
+  }
+  if (numeric < range.min || numeric > range.max) {
+    fail(`${label} ${numeric} is out of range (${range.min}-${range.max}).`);
+  }
+  if (!Number.isInteger(numeric)) {
+    warn(`${label} ${numeric} is rounded to ${Math.round(numeric)}.`);
+  }
+}
+
+function validateMediaNumberListAttribute(
+  values: Map<string, string>,
+  key: string,
+  label: string,
+  warn: (message: string) => void,
+): void {
+  const entries = mediaPropEntries(values.get(key));
+  const dropped: string[] = [];
+  const rounded: string[] = [];
+  for (const entry of entries) {
+    const numeric = Number(entry);
+    if (!Number.isFinite(numeric) || numeric <= 0) {
+      dropped.push(entry);
+      continue;
+    }
+    if (!Number.isInteger(numeric)) {
+      rounded.push(entry);
+    }
+  }
+  if (dropped.length) {
+    warn(`${label} dropped ${dropped.join(", ")}; every entry must be a positive number.`);
+  }
+  if (rounded.length) {
+    warn(`${label} rounded ${rounded.join(", ")}.`);
+  }
+}
+
+function validateStaticMediaAttributes(
+  tag: string,
+  attrs: TemplateAttribute[],
+  file: string,
+  node: unknown,
+): void {
+  const isImage = MEDIA_IMAGE_TAGS.has(tag);
+  const isVideo = MEDIA_VIDEO_TAGS.has(tag);
+  if (!isImage && !isVideo) {
+    return;
+  }
+  const values = mediaStaticAttributes(attrs);
+  const fail = (message: string): never => {
+    throw new ResuxCompileError(`[resux] ${message}`, locationFromVueNode(file, node as never));
+  };
+  const warn = (message: string): void => {
+    if (typeof console !== "undefined" && typeof console.warn === "function") {
+      console.warn(`[resux] Warning: ${message} (${file})`);
+    }
+  };
+
+  const formats = mediaPropEntries(values.get("formats"));
+  const singleFormat = mediaPropEntries(values.get("format"));
+  if (isImage) {
+    for (const entry of [...singleFormat, ...formats]) {
+      if (!MEDIA_IMAGE_FORMATS.has(entry)) {
+        fail(`Unsupported image format "${entry}". Available formats: ${MEDIA_IMAGE_FORMATS_LABEL}.`);
+      }
+    }
+    if (singleFormat.length && formats.length) {
+      const missing = singleFormat.filter((entry) => !formats.includes(entry));
+      if (missing.length) {
+        fail(
+          `Conflicting formats: format="${values.get("format")}" and formats="${values.get("formats")}". Put every format in one prop.`,
+        );
+      }
+    }
+    const fit = values.get("fit")?.trim().toLowerCase() ?? values.get("mode")?.trim().toLowerCase();
+    if (fit && !MEDIA_IMAGE_FITS.has(fit)) {
+      fail(`Unsupported fit "${fit}". Available fits: ${MEDIA_IMAGE_FITS_LABEL}.`);
+    }
+    validateMediaNumberAttribute(values, "width", "Image width", MEDIA_IMAGE_WIDTH_RANGE, fail, warn);
+    validateMediaNumberAttribute(values, "height", "Image height", MEDIA_IMAGE_WIDTH_RANGE, fail, warn);
+    validateMediaNumberAttribute(values, "quality", "Image quality", MEDIA_IMAGE_QUALITY_RANGE, fail, warn);
+    validateMediaNumberListAttribute(values, "densities", "Image densities", warn);
+    validateMediaNumberListAttribute(values, "widths", "Image widths", warn);
+    return;
+  }
+
+  for (const entry of [...singleFormat, ...formats]) {
+    if (!MEDIA_VIDEO_FORMATS.has(entry)) {
+      fail(`Unsupported video format "${entry}". Available formats: ${MEDIA_VIDEO_FORMATS_LABEL}.`);
+    }
+  }
+  validateMediaNumberAttribute(values, "quality", "Video quality", MEDIA_VIDEO_QUALITY_RANGE, fail, warn);
+  validateMediaNumberListAttribute(values, "qualities", "Video qualities", warn);
+}
 
 function isComponentTagName(tag: string): boolean {
   return (/^[A-Z]/.test(tag) && !BUILT_IN_CHILDREN_TAGS.has(tag)) || tag === "component";

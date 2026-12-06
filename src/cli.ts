@@ -2962,7 +2962,7 @@ async function fetchAndTransformMediaSource(
     return null;
   }
   if (!upstream.response.ok) {
-    if (fallbackUrl && await serveResuxImageFallback(response, fallbackUrl, requestOrigin)) {
+    if (fallbackUrl && await serveResuxImageFallback(request, response, fallbackUrl, requestOrigin)) {
       return null;
     }
     respondMediaJsonError(
@@ -2977,7 +2977,7 @@ async function fetchAndTransformMediaSource(
   const sourceContentType = upstream.response.headers.get("content-type");
   const transformed = await transform(sourceBuffer, sourceContentType);
   if (needsTransform && !transformed) {
-    if (fallbackUrl && await serveResuxImageFallback(response, fallbackUrl, requestOrigin)) {
+    if (fallbackUrl && await serveResuxImageFallback(request, response, fallbackUrl, requestOrigin)) {
       return null;
     }
     respondMediaJsonError(response, 501, transformFailureMessage);
@@ -3043,12 +3043,17 @@ function resolveResuxImageFallback(rawFallback: string | null, requestOrigin: st
  * or the transform is fixed, and a year-long cache would hide the fix.
  */
 async function serveResuxImageFallback(
+  request: IncomingMessage,
   response: ServerResponse,
   fallbackUrl: URL,
   requestOrigin: string,
 ): Promise<boolean> {
   try {
-    const fetched = await fetch(fallbackUrl.href, { headers: { accept: "image/*" } });
+    // A fallback that hangs must not hang the image response: give up and let the caller report the real error.
+    const fetched = await fetch(fallbackUrl.href, {
+      headers: { accept: "image/*" },
+      signal: AbortSignal.timeout(5_000),
+    });
     if (!fetched.ok) {
       return false;
     }
@@ -3062,6 +3067,10 @@ async function serveResuxImageFallback(
       "x-resux-image-fallback": "1",
       vary: "Accept",
     });
+    if ((request.method ?? "GET") === "HEAD") {
+      response.end();
+      return true;
+    }
     response.end(body);
     return true;
   } catch {

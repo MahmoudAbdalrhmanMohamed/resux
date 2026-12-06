@@ -3253,17 +3253,6 @@ async function handleRequest(
       return;
     }
 
-    if (
-      requestUrl.pathname === "/__resux/image"
-      || requestUrl.pathname.startsWith("/_resux/generated/images/")
-    ) {
-      const requestedFormat = resolveRequestedImageFormat(requestUrl.searchParams);
-      if (requestedFormat.error) {
-        respondMediaJsonError(response, 400, requestedFormat.error);
-        return;
-      }
-    }
-
     if (requestUrl.pathname === "/__resux/image") {
       await serveResuxImage(request, response, requestUrl, requestOrigin);
       return;
@@ -3881,21 +3870,6 @@ interface ResuxGeneratedVideoCacheMetadata {
   sourceSize?: number;
 }
 
-function parseImageInteger(
-  value: string | null,
-  min: number,
-  max: number,
-): number | undefined {
-  if (!value) {
-    return undefined;
-  }
-  const parsed = Number.parseInt(value, 10);
-  if (!Number.isFinite(parsed)) {
-    return undefined;
-  }
-  return Math.min(max, Math.max(min, parsed));
-}
-
 function normalizeImageFormat(value: string | null): string | undefined {
   if (!value) {
     return undefined;
@@ -3911,27 +3885,293 @@ function normalizeImageFormat(value: string | null): string | undefined {
 }
 
 const RESUX_IMAGE_AVAILABLE_FORMATS = "webp, avif, png, jpeg, gif";
+const RESUX_IMAGE_AVAILABLE_FITS = ["cover", "contain", "fill", "inside", "outside"];
+const RESUX_IMAGE_WIDTH_RANGE = { min: 1, max: 8192 };
+const RESUX_IMAGE_QUALITY_RANGE = { min: 1, max: 100 };
+const RESUX_VIDEO_AVAILABLE_FORMATS = "mp4, webm";
+const RESUX_VIDEO_QUALITY_RANGE = { min: 144, max: 4320 };
+const RESUX_IMAGE_CACHE_ACCEPTED = "seconds (e.g. 86400), a duration (1h, 2d), or true/false";
+
+const RESUX_MEDIA_RESERVED_QUERY_KEYS = [
+  "src",
+  "url",
+  "original",
+  "fallback",
+  "w",
+  "width",
+  "h",
+  "height",
+  "q",
+  "quality",
+  "f",
+  "format",
+  "fit",
+  "mode",
+  "cache",
+  "c",
+];
 
 /**
- * The format a request explicitly asks for. An unknown format is an error rather than a silent substitution: answering
- * 200 with different bytes than the caller asked for claims a transform that did not happen. A request with no format,
- * or one we can produce, is unchanged.
+ * Reads a parameter that has more than one accepted name. A caller that supplies two different explicit values has
+ * contradicted itself, so the request is refused instead of quietly keeping the first one.
  */
+function readExplicitMediaParam(
+  params: URLSearchParams,
+  keys: string[],
+): { raw?: string; error?: string } {
+  const supplied: Array<{ key: string; raw: string }> = [];
+  for (const key of keys) {
+    const trimmed = (params.get(key) ?? "").trim();
+    if (!trimmed) {
+      continue;
+    }
+    supplied.push({ key, raw: trimmed });
+  }
+  if (supplied.length === 0) {
+    return {};
+  }
+  const [first, ...rest] = supplied;
+  for (const other of rest) {
+    if (other.raw.toLowerCase() !== first.raw.toLowerCase()) {
+      return {
+        error:
+          `Conflicting values for "${first.key}" ("${first.raw}") and "${other.key}" ("${other.raw}"). Provide only one.`,
+      };
+    }
+  }
+  return { raw: first.raw };
+}
+
+/**
+ * A value the caller explicitly supplied is honoured exactly or refused. It is never clamped into range and never
+ * replaced by a default: an answer that silently differs from the request claims a transform that did not happen.
+ */
+function resolveExplicitMediaInteger(
+  params: URLSearchParams,
+  keys: string[],
+  label: string,
+  min: number,
+  max: number,
+): { value?: number; error?: string } {
+  const read = readExplicitMediaParam(params, keys);
+  if (read.error) {
+    return { error: read.error };
+  }
+  if (read.raw === undefined) {
+    return {};
+  }
+  if (!/^\d+$/.test(read.raw)) {
+    return { error: `${label} "${read.raw}" is not a number.` };
+  }
+  const parsed = Number.parseInt(read.raw, 10);
+  if (parsed < min || parsed > max) {
+    return { error: `${label} ${parsed} is out of range (${min}-${max}).` };
+  }
+  return { value: parsed };
+}
+
 function resolveRequestedImageFormat(
   params: URLSearchParams,
 ): { format?: string; error?: string } {
-  const raw = params.get("f") ?? params.get("format");
-  const requested = (raw ?? "").trim();
-  if (!requested) {
+  const read = readExplicitMediaParam(params, ["f", "format"]);
+  if (read.error) {
+    return { error: read.error };
+  }
+  if (read.raw === undefined) {
     return {};
   }
-  const format = normalizeImageFormat(requested);
+  const format = normalizeImageFormat(read.raw);
   if (!format) {
     return {
-      error: `Unsupported image format "${requested}". Available formats: ${RESUX_IMAGE_AVAILABLE_FORMATS}.`,
+      error: `Unsupported image format "${read.raw}". Available formats: ${RESUX_IMAGE_AVAILABLE_FORMATS}.`,
     };
   }
   return { format };
+}
+
+function resolveRequestedImageFit(
+  params: URLSearchParams,
+): { fit?: ResuxImageFit; error?: string } {
+  const read = readExplicitMediaParam(params, ["fit", "mode"]);
+  if (read.error) {
+    return { error: read.error };
+  }
+  if (read.raw === undefined) {
+    return {};
+  }
+  const fit = normalizeImageFit(read.raw);
+  if (!fit) {
+    return {
+      error: `Unsupported fit "${read.raw}". Available fits: ${RESUX_IMAGE_AVAILABLE_FITS.join(", ")}.`,
+    };
+  }
+  return { fit };
+}
+
+function resolveRequestedVideoFormat(
+  params: URLSearchParams,
+): { format?: string; error?: string } {
+  const read = readExplicitMediaParam(params, ["f", "format"]);
+  if (read.error) {
+    return { error: read.error };
+  }
+  if (read.raw === undefined) {
+    return {};
+  }
+  const format = normalizeVideoFormat(read.raw);
+  if (!format) {
+    return {
+      error: `Unsupported video format "${read.raw}". Available formats: ${RESUX_VIDEO_AVAILABLE_FORMATS}.`,
+    };
+  }
+  return { format };
+}
+
+function resolveRequestedVideoQuality(
+  params: URLSearchParams,
+): { value?: number; error?: string } {
+  const read = readExplicitMediaParam(params, ["q", "quality"]);
+  if (read.error) {
+    return { error: read.error };
+  }
+  if (read.raw === undefined) {
+    return {};
+  }
+  const numeric = read.raw.toLowerCase().endsWith("p") ? read.raw.slice(0, -1) : read.raw;
+  if (!/^\d+$/.test(numeric)) {
+    return { error: `Video quality "${read.raw}" is not a number.` };
+  }
+  const parsed = Number.parseInt(numeric, 10);
+  if (parsed < RESUX_VIDEO_QUALITY_RANGE.min || parsed > RESUX_VIDEO_QUALITY_RANGE.max) {
+    return {
+      error:
+        `Video quality ${parsed} is out of range (${RESUX_VIDEO_QUALITY_RANGE.min}-${RESUX_VIDEO_QUALITY_RANGE.max}).`,
+    };
+  }
+  return { value: parsed };
+}
+
+function resolveRequestedImageCache(params: URLSearchParams): { error?: string } {
+  const read = readExplicitMediaParam(params, ["cache", "c"]);
+  if (read.error) {
+    return { error: read.error };
+  }
+  if (read.raw === undefined) {
+    return {};
+  }
+  const normalized = read.raw.toLowerCase();
+  if (["false", "0", "off", "no", "true", "1", "yes", "on"].includes(normalized)) {
+    return {};
+  }
+  const numeric = Number(normalized);
+  if (Number.isFinite(numeric) && numeric > 0) {
+    return {};
+  }
+  if (/^\d+\s*(s|m|h|d|w)$/.test(normalized)) {
+    return {};
+  }
+  return { error: `Unsupported cache value "${read.raw}". Use ${RESUX_IMAGE_CACHE_ACCEPTED}.` };
+}
+
+function isOneEditApart(left: string, right: string): boolean {
+  const [shorter, longer] = left.length <= right.length ? [left, right] : [right, left];
+  if (longer.length - shorter.length > 1) {
+    return false;
+  }
+  let index = 0;
+  while (index < shorter.length && shorter[index] === longer[index]) {
+    index += 1;
+  }
+  if (shorter.length === longer.length) {
+    return shorter.slice(index + 1) === longer.slice(index + 1);
+  }
+  return shorter.slice(index) === longer.slice(index + 1);
+}
+
+/**
+ * A query key one keystroke away from a reserved key is a misspelling of that key rather than a modifier: the caller
+ * meant to set something and the request would otherwise ignore it. Genuinely unknown keys stay pass-through modifiers.
+ */
+function findMisspelledMediaKey(params: URLSearchParams, label: string): string | undefined {
+  for (const key of params.keys()) {
+    const normalized = key.trim().toLowerCase();
+    if (RESUX_MEDIA_RESERVED_QUERY_KEYS.includes(normalized) || normalized.length < 4) {
+      continue;
+    }
+    const suggestion = RESUX_MEDIA_RESERVED_QUERY_KEYS.find(
+      (candidate) => candidate.length >= 4 && isOneEditApart(normalized, candidate),
+    );
+    if (suggestion) {
+      return `Unknown ${label} parameter "${key}". Did you mean "${suggestion}"?`;
+    }
+  }
+  return undefined;
+}
+
+function resolveImageTransformQuery(
+  params: URLSearchParams,
+): { options?: ResuxImageRequestOptions; error?: string } {
+  const typo = findMisspelledMediaKey(params, "image");
+  if (typo) {
+    return { error: typo };
+  }
+  const width = resolveExplicitMediaInteger(
+    params,
+    ["w", "width"],
+    "Image width",
+    RESUX_IMAGE_WIDTH_RANGE.min,
+    RESUX_IMAGE_WIDTH_RANGE.max,
+  );
+  const height = resolveExplicitMediaInteger(
+    params,
+    ["h", "height"],
+    "Image height",
+    RESUX_IMAGE_WIDTH_RANGE.min,
+    RESUX_IMAGE_WIDTH_RANGE.max,
+  );
+  const quality = resolveExplicitMediaInteger(
+    params,
+    ["q", "quality"],
+    "Image quality",
+    RESUX_IMAGE_QUALITY_RANGE.min,
+    RESUX_IMAGE_QUALITY_RANGE.max,
+  );
+  const format = resolveRequestedImageFormat(params);
+  const fit = resolveRequestedImageFit(params);
+  const cache = resolveRequestedImageCache(params);
+  for (const resolved of [width, height, quality, format, fit, cache]) {
+    if (resolved.error) {
+      return { error: resolved.error };
+    }
+  }
+  return {
+    options: {
+      width: width.value,
+      height: height.value,
+      quality: quality.value,
+      format: format.format,
+      fit: fit.fit,
+      extraModifiers: parseImageExtraModifiers(params),
+    },
+  };
+}
+
+function resolveVideoTransformQuery(
+  params: URLSearchParams,
+): { options?: ResuxVideoRequestOptions; error?: string } {
+  const typo = findMisspelledMediaKey(params, "video");
+  if (typo) {
+    return { error: typo };
+  }
+  const format = resolveRequestedVideoFormat(params);
+  if (format.error) {
+    return { error: format.error };
+  }
+  const quality = resolveRequestedVideoQuality(params);
+  if (quality.error) {
+    return { error: quality.error };
+  }
+  return { options: { format: format.format, quality: quality.value } };
 }
 
 function normalizeImageFit(value: string | null): ResuxImageFit | undefined {
@@ -3998,24 +4238,6 @@ function normalizeVideoFormat(value: string | null): string | undefined {
     return "webm";
   }
   return undefined;
-}
-
-function normalizeVideoQuality(value: string | null): number | undefined {
-  if (!value) {
-    return undefined;
-  }
-  const normalized = value.trim().toLowerCase();
-  if (!normalized) {
-    return undefined;
-  }
-  const numeric = normalized.endsWith("p")
-    ? normalized.slice(0, -1)
-    : normalized;
-  const parsed = Number.parseInt(numeric, 10);
-  if (!Number.isFinite(parsed) || parsed <= 0) {
-    return undefined;
-  }
-  return Math.max(144, Math.min(4320, Math.round(parsed)));
 }
 
 function inferVideoFormatFromSource(value: string | undefined): string | undefined {
@@ -4831,36 +5053,20 @@ async function serveResuxImage(
   const sourceCandidate = originalSourceParam.trim() || sourceParam;
   const sourceUrl = resolveResuxImageSource(sourceCandidate, requestOrigin);
   if (!sourceUrl) {
-    response.writeHead(400, {
-      "content-type": "application/json; charset=utf-8",
-    });
-    response.end(
-      JSON.stringify({
-        error:
-          'Image requests require "src" (or "url") with an absolute path or http(s) URL.',
-      }),
+    respondMediaJsonError(
+      response,
+      400,
+      'Image requests require "src" (or "url") with an absolute path or http(s) URL.',
     );
     return;
   }
 
-  const options: ResuxImageRequestOptions = {
-    width:
-      parseImageInteger(requestUrl.searchParams.get("w"), 1, 8192)
-      ?? parseImageInteger(requestUrl.searchParams.get("width"), 1, 8192),
-    height:
-      parseImageInteger(requestUrl.searchParams.get("h"), 1, 8192)
-      ?? parseImageInteger(requestUrl.searchParams.get("height"), 1, 8192),
-    quality:
-      parseImageInteger(requestUrl.searchParams.get("q"), 1, 100)
-      ?? parseImageInteger(requestUrl.searchParams.get("quality"), 1, 100),
-    format:
-      normalizeImageFormat(requestUrl.searchParams.get("f"))
-      ?? normalizeImageFormat(requestUrl.searchParams.get("format")),
-    fit:
-      normalizeImageFit(requestUrl.searchParams.get("fit"))
-      ?? normalizeImageFit(requestUrl.searchParams.get("mode")),
-    extraModifiers: parseImageExtraModifiers(requestUrl.searchParams),
-  };
+  const resolvedQuery = resolveImageTransformQuery(requestUrl.searchParams);
+  if (resolvedQuery.error) {
+    respondMediaJsonError(response, 400, resolvedQuery.error);
+    return;
+  }
+  const options = resolvedQuery.options!;
 
   const media = await fetchAndTransformImageSource(
     request,
@@ -4967,24 +5173,12 @@ async function serveGeneratedResuxImage(
     return;
   }
 
-  const options: ResuxImageRequestOptions = {
-    width:
-      parseImageInteger(requestUrl.searchParams.get("w"), 1, 8192)
-      ?? parseImageInteger(requestUrl.searchParams.get("width"), 1, 8192),
-    height:
-      parseImageInteger(requestUrl.searchParams.get("h"), 1, 8192)
-      ?? parseImageInteger(requestUrl.searchParams.get("height"), 1, 8192),
-    quality:
-      parseImageInteger(requestUrl.searchParams.get("q"), 1, 100)
-      ?? parseImageInteger(requestUrl.searchParams.get("quality"), 1, 100),
-    format:
-      normalizeImageFormat(requestUrl.searchParams.get("f"))
-      ?? normalizeImageFormat(requestUrl.searchParams.get("format")),
-    fit:
-      normalizeImageFit(requestUrl.searchParams.get("fit"))
-      ?? normalizeImageFit(requestUrl.searchParams.get("mode")),
-    extraModifiers: parseImageExtraModifiers(requestUrl.searchParams),
-  };
+  const resolvedQuery = resolveImageTransformQuery(requestUrl.searchParams);
+  if (resolvedQuery.error) {
+    respondMediaJsonError(response, 400, resolvedQuery.error);
+    return;
+  }
+  const options = resolvedQuery.options!;
 
   const generatedRoutePath = createGeneratedImageRoutePath(
     sourceParam,
@@ -5073,26 +5267,20 @@ async function serveResuxVideo(
     ?? "";
   const sourceUrl = resolveResuxImageSource(sourceParam, requestOrigin);
   if (!sourceUrl) {
-    response.writeHead(400, {
-      "content-type": "application/json; charset=utf-8",
-    });
-    response.end(
-      JSON.stringify({
-        error:
-          'Video requests require "src" (or "url") with an absolute path or http(s) URL.',
-      }),
+    respondMediaJsonError(
+      response,
+      400,
+      'Video requests require "src" (or "url") with an absolute path or http(s) URL.',
     );
     return;
   }
 
-  const options: ResuxVideoRequestOptions = {
-    format:
-      normalizeVideoFormat(requestUrl.searchParams.get("f"))
-      ?? normalizeVideoFormat(requestUrl.searchParams.get("format")),
-    quality:
-      normalizeVideoQuality(requestUrl.searchParams.get("q"))
-      ?? normalizeVideoQuality(requestUrl.searchParams.get("quality")),
-  };
+  const resolvedQuery = resolveVideoTransformQuery(requestUrl.searchParams);
+  if (resolvedQuery.error) {
+    respondMediaJsonError(response, 400, resolvedQuery.error);
+    return;
+  }
+  const options = resolvedQuery.options!;
 
   const media = await fetchAndTransformVideoSource(
     request,
@@ -5195,14 +5383,12 @@ async function serveGeneratedResuxVideo(
     return;
   }
 
-  const options: ResuxVideoRequestOptions = {
-    format:
-      normalizeVideoFormat(requestUrl.searchParams.get("f"))
-      ?? normalizeVideoFormat(requestUrl.searchParams.get("format")),
-    quality:
-      normalizeVideoQuality(requestUrl.searchParams.get("q"))
-      ?? normalizeVideoQuality(requestUrl.searchParams.get("quality")),
-  };
+  const resolvedQuery = resolveVideoTransformQuery(requestUrl.searchParams);
+  if (resolvedQuery.error) {
+    respondMediaJsonError(response, 400, resolvedQuery.error);
+    return;
+  }
+  const options = resolvedQuery.options!;
 
   const generatedRoutePath = createGeneratedVideoRoutePath(
     sourceParam,

@@ -27,7 +27,7 @@ import type { ViteDevServer } from "vite";
 import type { BuildOptions } from "./compiler/index.js";
 import type { ResuxModuleContributions } from "./core/module-container.js";
 import { createResux } from "./core/resux.js";
-import { normalizeResuxGeneratedPath } from "./core/config.js";
+import { isOneEditApart, normalizeResuxGeneratedPath } from "./core/config.js";
 import { runCreateResux } from "./create.js";
 import { createServerHandlerErrorResponse } from "./server-handler-error.js";
 import { upgradeLegacyNitroHandler, assertUniqueModuleHandlers, withModuleHandlers, withResuxGeneratedPlugins, type NitroHandlerContribution } from "./nitro-handler-upgrade.js";
@@ -4071,21 +4071,6 @@ function resolveRequestedImageCache(params: URLSearchParams): { error?: string }
     return {};
   }
   return { error: `Unsupported cache value "${read.raw}". Use ${RESUX_IMAGE_CACHE_ACCEPTED}.` };
-}
-
-function isOneEditApart(left: string, right: string): boolean {
-  const [shorter, longer] = left.length <= right.length ? [left, right] : [right, left];
-  if (longer.length - shorter.length > 1) {
-    return false;
-  }
-  let index = 0;
-  while (index < shorter.length && shorter[index] === longer[index]) {
-    index += 1;
-  }
-  if (shorter.length === longer.length) {
-    return shorter.slice(index + 1) === longer.slice(index + 1);
-  }
-  return shorter.slice(index) === longer.slice(index + 1);
 }
 
 /**

@@ -3253,6 +3253,17 @@ async function handleRequest(
       return;
     }
 
+    if (
+      requestUrl.pathname === "/__resux/image"
+      || requestUrl.pathname.startsWith("/_resux/generated/images/")
+    ) {
+      const requestedFormat = resolveRequestedImageFormat(requestUrl.searchParams);
+      if (requestedFormat.error) {
+        respondMediaJsonError(response, 400, requestedFormat.error);
+        return;
+      }
+    }
+
     if (requestUrl.pathname === "/__resux/image") {
       await serveResuxImage(request, response, requestUrl, requestOrigin);
       return;
@@ -3897,6 +3908,30 @@ function normalizeImageFormat(value: string | null): string | undefined {
     return undefined;
   }
   return normalized === "jpg" ? "jpeg" : normalized;
+}
+
+const RESUX_IMAGE_AVAILABLE_FORMATS = "webp, avif, png, jpeg, gif";
+
+/**
+ * The format a request explicitly asks for. An unknown format is an error rather than a silent substitution: answering
+ * 200 with different bytes than the caller asked for claims a transform that did not happen. A request with no format,
+ * or one we can produce, is unchanged.
+ */
+function resolveRequestedImageFormat(
+  params: URLSearchParams,
+): { format?: string; error?: string } {
+  const raw = params.get("f") ?? params.get("format");
+  const requested = (raw ?? "").trim();
+  if (!requested) {
+    return {};
+  }
+  const format = normalizeImageFormat(requested);
+  if (!format) {
+    return {
+      error: `Unsupported image format "${requested}". Available formats: ${RESUX_IMAGE_AVAILABLE_FORMATS}.`,
+    };
+  }
+  return { format };
 }
 
 function normalizeImageFit(value: string | null): ResuxImageFit | undefined {

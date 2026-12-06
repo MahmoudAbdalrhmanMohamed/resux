@@ -50,7 +50,11 @@ const RESUX_KNOWN_CONFIG_KEYS = [
 
 const warnedConfigKeys = new Set<string>();
 
-function isOneEditApart(left: string, right: string): boolean {
+/**
+ * True when two strings differ by at most one inserted, deleted or replaced character. Shared with the media and config
+ * diagnostics so a near-miss suggestion is computed the same way everywhere.
+ */
+export function isOneEditApart(left: string, right: string): boolean {
   const [shorter, longer] = left.length <= right.length ? [left, right] : [right, left];
   if (longer.length - shorter.length > 1) {
     return false;

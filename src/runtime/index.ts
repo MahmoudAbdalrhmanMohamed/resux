@@ -400,14 +400,7 @@ export interface ResuxPackagesConfig {
   clientOnly?: string[];
   serverOnly?: string[];
   mode?: ResuxPackageModeMap;
-  external?: string[];
-  noExternal?: string[];
-  transpile?: string[];
-  optimizeDeps?: string[];
   css?: string[] | ResuxPackageCssMap;
-  aliases?: Record<string, string>;
-  guards?: boolean;
-  diagnostics?: boolean;
 }
 
 export interface ResuxClientPackageImportRegistry {

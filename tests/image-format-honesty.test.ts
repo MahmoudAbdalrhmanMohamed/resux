@@ -1,41 +1,18 @@
-import { createServer } from "node:http";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { buildProject } from "resuxjs/compiler";
-import { createResuxNodeHandler } from "resuxjs/node";
+import { PNG_1X1, startMediaEndpointFixture, type MediaEndpointFixture } from "./support/media-endpoint-fixture.ts";
 
-const PNG = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAwAB/AH8wS9JAAAAAElFTkSuQmCC",
-  "base64",
-);
-
-const cleanup: Array<() => Promise<unknown>> = [];
-let base = "";
+let fixture: MediaEndpointFixture;
 
 beforeAll(async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "resux-image-format-"));
-  cleanup.push(() => rm(root, { recursive: true, force: true }));
-  await mkdir(path.join(root, "pages"));
-  await mkdir(path.join(root, "public/img"), { recursive: true });
-  await writeFile(path.join(root, "pages/index.vue"), "<template><main>Home</main></template>");
-  await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "image-format", type: "module" }));
-  await writeFile(path.join(root, "public/img/source.png"), PNG);
-  await buildProject(root);
-  const server = createServer(createResuxNodeHandler({ appRoot: root }));
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  cleanup.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
-  const address = server.address();
-  if (!address || typeof address === "string") throw new Error("No port");
-  base = `http://127.0.0.1:${address.port}`;
+  fixture = await startMediaEndpointFixture("image-format", { "public/img/source.png": PNG_1X1 });
 });
 
 afterAll(async () => {
-  for (const close of cleanup.reverse()) await close();
+  await fixture.close();
 });
 
-const transform = (query: string) => fetch(`${base}/__resux/image?src=%2Fimg%2Fsource.png&w=32${query}`);
+const transform = (query: string) =>
+  fetch(`${fixture.base}/__resux/image?src=%2Fimg%2Fsource.png&w=32${query}`);
 
 it("produces every format it says it supports", async () => {
   for (const [requested, expected] of [

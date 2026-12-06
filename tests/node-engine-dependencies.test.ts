@@ -26,13 +26,13 @@ describe("Node engine dependency compatibility", () => {
     ) as PackageLock;
 
     expect(packageJson.engines?.node).toBe(">=22.19.0");
-    expect(packageJson.dependencies?.nitropack).toBe("~2.13.4");
+    expect(packageJson.dependencies?.nitropack).toBe("~2.14.0");
     expect(packageJson.overrides?.nitropack?.["rollup-plugin-visualizer"]).toBe(
       "6.0.11",
     );
 
     const nitro = lock.packages?.["node_modules/nitropack"];
-    expect(nitro?.version).toMatch(/^2\.13\./);
+    expect(nitro?.version).toMatch(/^2\.14\./);
     expect(nitro?.engines?.node).toContain("20.19.0");
 
     const visualizer =

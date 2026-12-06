@@ -1997,6 +1997,7 @@ function compileTemplateNode(
   }
 
   validateStaticMediaAttributes(node.tag, attrs, state.file, node);
+  warnOnNamelessIcon(node.tag, attrs, state.file, node);
 
   if (isComponentTagName(node.tag)) {
     assignComponentSlots(element, state);
@@ -2145,6 +2146,46 @@ function validateMediaNumberListAttribute(
   }
   if (rounded.length) {
     warn(`${label} rounded ${rounded.join(", ")}.`);
+  }
+}
+
+// A ResuxIcon with no name cannot render an icon: it falls back to the placeholder glyph. That is easy to ship by
+// accident, so the build says so once per source location. A name that arrives through a binding is not knowable at
+// compile time, so nothing is reported for it.
+const MEDIA_ICON_TAGS = new Set(["ResuxIcon", "Icon", "NuxtIcon"]);
+const warnedIconLocations = new Set<string>();
+
+function warnOnNamelessIcon(
+  tag: string,
+  attrs: TemplateAttribute[],
+  file: string,
+  node: unknown,
+): void {
+  if (!MEDIA_ICON_TAGS.has(tag)) {
+    return;
+  }
+  const hasStaticName = attrs.some(
+    (attr) => attr.kind === "static" && (attr.name === "name" || attr.name === "icon") && attr.value.trim(),
+  );
+  const hasDynamicName = attrs.some(
+    (attr) =>
+      (attr.kind === "dynamic" && (attr.name === "name" || attr.name === "icon"))
+      || attr.name === "v-bind"
+      || attr.name.startsWith("v-bind:"),
+  );
+  if (hasStaticName || hasDynamicName) {
+    return;
+  }
+  const location = locationFromVueNode(file, node as never);
+  const key = `${file}:${location?.line ?? 0}:${location?.column ?? 0}`;
+  if (warnedIconLocations.has(key)) {
+    return;
+  }
+  warnedIconLocations.add(key);
+  if (typeof console !== "undefined" && typeof console.warn === "function") {
+    console.warn(
+      `[resux] Warning: <${tag}> has no "name", so it renders the placeholder icon (${file}).`,
+    );
   }
 }
 

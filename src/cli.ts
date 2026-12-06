@@ -3253,6 +3253,17 @@ async function handleRequest(
       return;
     }
 
+    if (
+      requestUrl.pathname === "/__resux/image"
+      || requestUrl.pathname.startsWith("/_resux/generated/images/")
+    ) {
+      const requestedFormat = resolveRequestedImageFormat(requestUrl.searchParams);
+      if (requestedFormat.error) {
+        respondMediaJsonError(response, 400, requestedFormat.error);
+        return;
+      }
+    }
+
     if (requestUrl.pathname === "/__resux/image") {
       await serveResuxImage(request, response, requestUrl, requestOrigin);
       return;
@@ -4832,12 +4843,6 @@ async function serveResuxImage(
     return;
   }
 
-  const requestedFormat = resolveRequestedImageFormat(requestUrl.searchParams);
-  if (requestedFormat.error) {
-    respondMediaJsonError(response, 400, requestedFormat.error);
-    return;
-  }
-
   const options: ResuxImageRequestOptions = {
     width:
       parseImageInteger(requestUrl.searchParams.get("w"), 1, 8192)
@@ -4848,7 +4853,9 @@ async function serveResuxImage(
     quality:
       parseImageInteger(requestUrl.searchParams.get("q"), 1, 100)
       ?? parseImageInteger(requestUrl.searchParams.get("quality"), 1, 100),
-    format: requestedFormat.format,
+    format:
+      normalizeImageFormat(requestUrl.searchParams.get("f"))
+      ?? normalizeImageFormat(requestUrl.searchParams.get("format")),
     fit:
       normalizeImageFit(requestUrl.searchParams.get("fit"))
       ?? normalizeImageFit(requestUrl.searchParams.get("mode")),
@@ -4960,12 +4967,6 @@ async function serveGeneratedResuxImage(
     return;
   }
 
-  const requestedFormat = resolveRequestedImageFormat(requestUrl.searchParams);
-  if (requestedFormat.error) {
-    respondMediaJsonError(response, 400, requestedFormat.error);
-    return;
-  }
-
   const options: ResuxImageRequestOptions = {
     width:
       parseImageInteger(requestUrl.searchParams.get("w"), 1, 8192)
@@ -4976,7 +4977,9 @@ async function serveGeneratedResuxImage(
     quality:
       parseImageInteger(requestUrl.searchParams.get("q"), 1, 100)
       ?? parseImageInteger(requestUrl.searchParams.get("quality"), 1, 100),
-    format: requestedFormat.format,
+    format:
+      normalizeImageFormat(requestUrl.searchParams.get("f"))
+      ?? normalizeImageFormat(requestUrl.searchParams.get("format")),
     fit:
       normalizeImageFit(requestUrl.searchParams.get("fit"))
       ?? normalizeImageFit(requestUrl.searchParams.get("mode")),

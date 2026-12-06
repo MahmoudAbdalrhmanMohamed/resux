@@ -3899,6 +3899,30 @@ function normalizeImageFormat(value: string | null): string | undefined {
   return normalized === "jpg" ? "jpeg" : normalized;
 }
 
+const RESUX_IMAGE_AVAILABLE_FORMATS = "webp, avif, png, jpeg, gif";
+
+/**
+ * The format a request explicitly asks for. An unknown format is an error rather than a silent substitution: answering
+ * 200 with different bytes than the caller asked for claims a transform that did not happen. A request with no format,
+ * or one we can produce, is unchanged.
+ */
+function resolveRequestedImageFormat(
+  params: URLSearchParams,
+): { format?: string; error?: string } {
+  const raw = params.get("f") ?? params.get("format");
+  const requested = (raw ?? "").trim();
+  if (!requested) {
+    return {};
+  }
+  const format = normalizeImageFormat(requested);
+  if (!format) {
+    return {
+      error: `Unsupported image format "${requested}". Available formats: ${RESUX_IMAGE_AVAILABLE_FORMATS}.`,
+    };
+  }
+  return { format };
+}
+
 function normalizeImageFit(value: string | null): ResuxImageFit | undefined {
   if (!value) {
     return undefined;
@@ -4808,6 +4832,12 @@ async function serveResuxImage(
     return;
   }
 
+  const requestedFormat = resolveRequestedImageFormat(requestUrl.searchParams);
+  if (requestedFormat.error) {
+    respondMediaJsonError(response, 400, requestedFormat.error);
+    return;
+  }
+
   const options: ResuxImageRequestOptions = {
     width:
       parseImageInteger(requestUrl.searchParams.get("w"), 1, 8192)
@@ -4818,9 +4848,7 @@ async function serveResuxImage(
     quality:
       parseImageInteger(requestUrl.searchParams.get("q"), 1, 100)
       ?? parseImageInteger(requestUrl.searchParams.get("quality"), 1, 100),
-    format:
-      normalizeImageFormat(requestUrl.searchParams.get("f"))
-      ?? normalizeImageFormat(requestUrl.searchParams.get("format")),
+    format: requestedFormat.format,
     fit:
       normalizeImageFit(requestUrl.searchParams.get("fit"))
       ?? normalizeImageFit(requestUrl.searchParams.get("mode")),
@@ -4932,6 +4960,12 @@ async function serveGeneratedResuxImage(
     return;
   }
 
+  const requestedFormat = resolveRequestedImageFormat(requestUrl.searchParams);
+  if (requestedFormat.error) {
+    respondMediaJsonError(response, 400, requestedFormat.error);
+    return;
+  }
+
   const options: ResuxImageRequestOptions = {
     width:
       parseImageInteger(requestUrl.searchParams.get("w"), 1, 8192)
@@ -4942,9 +4976,7 @@ async function serveGeneratedResuxImage(
     quality:
       parseImageInteger(requestUrl.searchParams.get("q"), 1, 100)
       ?? parseImageInteger(requestUrl.searchParams.get("quality"), 1, 100),
-    format:
-      normalizeImageFormat(requestUrl.searchParams.get("f"))
-      ?? normalizeImageFormat(requestUrl.searchParams.get("format")),
+    format: requestedFormat.format,
     fit:
       normalizeImageFit(requestUrl.searchParams.get("fit"))
       ?? normalizeImageFit(requestUrl.searchParams.get("mode")),

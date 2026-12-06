@@ -30,7 +30,71 @@ export function normalizeResuxGeneratedPath(value: string): string {
  * Resolves user configuration into the complete framework configuration with
  * safe defaults for builders, generated paths, and compatibility behavior.
  */
+// The top-level keys the framework reads. Modules can add their own keys, so an unknown key is a warning rather than
+// an error: a config typo should never block a deploy, and a module-owned key must not be treated as a mistake.
+const RESUX_KNOWN_CONFIG_KEYS = [
+  "app",
+  "builder",
+  "buildDir",
+  "compatibilityDate",
+  "css",
+  "deploy",
+  "i18n",
+  "modules",
+  "packages",
+  "routeRules",
+  "runtimeConfig",
+  "serverBuilder",
+  "video",
+];
+
+const warnedConfigKeys = new Set<string>();
+
+function isOneEditApart(left: string, right: string): boolean {
+  const [shorter, longer] = left.length <= right.length ? [left, right] : [right, left];
+  if (longer.length - shorter.length > 1) {
+    return false;
+  }
+  let index = 0;
+  while (index < shorter.length && shorter[index] === longer[index]) {
+    index += 1;
+  }
+  if (shorter.length === longer.length) {
+    return shorter.slice(index + 1) === longer.slice(index + 1);
+  }
+  return shorter.slice(index) === longer.slice(index + 1);
+}
+
+/**
+ * Warns about a top-level config key the framework does not read. A key one edit away from a real one names the likely
+ * intent, which is what a typo needs; anything else only says it is not recognised.
+ */
+function warnOnUnknownConfigKeys(input: Record<string, unknown>): void {
+  if (typeof console === "undefined" || typeof console.warn !== "function") {
+    return;
+  }
+  for (const key of Object.keys(input)) {
+    const normalized = key.trim();
+    if (!normalized || RESUX_KNOWN_CONFIG_KEYS.includes(normalized)) {
+      continue;
+    }
+    const suggestion = RESUX_KNOWN_CONFIG_KEYS.find((candidate) =>
+      isOneEditApart(normalized.toLowerCase(), candidate.toLowerCase()),
+    );
+    if (warnedConfigKeys.has(`${normalized}:${suggestion ?? ""}`)) {
+      continue;
+    }
+    warnedConfigKeys.add(`${normalized}:${suggestion ?? ""}`);
+    console.warn(
+      suggestion
+        ? `[resux] Warning: Unknown config key "${normalized}". Did you mean "${suggestion}"?`
+        : `[resux] Warning: "${normalized}" is not a recognised Resux config key. Modules can add their own top-level keys; ignore this warning if a module provides it.`,
+    );
+  }
+}
+
 export function resolveResuxConfig(input: Record<string, unknown>): ResuxResolvedConfig {
+  warnOnUnknownConfigKeys(input);
   const base = { ...input } as ResuxResolvedConfig;
   return {
     ...base,

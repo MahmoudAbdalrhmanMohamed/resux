@@ -3304,8 +3304,24 @@ function unwrapAwaitExpression(node: ts.Expression | undefined): ts.Expression |
   return node && ts.isAwaitExpression(node) ? node.expression : node;
 }
 
+// A setup local initialized from one of these factories holds a ref, so the template transform reads the local
+// through `.value`. Every name here has to return a ref: a factory that returns a plain value (useResuxImage returns
+// a function) must not be listed, or every template read of that local silently renders undefined. The list is
+// exported so tests/template-ref-factories-return-refs.test.ts can call each one and fail when a name does not.
+export const TEMPLATE_REF_FACTORY_NAMES = [
+  "ref",
+  "computed",
+  "toRef",
+  "useState",
+  "useGlobalState",
+  "defineModel",
+  "useAsyncData",
+  "useFetch",
+  "useError"
+] as const;
+
 function isTemplateRefFactory(name: string): boolean {
-    return ["ref", "computed", "toRef", "useState", "useGlobalState", "defineModel", "useAsyncData", "useFetch", "useResuxImage", "useError"].includes(name);
+  return (TEMPLATE_REF_FACTORY_NAMES as readonly string[]).includes(name);
 }
 
 function isAsyncDataFactory(name: string): boolean {

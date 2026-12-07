@@ -6,6 +6,8 @@ import { isSecondOpinionEnabled, runSecondOpinion } from "./ai/secondOpinion.js"
 import { loadProjectPolicy } from "./config.js";
 import { formatTerminalReport } from "./report/formatTerminalReport.js";
 import { generateHalalReport } from "./report/generateHalalReport.js";
+import { describeReportSigningSecretProblem } from "./report/signReport.js";
+import { resolveProjectName } from "./review/projectName.js";
 import { createReviewEvidenceHash } from "./review/signedReviewFile.js";
 import { verifyReviewApproval } from "./review/verifyReviewApproval.js";
 import { checkOnDiskReportSignature } from "./tamper/verifyReportSignature.js";
@@ -28,7 +30,7 @@ export async function enforceDevGuard(appRoot: string, outDir: string): Promise<
 
   if (report.status === "review_required") {
     const checkReview = verifyReviewApproval(appRoot, report.status, {
-      projectName: policy.projectName,
+      projectName: resolveProjectName(appRoot, policy),
       evidenceHash: createReviewEvidenceHash(report),
     });
     if (!checkReview.approved) {
@@ -63,6 +65,14 @@ export async function enforceBuildGuard(
 
   const requireAuthenticated = policy.halalAI?.requireAuthenticated === true || process.env.RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED === "true";
   let signingSecret: string | undefined = process.env.RESUX_HALAL_REPORT_SIGNING_SECRET;
+  // Checked here rather than inside the signer, which throws and would surface as a stack trace.
+  const signingSecretProblem = describeReportSigningSecretProblem(signingSecret);
+  if (signingSecretProblem) {
+    console.error(
+      `\x1b[31m[resux-halal-core] Build failed: the Halal report cannot be signed. ${signingSecretProblem} Set a longer value in your environment or .env file, or unset it to build with an ephemeral secret.\x1b[0m`,
+    );
+    process.exit(1);
+  }
   // A configured secret means the deployment expects authenticated reports:
   // the production server guard requires a valid authenticated signature
   // whenever a signing secret is present, so the build must sign with it.
@@ -96,23 +106,35 @@ export async function enforceBuildGuard(
       process.exit(1);
     }
   }
-  const report = generateHalalReport(scanned, policy, outDir, {
-    requireAuthenticated: requireAuth,
-    signingSecret,
-    secondOpinion,
-  });
+  let report: ReturnType<typeof generateHalalReport>;
+  try {
+    report = generateHalalReport(scanned, policy, outDir, {
+      requireAuthenticated: requireAuth,
+      signingSecret,
+      secondOpinion,
+    });
+  } catch (error) {
+    const cause = error instanceof Error ? error.message : String(error);
+    console.error(
+      `\x1b[31m[resux-halal-core] Build failed: the Halal report could not be signed or written (${cause}). Report signing reads RESUX_HALAL_REPORT_SIGNING_SECRET, which needs at least 32 characters.\x1b[0m`,
+    );
+    process.exit(1);
+  }
 
   const blockProductionBuild = policy.halalAI?.blockProductionBuild !== false;
   const isStrict = policy.halalAI?.strict === true;
 
   if (report.status === "review_required") {
+    const reviewEvidenceHash = createReviewEvidenceHash(report);
+    const reviewProjectName = resolveProjectName(appRoot, policy);
     const checkReview = verifyReviewApproval(appRoot, report.status, {
-      projectName: policy.projectName,
-      evidenceHash: createReviewEvidenceHash(report),
+      projectName: reviewProjectName,
+      evidenceHash: reviewEvidenceHash,
     });
     if (!checkReview.approved) {
       console.error(formatTerminalReport(report));
       console.error(`\x1b[31m[resux-halal-core] Build failed: ${checkReview.reason}\x1b[0m`);
+      console.error(`[resux-halal-core] A review approval for this build must carry project name "${reviewProjectName ?? ""}" and evidence hash ${reviewEvidenceHash}.`);
       process.exit(1);
     }
   } else if (report.status === "blocked") {
@@ -177,14 +199,19 @@ export async function enforceBuiltOutputGuard(appRoot: string, outDir?: string):
     return;
   }
 
+  // The built-output report is never written to disk, so this hash exists nowhere else: without printing it
+  // nobody can produce an approval that matches, and the escape hatch the message offers cannot be used.
+  const reviewEvidenceHash = createReviewEvidenceHash(report);
+  const reviewProjectName = resolveProjectName(appRoot, policy);
   const checkReview = verifyReviewApproval(appRoot, report.status, {
-    projectName: policy.projectName,
-    evidenceHash: createReviewEvidenceHash(report),
+    projectName: reviewProjectName,
+    evidenceHash: reviewEvidenceHash,
   });
   if (!checkReview.approved) {
     console.error(formatTerminalReport(report));
-    printBuiltOutputHitLocations(appRoot, report, console.error);
-    console.error(`\x1b[31m[resux-halal-core] Build failed: the built output needs review (${checkReview.reason}). The hit is in .output, which bundles dependency code; approve it with a signed review-approval.json, or turn this pass off with halalAI.scanBuiltOutput: false.\x1b[0m`);
+    const located = printBuiltOutputHitLocations(appRoot, report, console.error);
+    console.error(`[resux-halal-core] A review approval for this build must carry project name "${reviewProjectName ?? ""}" and evidence hash ${reviewEvidenceHash}.`);
+    console.error(`\x1b[31m[resux-halal-core] Build failed: the built output needs review (${checkReview.reason}). ${describeBuiltOutputReviewRemedy(located)}\x1b[0m`);
     process.exit(1);
   }
 }
@@ -192,23 +219,61 @@ export async function enforceBuiltOutputGuard(appRoot: string, outDir?: string):
 const MAX_LOCATED_FILES = 10;
 const MAX_OFFSETS_PER_FILE = 5;
 
+export interface BuiltOutputHitLocations {
+  /** How many hit offsets were found in the raw files. */
+  located: number;
+  /** True when every located hit sits inside a longer generated name instead of written text. */
+  generatedOnly: boolean;
+}
+
+/** Characters that make up a generated name in built output: a hash, a build id, a chunk name. */
+const GENERATED_NAME_CHAR = /[A-Za-z0-9_$-]/;
+
 /**
- * Prints where in `.output` each hit sits: the file and character offsets only, never the matched text, so a
- * hit that looks random can be found with an editor and judged without the report repeating it. A hit that came
- * from a normalized form of the text (spaced letters, lookalike characters, joined literals) has no offset in
- * the raw file and is counted without one.
+ * Describes one hit offset without printing the matched letters: either it sits inside a
+ * longer generated name (a content hash, a build id), where the mask shows the name's shape
+ * and its length, or it sits in written text. A hit inside a hash is the scan matching
+ * letters nobody wrote, and the report has to say so, because the developer cannot act on
+ * an offset into a filename they never typed.
+ */
+function describeBuiltOutputSpan(raw: string, offset: number, length: number): { generated: boolean; text: string } {
+  if (length <= 0) {
+    return { generated: false, text: `offset ${offset}` };
+  }
+  let start = offset;
+  while (start > 0 && GENERATED_NAME_CHAR.test(raw[start - 1])) start -= 1;
+  let end = offset + length;
+  while (end < raw.length && GENERATED_NAME_CHAR.test(raw[end])) end += 1;
+  const tokenLength = end - start;
+  if (tokenLength <= length) {
+    return { generated: false, text: `offset ${offset} in written text` };
+  }
+  const masked = `${raw.slice(start, offset)}${"*".repeat(length)}${raw.slice(offset + length, end)}`;
+  return {
+    generated: true,
+    text: `offset ${offset} inside a ${tokenLength}-character generated name "${masked}", not written text`,
+  };
+}
+
+/**
+ * Prints where in `.output` each hit sits: the file, the character offsets and, for each, whether the
+ * matched letters are inside a generated name or in written text. The matched letters are always masked,
+ * so a hit that looks random can be found with an editor and judged without the report repeating it. A hit
+ * that came from a normalized form of the text (spaced letters, lookalike characters, joined literals) has
+ * no offset in the raw file and is counted without one.
  */
 export function printBuiltOutputHitLocations(
   appRoot: string,
   report: { matchedFiles: string[]; matchedSnippets: string[] },
   log: (message: string) => void,
-): void {
+): BuiltOutputHitLocations {
+  const result: BuiltOutputHitLocations = { located: 0, generatedOnly: true };
   const files = report.matchedFiles.filter((file) => file.startsWith(".output/")).slice(0, MAX_LOCATED_FILES);
   if (files.length === 0) {
-    return;
+    return result;
   }
   const needles = Array.from(new Set(report.matchedSnippets.map((snippet) => snippet.toLowerCase()).filter((snippet) => snippet.length > 0)));
-  const lines = ["[resux-halal-core] Where the built-output hits are (file and character offset; the text is left out):"];
+  const lines = ["[resux-halal-core] Where the built-output hits are (file and character offset; the matched letters are masked):"];
   for (const file of files) {
     let raw: string;
     try {
@@ -226,11 +291,35 @@ export function printBuiltOutputHitLocations(
       }
     }
     offsets.sort((a, b) => a - b);
-    lines.push(offsets.length > 0
-      ? `- ${file}: offset ${offsets.join(", ")} of ${raw.length} characters`
-      : `- ${file}: no offset in the raw file (the hit came from a normalized form of the text)`);
+    if (offsets.length === 0) {
+      lines.push(`- ${file}: no offset in the raw file (the hit came from a normalized form of the text)`);
+      continue;
+    }
+    const spans = offsets.map((offset) => {
+      const needle = needles.find((candidate) => raw.startsWith(candidate, offset)) ?? "";
+      const span = describeBuiltOutputSpan(raw, offset, needle.length);
+      result.located += 1;
+      if (!span.generated) {
+        result.generatedOnly = false;
+      }
+      return span.text;
+    });
+    lines.push(`- ${file}: ${spans.join("; ")}, of ${raw.length} characters`);
   }
   log(lines.join("\n"));
+  return result;
+}
+
+/**
+ * What a developer can do about built-output hits, worded for what the hits actually are. Hits inside a
+ * generated name are the scan matching a hash by chance, and saying "dependency code" would send them to
+ * the wrong place: the name changes when the chunk's code changes, and nothing else about the project is wrong.
+ */
+function describeBuiltOutputReviewRemedy(located: BuiltOutputHitLocations): string {
+  if (located.located > 0 && located.generatedOnly) {
+    return "Every located hit sits inside a generated name (a content hash or build id), not in text anyone wrote, so the scan matched the name by chance. Changing that chunk's code produces a different name; you can also approve it with a signed review-approval.json, or turn this pass off with halalAI.scanBuiltOutput: false.";
+  }
+  return "The hits are in .output, which bundles code the project did not write; approve them with a signed review-approval.json, or turn this pass off with halalAI.scanBuiltOutput: false.";
 }
 
 export function enforcePreviewGuard(outDir: string): void {

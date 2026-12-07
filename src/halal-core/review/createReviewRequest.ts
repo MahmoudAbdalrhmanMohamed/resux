@@ -3,6 +3,7 @@ import path from "node:path";
 import { scanProject } from "../scanner/scanProject.js";
 import { createProjectSummary } from "../ai/createProjectSummary.js";
 import type { ResuxHalalPolicy } from "../config.js";
+import { resolveProjectName } from "./projectName.js";
 
 export function createReviewRequest(
   appRoot: string,
@@ -13,7 +14,9 @@ export function createReviewRequest(
   const summary = createProjectSummary(scanned);
 
   const requestPayload = {
-    projectName: policy.projectName || summary.projectName,
+    // The same name the verifying side computes, so the approval the reviewer signs
+    // is bound to this project and not to a page title every scaffold shares.
+    projectName: resolveProjectName(appRoot, policy) || summary.projectName,
     projectType: policy.projectType || "unknown",
     description: policy.description || summary.projectDescription,
     reviewContact: policy.reviewContact || {},

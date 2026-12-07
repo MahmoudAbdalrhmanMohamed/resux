@@ -8247,6 +8247,12 @@ function seoMetaToHead(input: SeoMetaInput): HeadEntry {
 
   for (const [key, rawValue] of Object.entries(input)) {
     const value = resolveSeoMetaInputValue(rawValue as MaybeRefOrGetter<SeoMetaValue | SeoMetaValue[]>);
+    if (isNestedSeoMetaObject(value)) {
+      // A nested object has no flat field to map to, so it used to render as <meta name="open-graph"
+      // content="[object Object]">. Reject it and say which flat fields to use instead.
+      warnNestedSeoMetaObject(key);
+      continue;
+    }
     if (key === "title") {
       const title = firstSeoMetaValue(value);
       if (title !== null) {
@@ -8297,6 +8303,36 @@ function hasMetaPrefix(key: string, prefix: string): boolean {
 
 // useSeoMeta accepts the same value shapes as useHead: a plain value, a ref, or a getter. A ref that reached the
 // tag builder unresolved rendered "[object Object]" in the description and OG tags, with a 200 and no error.
+const warnedNestedSeoMetaKeys = new Set<string>();
+
+function isNestedSeoMetaObject(value: unknown): boolean {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function seoMetaNestedFieldHint(key: string): string {
+  if (key === "openGraph") {
+    return "ogTitle, ogDescription, ogImage, ogUrl, ogType, ogSiteName";
+  }
+  if (key === "twitter") {
+    return "twitterCard, twitterTitle, twitterDescription, twitterImage";
+  }
+  return "the flat fields, for example ogTitle, ogDescription, ogImage, twitterCard";
+}
+
+function warnNestedSeoMetaObject(key: string): void {
+  // Server rendering runs this per request, so warn once per key per process instead of on every render.
+  if (warnedNestedSeoMetaKeys.has(key)) {
+    return;
+  }
+  warnedNestedSeoMetaKeys.add(key);
+  if (typeof console === "undefined" || typeof console.warn !== "function") {
+    return;
+  }
+  console.warn(
+    `[resux] useSeoMeta({ ${key}: {...} }) is not supported: the SEO field list is flat, so a nested object would render as "[object Object]". Use ${seoMetaNestedFieldHint(key)} instead. The entry was skipped.`,
+  );
+}
+
 function resolveSeoMetaInputValue(
   value: MaybeRefOrGetter<SeoMetaValue | SeoMetaValue[]>
 ): SeoMetaValue | SeoMetaValue[] {

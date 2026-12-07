@@ -1,6 +1,10 @@
-import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import {
+  describeMessageCatalogProblem,
+  loadJsonMessageCatalog,
+  warnMessageCatalogOnce,
+} from "./messageCatalog.js";
 import {
   computed,
   ref,
@@ -138,16 +142,20 @@ async function loadMessageFromPath(rootDir: string, filePath: string): Promise<M
 
   const cleanPath = absolute.split("?")[0].split("#")[0];
   if (cleanPath.toLowerCase().endsWith(".json")) {
-    try {
-      return JSON.parse(await readFile(cleanPath, "utf8")) as MessageRecord;
-    } catch {
-      return {};
-    }
+    return loadJsonMessageCatalog(cleanPath, filePath) as MessageRecord;
   }
   try {
     const imported = await import(filePath.startsWith("file://") ? filePath : pathToFileURL(absolute).href);
-    return normalizeMessageModule(imported.default ?? imported);
-  } catch {
+    const messages = normalizeMessageModule(imported.default ?? imported);
+    const problem = describeMessageCatalogProblem(messages);
+    if (problem) {
+      warnMessageCatalogOnce(filePath, problem);
+      return {};
+    }
+    return messages;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    warnMessageCatalogOnce(filePath, `the catalog module could not be imported (${message})`);
     return {};
   }
 }

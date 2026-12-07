@@ -65,14 +65,19 @@ export interface LlmsFullTxtOptions {
   pages: LlmsFullPage[];
 }
 
-/** Visible text of a rendered page: scripts, styles and tags removed, whitespace collapsed. */
+/**
+ * Visible text of a rendered page: scripts, styles and tags removed, whitespace collapsed. The `<main>` subtree is used
+ * when the page has one; otherwise the `<body>`, never the whole document, so a `<title>` or other head text is not
+ * counted as page text. A page whose body is empty has no text, whatever its title says.
+ */
 export function htmlToText(html: string): string {
   const withoutHidden = html
     .replace(/<script[\s\S]*?<\/script>/gi, " ")
     .replace(/<style[\s\S]*?<\/style>/gi, " ")
     .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ");
-  const main = withoutHidden.match(/<main[^>]*>([\s\S]*?)<\/main>/i)?.[1] ?? withoutHidden;
-  return main
+  const main = withoutHidden.match(/<main[^>]*>([\s\S]*?)<\/main>/i)?.[1];
+  const visible = main ?? withoutHidden.match(/<body[^>]*>([\s\S]*?)<\/body>/i)?.[1] ?? withoutHidden;
+  return visible
     .replace(/<[^>]+>/g, " ")
     .replace(/&nbsp;/gi, " ")
     .replace(/&amp;/gi, "&")

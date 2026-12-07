@@ -97,13 +97,31 @@ function warnOnUnknownConfigKeys(input: Record<string, unknown>): void {
   }
 }
 
+const RESUX_SUPPORTED_BUILDERS = ["vite"] as const;
+const RESUX_SUPPORTED_SERVER_BUILDERS = ["nitro"] as const;
+
+function readSupportedValue(
+  value: unknown,
+  supported: readonly string[],
+  field: string,
+  fallback: string,
+): string {
+  const resolved = readString(value, fallback);
+  if (!supported.includes(resolved)) {
+    throw new Error(
+      `[resux] Unsupported ${field} "${resolved}". Resux supports ${supported.map((entry) => `"${entry}"`).join(", ")}.`,
+    );
+  }
+  return resolved;
+}
+
 export function resolveResuxConfig(input: Record<string, unknown>): ResuxResolvedConfig {
   warnOnUnknownConfigKeys(input);
   const base = { ...input } as ResuxResolvedConfig;
   return {
     ...base,
-    builder: readString(base.builder, "vite"),
-    serverBuilder: readString(base.serverBuilder, "nitro"),
+    builder: readSupportedValue(base.builder, RESUX_SUPPORTED_BUILDERS, "builder", "vite"),
+    serverBuilder: readSupportedValue(base.serverBuilder, RESUX_SUPPORTED_SERVER_BUILDERS, "serverBuilder", "nitro"),
     buildDir: normalizeResuxGeneratedPath(readString(base.buildDir, DEFAULT_RESUX_BUILD_DIR)),
     compatibilityDate: readCompatibilityDate(base.compatibilityDate)
   };

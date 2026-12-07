@@ -2395,13 +2395,17 @@ function createModelBinding(
   const isRadio = inputType === "radio";
   const handler = nextInlineHandlerName(state);
   const target = "$event.target";
-  const assignmentExpression = state.templateRefBindings.has(expression.trim()) ? `${expression.trim()}.value` : expression;
-  const identifiers = transformTemplateExpressionCode(
+  // The write side must be transformed exactly like the read side: a ref bound as `form` has to be written
+  // through `form.value.name`, and a bare ref through `name.value`. Building the target from the raw text put
+  // the assignment on the ref object itself, so the input snapped back and the model never changed.
+  const transformedExpression = transformTemplateExpressionCode(
     expression,
     state.templateRefBindings,
     state.file,
     node ?? ({} as any)
-  ).identifiers.slice();
+  );
+  const assignmentExpression = transformedExpression.transformed;
+  const identifiers = transformedExpression.identifiers.slice();
   // The value a checkbox or radio stands for: its static value attribute, its :value expression, or "on" like the browser.
   let optionValue = JSON.stringify(staticAttributeValue(props, "value") ?? "on");
   let optionValueTemplate = optionValue;

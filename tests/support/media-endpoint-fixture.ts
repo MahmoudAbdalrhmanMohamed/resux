@@ -1,9 +1,30 @@
 import { createServer } from "node:http";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { buildProject } from "resuxjs/compiler";
 import { createResuxNodeHandler } from "resuxjs/node";
+
+/**
+ * Points the throwaway app at the installed framework package. A fixture built in the OS temp dir has no node_modules of
+ * its own, so the server bundle it builds cannot resolve "resuxjs"; the link makes it resolve to whichever copy the suite
+ * is testing, the checkout or the published package.
+ */
+async function linkFrameworkPackage(root: string): Promise<void> {
+  let packageDir = process.env.RESUX_PACKAGE;
+  if (!packageDir) {
+    try {
+      packageDir = path.dirname(fileURLToPath(import.meta.resolve("resuxjs/package.json")));
+    } catch {
+      return;
+    }
+  }
+  const target = path.join(root, "node_modules", "resuxjs");
+  await mkdir(path.dirname(target), { recursive: true });
+  await rm(target, { recursive: true, force: true });
+  await symlink(packageDir, target, "junction");
+}
 
 /** A 1x1 transparent PNG, for fixtures that need a real image. */
 export const PNG_1X1 = Buffer.from(
@@ -46,6 +67,7 @@ export async function startMediaEndpointFixture(
       await writeFile(target, contents);
     }
     await buildProject(root);
+    await linkFrameworkPackage(root);
     const server = createServer(createResuxNodeHandler({ appRoot: root }));
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     cleanup.push(() => new Promise<void>((resolve) => server.close(() => resolve())));

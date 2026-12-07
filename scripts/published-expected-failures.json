@@ -1,0 +1,44 @@
+{
+  "_comment": [
+    "Expected failures of the published configuration, one entry per test, each with a one-line reason.",
+    "The runner fails when a test fails that is not listed here, and when a listed test starts passing: the baseline moves every time a fix lands, and an unlisted failure is exactly what this configuration exists to catch.",
+    "Measured against an installed resuxjs 1.5.1. Update forVersion and the entries when the installed version changes.",
+    "Only failures caused by the installed version being older than main belong here. A test that fails because of how the run is set up is a harness bug: the class-merge and void-element tests failed here only while the child ran from the app root, and passed once it ran from the copied tests.",
+    "Trap worth knowing: a published run that is killed leaves <tmp>/node_modules/resuxjs behind, and a later checkout run then resolves that package instead of the repo - deploy.test.ts fails on a missing sharp. The runner cleans up on SIGINT and SIGTERM; if you kill it harder than that, remove the link yourself."
+  ],
+  "forVersion": "1.5.1",
+  "entries": [
+    {
+      "test": "transition-sfc-children.test.ts :: SFC <Transition> keeps its children renders a static child inside the transition boundary",
+      "reason": "Transition children fix is not in 1.5.1 (#355)."
+    },
+    {
+      "test": "transition-sfc-children.test.ts :: SFC <Transition> keeps its children renders a v-if child inside the transition boundary",
+      "reason": "Transition children fix is not in 1.5.1 (#355)."
+    },
+    {
+      "test": "transition-sfc-children.test.ts :: SFC <Transition> keeps its children keeps the child of a dynamic :name transition",
+      "reason": "Transition children fix is not in 1.5.1 (#355)."
+    },
+    {
+      "test": "transition-sfc-children.test.ts :: SFC <Transition> keeps its children renders the list of a <TransitionGroup> inside its container",
+      "reason": "Transition children fix is not in 1.5.1 (#355)."
+    },
+    {
+      "test": "router-config-key.test.ts :: router config key is a recognised key and does not warn",
+      "reason": "router config key fix is not in 1.5.1 (#359)."
+    },
+    {
+      "test": "unsupported-vue-builtins.test.ts :: Vue built-ins Resux does not implement refuses <KeepAlive> at compile time",
+      "reason": "KeepAlive/Suspense refusal is not in 1.5.1 (#357)."
+    },
+    {
+      "test": "unsupported-vue-builtins.test.ts :: Vue built-ins Resux does not implement refuses <Suspense> at compile time",
+      "reason": "KeepAlive/Suspense refusal is not in 1.5.1 (#357)."
+    },
+    {
+      "test": "unsupported-vue-builtins.test.ts :: Vue built-ins Resux does not implement points at the file and line",
+      "reason": "KeepAlive/Suspense refusal is not in 1.5.1 (#357)."
+    }
+  ]
+}

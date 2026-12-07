@@ -2044,6 +2044,20 @@ function resolveMediaCacheControlHeader(raw: string | null, transformed: boolean
 }
 
 /**
+ * The header a request asked for, or undefined when it asked for nothing. A cache hit answers this value exactly: the
+ * request is the client's statement about how long it will keep the bytes, and the stored entry's remaining lifetime
+ * says nothing about that. The stored metadata keeps its own expiry, so the file can be regenerated before the client's
+ * max-age is up; the URL is keyed by the transform, so a regenerated file is the same transform.
+ */
+function resolveRequestedMediaCacheHeader(raw: string | null | undefined): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  return resolveMediaCacheControlHeader(trimmed, true);
+}
+
+/**
  * Adds a long-cache route rule for a folder whose file names carry a content hash. Hashed names are the only
  * reason a year-long immutable cache is safe here, so the caller passes a folder that never holds unhashed files.
  */
@@ -4805,11 +4819,12 @@ async function serveGeneratedMediaCacheHit(
   filePath: string,
   expiresAt: number,
   now: number,
+  requestedCacheHeader: string | undefined,
 ): Promise<void> {
   const remaining = Math.max(1, Math.floor((expiresAt - now) / 1000));
   response.writeHead(200, {
     "content-type": mimeType(filePath),
-    "cache-control": `public, max-age=${remaining}`,
+    "cache-control": requestedCacheHeader ?? `public, max-age=${remaining}`,
     "x-resux-cache": "hit",
   });
   if (method === "HEAD") {
@@ -4840,6 +4855,7 @@ async function tryServeGeneratedMediaCache(
   metadata: { expiresAt: number } | null,
   isValid: () => boolean,
   now: number,
+  requestedCacheHeader: string | undefined,
 ): Promise<boolean> {
   if (
     !cacheMaxAgeSeconds
@@ -4855,6 +4871,7 @@ async function tryServeGeneratedMediaCache(
     filePath,
     metadata.expiresAt,
     now,
+    requestedCacheHeader,
   );
   return true;
 }
@@ -4911,6 +4928,7 @@ async function serveGeneratedMediaCacheOrSource<TMetadata extends { expiresAt: n
   metadataPath: string,
   cacheMaxAgeSeconds: number | undefined,
   now: number,
+  requestedCacheHeader: string | undefined,
   readMetadata: () => Promise<TMetadata | null>,
   isMetadataValid: (metadata: TMetadata) => boolean,
   fetchMedia: () => Promise<{ body: Buffer; contentType: string } | null>,
@@ -4927,6 +4945,7 @@ async function serveGeneratedMediaCacheOrSource<TMetadata extends { expiresAt: n
     metadata,
     () => Boolean(metadata && isMetadataValid(metadata)),
     now,
+    requestedCacheHeader,
   )) {
     return;
   }
@@ -5248,6 +5267,7 @@ async function serveGeneratedResuxImage(
     metadataPath,
     cacheMaxAgeSeconds,
     now,
+    resolveRequestedMediaCacheHeader(cacheRaw),
     () => readGeneratedImageMetadata(metadataPath),
     (metadata) => generatedImageMetadataValid(metadata, cacheKey, now, sourceInfo),
     () => fetchAndTransformImageSource(
@@ -5453,6 +5473,7 @@ async function serveGeneratedResuxVideo(
     metadataPath,
     cacheMaxAgeSeconds,
     now,
+    resolveRequestedMediaCacheHeader(cacheRaw),
     () => readGeneratedVideoMetadata(metadataPath),
     (metadata) => generatedVideoMetadataValid(metadata, cacheKey, now, sourceInfo),
     () => fetchAndTransformVideoSource(

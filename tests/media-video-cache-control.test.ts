@@ -125,6 +125,28 @@ describe.skipIf(!ffmpegReady)("video cache control", () => {
     expect(response.headers.get("x-resux-cache")).toBe("miss");
   }, 30_000);
 
+  it("answers a hit with a longer lifetime when the second request asks for one", async () => {
+    const first = await fetch(generatedUrl("3600", 144));
+    expect(first.headers.get("cache-control")).toBe("public, max-age=3600");
+    expect(first.headers.get("x-resux-cache")).toBe("miss");
+
+    const second = await fetch(generatedUrl("7d", 144));
+    expect(second.status).toBe(200);
+    expect(second.headers.get("x-resux-cache")).toBe("hit");
+    expect(second.headers.get("cache-control")).toBe("public, max-age=604800");
+  }, 30_000);
+
+  it("answers a hit with a shorter lifetime when the second request asks for one", async () => {
+    const first = await fetch(generatedUrl("7d", 288));
+    expect(first.headers.get("cache-control")).toBe("public, max-age=604800");
+    expect(first.headers.get("x-resux-cache")).toBe("miss");
+
+    const second = await fetch(generatedUrl("3600", 288));
+    expect(second.status).toBe(200);
+    expect(second.headers.get("x-resux-cache")).toBe("hit");
+    expect(second.headers.get("cache-control")).toBe("public, max-age=3600");
+  }, 30_000);
+
   it("keeps the no-store bypass default on the generated video path when c is absent", async () => {
     const response = await fetch(generatedUrl(undefined, 960));
     expect(response.status).toBe(200);

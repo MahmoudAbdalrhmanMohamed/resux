@@ -3722,12 +3722,33 @@ function isInternalApiURL(url: string): boolean {
   return url === "/api" || url.startsWith("/api/");
 }
 
+let warnedEmptyImageSource = false;
+
+function warnEmptyImageSource(src: unknown): void {
+  if (warnedEmptyImageSource) {
+    return;
+  }
+  warnedEmptyImageSource = true;
+  if (typeof console === "undefined" || typeof console.warn !== "function") {
+    return;
+  }
+  const received = typeof src === "string" ? JSON.stringify(src) : String(src);
+  console.warn(
+    `[resux] useResuxImage() was called with an empty source (received ${received}), so it returned a URL with an empty src and the image will not load. Pass a non-empty path, for example useResuxImage()("/hero.webp").`,
+  );
+}
+
 function createResuxImageBuilder(
   route: RouteContext,
   runtimeConfig: RuntimeConfig,
   client: boolean,
 ): ResuxImageBuilder {
   return (src: string, options: UseResuxImageOptions = {}): string => {
+    if (typeof src !== "string" || src.trim() === "") {
+      // An empty or undefined source still builds a URL, with an empty src, so the page renders an image that
+      // cannot load and nothing says why. The URL is unchanged; this only turns the silence into a message.
+      warnEmptyImageSource(src);
+    }
     const normalizedSrc = normalizeImageSource(src, route);
     const imageConfig = resolveRuntimeImageConfig(runtimeConfig);
     const providerName = (options.provider ?? imageConfig.provider ?? "resux").trim();

@@ -100,6 +100,19 @@ export default defineConfig({
   await mkdir(path.dirname(tempLink), { recursive: true });
   await rm(tempLink, { recursive: true, force: true });
   await symlink(packageDir, tempLink, "junction");
+  // A run that is killed - Ctrl-C, a CI timeout - never reaches the finally block below, and a leftover link at the temp
+  // root changes what the *next* suite run resolves: a checkout run of deploy.test.ts then finds this package and fails
+  // on a missing dependency. Clean up on the signals that a kill actually sends.
+  const cleanup = async () => {
+    await rm(tempLink, { recursive: true, force: true });
+    await rm(configPath, { force: true });
+    if (!keep) await rm(temp, { recursive: true, force: true });
+  };
+  for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
+    process.once(signal, () => {
+      cleanup().finally(() => process.exit(code));
+    });
+  }
   const child = spawn(process.execPath, cli, {
     cwd: appRoot,
     stdio: "inherit",

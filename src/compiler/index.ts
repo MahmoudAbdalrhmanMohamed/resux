@@ -171,6 +171,7 @@ interface ScriptAnalysis {
   importedBindings: Set<string>;
   inlineHandlerLocals: Map<string, string[]>;
   templateRefBindings: Set<string>;
+  asyncDataBindings: Set<string>;
   handlers: Map<string, ts.Node>;
   sourceFile: ts.SourceFile;
   pageMeta?: PageMeta;
@@ -204,6 +205,7 @@ interface ClientRuntimePackageRegistry {
 interface CompileTemplateState {
   file: string;
   templateRefBindings: Set<string>;
+  asyncDataBindings: Set<string>;
   templateRefs: Set<string>;
   bindingIndex: number;
   inlineHandlerIndex: number;
@@ -1187,8 +1189,8 @@ export function compileVueSource(source: string, options: { file: string; id: st
   }
 
   const script = descriptor.scriptSetup?.content ?? "";
-  const templateRefBindings = inferTemplateRefBindings(script, options.file);
-  const template = compileTemplate(descriptor.template.content, options.file, templateRefBindings);
+  const templateBindings = inferTemplateBindings(script, options.file);
+  const template = compileTemplate(descriptor.template.content, options.file, templateBindings.refs, templateBindings.asyncData);
   const analysis = analyzeScript(script, options.file, template.inlineHandlers);
   const compiledStyles = compileSfcStyles(descriptor.styles, {
     id: options.id,
@@ -1446,7 +1448,8 @@ function collectTemplateForRefs(nodes: TemplateNode[], insideFor = false, out: S
 function compileTemplate(
   template: string,
   file: string,
-  templateRefBindings: Set<string> = new Set()
+  templateRefBindings: Set<string> = new Set(),
+  asyncDataBindings: Set<string> = new Set()
 ): {
   nodes: TemplateNode[];
   handlers: TemplateEvent[];
@@ -1460,6 +1463,7 @@ function compileTemplate(
   const state: CompileTemplateState = {
     file,
     templateRefBindings,
+    asyncDataBindings,
     templateRefs: new Set<string>(),
     bindingIndex: 0,
     inlineHandlerIndex: 0,
@@ -1555,7 +1559,8 @@ function compileTemplateChildren(children: TemplateChildNode[], state: CompileTe
           conditionalDirective.expression!,
           state.templateRefBindings,
           state.file,
-          conditionalDirective.directive
+          conditionalDirective.directive,
+          state.asyncDataBindings
         );
         conditionalChainExpressions = [expressionResult.transformed];
         const compiledNode = compileTemplateNode(child, state, { ifExpressionOverride: expressionResult.transformed });
@@ -1577,7 +1582,8 @@ function compileTemplateChildren(children: TemplateChildNode[], state: CompileTe
           conditionalDirective.expression!,
           state.templateRefBindings,
           state.file,
-          conditionalDirective.directive
+          conditionalDirective.directive,
+          state.asyncDataBindings
         );
         const expression = `${buildConditionalChainGuard(conditionalChainExpressions)} && (${branchExpressionResult.transformed})`;
         conditionalChainExpressions.push(branchExpressionResult.transformed);
@@ -1863,7 +1869,7 @@ function compileTemplateNode(
       attrs.push({
         kind: "dynamic",
         name: "hidden",
-        value: registerRawTemplateExpression(`!(${transformTemplateExpressionCode(expression, state.templateRefBindings, state.file, prop).transformed})`, expression, transformTemplateExpressionCode(expression, state.templateRefBindings, state.file, prop).identifiers, state),
+        value: registerRawTemplateExpression(`!(${transformTemplateExpressionCode(expression, state.templateRefBindings, state.file, prop, state.asyncDataBindings).transformed})`, expression, transformTemplateExpressionCode(expression, state.templateRefBindings, state.file, prop, state.asyncDataBindings).identifiers, state),
         bindingId: nextBindingId(state)
       });
       continue;
@@ -1949,6 +1955,8 @@ function compileTemplateNode(
   }
 
   if (options.ifExpressionOverride) {
+    // options.ifExpressionOverride is already transformed by the caller, so it must not be transformed twice:
+    // passing the async-data set here would turn request.pending.value into request.pending.value.value.
     const conditionalExpression = transformTemplateExpressionCode(
       options.ifExpressionOverride,
       state.templateRefBindings,
@@ -2369,7 +2377,8 @@ function createInlineEventHandler(
     expression,
     state.templateRefBindings,
     state.file,
-    node ?? ({} as any)
+    node ?? ({} as any),
+    state.asyncDataBindings
   );
   const capturedLocals = selectReferencedActiveLocals(state.activeLocals, transformed.identifiers);
   const localBindings = capturedLocals
@@ -2403,7 +2412,8 @@ function createModelBinding(
     expression,
     state.templateRefBindings,
     state.file,
-    node ?? ({} as any)
+    node ?? ({} as any),
+    state.asyncDataBindings
   );
   const assignmentExpression = transformedExpression.transformed;
   const identifiers = transformedExpression.identifiers.slice();
@@ -2414,7 +2424,7 @@ function createModelBinding(
     const boundValue = props.find((prop): prop is DirectiveNode => prop.type === NodeTypes.DIRECTIVE && prop.name === "bind" && expressionContent(prop.arg) === "value");
     const boundExpression = boundValue ? expressionContent(boundValue.exp) : "";
     if (boundExpression) {
-      const transformedValue = transformTemplateExpressionCode(boundExpression, state.templateRefBindings, state.file, node ?? ({} as any));
+      const transformedValue = transformTemplateExpressionCode(boundExpression, state.templateRefBindings, state.file, node ?? ({} as any), state.asyncDataBindings);
       optionValue = `(${transformedValue.transformed})`;
       optionValueTemplate = `(${boundExpression})`;
       identifiers.push(...transformedValue.identifiers);
@@ -2472,7 +2482,7 @@ function registerTemplateExpression(
   node: VueCompilerNode,
   state: CompileTemplateState
 ): string {
-  const result = transformTemplateExpressionCode(expression, templateRefBindings, file, node);
+  const result = transformTemplateExpressionCode(expression, templateRefBindings, file, node, state.asyncDataBindings);
   return registerRawTemplateExpression(result.transformed, expression, result.identifiers, state);
 }
 
@@ -2496,7 +2506,8 @@ function transformTemplateExpressionCode(
   expression: string,
   templateRefBindings: Set<string>,
   file: string,
-  node: VueCompilerNode
+  node: VueCompilerNode,
+  asyncDataBindings: Set<string> = new Set()
 ): { transformed: string; identifiers: string[] } {
   if (expression.trim() === "") {
     return { transformed: expression, identifiers: [] };
@@ -2513,7 +2524,23 @@ function transformTemplateExpressionCode(
 
   const visit = (current: ts.Node): void => {
     if (ts.isIdentifier(current)) {
-      if (shouldAutoUnwrapTemplateIdentifier(current) && !isShadowedByFunctionParameter(current)) {
+      const parent = current.parent;
+      const isAsyncDataResourcePropertyRead = asyncDataBindings.has(current.text)
+        && !isShadowedByFunctionParameter(current)
+        && parent !== undefined
+        && ts.isPropertyAccessExpression(parent)
+        && parent.expression === current
+        && (ASYNC_DATA_RESOURCE_REF_PROPERTIES as readonly string[]).includes(parent.name.text);
+
+      if (isAsyncDataResourcePropertyRead) {
+        // The local holds an AsyncDataResource, which is not a ref, but its ref-valued properties are: `.value`
+        // belongs after the property (`request.data.value`), not after the local. This also covers `.value`
+        // itself (`request.value.value`), which shouldAutoUnwrapTemplateIdentifier deliberately skips for refs.
+        const position = (parent as ts.PropertyAccessExpression).name.end - 1;
+        if (position >= 0 && position <= expression.length) {
+          insertions.push(position);
+        }
+      } else if (shouldAutoUnwrapTemplateIdentifier(current) && !isShadowedByFunctionParameter(current)) {
         if (templateRefBindings.has(current.text)) {
           const position = current.end - 1;
           if (position >= 0 && position <= expression.length) {
@@ -2523,7 +2550,6 @@ function transformTemplateExpressionCode(
       }
 
       let isPropertyName = false;
-      const parent = current.parent;
       if (parent) {
         if (ts.isPropertyAccessExpression(parent) && parent.name === current) {
           isPropertyName = true;
@@ -3112,7 +3138,7 @@ function analyzeScript(script: string, file: string, inlineHandlers: GeneratedHa
   const resumableBindings = new Set<string>();
   const importedBindings = new Set<string>();
   const inlineHandlerLocals = new Map<string, string[]>();
-  const templateRefBindings = inferTemplateRefBindings(script, file);
+  const templateBindings = inferTemplateBindings(script, file);
   const handlers = new Map<string, ts.Node>();
   let pageMeta: PageMeta | undefined;
 
@@ -3216,16 +3242,18 @@ function analyzeScript(script: string, file: string, inlineHandlers: GeneratedHa
     resumableBindings,
     importedBindings,
     inlineHandlerLocals,
-    templateRefBindings,
+    templateRefBindings: templateBindings.refs,
+    asyncDataBindings: templateBindings.asyncData,
     handlers,
     sourceFile,
     pageMeta
   };
 }
 
-function inferTemplateRefBindings(script: string, file: string): Set<string> {
+function inferTemplateBindings(script: string, file: string): { refs: Set<string>; asyncData: Set<string> } {
   const sourceFile = ts.createSourceFile(file, script, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const bindings = new Set<string>();
+  const asyncDataBindings = new Set<string>();
   const factoryOfVariable = new Map<string, string>();
 
   const calleeNameOf = (call: ts.CallExpression): string => {
@@ -3276,6 +3304,11 @@ function inferTemplateRefBindings(script: string, file: string): Set<string> {
           ? factoryOfVariable.get(initializer.text) ?? ""
           : "";
 
+      if (ts.isIdentifier(declaration.name) && isAsyncDataFactory(calleeName)) {
+        asyncDataBindings.add(declaration.name.text);
+        continue;
+      }
+
       if (ts.isIdentifier(declaration.name) && isTemplateRefFactory(calleeName)) {
         bindings.add(declaration.name.text);
         continue;
@@ -3297,7 +3330,7 @@ function inferTemplateRefBindings(script: string, file: string): Set<string> {
     }
   }
 
-  return bindings;
+  return { refs: bindings, asyncData: asyncDataBindings };
 }
 
 function unwrapAwaitExpression(node: ts.Expression | undefined): ts.Expression | undefined {
@@ -3315,10 +3348,15 @@ export const TEMPLATE_REF_FACTORY_NAMES = [
   "useState",
   "useGlobalState",
   "defineModel",
-  "useAsyncData",
-  "useFetch",
   "useError"
 ] as const;
+
+// useAsyncData and useFetch return an AsyncDataResource, not a ref. The resource itself must not be read through
+// `.value` (`{{ request }}` is the object), but its ref-valued properties must (`{{ request.data }}`). This is the
+// ref-valued property set of AsyncDataResource in src/runtime/index.ts, and
+// tests/async-data-resource-template-unwrap.test.ts reads that interface and fails when the two disagree, so a new
+// ref property cannot render empty in silence.
+export const ASYNC_DATA_RESOURCE_REF_PROPERTIES = ["data", "value", "pending", "error"] as const;
 
 function isTemplateRefFactory(name: string): boolean {
   return (TEMPLATE_REF_FACTORY_NAMES as readonly string[]).includes(name);

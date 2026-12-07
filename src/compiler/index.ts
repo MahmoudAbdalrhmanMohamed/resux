@@ -4563,7 +4563,7 @@ function compileServerMiddlewareFile(file: string, index: number, outDir: string
     id: `s${index}`,
     file,
     source: transpileSupportModule(file, {
-      prefix: `import { defineServerMiddleware, defineEventHandler, eventHandler, readBody, getQuery, setHeader } from "resuxjs/runtime";\n`,
+      prefix: `import { defineServerMiddleware, defineEventHandler, eventHandler, readBody, getQuery, setHeader, getRouterParam, setResponseStatus } from "resuxjs/runtime";\n`,
       userImports: { outDir, cacheBust, supportDir: "request-middleware" },
       serverUtils,
       autoImports: [{ from: "resuxjs/runtime", names: ["createError"] }],
@@ -4581,7 +4581,7 @@ function compileServerHandlerFile(file: string, index: number, routePath: string
     file,
     params,
     source: transpileSupportModule(file, {
-      prefix: `import { defineEventHandler, eventHandler, readBody, getQuery, setHeader } from "resuxjs/runtime";\n`,
+      prefix: `import { defineEventHandler, eventHandler, readBody, getQuery, setHeader, getRouterParam, setResponseStatus } from "resuxjs/runtime";\n`,
       userImports: { outDir, cacheBust, supportDir: "handlers" },
       serverUtils,
       autoImports: [{ from: "resuxjs/runtime", names: ["createError"] }],

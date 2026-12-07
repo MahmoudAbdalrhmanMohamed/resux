@@ -2347,6 +2347,32 @@ export function setHeader(event: EventHandlerEvent, name: string, value: number 
   h3SetHeader(event as unknown as Parameters<typeof h3SetHeader>[0], name, value);
 }
 
+// Shared with the server result writer in the CLI so an explicit status survives
+// the writeHead call that sends the handler's return value.
+export const RESPONSE_STATUS_SET = Symbol.for("resux.responseStatusSet");
+
+export function getRouterParam(event: EventHandlerEvent, name: string): string | undefined {
+  return event.params ? event.params[name] : undefined;
+}
+
+export function setResponseStatus(
+  event: EventHandlerEvent,
+  statusCode: number,
+  statusText?: string,
+): void {
+  const response = event.node && event.node.res
+    ? (event.node.res as { statusCode?: number; statusMessage?: string })
+    : undefined;
+  if (!response) {
+    return;
+  }
+  response.statusCode = statusCode;
+  if (typeof statusText === "string" && statusText) {
+    response.statusMessage = statusText;
+  }
+  (response as unknown as Record<symbol, unknown>)[RESPONSE_STATUS_SET] = true;
+}
+
 export async function renderApp(options: RenderAppOptions): Promise<RenderResult> {
   return renderAppAsync(options);
 }

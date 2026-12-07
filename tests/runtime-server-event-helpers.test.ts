@@ -1,6 +1,6 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { getQuery, readBody, setHeader } from "resuxjs/runtime";
+import { getQuery, getRouterParam, readBody, setHeader, setResponseStatus } from "resuxjs/runtime";
 
 describe("server event helpers", () => {
   it("sets response headers through the h3-style helper", () => {
@@ -35,6 +35,35 @@ describe("server event helpers", () => {
     };
 
     expect(getQuery(event)).toEqual({ q: "resux", page: "2" });
+  });
+
+  it("reads a route param from the event", () => {
+    const event = {
+      path: "/api/users/42",
+      method: "GET",
+      query: {},
+      params: { id: "42" },
+      node: { req: {}, res: {} }
+    };
+
+    expect(getRouterParam(event, "id")).toBe("42");
+    expect(getRouterParam(event, "missing")).toBeUndefined();
+  });
+
+  it("sets the response status the client receives", () => {
+    const res: { statusCode?: number; statusMessage?: string } = { statusCode: 200 };
+    const event = {
+      path: "/api/tea",
+      method: "GET",
+      query: {},
+      params: {},
+      node: { req: {}, res }
+    };
+
+    setResponseStatus(event, 418, "teapot");
+
+    expect(res.statusCode).toBe(418);
+    expect(res.statusMessage).toBe("teapot");
   });
 
   it("reads JSON request bodies", async () => {

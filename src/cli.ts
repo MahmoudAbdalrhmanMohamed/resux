@@ -6149,11 +6149,15 @@ function createServerEvent(
   };
 }
 
+const RESPONSE_STATUS_SET = Symbol.for("resux.responseStatusSet");
+
 async function sendServerResult(
   response: ServerResponse,
   result: unknown,
   statusCode = 200,
 ): Promise<void> {
+  const statusWasSet = (response as unknown as Record<symbol, unknown>)[RESPONSE_STATUS_SET] === true;
+  const effectiveStatus = statusWasSet ? response.statusCode : statusCode;
   if (result instanceof Response) {
     const headers: Record<string, string> = {};
     result.headers.forEach((value, key) => {
@@ -6185,14 +6189,14 @@ async function sendServerResult(
   }
 
   if (typeof result === "string") {
-    response.writeHead(statusCode, {
+    response.writeHead(effectiveStatus, {
       "content-type": "text/plain; charset=utf-8",
     });
     response.end(result);
     return;
   }
 
-  response.writeHead(statusCode, {
+  response.writeHead(effectiveStatus, {
     "content-type": "application/json; charset=utf-8",
   });
   response.end(JSON.stringify(result ?? null));

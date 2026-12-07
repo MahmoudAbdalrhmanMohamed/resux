@@ -29,7 +29,7 @@ import type { ResuxModuleContributions } from "./core/module-container.js";
 import { createResux } from "./core/resux.js";
 import { isOneEditApart, normalizeResuxGeneratedPath, resolveResuxConfig } from "./core/config.js";
 import { runCreateResux } from "./create.js";
-import { createServerHandlerErrorResponse } from "./server-handler-error.js";
+import { createServerHandlerErrorResponse, resolveErrorStatusCode, resolveErrorStatusMessage } from "./server-handler-error.js";
 import { upgradeLegacyNitroHandler, assertUniqueModuleHandlers, withModuleHandlers, withResuxGeneratedPlugins, type NitroHandlerContribution } from "./nitro-handler-upgrade.js";
 import { withResuxRouteOwnership } from "./nitro-route-ownership.js";
 import {
@@ -3496,7 +3496,7 @@ async function handleRequest(
       } catch {}
       return;
     }
-    await serveErrorDocument(response, options, undefined, 500, error);
+    await serveErrorDocument(response, options, undefined, resolveErrorStatusCode(error), error);
   }
 }
 
@@ -3581,8 +3581,7 @@ async function serveErrorDocument(
     } catch {}
     return;
   }
-  const statusMessage =
-    statusCode === 404 ? "Not Found" : "Internal Server Error";
+  const statusMessage = resolveErrorStatusMessage(statusCode);
   const errorPayload = createErrorPayload(
     error,
     statusCode,

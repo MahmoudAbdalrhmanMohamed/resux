@@ -50,7 +50,14 @@ function fnv1a(value: string): string {
   return (hash >>> 0).toString(16).padStart(8, "0");
 }
 
-describe.skipIf(!hasFfmpeg())("video cache control", () => {
+const ffmpegReady = hasFfmpeg();
+if (!ffmpegReady && process.env.RESUX_REQUIRE_FFMPEG === "1") {
+  // CI sets RESUX_REQUIRE_FFMPEG=1 and installs ffmpeg, so a missing binary is a broken job, not a reason to skip:
+  // a matrix that skips in CI leaves the video path unverified while the PR reads green.
+  throw new Error("ffmpeg is required for the video cache matrix (RESUX_REQUIRE_FFMPEG=1) and was not found.");
+}
+
+describe.skipIf(!ffmpegReady)("video cache control", () => {
   beforeAll(async () => {
     fixture = await startMediaEndpointFixture("video-cache", {
       "public/media/clip.mp4": makeMp4(),

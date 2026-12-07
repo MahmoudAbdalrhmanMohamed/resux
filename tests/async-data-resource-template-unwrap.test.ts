@@ -105,6 +105,13 @@ describe("every template path unwraps the property, not just interpolation", () 
     const html = compile('<h1 v-if="request.pending">wait</h1>', asyncSetup);
     expect(html).not.toContain(".value.value");
   });
+
+  it("keeps an explicit .value read of the resource property exactly as written", () => {
+    const html = compile("{{ request.data.value }}", asyncSetup);
+    expect(html).toContain("request.data.value");
+    expect(html).not.toContain(".value.value");
+    expect(compile("{{ request.pending.value }}", asyncSetup)).not.toContain(".value.value");
+  });
 });
 
 describe("the enumerated property set matches the AsyncDataResource type", () => {

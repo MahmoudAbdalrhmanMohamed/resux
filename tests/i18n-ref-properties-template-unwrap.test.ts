@@ -47,6 +47,15 @@ describe("a template expression reading a UseI18nResult ref property unwraps tha
   it("never unwraps the same property twice", () => {
     expect(compile('<h1 v-if="i18n.locale">x</h1>', i18nSetup)).not.toContain(".value.value");
   });
+
+  it("keeps an explicit .value read of the property exactly as written", () => {
+    // tests/apps/site-types/pages/i18n.vue renders i18n.locale.value. Appending a second .value turns the
+    // expression into i18n.locale.value.value, which reads .value off a string and renders nothing.
+    const html = compile("{{ i18n.locale.value }}", i18nSetup);
+    expect(html).toContain("i18n.locale.value");
+    expect(html).not.toContain(".value.value");
+    expect(compile("{{ i18n.dir.value }}", i18nSetup)).not.toContain(".value.value");
+  });
 });
 
 describe("the enumerated i18n property set matches the UseI18nResult type", () => {

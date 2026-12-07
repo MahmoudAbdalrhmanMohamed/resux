@@ -2534,11 +2534,20 @@ function transformTemplateExpressionCode(
         && refProperties.includes(parent.name.text);
 
       if (isRefPropertyRead) {
-        // The local holds an AsyncDataResource, which is not a ref, but its ref-valued properties are: `.value`
-        // belongs after the property (`request.data.value`), not after the local. This also covers `.value`
-        // itself (`request.value.value`), which shouldAutoUnwrapTemplateIdentifier deliberately skips for refs.
+        // The local holds an AsyncDataResource or a UseI18nResult, which is not a ref, but its ref-valued
+        // properties are: `.value` belongs after the property (`request.data.value`), not after the local. This
+        // also covers `.value` itself (`request.value.value`), which shouldAutoUnwrapTemplateIdentifier
+        // deliberately skips for refs.
+        //
+        // An expression that already reads `.value` off the property (`i18n.locale.value`, the form every
+        // template needed before this rule existed) is left exactly as written: appending a second `.value`
+        // reads `.value` off a string and renders nothing.
+        const alreadyUnwrapped = parent.parent !== undefined
+          && ts.isPropertyAccessExpression(parent.parent)
+          && parent.parent.expression === parent
+          && parent.parent.name.text === "value";
         const position = (parent as ts.PropertyAccessExpression).name.end - 1;
-        if (position >= 0 && position <= expression.length) {
+        if (!alreadyUnwrapped && position >= 0 && position <= expression.length) {
           insertions.push(position);
         }
       } else if (shouldAutoUnwrapTemplateIdentifier(current) && !isShadowedByFunctionParameter(current)) {

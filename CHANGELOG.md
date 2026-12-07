@@ -6,6 +6,47 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-07
+
+Minor release. Adds the `resuxjs/seo`, `resuxjs/aeo` and `resuxjs/geo` packages, and makes the media endpoints refuse a transform they cannot perform instead of answering with something else.
+
+### Breaking change
+
+- `/__resux/video` refuses `w`, `width`, `h`, `height`, `fit`, `mode`, `fallback` and `original` with `400 Unsupported video parameter "w". Accepted parameters: src (or url), f (or format), q (or quality), cache (or c).` The endpoint has no resize, crop or fallback path, so those parameters used to be accepted and ignored: measured on a fixture serving a 36-byte source, `?src=/media/clip.mp4&w=100` answered `200` with the same 36 bytes, byte for byte. A request that passes one of them now gets a refusal instead of an unchanged file. (#349)
+
+### Added
+
+- `resuxjs/seo` writes `sitemap.xml` and `robots.txt` from the route manifest the compiler already resolved, with include and exclude patterns, explicit URLs for dynamic pages, an optional `lastmod`, and robots allow, disallow and sitemap lines. It also emits hreflang alternates from the i18n languages. (#321)
+- `resuxjs/aeo` writes `llms.txt` and `llms-full.txt` and adds page-level JSON-LD and canonical links through `useAeo()`. (#322)
+- `resuxjs/geo` sets what the AI crawlers named in `robots.txt` may fetch (`aiCrawlers: 'search-only'`) and reports what a crawler that does not run JavaScript receives from each page, including the answer-time agents `robots.txt` cannot stop. (#326, #327)
+- `resux check --ai-delivery` prints that delivery report from the last build's `.output/public`. (#326)
+- Modules can serve their own routes through a `nitro:handlers` hook. The entries are written into `nitro.config.ts` ahead of the Resux catch-all, and the block is rebuilt every build, so a module that stops contributing leaves no route behind. (#324)
+- `<ResuxIcon>` in a template takes `color` and `unstyled`: the glyph can be coloured without a wrapper, and the default class can be dropped. (#337)
+
+### Changed
+
+- `compatibilityDate` in the project config is written into the generated `nitro.config.ts`. Before, the generated file carried the same date whatever the config said. A project that sets no date keeps the date Resux has always written. (#344)
+- A `cache`/`c` value on the image and video transform endpoints sets the response lifetime, and a cache hit answers the lifetime the request asked for rather than the one left on the stored entry. Measured on the generated video path: an entry stored with `c=3600` answered a later `c=7d` request with `public, max-age=3599` before and `public, max-age=604800` with `x-resux-cache: hit` now; the other direction went from `public, max-age=604799` to `3600`. (#342, #350)
+- An inline head script whose `'sha256-...'` hash the Content-Security-Policy lists is kept instead of dropped, and `getInlineScriptCspHash()` from `resuxjs/runtime/resume-csp` returns that hash for a given source. (#320)
+- `builder` and `serverBuilder` are checked against the values Resux supports. Any other value now fails at config resolution with a message naming the field and the supported value, where it used to be accepted and then ignored by a pipeline that never read it. (#345)
+- The `packages` config keys Resux never read (`external`, `noExternal`, `transpile`, `optimizeDeps`, `aliases`, `guards`, `diagnostics`) are gone from the type, so setting one is a type error instead of a key that does nothing. (#336)
+- `loading="lazy"` images that need nothing from the runtime are left to the browser instead of being hydrated by it. (#330)
+- Standalone `useRoute` and `useRuntimeConfig` read the setup context. (#323)
+
+### Fixed
+
+- A configured image fallback is served by the endpoint when the source or the transform fails: the transform URL carries `fallback=`, and the answer is the fallback bytes with `x-resux-image-fallback: 1` and a one-minute cache lifetime. Before, the endpoint answered its JSON error. (#333)
+- A transform value supplied explicitly is honoured exactly or refused with a 400 naming the value and the accepted set. Measured: `w=99999` used to become `w=8192`; it is now refused, and a quality outside the range is no longer rounded into it. (#335)
+- An image format the endpoint cannot produce is refused with a 400 naming the available formats, instead of answering with bytes that are not that format. (#334)
+- Page text for answer engines comes from the body, never from text in `<head>`. (#341)
+- `v-for` and `v-if` on `tr`, `td`, `th`, `thead`, `tbody`, `tfoot`, `caption`, `col` and `colgroup` render as comment ranges, so table rows update. The HTML parser used to remove their `<span>` wrapper from the table, and patches never found the block again. (#329)
+- Halal Core's card-dumps rule matches whole words, so an icon class such as `dumpster` no longer trips it. (#319)
+- The build warns about a config key the framework never reads, and about a `<ResuxIcon>` with no name. Both used to pass silently. (#339, #338)
+
+### Internal
+
+- Dependency bumps (nitropack, the Vue/Vite toolchain, fontless, `@types/node`) and test-harness work: per-fixture temp directories, the site-types fixture covering `ResuxImg`, `useAsyncData` and `resux:i18n`, the blog fixture shipping zero JavaScript, the video cache matrix, and the fallback refusal ordering. (#332, #315, #261, #259, #325, #328, #331, #343, #340)
+
 ## [1.4.12] - 2026-12-05
 
 Patch release. The Halal response scan is faster, and the built-in layout style no longer needs an inline style attribute.

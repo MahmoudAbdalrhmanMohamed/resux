@@ -6,6 +6,18 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-07
+
+Minor release. A link marks the route it points at, and an SFC `<Transition>` keeps its children.
+
+### Added
+
+- `<ResuxLink>` marks the link that points at the current route with `resux-link-active`. A link to a parent route stays marked on the routes nested under it, so `/blog` is active on `/blog/post-1`; the root link is active only on `/`; a path that only shares the prefix, such as `/blogging` for `/blog`, is not. The exact match also carries `aria-current="page"`, while a parent match does not, because the page is not that route. Query strings and hashes take no part in the match. `active-class="is-current"` picks another class for one link, and an empty `active-class` leaves that link unmarked. The class is decided during the server render, so the markup carries it before any script runs, and the client runtime re-marks the document on boot, after a route swap and after a patch that could have overwritten it, so a navigation that keeps the layout in place still highlights the right link. (#354)
+
+### Fixed
+
+- `<Transition>` and `<TransitionGroup>` written in an SFC keep their children. The compiler did not list them among the built-in boundaries, so it treated them as user components, moved their children into the default slot and rendered an empty boundary: a page using either lost the element entirely. They are handled like `Teleport` now. Present since 1.4.9, in 1.4.12, 1.5.0 and 1.5.1. (#355)
+
 ## [1.5.1] - 2026-12-07
 
 Patch release. A module that names the config key holding its options now receives them.

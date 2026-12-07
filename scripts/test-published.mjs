@@ -33,15 +33,20 @@ const resultsFile = path.join(os.tmpdir(), `resux-published-results-${process.pi
 const temp = await mkdtemp(path.join(appRoot, "resux-published-"));
 try {
   await cp(path.join(repoRoot, "tests"), path.join(temp, "tests"), { recursive: true });
-  await cp(path.join(repoRoot, "package.json"), path.join(temp, "package.json"));
-  const configPath = path.join(appRoot, `${path.basename(temp)}.config.mjs`);
+  // Deliberately no package.json in temp: the repo's own manifest is named "resuxjs", so copying it there makes the
+  // temp folder look like the framework package and every bare "resuxjs/..." import resolves to a copy with no dist.
+  // Without it, resolution walks up to the app that installed the package, which is the point of this configuration.
+  // The config lives in temp and the child runs from temp, so its patterns are plain relative paths. Keeping them
+  // relative to the app instead meant a test that creates scratch files under process.cwd()/tests failed here and
+  // passed in the checkout, which is the kind of published-only difference this configuration must not invent.
+  const configPath = path.join(temp, "vitest.config.mjs");
   const rel = (value) => path.relative(appRoot, value).split(path.sep).join("/");
   await writeFile(configPath, `import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     environment: "node",
-    include: [${JSON.stringify(`${rel(temp)}/tests/**/*.test.ts`)}],
-    setupFiles: [${JSON.stringify(`${rel(temp)}/tests/setup.ts`)}],
+    include: ["tests/**/*.test.ts"],
+    setupFiles: ["tests/setup.ts"],
     testTimeout: 60000
   }
 });
@@ -96,7 +101,8 @@ export default defineConfig({
   // reporter still prints unless the caller asked for one.
   if (!passthrough.some((arg) => arg === "--reporter" || arg.startsWith("--reporter="))) cli.push("--reporter=default");
   cli.push("--reporter=json", `--outputFile.json=${resultsFile}`);
-  for (const file of skipped) cli.push("--exclude", file);
+  // The child runs from temp, so --exclude has to be relative to temp, not to the app.
+  for (const file of skipped) cli.push("--exclude", path.relative(temp, path.join(appRoot, file)));
   // Fixtures that build in the OS temp dir have no node_modules of their own, so the server bundle they produce cannot
   // resolve "resuxjs" and every request fails with "Cannot find package 'resuxjs'". One link at the temp root covers
   // every such fixture without each test file having to know where the package lives; Node walks up from the fixture
@@ -119,7 +125,10 @@ export default defineConfig({
     });
   }
   const child = spawn(process.execPath, cli, {
-    cwd: appRoot,
+    // The copied tests live in temp/tests, and a few of them create scratch directories relative to process.cwd() (for
+    // example v-for-numeric-range writes to cwd/tests/.range-*). Run from temp so "tests" is where the checkout has it;
+    // temp sits inside the app, so "resuxjs" still resolves to the installed package by walking up.
+    cwd: temp,
     stdio: "inherit",
     env: {
       ...process.env,
@@ -178,5 +187,5 @@ export default defineConfig({
   await rm(path.join(os.tmpdir(), "node_modules", "resuxjs"), { recursive: true, force: true });
   await rm(resultsFile, { force: true });
   if (!keep) await rm(temp, { recursive: true, force: true });
-  await rm(path.join(appRoot, `${path.basename(temp)}.config.mjs`), { force: true });
+  await rm(path.join(temp, "vitest.config.mjs"), { force: true });
 }

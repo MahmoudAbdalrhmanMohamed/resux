@@ -3,6 +3,7 @@
     "Expected failures of the published configuration, one entry per test, each with a one-line reason.",
     "The runner fails when a test fails that is not listed here, and when a listed test starts passing: the baseline moves every time a fix lands, and an unlisted failure is exactly what this configuration exists to catch.",
     "Measured against an installed resuxjs 1.5.1. Update forVersion and the entries when the installed version changes.",
+    "Only failures caused by the installed version being older than main belong here. A test that fails because of how the run is set up is a harness bug: the class-merge and void-element tests failed here only while the child ran from the app root, and passed once it ran from the copied tests.",
     "Trap worth knowing: a published run that is killed leaves <tmp>/node_modules/resuxjs behind, and a later checkout run then resolves that package instead of the repo - deploy.test.ts fails on a missing sharp. The runner cleans up on SIGINT and SIGTERM; if you kill it harder than that, remove the link yourself."
   ],
   "forVersion": "1.5.1",
@@ -24,54 +25,6 @@
       "reason": "Transition children fix is not in 1.5.1 (#355)."
     },
     {
-      "test": "class-merge-static-dynamic.test.ts :: server render: one class attribute merges a string",
-      "reason": "Unexplained: passes in the checkout and the fix (#225) is in 1.5.1, so this is a real published-vs-checkout difference to investigate, not a known version gap."
-    },
-    {
-      "test": "class-merge-static-dynamic.test.ts :: server render: one class attribute merges an object",
-      "reason": "Unexplained: passes in the checkout and the fix (#225) is in 1.5.1, so this is a real published-vs-checkout difference to investigate, not a known version gap."
-    },
-    {
-      "test": "class-merge-static-dynamic.test.ts :: server render: one class attribute merges an array",
-      "reason": "Unexplained: passes in the checkout and the fix (#225) is in 1.5.1, so this is a real published-vs-checkout difference to investigate, not a known version gap."
-    },
-    {
-      "test": "class-merge-static-dynamic.test.ts :: server render: one class attribute keeps the static class when the bound value is empty, false or null",
-      "reason": "Unexplained: passes in the checkout and the fix (#225) is in 1.5.1, so this is a real published-vs-checkout difference to investigate, not a known version gap."
-    },
-    {
-      "test": "class-merge-static-dynamic.test.ts :: server render: one class attribute works when :class is written before class",
-      "reason": "Unexplained: passes in the checkout and the fix (#225) is in 1.5.1, so this is a real published-vs-checkout difference to investigate, not a known version gap."
-    },
-    {
-      "test": "class-merge-static-dynamic.test.ts :: server render: one class attribute works with v-bind:class and a ternary",
-      "reason": "Unexplained: passes in the checkout and the fix (#225) is in 1.5.1, so this is a real published-vs-checkout difference to investigate, not a known version gap."
-    },
-    {
-      "test": "class-merge-static-dynamic.test.ts :: server render: one class attribute works inside v-for and v-if",
-      "reason": "Unexplained: passes in the checkout and the fix (#225) is in 1.5.1, so this is a real published-vs-checkout difference to investigate, not a known version gap."
-    },
-    {
-      "test": "class-merge-static-dynamic.test.ts :: server render: one class attribute escapes quotes in the static class",
-      "reason": "Unexplained: passes in the checkout and the fix (#225) is in 1.5.1, so this is a real published-vs-checkout difference to investigate, not a known version gap."
-    },
-    {
-      "test": "class-merge-static-dynamic.test.ts :: unchanged cases static class only is still a static attribute",
-      "reason": "Unexplained: passes in the checkout and the fix (#225) is in 1.5.1, so this is a real published-vs-checkout difference to investigate, not a known version gap."
-    },
-    {
-      "test": "class-merge-static-dynamic.test.ts :: unchanged cases :class only is unchanged",
-      "reason": "Unexplained: passes in the checkout and the fix (#225) is in 1.5.1, so this is a real published-vs-checkout difference to investigate, not a known version gap."
-    },
-    {
-      "test": "class-merge-static-dynamic.test.ts :: unchanged cases an empty static class with :class gives only the bound value",
-      "reason": "Unexplained: passes in the checkout and the fix (#225) is in 1.5.1, so this is a real published-vs-checkout difference to investigate, not a known version gap."
-    },
-    {
-      "test": "class-merge-static-dynamic.test.ts :: unchanged cases other attributes keep their order and are untouched",
-      "reason": "Unexplained: passes in the checkout and the fix (#225) is in 1.5.1, so this is a real published-vs-checkout difference to investigate, not a known version gap."
-    },
-    {
       "test": "router-config-key.test.ts :: router config key is a recognised key and does not warn",
       "reason": "router config key fix is not in 1.5.1 (#359)."
     },
@@ -86,14 +39,6 @@
     {
       "test": "unsupported-vue-builtins.test.ts :: Vue built-ins Resux does not implement points at the file and line",
       "reason": "KeepAlive/Suspense refusal is not in 1.5.1 (#357)."
-    },
-    {
-      "test": "ssr-void-elements.test.ts :: SSR void elements compiled SFC (<img src=\"/a.png\" alt=\"x\"><br><input type=\"text\"><hr>) renders void elements without closing tags",
-      "reason": "Unexplained: passes in the checkout and the fix (#231) is in 1.5.1, so this is a real published-vs-checkout difference to investigate, not a known version gap."
-    },
-    {
-      "test": "ssr-void-elements.test.ts :: SSR void elements compiled SFC (<img src=\"/a.png\" alt=\"x\" /><br /><input type=\"text\" /><hr />) renders void elements without closing tags",
-      "reason": "Unexplained: passes in the checkout and the fix (#231) is in 1.5.1, so this is a real published-vs-checkout difference to investigate, not a known version gap."
     }
   ]
 }

@@ -3952,6 +3952,23 @@ const RESUX_IMAGE_AVAILABLE_FITS = ["cover", "contain", "fill", "inside", "outsi
 const RESUX_IMAGE_WIDTH_RANGE = { min: 1, max: 8192 };
 const RESUX_IMAGE_QUALITY_RANGE = { min: 1, max: 100 };
 const RESUX_VIDEO_AVAILABLE_FORMATS = "mp4, webm";
+const RESUX_VIDEO_ACCEPTED_PARAMETERS = "src (or url), f (or format), q (or quality), cache (or c)";
+
+/**
+ * Reserved media keys the video endpoint does not honour. It has no resize, crop or fallback path, so a request that
+ * asks for one would otherwise answer 200 with bytes that ignore the parameter. Refused instead, so the answer cannot
+ * claim a transform that did not happen.
+ */
+const RESUX_VIDEO_UNSUPPORTED_QUERY_KEYS = [
+  "original",
+  "fallback",
+  "w",
+  "width",
+  "h",
+  "height",
+  "fit",
+  "mode",
+] as const;
 const RESUX_VIDEO_QUALITY_RANGE = { min: 144, max: 4320 };
 const RESUX_IMAGE_CACHE_ACCEPTED = "seconds (e.g. 86400), a duration (1h, 2d), or true/false";
 
@@ -4210,6 +4227,14 @@ function resolveVideoTransformQuery(
   const typo = findMisspelledMediaKey(params, "video");
   if (typo) {
     return { error: typo };
+  }
+  const unsupported = RESUX_VIDEO_UNSUPPORTED_QUERY_KEYS.find(
+    (key) => (params.get(key) ?? "").trim() !== "",
+  );
+  if (unsupported) {
+    return {
+      error: `Unsupported video parameter "${unsupported}". Accepted parameters: ${RESUX_VIDEO_ACCEPTED_PARAMETERS}.`,
+    };
   }
   const format = resolveRequestedVideoFormat(params);
   if (format.error) {

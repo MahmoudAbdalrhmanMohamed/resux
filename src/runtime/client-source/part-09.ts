@@ -749,11 +749,16 @@ function nativeElementTag(node) {
 }
 
 function nativeAttributeName(node, name) {
-  if (node.tag === "ResuxLink" && name === "to") {
-    return "href";
-  }
-  if (node.tag === "ResuxLink" && (name === "viewTransition" || name === "view-transition")) {
-    return "data-view-transition";
+  if (node.tag === "ResuxLink" || node.tag === "NuxtLink" || node.tag === "RouterLink") {
+    if (name === "to") {
+      return "href";
+    }
+    if (name === "viewTransition" || name === "view-transition") {
+      return "data-view-transition";
+    }
+    if (name === "activeClass" || name === "active-class") {
+      return RESUX_ACTIVE_LINK_ATTRIBUTE;
+    }
   }
   if (node.tag === "ClientEnhance" || node.tag === "ResuxClientEnhance") {
     if (name === "options") return "data-resux-options";
@@ -1022,6 +1027,7 @@ function patchTransitionVisibility(element, shouldHide) {
 
 function applyPatches(scopeId, patches, options = {}) {
   let needsLazyImageActivation = false;
+  let needsActiveLinkSync = false;
   let needsDelegatedEventRegistration = false;
   let needsTeleportFallbackReconciliation = false;
   for (const patch of patches) {
@@ -1071,6 +1077,7 @@ function applyPatches(scopeId, patches, options = {}) {
           if (patch.attr === "checked" && "checked" in element) element.checked = !removeAttribute;
         }
         if (patch.attr === "class" || patch.attr === "style") restoreFallthroughContribution(element, patch.attr);
+        if (patch.attr === "class" && element.hasAttribute(RESUX_ACTIVE_LINK_ATTRIBUTE)) applyActiveLinkState(element, currentActiveLinkPath());
         if (teleportPatch) syncManagedTeleportSource(element, { deferMissingTarget: true });
       });
       continue;
@@ -1089,6 +1096,7 @@ function applyPatches(scopeId, patches, options = {}) {
       }
       if (patch.type !== "html" && patchTransitionBlock(element, patch.value)) return;
       replaceManagedRuntimeHtml(element, patch.value);
+      if (typeof patch.value === "string" && patch.value.indexOf(RESUX_ACTIVE_LINK_ATTRIBUTE) !== -1) needsActiveLinkSync = true;
       if (held) restoreClientChildrenOfBlock(element, held);
       void mountVueIslands(document);
       needsLazyImageActivation = true;
@@ -1110,6 +1118,7 @@ function applyPatches(scopeId, patches, options = {}) {
   if (needsLazyImageActivation) {
     initializeManagedMediaContent();
   }
+  if (needsActiveLinkSync) syncActiveLinks(document);
   if (needsDelegatedEventRegistration) registerDelegatedEventsFromDom(document);
   if (pendingClientChildren.size > 0) void mountClientChildren(document);
   if (clientChildRoots.size > 0) releaseDetachedClientChildren();

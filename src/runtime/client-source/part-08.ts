@@ -173,6 +173,9 @@ function renderElement(node, scope, locals, styleScopeId, scopeId, moduleId) {
   if (effectiveRef) {
     attrs.push('data-rx-ref="' + escapeAttribute(scopeId + ':' + effectiveRef) + '"');
   }
+  if (node.tag === "ResuxLink" || node.tag === "NuxtLink" || node.tag === "RouterLink") {
+    applyClientActiveLinkAttributes(node, attrs, scope, locals);
+  }
   for (const event of node.events) {
     attrs.push('data-rx-on-' + event.name + '="' + scopeId + ':' + moduleId + ':' + event.handler + '"');
     if (event.locals && event.locals.length) {
@@ -199,6 +202,47 @@ function renderElement(node, scope, locals, styleScopeId, scopeId, moduleId) {
     ? sanitizeHtml(evaluateExpression(node.html.expression, scope, locals))
     : node.children.map((child) => renderNode(child, scope, locals, styleScopeId, scopeId, moduleId)).join("");
   return "<" + tag + attrText + ">" + (tag === "select" ? markSelectedOption(children, attrText) : children) + "</" + tag + ">";
+}
+
+// A link a client component renders carries the same active class and marker the server render
+// would have written, so the router can keep it in step after the next navigation.
+function applyClientActiveLinkAttributes(node, attrs, scope, locals) {
+  for (let index = attrs.length - 1; index >= 0; index--) {
+    if (attrs[index].indexOf(RESUX_ACTIVE_LINK_ATTRIBUTE + "=") === 0) attrs.splice(index, 1);
+  }
+  const activeClassAttr = node.attrs.find((attr) => attr.name === "active-class" || attr.name === "activeClass");
+  let activeClass = RESUX_ACTIVE_LINK_DEFAULT_CLASS;
+  if (activeClassAttr) {
+    const raw = activeClassAttr.kind === "static" ? activeClassAttr.value : evaluateExpression(activeClassAttr.value, scope, locals);
+    if (raw === false || raw === null || raw === undefined) return;
+    const text = String(raw).trim();
+    if (!text || text === "false") return;
+    activeClass = text;
+  }
+  const toAttr = node.attrs.find((attr) => attr.name === "to");
+  const href = toAttr
+    ? (toAttr.kind === "static" ? toAttr.value : evaluateExpression(toAttr.value, scope, locals))
+    : undefined;
+  const state = typeof href === "string" && href.trim()
+    ? resolveActiveLinkState(href, currentActiveLinkPath())
+    : { active: false, exact: false };
+  if (state.active) {
+    const tokens = activeClass.split(/\s+/).filter(Boolean);
+    const classIndex = attrs.findIndex((entry) => entry.indexOf('class="') === 0);
+    const classes = classIndex === -1 ? [] : attrs[classIndex].slice(7, -1).split(/\s+/).filter(Boolean);
+    for (const token of tokens) {
+      if (classes.indexOf(token) === -1) classes.push(token);
+    }
+    const entry = 'class="' + escapeAttribute(classes.join(" ")) + '"';
+    if (classIndex === -1) attrs.push(entry);
+    else attrs[classIndex] = entry;
+  }
+  attrs.push(activeClass === RESUX_ACTIVE_LINK_DEFAULT_CLASS
+    ? RESUX_ACTIVE_LINK_ATTRIBUTE
+    : RESUX_ACTIVE_LINK_ATTRIBUTE + '="' + escapeAttribute(activeClass) + '"');
+  if (state.exact && !attrs.some((entry) => entry.indexOf('aria-current="') === 0)) {
+    attrs.push('aria-current="' + RESUX_ACTIVE_LINK_CURRENT + '"');
+  }
 }
 
 // A <select> with a bound value gets selected on the option that matches it (same rule as the server render).

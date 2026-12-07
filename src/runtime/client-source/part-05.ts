@@ -472,4 +472,76 @@ function managedTeleportSourcesForBinding(key) {
   }
   return active;
 }
+
+// Active links. The server marks <ResuxLink> while it writes the anchor; the router re-marks it
+// here after a navigation that keeps the layout in place, so the nav stops highlighting the route
+// the page left. Keep this in step with resolveActiveLinkState in ../links.ts.
+const RESUX_ACTIVE_LINK_DEFAULT_CLASS = "resux-link-active";
+const RESUX_ACTIVE_LINK_ATTRIBUTE = "data-rx-link-active";
+const RESUX_ACTIVE_LINK_CURRENT = "page";
+const RESUX_ACTIVE_LINK_SELECTOR = "a[" + RESUX_ACTIVE_LINK_ATTRIBUTE + "]";
+const RESUX_ACTIVE_LINK_ORIGIN = "https://resux.local";
+
+function activeLinkPathname(value) {
+  const pathname = String(value || "/").split("?")[0].split("#")[0];
+  if (!pathname || pathname === "/") return "/";
+  const trimmed = pathname.replace(/\/+$/, "");
+  return trimmed || "/";
+}
+
+function currentActiveLinkPath() {
+  if (typeof location !== "undefined" && location.pathname) return location.pathname + (location.search || "");
+  const routePath = globalThis.__RESUX__?.route?.path;
+  return typeof routePath === "string" && routePath ? routePath : "/";
+}
+
+function resolveActiveLinkState(href, currentPath) {
+  const target = String(href == null ? "" : href).trim();
+  if (!target || target.charAt(0) === "#" || target.slice(0, 2) === "//") return { active: false, exact: false };
+  const current = activeLinkPathname(currentPath);
+  let url;
+  try {
+    url = new URL(target, RESUX_ACTIVE_LINK_ORIGIN + current);
+  } catch {
+    return { active: false, exact: false };
+  }
+  if (url.origin !== RESUX_ACTIVE_LINK_ORIGIN) return { active: false, exact: false };
+  const path = activeLinkPathname(url.pathname);
+  const exact = path === current;
+  return { active: exact || (path !== "/" && current.indexOf(path + "/") === 0), exact };
+}
+
+function applyActiveLinkState(element, currentPath) {
+  if (!element || typeof element.getAttribute !== "function") return;
+  const tokens = (element.getAttribute(RESUX_ACTIVE_LINK_ATTRIBUTE) || RESUX_ACTIVE_LINK_DEFAULT_CLASS).split(/\s+/).filter(Boolean);
+  const state = resolveActiveLinkState(element.getAttribute("href") || "", currentPath);
+  const classes = (element.getAttribute("class") || "").split(/\s+/).filter(Boolean);
+  let changed = false;
+  for (const token of tokens) {
+    const at = classes.indexOf(token);
+    if (state.active === (at !== -1)) continue;
+    if (state.active) classes.push(token);
+    else classes.splice(at, 1);
+    changed = true;
+  }
+  if (changed) {
+    if (classes.length) element.setAttribute("class", classes.join(" "));
+    else element.removeAttribute("class");
+  }
+  if (state.exact) {
+    if (element.getAttribute("aria-current") !== RESUX_ACTIVE_LINK_CURRENT) element.setAttribute("aria-current", RESUX_ACTIVE_LINK_CURRENT);
+  } else if (element.getAttribute("aria-current") === RESUX_ACTIVE_LINK_CURRENT) {
+    element.removeAttribute("aria-current");
+  }
+}
+
+function syncActiveLinks(root) {
+  const scope = root && typeof root.querySelectorAll === "function" ? root : (typeof document !== "undefined" ? document : null);
+  if (!scope) return;
+  const currentPath = currentActiveLinkPath();
+  for (const element of scope.querySelectorAll(RESUX_ACTIVE_LINK_SELECTOR)) applyActiveLinkState(element, currentPath);
+  if (scope.nodeType === 1 && typeof scope.matches === "function" && scope.matches(RESUX_ACTIVE_LINK_SELECTOR)) {
+    applyActiveLinkState(scope, currentPath);
+  }
+}
 `;

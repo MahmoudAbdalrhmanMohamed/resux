@@ -1278,6 +1278,7 @@ function initializeManagedRuntimeContent(root = document, options = {}) {
   void mountVueIslands(root);
   initializeManagedMediaContent(root, { dispatchPageEvents: options.dispatchPageEvents !== false });
   registerDelegatedEventsFromDom(root);
+  syncActiveLinks(root);
 }
 
 function replaceRouteHtml(root, html, preserveLayout = true) {

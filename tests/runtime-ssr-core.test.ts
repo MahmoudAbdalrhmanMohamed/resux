@@ -532,7 +532,7 @@ describe("runtime SSR", () => {
       route: { path: "/", params: {}, query: {} }
     });
 
-    expect(result.html).toContain('<a href="/about">About</a>');
+    expect(result.html).toContain('<a href="/about" data-rx-link-active>About</a>');
     expect(result.html).toContain('href="/dynamic"');
     expect(result.html).toContain('data-rx-attr-b0="s0:b0"');
   });

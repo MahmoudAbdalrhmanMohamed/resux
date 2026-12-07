@@ -56,3 +56,32 @@ it("keeps the JSON error when no fallback is configured", async () => {
   expect(response.headers.get("content-type")).toContain("application/json");
   expect(await response.json()).toEqual({ error: "Image source request failed with status 404." });
 });
+
+// The fallback covers a failure of the source or the transform. It never covers a request that is itself malformed:
+// serving the fallback for a bad parameter would hide the mistake that honour-or-refuse exists to surface.
+it("refuses an invalid parameter instead of serving the fallback", async () => {
+  for (const query of ["w=abc", "w=99999", "q=0", "fit=coverr"]) {
+    const response = await fetch(
+      `${fixture.base}/__resux/image?src=%2Fimg%2Fmissing.png&${query}&fallback=%2Fimg%2Ffallback.png`,
+    );
+    expect(response.status, query).toBe(400);
+    expect(response.headers.get("content-type"), query).toContain("application/json");
+    expect(response.headers.get("x-resux-image-fallback"), query).toBeNull();
+  }
+});
+
+it("serves the fallback for a source failure when the request is valid", async () => {
+  const response = await fetch(
+    `${fixture.base}/__resux/image?src=%2Fimg%2Fmissing.png&w=64&fallback=%2Fimg%2Ffallback.png`,
+  );
+  expect(response.status).toBe(200);
+  expect(response.headers.get("x-resux-image-fallback")).toBe("1");
+});
+
+it("does not use the fallback when the source succeeds", async () => {
+  const response = await fetch(
+    `${fixture.base}/__resux/image?src=%2Fimg%2Fsource.png&w=64&fallback=%2Fimg%2Ffallback.png`,
+  );
+  expect(response.status).toBe(200);
+  expect(response.headers.get("x-resux-image-fallback")).toBeNull();
+});

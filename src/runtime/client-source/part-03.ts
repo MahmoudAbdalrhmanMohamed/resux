@@ -1277,6 +1277,9 @@ export function useGlobalState(...args) {
 export function apiURL(...args) {
   return requireActiveSetupContext("apiURL").apiURL(...args);
 }
+export function $fetch(...args) {
+  return requireActiveSetupContext("$fetch").$fetch(...args);
+}
 export function useAsyncData(...args) {
   return requireActiveSetupContext("useAsyncData").useAsyncData(...args);
 }

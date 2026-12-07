@@ -203,37 +203,37 @@ export interface HeadTextContentStyle {
 export type SeoMetaValue = string | number | boolean | null | undefined;
 
 export interface SeoMetaInput {
-  title?: SeoMetaValue;
-  description?: SeoMetaValue | SeoMetaValue[];
-  keywords?: SeoMetaValue | SeoMetaValue[];
-  robots?: SeoMetaValue;
-  author?: SeoMetaValue;
-  themeColor?: SeoMetaValue;
-  colorScheme?: SeoMetaValue;
-  applicationName?: SeoMetaValue;
-  referrer?: SeoMetaValue;
-  generator?: SeoMetaValue;
-  ogTitle?: SeoMetaValue;
-  ogDescription?: SeoMetaValue;
-  ogImage?: SeoMetaValue | SeoMetaValue[];
-  ogImageSecureUrl?: SeoMetaValue;
-  ogImageAlt?: SeoMetaValue;
-  ogImageWidth?: SeoMetaValue;
-  ogImageHeight?: SeoMetaValue;
-  ogUrl?: SeoMetaValue;
-  ogType?: SeoMetaValue;
-  ogSiteName?: SeoMetaValue;
-  ogLocale?: SeoMetaValue;
-  fbAppId?: SeoMetaValue;
-  twitterCard?: SeoMetaValue;
-  twitterTitle?: SeoMetaValue;
-  twitterDescription?: SeoMetaValue;
-  twitterImage?: SeoMetaValue | SeoMetaValue[];
-  twitterImageAlt?: SeoMetaValue;
-  twitterSite?: SeoMetaValue;
-  twitterCreator?: SeoMetaValue;
-  twitterUrl?: SeoMetaValue;
-  [key: string]: SeoMetaValue | SeoMetaValue[];
+  title?: MaybeRefOrGetter<SeoMetaValue>;
+  description?: MaybeRefOrGetter<SeoMetaValue | SeoMetaValue[]>;
+  keywords?: MaybeRefOrGetter<SeoMetaValue | SeoMetaValue[]>;
+  robots?: MaybeRefOrGetter<SeoMetaValue>;
+  author?: MaybeRefOrGetter<SeoMetaValue>;
+  themeColor?: MaybeRefOrGetter<SeoMetaValue>;
+  colorScheme?: MaybeRefOrGetter<SeoMetaValue>;
+  applicationName?: MaybeRefOrGetter<SeoMetaValue>;
+  referrer?: MaybeRefOrGetter<SeoMetaValue>;
+  generator?: MaybeRefOrGetter<SeoMetaValue>;
+  ogTitle?: MaybeRefOrGetter<SeoMetaValue>;
+  ogDescription?: MaybeRefOrGetter<SeoMetaValue>;
+  ogImage?: MaybeRefOrGetter<SeoMetaValue | SeoMetaValue[]>;
+  ogImageSecureUrl?: MaybeRefOrGetter<SeoMetaValue>;
+  ogImageAlt?: MaybeRefOrGetter<SeoMetaValue>;
+  ogImageWidth?: MaybeRefOrGetter<SeoMetaValue>;
+  ogImageHeight?: MaybeRefOrGetter<SeoMetaValue>;
+  ogUrl?: MaybeRefOrGetter<SeoMetaValue>;
+  ogType?: MaybeRefOrGetter<SeoMetaValue>;
+  ogSiteName?: MaybeRefOrGetter<SeoMetaValue>;
+  ogLocale?: MaybeRefOrGetter<SeoMetaValue>;
+  fbAppId?: MaybeRefOrGetter<SeoMetaValue>;
+  twitterCard?: MaybeRefOrGetter<SeoMetaValue>;
+  twitterTitle?: MaybeRefOrGetter<SeoMetaValue>;
+  twitterDescription?: MaybeRefOrGetter<SeoMetaValue>;
+  twitterImage?: MaybeRefOrGetter<SeoMetaValue | SeoMetaValue[]>;
+  twitterImageAlt?: MaybeRefOrGetter<SeoMetaValue>;
+  twitterSite?: MaybeRefOrGetter<SeoMetaValue>;
+  twitterCreator?: MaybeRefOrGetter<SeoMetaValue>;
+  twitterUrl?: MaybeRefOrGetter<SeoMetaValue>;
+  [key: string]: MaybeRefOrGetter<SeoMetaValue | SeoMetaValue[]>;
 }
 
 export interface RuntimeConfig {
@@ -8245,7 +8245,8 @@ function seoMetaToHead(input: SeoMetaInput): HeadEntry {
   const head: HeadEntry = {};
   const meta: Array<Record<string, string>> = [];
 
-  for (const [key, value] of Object.entries(input)) {
+  for (const [key, rawValue] of Object.entries(input)) {
+    const value = resolveSeoMetaInputValue(rawValue as MaybeRefOrGetter<SeoMetaValue | SeoMetaValue[]>);
     if (key === "title") {
       const title = firstSeoMetaValue(value);
       if (title !== null) {
@@ -8294,14 +8295,25 @@ function hasMetaPrefix(key: string, prefix: string): boolean {
   return key.startsWith(prefix) && key.length > prefix.length && /[A-Z]/.test(key[prefix.length]);
 }
 
-function normalizeSeoMetaValues(value: SeoMetaInput[string]): string[] {
+// useSeoMeta accepts the same value shapes as useHead: a plain value, a ref, or a getter. A ref that reached the
+// tag builder unresolved rendered "[object Object]" in the description and OG tags, with a 200 and no error.
+function resolveSeoMetaInputValue(
+  value: MaybeRefOrGetter<SeoMetaValue | SeoMetaValue[]>
+): SeoMetaValue | SeoMetaValue[] {
+  if (typeof value === "function") {
+    return (value as () => SeoMetaValue | SeoMetaValue[])();
+  }
+  return unref(value as SeoMetaValue | SeoMetaValue[] | Ref<SeoMetaValue | SeoMetaValue[]>);
+}
+
+function normalizeSeoMetaValues(value: SeoMetaValue | SeoMetaValue[]): string[] {
   const values = Array.isArray(value) ? value : [value];
   return values
     .map((entry) => normalizeSeoMetaValue(entry))
     .filter((entry): entry is string => entry !== null);
 }
 
-function firstSeoMetaValue(value: SeoMetaInput[string]): string | null {
+function firstSeoMetaValue(value: SeoMetaValue | SeoMetaValue[]): string | null {
   return normalizeSeoMetaValues(value)[0] ?? null;
 }
 

@@ -1,0 +1,105 @@
+import { describe, expect, it } from "vitest";
+import { defineComponent, renderAppAsync, type TemplateNode } from "resuxjs/runtime";
+import { compileVueSource } from "../src/compiler/index.js";
+
+// A child component's own template reads its props by name, the way Vue does: `defineProps({ label })` plus
+// `{{ label }}` in the template. The compiled template looks the name up in the render locals, then the
+// component scope, then globals, and none of those held the props, so the child rendered an empty text node
+// with no error. The child's props are now the template locals, and a scope that carries props is read too.
+
+function badgeChild() {
+  return defineComponent({
+    id: "m1", name: "PropBadge", file: "PropBadge.vue", handlers: [],
+    template: [{
+      type: "element", tag: "span",
+      attrs: [{ kind: "static", name: "data-testid", value: "badge" }],
+      events: [],
+      children: [{ type: "interpolation", expression: "label", bindingId: "b0" }]
+    }] as TemplateNode[],
+    async script(ctx: any) {
+      const props = ctx.defineProps();
+      return { props };
+    }
+  });
+}
+
+const localChild = defineComponent({
+  id: "m2", name: "LocalChild", file: "LocalChild.vue", handlers: [],
+  template: [{
+    type: "element", tag: "span",
+    attrs: [{ kind: "static", name: "data-testid", value: "local" }],
+    events: [],
+    children: [{ type: "interpolation", expression: "text", bindingId: "b0" }]
+  }] as TemplateNode[],
+  async script() {
+    const text = "local-text";
+    return { text };
+  }
+});
+
+async function renderPage(template: TemplateNode[]) {
+  const page = defineComponent({
+    id: "p1", name: "Page", file: "Page.vue", handlers: [],
+    template,
+    async script(ctx: any) {
+      const label = ctx.ref("prop-value");
+      return { label };
+    }
+  });
+  return renderAppAsync({
+    page,
+    components: { PropBadge: badgeChild(), LocalChild: localChild } as never,
+    modules: { m1: "/m1.mjs", m2: "/m2.mjs", p1: "/p1.mjs" },
+    route: { path: "/", params: {}, query: {}, fullPath: "/" } as never
+  });
+}
+
+const boundChild: TemplateNode = {
+  type: "element", tag: "PropBadge",
+  attrs: [{ kind: "dynamic", name: "label", value: "label.value", bindingId: "b1" }],
+  events: [], children: []
+};
+
+describe("server: a child's own template reads its props by name", () => {
+  it("renders a bound prop in the child's text", async () => {
+    const result = await renderPage([boundChild]);
+    expect(result.html).toContain(">prop-value<");
+  });
+
+  it("renders a literal prop in the child's text", async () => {
+    const result = await renderPage([{
+      type: "element", tag: "PropBadge",
+      attrs: [{ kind: "static", name: "label", value: "literal-value" }],
+      events: [], children: []
+    }]);
+    expect(result.html).toContain(">literal-value<");
+  });
+
+  it("renders the prop of a child inside a v-if", async () => {
+    const result = await renderPage([{
+      ...boundChild,
+      if: { expression: "label.value", blockId: "i0" }
+    } as TemplateNode]);
+    expect(result.html).toContain(">prop-value<");
+  });
+
+  it("still renders a child binding that is a local value and not a prop", async () => {
+    const result = await renderPage([{
+      type: "element", tag: "LocalChild", attrs: [], events: [], children: []
+    }]);
+    expect(result.html).toContain(">local-text<");
+  });
+});
+
+describe("compiler: a bare prop name in a child template falls back to the scope props", () => {
+  it("emits a scope.props lookup for the reference", () => {
+    const compiled = compileVueSource(
+      `<script setup>\nconst props = defineProps({ label: { type: String, default: "" } })\n</script>\n<template><span>{{ label }}</span></template>`,
+      { file: "PropBadge.vue", id: "m1", name: "PropBadge" }
+    );
+    const code = Object.values(compiled as Record<string, unknown>)
+      .filter((value) => typeof value === "string")
+      .join("\n");
+    expect(code).toContain('"label" in scope.props');
+  });
+});

@@ -3626,7 +3626,7 @@ function createComponentModuleSource(options: {
   
   const expressionClosures = (options.expressions ?? []).map((expr) => {
     const destructure = expr.locals.length > 0
-      ? expr.locals.map(id => `let ${id} = (locals && "${id}" in locals) ? locals.${id} : (scope && "${id}" in scope) ? scope.${id} : (typeof globalThis !== "undefined" && "${id}" in globalThis) ? globalThis.${id} : undefined;
+      ? expr.locals.map(id => `let ${id} = (locals && "${id}" in locals) ? locals.${id} : (scope && "${id}" in scope) ? scope.${id} : (scope && scope.props && typeof scope.props === "object" && "${id}" in scope.props) ? scope.props.${id} : (typeof globalThis !== "undefined" && "${id}" in globalThis) ? globalThis.${id} : undefined;
       if (typeof ${id} === "string" && ${id}.startsWith("__rx_callback:")) {
         const parts = ${id}.split(":");
         const cbScopeId = parts[2];

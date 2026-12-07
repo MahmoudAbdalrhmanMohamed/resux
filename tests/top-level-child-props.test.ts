@@ -53,6 +53,10 @@ describe("server: a component outside a block records the scope that rendered it
     const childScope = Object.entries(scopes).find(([, scope]) => scope.moduleId === "m1");
     expect(pageScope).toBeDefined();
     expect(childScope?.[1].parentScopeId).toBe(pageScope?.[0]);
+    // The client finds the child by the position and tag the server recorded, so the payload the client
+    // fixtures below hand-write has to carry them: without them a real page would not match either.
+    expect((childScope?.[1] as { childOrdinal?: number }).childOrdinal).toBe(0);
+    expect((childScope?.[1] as { childTag?: string }).childTag).toBe("Child");
     expect(result.html).toContain("first");
   });
 });
@@ -71,7 +75,7 @@ describe("client runtime: a top-level child receives new props", () => {
     globalThis.importComponent = async () => child;
     globalThis.__RESUX__ = { route: { path: "/" }, modules: { p1: "/p1.mjs", m1: "/m1.mjs" }, componentIds: { Child: "m1" }, scopes: {
       s1: { id: "s1", moduleId: "p1", props: {}, state: {}, globalStateKeys: [], asyncData: {} },
-      s2: { id: "s2", moduleId: "m1", parentScopeId: "s1", props: { label: "first" }, state: {}, globalStateKeys: [], asyncData: {} }
+      s2: { id: "s2", moduleId: "m1", parentScopeId: "s1", childOrdinal: 0, childTag: "Child", props: { label: "first" }, state: {}, globalStateKeys: [], asyncData: {} }
     } };
     document.body.innerHTML = '<p id="child"><span data-rx-text="s2:b1">first</span></p>';
   `;

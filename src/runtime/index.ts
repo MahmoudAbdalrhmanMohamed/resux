@@ -39,6 +39,12 @@ import {
   useViewTransition,
   type ResuxViewTransition,
 } from "./view-transitions/index.js";
+import {
+  RESUX_ACTIVE_LINK_ATTRIBUTE,
+  RESUX_ACTIVE_LINK_CLASS,
+  RESUX_ACTIVE_LINK_CURRENT,
+  resolveActiveLinkState,
+} from "./links.js";
 
 import { clientRuntimePart01 } from "./client-source/part-01.js";
 import { clientRuntimePart02 } from "./client-source/part-02.js";
@@ -4793,8 +4799,118 @@ function closingTag(tag: string): string {
   return VOID_ELEMENTS.has(tag.toLowerCase()) ? "" : `</${tag}>`;
 }
 
+// <ResuxLink> is a virtual tag: it renders as a plain anchor and the router picks the click up
+// like any other same-origin link. Active state is decided while the anchor is written, the same
+// way <select> picks its selected option, so the server HTML is already right before any script
+// runs. The client re-runs the same match after a navigation that keeps the layout in place.
+function isLinkElementNode(node: ElementTemplateNode): boolean {
+  return node.tag === "ResuxLink" || node.tag === "NuxtLink" || node.tag === "RouterLink";
+}
+
+function readElementAttributeValue(
+  node: ElementTemplateNode,
+  context: RenderTemplateContext,
+  locals: Record<string, unknown>,
+  name: string,
+): unknown {
+  const attr = node.attrs.find(entry => entry.name === name);
+  if (!attr) {
+    return undefined;
+  }
+  return attr.kind === "static" ? attr.value : evaluateExpression(attr.value, context.scope, locals);
+}
+
+// An empty active-class, or :active-class="false", turns the class off for that one link.
+function resolveActiveLinkClassName(
+  node: ElementTemplateNode,
+  context: RenderTemplateContext,
+  locals: Record<string, unknown>,
+): string | null {
+  const activeClassAttr = node.attrs.find(entry => entry.name === "active-class" || entry.name === "activeClass");
+  if (!activeClassAttr) {
+    return RESUX_ACTIVE_LINK_CLASS;
+  }
+  const value = activeClassAttr.kind === "static"
+    ? activeClassAttr.value
+    : evaluateExpression(activeClassAttr.value, context.scope, locals);
+  if (value === false || value === null || value === undefined) {
+    return null;
+  }
+  const text = String(value).trim();
+  return !text || text === "false" ? null : text;
+}
+
+function attributeEntryName(entry: string): string {
+  const equalsAt = entry.indexOf("=");
+  return equalsAt < 0 ? entry : entry.slice(0, equalsAt);
+}
+
+function readAttributeEntryValue(entry: string): string {
+  const equalsAt = entry.indexOf('="');
+  if (equalsAt < 0) {
+    return "";
+  }
+  return entry.slice(equalsAt + 2, entry.endsWith('"') ? entry.length - 1 : entry.length);
+}
+
+function appendClassTokens(attrs: string[], className: string): void {
+  const tokens = className.split(/\s+/).filter(Boolean);
+  if (!tokens.length) {
+    return;
+  }
+  const index = attrs.findIndex(entry => attributeEntryName(entry) === "class");
+  const classTokens = index === -1 ? [] : readAttributeEntryValue(attrs[index]).split(/\s+/).filter(Boolean);
+  for (const token of tokens) {
+    if (!classTokens.includes(token)) {
+      classTokens.push(token);
+    }
+  }
+  const entry = `class="${escapeAttribute(classTokens.join(" "))}"`;
+  if (index === -1) {
+    attrs.push(entry);
+  } else {
+    attrs[index] = entry;
+  }
+}
+
+function applyActiveLinkAttributes(
+  node: ElementTemplateNode,
+  context: RenderTemplateContext,
+  locals: Record<string, unknown>,
+  attrs: string[],
+): void {
+  if (!isLinkElementNode(node)) {
+    return;
+  }
+  for (let index = attrs.length - 1; index >= 0; index--) {
+    if (attributeEntryName(attrs[index]) === RESUX_ACTIVE_LINK_ATTRIBUTE) {
+      attrs.splice(index, 1);
+    }
+  }
+  const activeClass = resolveActiveLinkClassName(node, context, locals);
+  if (!activeClass) {
+    return;
+  }
+  const href = readElementAttributeValue(node, context, locals, "to");
+  const state = typeof href === "string" && href.trim()
+    ? resolveActiveLinkState(href, context.route.path)
+    : { active: false, exact: false };
+  if (state.active) {
+    appendClassTokens(attrs, activeClass);
+  }
+  // The marker tells the client runtime which class to add or take away after a navigation, and
+  // stays bare when the class is the default so the common case costs one word of HTML.
+  attrs.push(activeClass === RESUX_ACTIVE_LINK_CLASS
+    ? RESUX_ACTIVE_LINK_ATTRIBUTE
+    : `${RESUX_ACTIVE_LINK_ATTRIBUTE}="${escapeAttribute(activeClass)}"`);
+  if (state.exact && !attrs.some(entry => attributeEntryName(entry) === "aria-current")) {
+    attrs.push(`aria-current="${RESUX_ACTIVE_LINK_CURRENT}"`);
+  }
+}
+
 function renderNativeElement(node: ElementTemplateNode, context: RenderTemplateContext, locals: Record<string, unknown>): string {
   const attrs = collectNativeElementAttributes(node, context, locals);
+  applyActiveLinkAttributes(node, context, locals, attrs);
   const tag = nativeElementTag(node);
   const attrText = attrs.length > 0 ? ` ${attrs.join(" ")}` : "";
   const children = node.html
@@ -5062,6 +5178,7 @@ async function renderNativeElementAsync(
   locals: Record<string, unknown>
 ): Promise<string> {
   const attrs = collectNativeElementAttributes(node, context, locals);
+  applyActiveLinkAttributes(node, context, locals, attrs);
   const tag = nativeElementTag(node);
   const attrText = attrs.length > 0 ? ` ${attrs.join(" ")}` : "";
   const children = node.html
@@ -9025,9 +9142,10 @@ const CLIENT_ENHANCE_ATTR_MAP: Record<string, string> = {
 };
 
 function nativeAttributeName(node: ElementTemplateNode, name: string): string {
-  if (node.tag === "ResuxLink") {
+  if (node.tag === "ResuxLink" || node.tag === "NuxtLink" || node.tag === "RouterLink") {
     if (name === "to") return "href";
     if (name === "viewTransition" || name === "view-transition") return "data-view-transition";
+    if (name === "activeClass" || name === "active-class") return RESUX_ACTIVE_LINK_ATTRIBUTE;
   }
   if (node.tag === "ClientEnhance" || node.tag === "ResuxClientEnhance") {
     return CLIENT_ENHANCE_ATTR_MAP[name] ?? name;

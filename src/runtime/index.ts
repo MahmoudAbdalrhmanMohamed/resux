@@ -638,6 +638,7 @@ export interface SetupContext {
   onMounted(callback: () => unknown | Promise<unknown>): void;
   definePageMeta(_meta: PageMeta): void;
   useI18n(): any;
+  useAeo(input?: Record<string, unknown>): void;
   useLocalePath(): any;
   useSwitchLocalePath(): any;
   useDevice(): DeviceInfo;
@@ -3558,6 +3559,12 @@ export function createServerSetupContext(
     },
     useI18n(): any {
       return createServerI18nContext(route, runtimeConfig);
+    },
+    useAeo(input?: Record<string, unknown>): void {
+      const aeo = (globalThis as { __RESUX_USE_AEO__?: (value?: Record<string, unknown>) => void }).__RESUX_USE_AEO__;
+      if (typeof aeo === "function") {
+        aeo(input ?? {});
+      }
     },
     useLocalePath(): any {
       return createServerI18nContext(route, runtimeConfig).localePath;

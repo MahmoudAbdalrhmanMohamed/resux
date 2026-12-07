@@ -1454,6 +1454,12 @@ export function createClientComponent(definition) {
         useI18n() {
           return useClientI18n(route);
         },
+        useAeo(input) {
+          const aeo = globalThis.__RESUX_USE_AEO__;
+          if (typeof aeo === "function") {
+            aeo(input || {});
+          }
+        },
         useLocalePath() {
           return useClientI18n(route).localePath;
         },

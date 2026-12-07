@@ -110,6 +110,12 @@ export function useAeo(input: UseAeoInput = {}): void {
   useHead({ link: links, script: scripts });
 }
 
+// Pages call useAeo() without an import, the same way they call useHead(). The runtime setup contexts look the
+// function up here, so a project without the aeo module simply gets a no-op instead of a ReferenceError.
+if (typeof globalThis !== "undefined") {
+  (globalThis as { __RESUX_USE_AEO__?: typeof useAeo }).__RESUX_USE_AEO__ ??= useAeo;
+}
+
 export default /* @__PURE__ */ defineResuxModule<ResuxAeoModuleOptions>({
   meta: { configKey: "aeo" },
   defaults: {

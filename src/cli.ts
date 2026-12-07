@@ -1977,6 +1977,12 @@ async function updateNitroConfigPrerenderRoutes(appRoot: string, outDir: string)
     return;
   }
 
+  // Prerendered HTML has to tell the browser it came from a static host. The client then asks for
+  // /__resux/route/payloads/<route>.json, which the build prerenders; without this flag it asks for
+  // /__resux/route?path=<route>, which only a Node server answers, so every link click on a static
+  // deployment stalls on a 404 and the page never changes.
+  process.env.RESUX_STATIC = "true";
+
   let source = await readFile(configFile, "utf8").catch(() => "");
   if (!source) return;
 

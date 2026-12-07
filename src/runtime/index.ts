@@ -3268,9 +3268,25 @@ function hashFetchIdentity(value: string): string {
     + (second >>> 0).toString(16).padStart(8, "0");
 }
 
+let warnedMissingServerI18nModule = false;
+
+/**
+ * A page rendered without the i18n module registered gets the fallback below: the locale never changes,
+ * t() returns the key and setLocale() does nothing. That is indistinguishable from broken i18n, so say
+ * once what is missing and how to enable it. Once per process, because this runs on every render.
+ */
+function warnMissingServerI18nModuleOnce(): void {
+  if (warnedMissingServerI18nModule) {
+    return;
+  }
+  warnedMissingServerI18nModule = true;
+  console.warn("[resux] useI18n() ran without the i18n module registered: the locale stays at the default, t() returns the key, and setLocale() does nothing. Add modules: ['resuxjs/i18n'] to resux.config.ts to enable it.");
+}
+
 function createServerI18nContext(route: RouteContext, runtimeConfig: RuntimeConfig): any {
   const config = normalizeI18nRuntimeConfig(runtimeConfig.public?.i18n);
   if (!config) {
+    warnMissingServerI18nModuleOnce();
     return {
       locale: ref("en"),
       dir: ref("ltr"),

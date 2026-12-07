@@ -312,9 +312,17 @@ function buildClientLocalePath(to, localeCode, config) {
   return localized + search + hash;
 }
 
+let warnedMissingClientI18nModule = false;
+function warnMissingClientI18nModuleOnce() {
+  if (warnedMissingClientI18nModule) return;
+  warnedMissingClientI18nModule = true;
+  console.warn("[resux] useI18n() ran without the i18n module registered: the locale stays at the default, t() returns the key, and setLocale() does nothing. Add modules: ['resuxjs/i18n'] to resux.config.ts to enable it.");
+}
+
 function useClientI18n(routeOverride) {
   const config = readClientI18nConfig();
   if (!config) {
+    warnMissingClientI18nModuleOnce();
     return {
       locale: ref("en"), dir: ref("ltr"), locales: [], defaultLocale: "en", fallbackLocale: "en", strategy: "prefix_except_default",
       t: (key) => key, tm: (key) => key, resolveLocalized: (value) => value,

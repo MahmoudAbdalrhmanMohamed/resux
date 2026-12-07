@@ -673,6 +673,8 @@ export interface ComponentDefinition {
 export interface SerializedScope {
   id: string;
   moduleId: string;
+  /** The scope that rendered this component, so the browser can send it new props when it re-renders. */
+  parentScopeId?: string;
   props?: Record<string, JsonValue>;
   state: Record<string, JsonValue>;
   globalStateKeys?: string[];
@@ -8119,6 +8121,7 @@ export class AsyncResuxRenderer {
     this.scopes[scopeId] = {
       id: scopeId,
       moduleId: definition.id,
+      ...(parentScopeId ? { parentScopeId } : {}),
       props,
       stateRefs,
       globalStateKeys,

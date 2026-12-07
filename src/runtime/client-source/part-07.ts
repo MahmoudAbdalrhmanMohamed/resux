@@ -785,6 +785,11 @@ function collectPatches(nodes, scope, locals, patches, styleScopeId, scopeId, mo
           });
         }
       }
+    } else if (isClientComponentTag(node.tag)) {
+      // A component outside a v-if/v-for block was rendered by the server and is already in the page, so the
+      // parent's re-render sends it the props it now has instead of rendering a placeholder for it.
+      const ordinal = patches.filter((existing) => existing.type === "child").length;
+      patches.push({ type: "child", id: scopeId + ":" + ordinal, ordinal, tag: node.tag, props: clientChildProps(node, scope, locals) });
     } else if (node.tag !== "ResuxImg" && node.tag !== "ResuxPicture" && node.tag !== "ResuxVideo") {
       for (const attr of node.attrs) {
         if (attr.kind === "dynamic" && attr.bindingId) {
@@ -865,25 +870,40 @@ const clientChildMeta = new Map();
 const clientSlotProviders = new Map();
 let clientRenderInFor = false;
 
+// A component tag in a compiled template, whether or not its module is in the payload: a capitalised tag is a
+// component, the same rule the compiler uses. The props patch this decides on is a no-op when the parent has no
+// child scope at that position, so an unknown capitalised tag costs nothing.
+function isClientComponentTag(tag) {
+  const name = String(tag || "");
+  return /^[A-Z]/.test(name) || name === "component";
+}
+
 function clientBlockComponentModuleId(tag) {
   const payload = globalThis.__RESUX__;
   const ids = payload && payload.componentIds;
   return ids && Object.prototype.hasOwnProperty.call(ids, tag) ? ids[tag] : "";
 }
 
-function renderClientChildPlaceholder(node, moduleId, scope, locals, styleScopeId, scopeId, parentModuleId) {
+// The props a component tag carries, with kebab-case names camelized like Vue does.
+function clientChildProps(node, scope, locals) {
   const props = {};
+  for (const attr of node.attrs) {
+    if (attr.name === "key") continue;
+    const value = attr.kind === "static" ? attr.value : evaluateExpression(attr.value, scope, locals);
+    const name = String(attr.name).replace(/-([a-zA-Z0-9])/g, (_, char) => char.toUpperCase());
+    props[name] = value;
+  }
+  return props;
+}
+
+function renderClientChildPlaceholder(node, moduleId, scope, locals, styleScopeId, scopeId, parentModuleId) {
+  const props = clientChildProps(node, scope, locals);
   let key = "";
   let hasKey = false;
   for (const attr of node.attrs) {
-    const value = attr.kind === "static" ? attr.value : evaluateExpression(attr.value, scope, locals);
-    if (attr.name === "key") {
-      key = String(value);
-      hasKey = true;
-      continue;
-    }
-    const name = String(attr.name).replace(/-([a-zA-Z0-9])/g, (_, char) => char.toUpperCase());
-    props[name] = value;
+    if (attr.name !== "key") continue;
+    key = String(attr.kind === "static" ? attr.value : evaluateExpression(attr.value, scope, locals));
+    hasKey = true;
   }
   if (clientRenderInFor && !hasKey && isClientDevMode()) {
     console.warn("[resux] <" + node.tag + "> inside v-for has no :key. Its state is matched by position, so reordering the list can move state to the wrong item.");

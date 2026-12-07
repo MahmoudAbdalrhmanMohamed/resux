@@ -1031,6 +1031,10 @@ function applyPatches(scopeId, patches, options = {}) {
   let needsDelegatedEventRegistration = false;
   let needsTeleportFallbackReconciliation = false;
   for (const patch of patches) {
+    if (patch.type === "child") {
+      void refreshClientChildProps(scopeId, patch);
+      continue;
+    }
     const elements = document.querySelectorAll(managedTeleportPatchSelector(scopeId, patch));
     if (patch.type === "text") {
       elements.forEach((element) => { element.textContent = patch.value; });

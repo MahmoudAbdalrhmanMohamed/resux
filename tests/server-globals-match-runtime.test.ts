@@ -27,7 +27,6 @@ describe("server globals match what the handler runtime injects", () => {
   it("does not declare h3 helpers the resux runtime cannot honor", async () => {
     const declared = await declaredGlobals();
     for (const name of [
-      "getRouterParam",
       "getRouterParams",
       "readRawBody",
       "readFormData",
@@ -36,11 +35,18 @@ describe("server globals match what the handler runtime injects", () => {
       "getMethod",
       "getRequestURL",
       "appendHeader",
-      "setResponseStatus",
       "sendRedirect",
       "defineNitroPlugin",
     ]) {
       expect(declared.has(name), `${name} is declared but handlers do not receive it`).toBe(false);
+    }
+    // getRouterParam and setResponseStatus used to be on that list, because handlers did not receive them. They
+    // are Resux-native now, so the rule inverts for those two: each is allowed in globals.ts only because handlers
+    // really are given it, which is asserted here rather than assumed.
+    const injected = await injectedIntoHandlers();
+    for (const name of ["getRouterParam", "setResponseStatus"]) {
+      expect(injected, `${name} must be injected into handlers before globals.ts may declare it`).toContain(name);
+      expect(declared.has(name), `${name} is injected into handlers but not declared`).toBe(true);
     }
   });
 });

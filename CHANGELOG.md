@@ -6,6 +6,16 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-07
+
+Patch release. A module that names the config key holding its options now receives them.
+
+### Fixed
+
+- A module that declares `meta.configKey` gets the project's top-level key of that name as its options. Before, a project that wrote `modules: ['resuxjs/seo']` with `seo: { siteUrl: 'https://example.com' }` built cleanly and produced no `sitemap.xml` and no `robots.txt`, because a specifier entry was given an empty options object and the key was never read. The same project now writes both files. `resuxjs/aeo`, `resuxjs/geo` and `resuxjs/i18n` behave the same way for `aeo`, `geo` and `i18n`; i18n was the quietest case, since `i18n` is a recognised key, so the setup was dropped without even a warning. (#352)
+- A tuple keeps working, and its options win over the key on a collision: the key supplies what the tuple leaves out, and the tuple supplies what it names. (#352)
+- The unknown-config-key warning no longer names a key that a loaded module claims through `meta.configKey`, so a correct setup does not warn about `seo`, `aeo` or `geo`. (#352)
+
 ## [1.5.0] - 2026-12-07
 
 Minor release. Adds the `resuxjs/seo`, `resuxjs/aeo` and `resuxjs/geo` packages, and makes the media endpoints refuse a transform they cannot perform instead of answering with something else.

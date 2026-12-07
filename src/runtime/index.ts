@@ -9713,7 +9713,13 @@ function findUnserializableCollection(value: unknown, path = "$", seen: Set<obje
 }
 
 function assertJsonSerializable(value: unknown, label: string, rejectCollections = false): void {
-  if (value === undefined || typeof value === "function" || typeof value === "symbol" || typeof value === "bigint") {
+  // `undefined` is not a serialisation failure: JSON has no undefined, so a state value that was never set
+  // is simply absent from the payload. Rejecting it made the documented factory-less `useState(key)` (a
+  // second scope picking the key up) throw `useState("x") must be JSON serializable` and answer 500.
+  if (value === undefined) {
+    return;
+  }
+  if (typeof value === "function" || typeof value === "symbol" || typeof value === "bigint") {
     throw new Error(`${label} must be JSON serializable.`);
   }
 

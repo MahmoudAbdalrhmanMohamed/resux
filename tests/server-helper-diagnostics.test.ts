@@ -1,0 +1,93 @@
+import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
+import {
+  collectH3ExportNames,
+  resetUnsupportedHelperWarnings,
+  warnUnsupportedHelperGlobals,
+} from "../src/compiler/serverHelperDiagnostics.js";
+
+const PROVIDED = [
+  "defineEventHandler",
+  "eventHandler",
+  "readBody",
+  "getQuery",
+  "setHeader",
+  "getRouterParam",
+  "setResponseStatus",
+  "createError",
+];
+
+const h3Names = collectH3ExportNames(process.cwd());
+
+let warn: ReturnType<typeof vi.spyOn>;
+
+beforeEach(() => {
+  resetUnsupportedHelperWarnings();
+  warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+});
+
+afterEach(() => {
+  warn.mockRestore();
+});
+
+function warnFor(source: string, declared: string[] = [], file = "/app/server/api/thing.ts"): string[] {
+  warnUnsupportedHelperGlobals({
+    file,
+    source,
+    provided: PROVIDED,
+    declared: new Set(declared),
+    h3Names,
+  });
+  return warn.mock.calls.map((call) => String(call[0]));
+}
+
+describe("server handler helper diagnostics", () => {
+  it("reads the candidate set from h3 itself", () => {
+    expect(h3Names.size).toBeGreaterThan(50);
+    expect(h3Names.has("getHeader")).toBe(true);
+    expect(h3Names.has("sendRedirect")).toBe(true);
+    expect(h3Names.has("getQuery")).toBe(true);
+  });
+
+  it("warns once for an h3 helper Resux does not provide", () => {
+    const messages = warnFor("export default defineEventHandler((event) => getHeader(event, 'x'))");
+
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toContain('"getHeader"');
+    expect(messages[0]).toContain("server/api/thing.ts");
+    expect(messages[0]).toContain('h3 provides "getHeader" but Resux does not');
+    expect(messages[0]).toContain("readBody");
+  });
+
+  it("warns once per file per identifier", () => {
+    const first = warnFor("export default defineEventHandler((event) => sendRedirect(event, '/x'))");
+    warn.mockClear();
+    const messages = warnFor("export default defineEventHandler((event) => sendRedirect(event, '/x'))");
+
+    expect(first).toHaveLength(1);
+
+    expect(messages).toHaveLength(0);
+  });
+
+  it("stays silent for the globals Resux provides", () => {
+    const messages = warnFor(
+      "export default defineEventHandler((event) => ({ q: getQuery(event), id: getRouterParam(event, 'id') }))"
+    );
+
+    expect(messages).toHaveLength(0);
+  });
+
+  it("stays silent for a name the file declares itself", () => {
+    const messages = warnFor(
+      "import { getHeader } from './headers.js';\nexport default defineEventHandler((event) => getHeader(event, 'x'))",
+      ["getHeader"]
+    );
+
+    expect(messages).toHaveLength(0);
+  });
+
+  it("stays silent for a plain typo'd local variable", () => {
+    const messages = warnFor("export default defineEventHandler((event) => getUsre(event))");
+
+    expect(messages).toHaveLength(0);
+  });
+});

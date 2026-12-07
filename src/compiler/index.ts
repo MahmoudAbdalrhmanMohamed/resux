@@ -8,6 +8,7 @@ import { NodeTypes, parse as parseTemplate, type AttributeNode, type DirectiveNo
 import { compileStyle, parse as parseSfc, type SFCStyleBlock } from "@vue/compiler-sfc";
 import vuePlugin from "@vitejs/plugin-vue";
 import ts from "typescript";
+import { collectH3ExportNames, warnUnsupportedHelperGlobals } from "./serverHelperDiagnostics.js";
 import { build as viteBuild } from "vite";
 import { createResux } from "../core/resux.js";
 import { warnOnUnknownConfigKeys } from "../core/config.js";
@@ -4558,7 +4559,48 @@ function compileMiddlewareFile(file: string, index: number, outDir: string, cach
   };
 }
 
+// The globals a generated handler bundle provides. Kept beside the import prefixes below
+// so the diagnostic and the actual bundle cannot drift apart unnoticed.
+const SERVER_HANDLER_PROVIDED_GLOBALS = [
+  "defineEventHandler",
+  "eventHandler",
+  "readBody",
+  "getQuery",
+  "setHeader",
+  "getRouterParam",
+  "setResponseStatus",
+  "createError",
+];
+
+const SERVER_MIDDLEWARE_PROVIDED_GLOBALS = [
+  "defineServerMiddleware",
+  "defineEventHandler",
+  "eventHandler",
+  "readBody",
+  "getQuery",
+  "setHeader",
+  "getRouterParam",
+  "setResponseStatus",
+  "createError",
+];
+
+function warnHandlerHelperGlobals(file: string, provided: string[], serverUtils: ServerUtilExports[]): void {
+  const source = ts.sys.readFile(file);
+  if (!source) {
+    return;
+  }
+  const utilNames = serverUtils.flatMap((entry) => entry.names);
+  warnUnsupportedHelperGlobals({
+    file,
+    source,
+    provided: [...provided, ...utilNames],
+    declared: collectSupportModuleTopLevelBindings(file, source),
+    h3Names: collectH3ExportNames(process.cwd()),
+  });
+}
+
 function compileServerMiddlewareFile(file: string, index: number, outDir: string, cacheBust?: string, serverUtils: ServerUtilExports[] = []): CompiledServerMiddleware {
+  warnHandlerHelperGlobals(file, SERVER_MIDDLEWARE_PROVIDED_GLOBALS, serverUtils);
   return {
     id: `s${index}`,
     file,
@@ -4572,6 +4614,7 @@ function compileServerMiddlewareFile(file: string, index: number, outDir: string
 }
 
 function compileServerHandlerFile(file: string, index: number, routePath: string, outDir: string, cacheBust?: string, method?: string, serverUtils: ServerUtilExports[] = []): ServerHandlerRecord {
+  warnHandlerHelperGlobals(file, SERVER_HANDLER_PROVIDED_GLOBALS, serverUtils);
   const params = collectRouteParams(routePath);
 
   return {

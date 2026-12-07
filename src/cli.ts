@@ -27,7 +27,7 @@ import type { ViteDevServer } from "vite";
 import type { BuildOptions } from "./compiler/index.js";
 import type { ResuxModuleContributions } from "./core/module-container.js";
 import { createResux } from "./core/resux.js";
-import { isOneEditApart, normalizeResuxGeneratedPath } from "./core/config.js";
+import { isOneEditApart, normalizeResuxGeneratedPath, resolveResuxConfig } from "./core/config.js";
 import { runCreateResux } from "./create.js";
 import { createServerHandlerErrorResponse } from "./server-handler-error.js";
 import { upgradeLegacyNitroHandler, assertUniqueModuleHandlers, withModuleHandlers, withResuxGeneratedPlugins, type NitroHandlerContribution } from "./nitro-handler-upgrade.js";
@@ -1936,7 +1936,7 @@ async function ensureNitroBuildFiles(appRoot: string, options: { updatePrerender
     await writeDeploymentFile(
       appRoot,
       "nitro.config.ts",
-      createNitroConfig(),
+      createNitroConfig(await resolveConfiguredCompatibilityDate(appRoot)),
       false,
     );
   } else {
@@ -2402,7 +2402,35 @@ resux start . --no-security-headers
 `;
 }
 
-function createNitroConfig(): string {
+const DEFAULT_NITRO_COMPATIBILITY_DATE = "2026-05-02";
+
+/**
+ * The date written into a generated `nitro.config.ts`. A project that sets `compatibilityDate` gets that value; with
+ * nothing set the generated file keeps the date Resux has always written, so an app that never asked for a date does not
+ * change its build.
+ */
+async function resolveConfiguredCompatibilityDate(appRoot: string): Promise<string> {
+  // Read the literal from the config file, the same way resolveConfiguredBuildDir does, so generating the Nitro config
+  // never executes project code. A date written as a variable is not seen here, which is the existing behaviour of the
+  // other config values the CLI reads at this stage.
+  for (const name of ["resux.config.ts", "resux.config.mjs", "resux.config.js"]) {
+    const file = path.join(appRoot, name);
+    if (!(await exists(file))) {
+      continue;
+    }
+    try {
+      const match = /compatibilityDate\s*:\s*["'`]([^"'`]+)["'`]/.exec(await readFile(file, "utf8"));
+      if (match?.[1]) {
+        return resolveResuxConfig({ compatibilityDate: match[1] }).compatibilityDate;
+      }
+    } catch {
+      // Fall back to the generated default.
+    }
+  }
+  return DEFAULT_NITRO_COMPATIBILITY_DATE;
+}
+
+function createNitroConfig(compatibilityDate: string = DEFAULT_NITRO_COMPATIBILITY_DATE): string {
   return `import { defineNitroConfig } from "nitropack/config";
 import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
@@ -2421,7 +2449,7 @@ function getResuxGeneratedPlugins(): string[] {
 }
 
 export default defineNitroConfig({
-  compatibilityDate: "2026-05-02",
+  compatibilityDate: ${JSON.stringify(compatibilityDate)},
   cloudflare: {
     nodeCompat: true
   },

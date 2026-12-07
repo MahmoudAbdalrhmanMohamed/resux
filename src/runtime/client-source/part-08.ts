@@ -1,4 +1,6 @@
 // Client runtime source, part 8 of 9. Concatenated by getClientRuntimeSource() in ../index.ts.
+import { TRANSITION_BOUNDARY_ATTRS } from "../transition-boundary.js";
+
 export const clientRuntimePart08 = String.raw`);
 
 function normalizeClientTeleportTarget(value) {
@@ -94,6 +96,10 @@ function renderElement(node, scope, locals, styleScopeId, scopeId, moduleId) {
     const source = "<!--resux-teleport-source:" + metadata + "-->";
     return source + (disabled ? children : "") + "<!--resux-teleport-end-->";
   }
+  // The attributes a transition boundary keeps for itself. The list is spliced in from the server's module, so the
+  // two sides cannot drift.
+  const transitionBoundaryProps = "${TRANSITION_BOUNDARY_ATTRS}";
+
   const transitionBoundaryTagName = normalizeTransitionBoundaryTagName(node.tag);
   if (transitionBoundaryTagName === "transition" || transitionBoundaryTagName === "transition-group") {
     const group = transitionBoundaryTagName === "transition-group";
@@ -109,6 +115,18 @@ function renderElement(node, scope, locals, styleScopeId, scopeId, moduleId) {
     const tag = group ? normalizeClientTransitionTag(rawTag) : "span";
     const attrs = ['data-rx-transition="' + escapeAttribute(name) + '"'];
     if (group) attrs.push('data-rx-transition-group="true"');
+    for (const attr of node.attrs) {
+      if (attr.name.startsWith("v-") || transitionBoundaryProps.includes(" " + attr.name + " ")) continue;
+      if (attr.kind === "static") {
+        attrs.push(attr.name + '="' + escapeAttribute(attr.value) + '"');
+        continue;
+      }
+      if (attr.bindingId) attrs.push('data-rx-attr-' + attr.bindingId + '="' + scopeId + ':' + attr.bindingId + '"');
+      const value = evaluateExpression(attr.value, scope, locals);
+      if (value !== null && value !== undefined && value !== false) {
+        attrs.push(attr.name + '="' + escapeAttribute(stringifyAttributeValue(attr.name, value)) + '"');
+      }
+    }
     if (nameAttr && nameAttr.kind === "dynamic" && nameAttr.bindingId) {
       attrs.push('data-rx-attr-' + nameAttr.bindingId + '="' + scopeId + ':' + nameAttr.bindingId + '"');
     }

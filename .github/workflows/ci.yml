@@ -40,7 +40,12 @@ jobs:
         if: runner.os == 'Linux'
         run: node -e "require.resolve('@rolldown/binding-linux-x64-gnu')"
 
+      - name: Install ffmpeg for the video transform tests
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
       - name: Run strict framework quality gates
+        env:
+          RESUX_REQUIRE_FFMPEG: "1"
         run: npm run quality
 
       - name: Package check

@@ -1315,6 +1315,30 @@ function styleBlockLocation(file: string, style: SFCStyleBlock): CompileErrorLoc
   };
 }
 
+const warnedUnroutablePages = new Set<string>();
+
+/** Test hook: the warning is once per file per process. */
+export function resetUnroutablePageWarnings(): void {
+  warnedUnroutablePages.clear();
+}
+
+/**
+ * A page file whose name contains a bracket segment the router cannot parse still becomes a route, but at
+ * a literal path with the brackets left in it, so every URL a person would ask for 404s. Nothing else says
+ * so, which turns a typo into a silent missing feature. Say once per file what it was served at and what
+ * the router does support.
+ */
+function warnUnroutablePageOnce(file: string, routePath: string, segment: string): void {
+  if (warnedUnroutablePages.has(file)) {
+    return;
+  }
+  warnedUnroutablePages.add(file);
+  const shown = normalizePath(path.relative(process.cwd(), file));
+  console.warn(
+    `[resux] page "${shown}" is served at "${routePath}", which no request will reach: the segment "${segment}" is not a supported route pattern. Supported: "index.vue", "[id].vue" for a dynamic segment, and "[...slug].vue" for a catch-all. Rename the file, or move it out of pages/ if it is not a page.`
+  );
+}
+
 export function createRouteManifest(
   root: string,
   files: string[],
@@ -1351,6 +1375,10 @@ export function createRouteManifest(
           return part;
         });
       const routePath = `/${routeParts.join("/")}`.replace(/\/$/, "") || "/";
+      const unsupportedSegment = routeParts.find((part) => /[[\]]/.test(part));
+      if (unsupportedSegment !== undefined) {
+        warnUnroutablePageOnce(file, routePath, unsupportedSegment);
+      }
 
       return {
         id: `r${index}`,

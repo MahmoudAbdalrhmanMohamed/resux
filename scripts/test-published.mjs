@@ -110,7 +110,7 @@ export default defineConfig({
   };
   for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
     process.once(signal, () => {
-      cleanup().finally(() => process.exit(code));
+      void cleanup().finally(() => process.exit(code));
     });
   }
   const child = spawn(process.execPath, cli, {

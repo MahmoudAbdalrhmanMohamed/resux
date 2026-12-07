@@ -6,6 +6,8 @@ export interface ResuxCoreOptions {
   rootDir: string;
   buildDir: string;
   config: Record<string, unknown>;
+  /** The compiler warns once it has loaded the modules, so a module's own config key is not reported as unknown. */
+  deferUnknownKeyWarning?: boolean;
 }
 
 export interface ResuxCoreApp {
@@ -20,7 +22,7 @@ export interface ResuxCoreApp {
 
 export function createResux(options: ResuxCoreOptions): ResuxCoreApp {
   const hooks = createResuxHooks();
-  const resolved = resolveResuxConfig(options.config);
+  const resolved = resolveResuxConfig(options.config, { deferUnknownKeyWarning: options.deferUnknownKeyWarning });
   const modules = new ResuxModuleContainer();
   return {
     rootDir: options.rootDir,

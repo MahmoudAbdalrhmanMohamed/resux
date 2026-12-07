@@ -77,6 +77,7 @@ function buildEntries(
 }
 
 export default /* @__PURE__ */ defineResuxModule<ResuxSeoModuleOptions>({
+  meta: { configKey: "seo" },
   defaults: {
     siteUrl: "",
     sitemap: undefined as boolean | undefined,

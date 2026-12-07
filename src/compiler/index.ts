@@ -10,6 +10,7 @@ import vuePlugin from "@vitejs/plugin-vue";
 import ts from "typescript";
 import { build as viteBuild } from "vite";
 import { createResux } from "../core/resux.js";
+import { warnOnUnknownConfigKeys } from "../core/config.js";
 import { cspDirectiveSources } from "../head/utils.js";
 import type { ResuxHooks } from "../core/hooks.js";
 import { ResuxModuleContainer, type ResuxModuleContext as CoreResuxModuleContext, type ResuxModuleContributions } from "../core/module-container.js";
@@ -249,6 +250,7 @@ type ResuxModuleContext = CoreResuxModuleContext;
 type ResuxModuleSetup = (options: unknown, context: ResuxModuleContext) => unknown | Promise<unknown>;
 
 interface BuiltinResuxModule {
+  meta?: { name?: string; configKey?: string };
   defaults?: Record<string, unknown>;
   setup: ResuxModuleSetup;
 }
@@ -4736,9 +4738,10 @@ async function readRuntimeConfig(root: string, outDir: string, hooks: ResuxHooks
     await writeFile(outputFile, compiled, "utf8");
     const imported = await import(`${pathToFileURL(outputFile).href}?t=${Date.now()}`);
     const config = (imported.default ?? {}) as ResuxConfig;
-    Object.assign(config, createResux({ rootDir: root, buildDir: outDir, config }).options);
+    Object.assign(config, createResux({ rootDir: root, buildDir: outDir, config, deferUnknownKeyWarning: true }).options);
     const context = moduleContainer.createContext(config, root, outDir, hooks);
-    await applyConfiguredModules(config, root, outDir, context);
+    const claimedConfigKeys = await applyConfiguredModules(config, root, outDir, context);
+    warnOnUnknownConfigKeys(config as Record<string, unknown>, claimedConfigKeys);
     delete config.modules;
     await writeFile(outputFile, `export default ${JSON.stringify(config, null, 2)};`, "utf8");
     return { config, moduleContainer };
@@ -4758,14 +4761,20 @@ async function applyConfiguredModules(
   root: string,
   outDir: string,
   context: ResuxModuleContext
-): Promise<void> {
+): Promise<string[]> {
   const modules = Array.isArray(config.modules) ? config.modules : [];
+  const claimedConfigKeys: string[] = [];
 
   for (const moduleEntry of modules) {
-    const { module, options } = await resolveModuleEntry(moduleEntry, root, outDir);
+    const { module, options, configKey } = await resolveModuleEntry(moduleEntry, config, root, outDir);
+    if (configKey) {
+      claimedConfigKeys.push(configKey);
+    }
     const setup = getModuleSetup(module);
     await Promise.resolve(withResuxKitContext(context, () => setup(createModuleOptions(module, options), context)));
   }
+
+  return claimedConfigKeys;
 }
 
 function deepMerge<T extends Record<string, unknown>>(base: T, next: Record<string, unknown>): T {
@@ -4785,21 +4794,37 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
 }
 
-async function resolveModuleEntry(
-  entry: unknown,
-  root: string,
-  outDir: string
-): Promise<{ module: unknown; options: unknown }> {
-  if (Array.isArray(entry)) {
-    return {
-      module: await loadModule(entry[0], root, outDir),
-      options: entry[1] ?? {}
-    };
+/**
+ * A module may name the top-level config key that holds its options through `meta.configKey`. A plain entry then reads
+ * that key, and a tuple keeps working: the key and the tuple are merged shallowly with the tuple winning on a collision,
+ * so an option a project writes next to the module is the one that takes effect.
+ */
+function readModuleConfigKey(module: unknown): string | null {
+  if (!isPlainObject(module) || !isPlainObject(module.meta)) {
+    return null;
   }
 
+  const key = module.meta.configKey;
+  return typeof key === "string" && key.trim().length > 0 ? key.trim() : null;
+}
+
+async function resolveModuleEntry(
+  entry: unknown,
+  config: ResuxConfig,
+  root: string,
+  outDir: string
+): Promise<{ module: unknown; options: unknown; configKey: string | null }> {
+  const tupleOptions = Array.isArray(entry) ? entry[1] : undefined;
+  const module = await loadModule(Array.isArray(entry) ? entry[0] : entry, root, outDir);
+  const configKey = readModuleConfigKey(module);
+  const fromConfig = configKey ? (config as Record<string, unknown>)[configKey] : undefined;
+  const base = isPlainObject(fromConfig) ? fromConfig : {};
+  const explicit = isPlainObject(tupleOptions) ? tupleOptions : {};
+
   return {
-    module: await loadModule(entry, root, outDir),
-    options: {}
+    module,
+    configKey,
+    options: tupleOptions === undefined ? (isPlainObject(fromConfig) ? fromConfig : {}) : { ...base, ...explicit }
   };
 }
 
@@ -4851,6 +4876,7 @@ function resolveBuiltinModule(specifier: string): BuiltinResuxModule | null {
 }
 
 const i18nBuiltinModule: BuiltinResuxModule = {
+  meta: { configKey: "i18n" },
   async setup(options, resux) {
     const imported = await import("../i18n/index.js");
     const module = imported.default ?? imported;
@@ -4860,6 +4886,7 @@ const i18nBuiltinModule: BuiltinResuxModule = {
 };
 
 const seoBuiltinModule: BuiltinResuxModule = {
+  meta: { configKey: "seo" },
   async setup(options, resux) {
     const imported = await import("../seo/index.js");
     const module = imported.default ?? imported;
@@ -4869,6 +4896,7 @@ const seoBuiltinModule: BuiltinResuxModule = {
 };
 
 const aeoBuiltinModule: BuiltinResuxModule = {
+  meta: { configKey: "aeo" },
   async setup(options, resux) {
     const imported = await import("../aeo/index.js");
     const module = imported.default ?? imported;
@@ -4878,6 +4906,7 @@ const aeoBuiltinModule: BuiltinResuxModule = {
 };
 
 const geoBuiltinModule: BuiltinResuxModule = {
+  meta: { configKey: "geo" },
   async setup(options, resux) {
     const imported = await import("../geo/index.js");
     const module = imported.default ?? imported;

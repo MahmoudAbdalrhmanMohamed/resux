@@ -7809,6 +7809,9 @@ export class AsyncResuxRenderer {
     slots?: Record<string, ComponentSlotBinding>,
     rootAttrs?: string[],
     blockKey?: string,
+    // The locals a component's own template reads. Its props are those locals, the way Vue binds them, so a
+    // child template that writes {{ label }} reads the prop its parent passed instead of reaching for a global.
+    locals: Record<string, unknown> = props,
   ): Promise<string> {
     this.collectComponentStyles(definition);
     this.renderedDefinitions.set(definition.id, definition);
@@ -7865,7 +7868,8 @@ export class AsyncResuxRenderer {
           : (reservation, html) => this.commitTeleport(reservation, html)
       },
       (component, props, slot, suppress, emits, slots, nativeAttrs, blockKey) =>
-        this.renderComponent(component, undefined, slot, props, suppress, emits, slots, nativeAttrs, blockKey)
+        this.renderComponent(component, undefined, slot, props, suppress, emits, slots, nativeAttrs, blockKey),
+      locals
     ));
     if (rootAttrs && rootAttrs.length > 0) warnDroppedFallthrough(definition, rootAttrs, this.components);
     const html = rootAttrs && rootAttrs.length > 0 ? injectRootEventAttributes(definition.template, rendered, rootAttrs, this.components) : rendered;

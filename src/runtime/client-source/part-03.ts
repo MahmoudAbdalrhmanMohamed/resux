@@ -1271,6 +1271,12 @@ function requireActiveSetupContext(name) {
 export function useState(...args) {
   return requireActiveSetupContext("useState").useState(...args);
 }
+export function useGlobalState(...args) {
+  return requireActiveSetupContext("useGlobalState").useGlobalState(...args);
+}
+export function apiURL(...args) {
+  return requireActiveSetupContext("apiURL").apiURL(...args);
+}
 export function useAsyncData(...args) {
   return requireActiveSetupContext("useAsyncData").useAsyncData(...args);
 }

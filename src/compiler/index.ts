@@ -2062,7 +2062,8 @@ function compileSlotProvider(prop: DirectiveNode, state: CompileTemplateState): 
 const BUILT_IN_CHILDREN_TAGS = new Set([
   "ResuxPage", "ResuxLayout", "ResuxLink", "NuxtLink", "RouterLink", "ResuxImg", "NuxtImg", "NuxtImage",
   "ResuxPicture", "NuxtPicture", "ResuxVideo", "ResuxIcon", "Icon", "NuxtIcon", "ClientEnhance",
-  "ResuxClientEnhance", "ResuxLoadingIndicator", "VueIsland", "Teleport"
+  "ResuxClientEnhance", "ResuxLoadingIndicator", "VueIsland", "Teleport",
+  "Transition", "TransitionGroup"
 ]);
 
 // A literal media prop is checked while the page compiles, so a page that asks for something the runtime can never

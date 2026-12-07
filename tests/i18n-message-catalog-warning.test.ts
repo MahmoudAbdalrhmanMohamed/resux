@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -57,9 +57,10 @@ describe("i18n message catalog failures say why", () => {
   });
 
   it("says the file could not be read", async () => {
+    // A directory where a file is expected: readFileSync throws on every platform. chmod 0o000 does not make a file
+    // unreadable on Windows, which is how this test passed on Linux and failed on windows-latest.
     const root = await project({ "locales/en.json": JSON.stringify({ greeting: "Hello" }) });
-    const file = path.join(root, "locales/en.json");
-    await chmod(file, 0o000);
+    const file = path.join(root, "locales");
 
     expect(loadJsonMessageCatalog(file, "./locales/en.json")).toEqual({});
     expect(warned()).toHaveLength(1);

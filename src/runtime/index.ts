@@ -1,4 +1,4 @@
-import { getQuery as h3GetQuery, readBody as h3ReadBody, setHeader as h3SetHeader } from "h3";
+import { readBody as h3ReadBody, setHeader as h3SetHeader } from "h3";
 import { iconRegistry, type IconData } from "../icons/registry.js";
 import { cspAllowsInlineScriptHash } from "../head/csp-hash.js";
 import { cspDirectiveSources, dedupeHeadScripts, escapeScriptContent } from "../head/utils.js";
@@ -2337,11 +2337,10 @@ export async function readBody<T = unknown>(event: EventHandlerEvent): Promise<T
 }
 
 export function getQuery(event: EventHandlerEvent): Record<string, string | string[]> {
-  try {
-    return h3GetQuery(event as unknown as Parameters<typeof h3GetQuery>[0]) as Record<string, string | string[]>;
-  } catch {
-    return event.query;
-  }
+  // The server event already carries the parsed query. h3's getQuery parses the
+  // query string out of event.path, and Resux sets path to the pathname alone, so
+  // delegating to it returned {} for every real request.
+  return event.query;
 }
 
 export function setHeader(event: EventHandlerEvent, name: string, value: number | string | string[]): void {

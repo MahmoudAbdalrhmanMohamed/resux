@@ -29,6 +29,7 @@ console.log(`[test:published] resuxjs ${manifest.version} from ${packageDir}`);
 // The tests run inside the project that installed the package, so `resuxjs` resolves the way it does for that
 // project - no symlinked node_modules, which Vite's resolver does not follow.
 const appRoot = path.dirname(path.dirname(packageDir));
+const resultsFile = path.join(os.tmpdir(), `resux-published-results-${process.pid}.json`);
 const temp = await mkdtemp(path.join(appRoot, "resux-published-"));
 try {
   await cp(path.join(repoRoot, "tests"), path.join(temp, "tests"), { recursive: true });
@@ -91,6 +92,10 @@ export default defineConfig({
   // Everything that is not this script's own flag goes to vitest (--shard, --reporter, filters).
   const passthrough = args.filter((arg, index) => arg !== "--keep" && arg !== "--package" && index !== packageFlag + 1);
   const cli = [path.join(appRoot, "node_modules", "vitest", "vitest.mjs"), "run", "--config", configPath, ...passthrough];
+  // A machine-readable copy of the results, so the expected-failure gate below can compare test by test. The default
+  // reporter still prints unless the caller asked for one.
+  if (!passthrough.some((arg) => arg === "--reporter" || arg.startsWith("--reporter="))) cli.push("--reporter=default");
+  cli.push("--reporter=json", `--outputFile.json=${resultsFile}`);
   for (const file of skipped) cli.push("--exclude", file);
   // Fixtures that build in the OS temp dir have no node_modules of their own, so the server bundle they produce cannot
   // resolve "resuxjs" and every request fails with "Cannot find package 'resuxjs'". One link at the temp root covers
@@ -128,9 +133,50 @@ export default defineConfig({
   });
   const code = await new Promise((resolve) => child.on("exit", resolve));
   process.exitCode = code ?? 1;
+
+  // The published baseline moves: every fix that lands makes the installed version fail one more test. Recording the
+  // expected failures here, and failing both ways, keeps a count in a PR description from rotting into a false
+  // regression, and keeps a published-only failure from being waved through as "probably a version gap".
+  const expectedFile = path.join(repoRoot, "scripts/published-expected-failures.json");
+  const expected = JSON.parse(await readFile(expectedFile, "utf8").catch(() => '{"entries":[]}'));
+  if (expected.forVersion && expected.forVersion !== manifest.version) {
+    console.log(
+      `[test:published] the expected-failure list was written for ${expected.forVersion}, this run used ${manifest.version}: update it`,
+    );
+  }
+  const results = JSON.parse(await readFile(resultsFile, "utf8").catch(() => "{}"));
+  const nameOf = (file, assertion) => `${path.basename(file.name)} :: ${assertion.fullName || assertion.title}`;
+  const failed = new Map();
+  const ran = new Set();
+  for (const file of results.testResults ?? []) {
+    for (const assertion of file.assertionResults ?? []) {
+      const name = nameOf(file, assertion);
+      ran.add(name);
+      if (assertion.status === "failed") failed.set(name, assertion);
+    }
+  }
+  const listed = new Map((expected.entries ?? []).map((entry) => [entry.test, entry.reason]));
+  const unlisted = [...failed.keys()].filter((name) => !listed.has(name));
+  const passing = [...listed.keys()].filter((name) => ran.has(name) && !failed.has(name));
+  console.log(
+    `[test:published] ${results.numTotalTests ?? 0} tests, ${results.numFailedTests ?? 0} failed, ${listed.size} listed as expected to fail for ${expected.forVersion ?? "unknown"}`,
+  );
+  if (unlisted.length > 0) {
+    console.error(`[test:published] ${unlisted.length} failure(s) that are not in scripts/published-expected-failures.json:`);
+    for (const name of unlisted) console.error(`  - ${name}`);
+    console.error("[test:published] a published-only failure is the reason this configuration exists: fix it, or add it with a reason");
+  }
+  if (passing.length > 0) {
+    console.error(`[test:published] ${passing.length} test(s) listed as expected to fail but passing: remove them from the file`);
+    for (const name of passing) console.error(`  - ${name} (${listed.get(name)})`);
+  }
+  // With the results in hand the listed set decides the exit code: failures that are all expected are a pass for this
+  // configuration, and anything else is not. Without results (the child crashed before writing them) keep its code.
+  if (results.testResults) process.exitCode = unlisted.length > 0 || passing.length > 0 ? 1 : 0;
   if (keep) console.log(`[test:published] kept ${temp}`);
 } finally {
   await rm(path.join(os.tmpdir(), "node_modules", "resuxjs"), { recursive: true, force: true });
+  await rm(resultsFile, { force: true });
   if (!keep) await rm(temp, { recursive: true, force: true });
   await rm(path.join(appRoot, `${path.basename(temp)}.config.mjs`), { force: true });
 }

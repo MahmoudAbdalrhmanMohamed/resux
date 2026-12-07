@@ -323,12 +323,42 @@ function abortPendingAsyncData() {
   pendingAsyncDataControllers.clear();
 }
 
+const warnedNavigationTargets = new Set();
+
+function describeNavigationTarget(target) {
+  if (target && typeof target === "object") {
+    const path = typeof target.path === "string" ? target.path : "";
+    const keys = Object.keys(target).filter(function (key) { return target[key] !== undefined; });
+    const shape = keys.length ? keys.join(", ") : "no keys";
+    return path ? 'an object with path "' + path + '" (keys: ' + shape + ")" : "an object (keys: " + shape + ")";
+  }
+  return target === null ? "null" : "a " + typeof target;
+}
+
+function warnUnsupportedNavigationTarget(method, target) {
+  const described = describeNavigationTarget(target);
+  const key = method + "|" + described;
+  if (warnedNavigationTargets.has(key)) return;
+  warnedNavigationTargets.add(key);
+  console.warn(
+    "[resux] router." + method + "(...) received " + described + ", but Resux navigation takes a string URL, so the call did nothing and the page did not change. Call router." + method + '("/path") or router.' + method + '("/path?x=1#top") instead.'
+  );
+}
+
 function createClientRouter() {
   return {
     push(to) {
+      if (typeof to !== "string") {
+        warnUnsupportedNavigationTarget("push", to);
+        return;
+      }
       return navigateTo(to);
     },
     replace(to) {
+      if (typeof to !== "string") {
+        warnUnsupportedNavigationTarget("replace", to);
+        return;
+      }
       return navigateTo(to, { replace: true });
     },
     back() {

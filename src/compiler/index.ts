@@ -171,7 +171,7 @@ interface ScriptAnalysis {
   importedBindings: Set<string>;
   inlineHandlerLocals: Map<string, string[]>;
   templateRefBindings: Set<string>;
-  asyncDataBindings: Set<string>;
+  refPropertyBindings: Map<string, readonly string[]>;
   handlers: Map<string, ts.Node>;
   sourceFile: ts.SourceFile;
   pageMeta?: PageMeta;
@@ -205,7 +205,7 @@ interface ClientRuntimePackageRegistry {
 interface CompileTemplateState {
   file: string;
   templateRefBindings: Set<string>;
-  asyncDataBindings: Set<string>;
+  refPropertyBindings: Map<string, readonly string[]>;
   templateRefs: Set<string>;
   bindingIndex: number;
   inlineHandlerIndex: number;
@@ -1190,7 +1190,7 @@ export function compileVueSource(source: string, options: { file: string; id: st
 
   const script = descriptor.scriptSetup?.content ?? "";
   const templateBindings = inferTemplateBindings(script, options.file);
-  const template = compileTemplate(descriptor.template.content, options.file, templateBindings.refs, templateBindings.asyncData);
+  const template = compileTemplate(descriptor.template.content, options.file, templateBindings.refs, templateBindings.refProperties);
   const analysis = analyzeScript(script, options.file, template.inlineHandlers);
   const compiledStyles = compileSfcStyles(descriptor.styles, {
     id: options.id,
@@ -1449,7 +1449,7 @@ function compileTemplate(
   template: string,
   file: string,
   templateRefBindings: Set<string> = new Set(),
-  asyncDataBindings: Set<string> = new Set()
+  refPropertyBindings: Map<string, readonly string[]> = new Map()
 ): {
   nodes: TemplateNode[];
   handlers: TemplateEvent[];
@@ -1463,7 +1463,7 @@ function compileTemplate(
   const state: CompileTemplateState = {
     file,
     templateRefBindings,
-    asyncDataBindings,
+    refPropertyBindings,
     templateRefs: new Set<string>(),
     bindingIndex: 0,
     inlineHandlerIndex: 0,
@@ -1560,7 +1560,7 @@ function compileTemplateChildren(children: TemplateChildNode[], state: CompileTe
           state.templateRefBindings,
           state.file,
           conditionalDirective.directive,
-          state.asyncDataBindings
+          state.refPropertyBindings
         );
         conditionalChainExpressions = [expressionResult.transformed];
         const compiledNode = compileTemplateNode(child, state, { ifExpressionOverride: expressionResult.transformed });
@@ -1583,7 +1583,7 @@ function compileTemplateChildren(children: TemplateChildNode[], state: CompileTe
           state.templateRefBindings,
           state.file,
           conditionalDirective.directive,
-          state.asyncDataBindings
+          state.refPropertyBindings
         );
         const expression = `${buildConditionalChainGuard(conditionalChainExpressions)} && (${branchExpressionResult.transformed})`;
         conditionalChainExpressions.push(branchExpressionResult.transformed);
@@ -1869,7 +1869,7 @@ function compileTemplateNode(
       attrs.push({
         kind: "dynamic",
         name: "hidden",
-        value: registerRawTemplateExpression(`!(${transformTemplateExpressionCode(expression, state.templateRefBindings, state.file, prop, state.asyncDataBindings).transformed})`, expression, transformTemplateExpressionCode(expression, state.templateRefBindings, state.file, prop, state.asyncDataBindings).identifiers, state),
+        value: registerRawTemplateExpression(`!(${transformTemplateExpressionCode(expression, state.templateRefBindings, state.file, prop, state.refPropertyBindings).transformed})`, expression, transformTemplateExpressionCode(expression, state.templateRefBindings, state.file, prop, state.refPropertyBindings).identifiers, state),
         bindingId: nextBindingId(state)
       });
       continue;
@@ -2378,7 +2378,7 @@ function createInlineEventHandler(
     state.templateRefBindings,
     state.file,
     node ?? ({} as any),
-    state.asyncDataBindings
+    state.refPropertyBindings
   );
   const capturedLocals = selectReferencedActiveLocals(state.activeLocals, transformed.identifiers);
   const localBindings = capturedLocals
@@ -2413,7 +2413,7 @@ function createModelBinding(
     state.templateRefBindings,
     state.file,
     node ?? ({} as any),
-    state.asyncDataBindings
+    state.refPropertyBindings
   );
   const assignmentExpression = transformedExpression.transformed;
   const identifiers = transformedExpression.identifiers.slice();
@@ -2424,7 +2424,7 @@ function createModelBinding(
     const boundValue = props.find((prop): prop is DirectiveNode => prop.type === NodeTypes.DIRECTIVE && prop.name === "bind" && expressionContent(prop.arg) === "value");
     const boundExpression = boundValue ? expressionContent(boundValue.exp) : "";
     if (boundExpression) {
-      const transformedValue = transformTemplateExpressionCode(boundExpression, state.templateRefBindings, state.file, node ?? ({} as any), state.asyncDataBindings);
+      const transformedValue = transformTemplateExpressionCode(boundExpression, state.templateRefBindings, state.file, node ?? ({} as any), state.refPropertyBindings);
       optionValue = `(${transformedValue.transformed})`;
       optionValueTemplate = `(${boundExpression})`;
       identifiers.push(...transformedValue.identifiers);
@@ -2482,7 +2482,7 @@ function registerTemplateExpression(
   node: VueCompilerNode,
   state: CompileTemplateState
 ): string {
-  const result = transformTemplateExpressionCode(expression, templateRefBindings, file, node, state.asyncDataBindings);
+  const result = transformTemplateExpressionCode(expression, templateRefBindings, file, node, state.refPropertyBindings);
   return registerRawTemplateExpression(result.transformed, expression, result.identifiers, state);
 }
 
@@ -2507,7 +2507,7 @@ function transformTemplateExpressionCode(
   templateRefBindings: Set<string>,
   file: string,
   node: VueCompilerNode,
-  asyncDataBindings: Set<string> = new Set()
+  refPropertyBindings: Map<string, readonly string[]> = new Map()
 ): { transformed: string; identifiers: string[] } {
   if (expression.trim() === "") {
     return { transformed: expression, identifiers: [] };
@@ -2525,19 +2525,29 @@ function transformTemplateExpressionCode(
   const visit = (current: ts.Node): void => {
     if (ts.isIdentifier(current)) {
       const parent = current.parent;
-      const isAsyncDataResourcePropertyRead = asyncDataBindings.has(current.text)
+      const refProperties = refPropertyBindings.get(current.text);
+      const isRefPropertyRead = refProperties !== undefined
         && !isShadowedByFunctionParameter(current)
         && parent !== undefined
         && ts.isPropertyAccessExpression(parent)
         && parent.expression === current
-        && (ASYNC_DATA_RESOURCE_REF_PROPERTIES as readonly string[]).includes(parent.name.text);
+        && refProperties.includes(parent.name.text);
 
-      if (isAsyncDataResourcePropertyRead) {
-        // The local holds an AsyncDataResource, which is not a ref, but its ref-valued properties are: `.value`
-        // belongs after the property (`request.data.value`), not after the local. This also covers `.value`
-        // itself (`request.value.value`), which shouldAutoUnwrapTemplateIdentifier deliberately skips for refs.
+      if (isRefPropertyRead) {
+        // The local holds an AsyncDataResource or a UseI18nResult, which is not a ref, but its ref-valued
+        // properties are: `.value` belongs after the property (`request.data.value`), not after the local. This
+        // also covers `.value` itself (`request.value.value`), which shouldAutoUnwrapTemplateIdentifier
+        // deliberately skips for refs.
+        //
+        // An expression that already reads `.value` off the property (`i18n.locale.value`, the form every
+        // template needed before this rule existed) is left exactly as written: appending a second `.value`
+        // reads `.value` off a string and renders nothing.
+        const alreadyUnwrapped = parent.parent !== undefined
+          && ts.isPropertyAccessExpression(parent.parent)
+          && parent.parent.expression === parent
+          && parent.parent.name.text === "value";
         const position = (parent as ts.PropertyAccessExpression).name.end - 1;
-        if (position >= 0 && position <= expression.length) {
+        if (!alreadyUnwrapped && position >= 0 && position <= expression.length) {
           insertions.push(position);
         }
       } else if (shouldAutoUnwrapTemplateIdentifier(current) && !isShadowedByFunctionParameter(current)) {
@@ -3243,17 +3253,17 @@ function analyzeScript(script: string, file: string, inlineHandlers: GeneratedHa
     importedBindings,
     inlineHandlerLocals,
     templateRefBindings: templateBindings.refs,
-    asyncDataBindings: templateBindings.asyncData,
+    refPropertyBindings: templateBindings.refProperties,
     handlers,
     sourceFile,
     pageMeta
   };
 }
 
-function inferTemplateBindings(script: string, file: string): { refs: Set<string>; asyncData: Set<string> } {
+function inferTemplateBindings(script: string, file: string): { refs: Set<string>; refProperties: Map<string, readonly string[]> } {
   const sourceFile = ts.createSourceFile(file, script, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const bindings = new Set<string>();
-  const asyncDataBindings = new Set<string>();
+  const refProperties = new Map<string, readonly string[]>();
   const factoryOfVariable = new Map<string, string>();
 
   const calleeNameOf = (call: ts.CallExpression): string => {
@@ -3305,7 +3315,12 @@ function inferTemplateBindings(script: string, file: string): { refs: Set<string
           : "";
 
       if (ts.isIdentifier(declaration.name) && isAsyncDataFactory(calleeName)) {
-        asyncDataBindings.add(declaration.name.text);
+        refProperties.set(declaration.name.text, ASYNC_DATA_RESOURCE_REF_PROPERTIES);
+        continue;
+      }
+
+      if (ts.isIdentifier(declaration.name) && calleeName === "useI18n") {
+        refProperties.set(declaration.name.text, I18N_REF_PROPERTIES);
         continue;
       }
 
@@ -3330,7 +3345,7 @@ function inferTemplateBindings(script: string, file: string): { refs: Set<string
     }
   }
 
-  return { refs: bindings, asyncData: asyncDataBindings };
+  return { refs: bindings, refProperties };
 }
 
 function unwrapAwaitExpression(node: ts.Expression | undefined): ts.Expression | undefined {
@@ -3357,6 +3372,11 @@ export const TEMPLATE_REF_FACTORY_NAMES = [
 // tests/async-data-resource-template-unwrap.test.ts reads that interface and fails when the two disagree, so a new
 // ref property cannot render empty in silence.
 export const ASYNC_DATA_RESOURCE_REF_PROPERTIES = ["data", "value", "pending", "error"] as const;
+
+// useI18n() returns UseI18nResult (src/i18n/index.ts), a plain object whose `locale` and `dir` are computed refs.
+// Same rule as the resource: the object itself is not a ref, its ref-valued properties are. Enumerated from that
+// interface and guarded by tests/i18n-ref-properties-template-unwrap.test.ts.
+export const I18N_REF_PROPERTIES = ["locale", "dir"] as const;
 
 function isTemplateRefFactory(name: string): boolean {
   return (TEMPLATE_REF_FACTORY_NAMES as readonly string[]).includes(name);

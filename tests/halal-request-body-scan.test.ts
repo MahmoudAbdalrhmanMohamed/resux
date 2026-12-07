@@ -47,6 +47,10 @@ describe("halal request-body scanning", () => {
       `import { readHalalBody } from "resuxjs/halal";\nexport default defineEventHandler(async (event) => ({ received: await readHalalBody(event) }));\n`,
     );
     await buildProject(root);
+    // A build without a signing secret signs its report with an ephemeral one and leaves that secret in the process
+    // environment. Build and start are separate processes in a real deployment, so drop it here; otherwise the next
+    // handler in this file sees a secret it cannot verify and the guard rejects the start.
+    delete process.env.RESUX_HALAL_REPORT_SIGNING_SECRET;
     return root;
   }
 

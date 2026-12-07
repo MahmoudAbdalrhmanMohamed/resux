@@ -148,6 +148,11 @@ export async function readRuntimeBudgets() {
 export function checkRuntimeBudgets(metrics, budgets) {
   const failures = [];
   for (const [name, limit] of Object.entries(budgets)) {
+    // Keys starting with an underscore are notes, not budgets: runtime-size-budget.json records why a limit moved
+    // next to the limit itself, so nobody has to rediscover it.
+    if (name.startsWith("_")) {
+      continue;
+    }
     const actual = metrics[name];
     if (typeof actual !== "number") {
       failures.push(`${name}: metric is missing`);

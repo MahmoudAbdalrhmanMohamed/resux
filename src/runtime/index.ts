@@ -46,6 +46,7 @@ import {
   resolveActiveLinkState,
 } from "./links.js";
 
+import { isTransitionBoundaryAttr } from "./transition-boundary.js";
 import { clientRuntimePart01 } from "./client-source/part-01.js";
 import { clientRuntimePart02 } from "./client-source/part-02.js";
 import { clientRuntimePart03 } from "./client-source/part-03.js";
@@ -4487,6 +4488,20 @@ function directTransitionBlock(node: ElementTemplateNode): ElementTemplateNode |
   return child.type === "element" && (child.for || child.if) ? child : null;
 }
 
+// The boundary's own attributes, in the same shape a plain element uses: the shared list decides which ones the
+// boundary keeps, and the ordinary element collector writes the rest.
+function transitionBoundaryPassthroughAttrs(
+  node: ElementTemplateNode,
+  context: RenderTemplateContext,
+  locals: Record<string, unknown>,
+): string[] {
+  return collectNativeElementAttributes(
+    { ...node, attrs: node.attrs.filter((attr) => !isTransitionBoundaryAttr(attr.name)) },
+    context,
+    locals,
+  );
+}
+
 function renderTransitionBoundary(
   node: ElementTemplateNode,
   context: RenderTemplateContext,
@@ -4498,6 +4513,7 @@ function renderTransitionBoundary(
   const tag = transitionBoundaryTag(node, context, locals);
   const attrs = [`data-rx-transition="${escapeAttribute(name)}"`];
   if (group) attrs.push('data-rx-transition-group="true"');
+  attrs.push(...transitionBoundaryPassthroughAttrs(node, context, locals));
 
   const nameAttr = node.attrs.find((attr) => attr.name === "name");
   if (nameAttr?.kind === "dynamic" && nameAttr.bindingId) {

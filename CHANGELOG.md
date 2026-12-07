@@ -30,7 +30,7 @@ Minor release. Adds the `resuxjs/seo`, `resuxjs/aeo` and `resuxjs/geo` packages,
 - An inline head script whose `'sha256-...'` hash the Content-Security-Policy lists is kept instead of dropped, and `getInlineScriptCspHash()` from `resuxjs/runtime/resume-csp` returns that hash for a given source. (#320)
 - `builder` and `serverBuilder` are checked against the values Resux supports. Any other value now fails at config resolution with a message naming the field and the supported value, where it used to be accepted and then ignored by a pipeline that never read it. (#345)
 - The `packages` config keys Resux never read (`external`, `noExternal`, `transpile`, `optimizeDeps`, `aliases`, `guards`, `diagnostics`) are gone from the type, so setting one is a type error instead of a key that does nothing. (#336)
-- `loading="lazy"` images that need nothing from the runtime are left to the browser instead of being hydrated by it. (#330)
+- `loading="lazy"` images that need nothing from the runtime are left to the browser instead of being managed by the runtime. (#330)
 - Standalone `useRoute` and `useRuntimeConfig` read the setup context. (#323)
 
 ### Fixed

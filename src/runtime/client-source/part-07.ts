@@ -1054,10 +1054,14 @@ async function mountClientChild(placeholder) {
 // A block normally renders inside <span data-rx-block>. Table rows, cells and sections cannot sit in a span (the
 // HTML parser moves it out of the table), so those blocks use a comment range instead.
 const TABLE_BLOCK_TAGS = new Set(["thead", "tbody", "tfoot", "tr", "td", "th", "caption", "colgroup", "col"]);
+const BLOCK_LEVEL_CONTENT_TAGS = new Set(["address", "article", "aside", "blockquote", "details", "dialog", "div", "dl", "dd", "dt", "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr", "li", "main", "nav", "ol", "p", "pre", "section", "table", "ul", "video", "audio", "canvas", "iframe", "noscript", "template", "select", "option", "textarea", "picture"]);
 const BLOCK_WRAPPER_PATTERN = /^(?:<span[^>]*>|<!--rx-block:[^>]*-->)|(?:<\/span>|<!--\/rx-block-->)$/g;
 
+// The wrapper kind comes from the block's own tag, never from what it currently renders, so hiding a block and
+// showing it again cannot change the wrapper. This has to agree with the server's wrapRenderedBlock exactly.
 function wrapRenderedBlock(tag, scopeId, blockId, rendered) {
-  if (TABLE_BLOCK_TAGS.has(String(tag).toLowerCase())) {
+  const ownTag = String(tag).toLowerCase();
+  if (TABLE_BLOCK_TAGS.has(ownTag) || BLOCK_LEVEL_CONTENT_TAGS.has(ownTag) || /^[A-Z]/.test(String(tag))) {
     return "<!--rx-block:" + scopeId + ":" + blockId + "-->" + rendered + "<!--/rx-block-->";
   }
   return '<span data-rx-block="' + scopeId + ':' + blockId + '">' + rendered + '</span>';
@@ -1088,6 +1092,49 @@ function findBlockRanges(key) {
   return ranges;
 }
 
+// One way to ask which block owns a node. A block is either wrapped in an element (span data-rx-block) or sits
+// between <!--rx-block:KEY--> comments, and both answers have to look the same to a caller, so this returns a key
+// that is identical for an element block and a comment-range block, and "" when the node is in no block at all.
+// Every block-ownership question goes through here, so there is one place to change rather than a fourth caller
+// to forget. An element wrapper is checked first, which keeps the meaning the callers had before ranges existed:
+// a node inside a nested span block belongs to that block, not to a range around it.
+function blockOwnerKey(node) {
+  const element = node && node.nodeType === 1 ? node : node && node.parentElement;
+  if (element && typeof element.closest === "function") {
+    const owner = element.closest("[data-rx-block]");
+    if (owner) return "el:" + owner.getAttribute("data-rx-block");
+  }
+  const range = innermostBlockRange(node);
+  return range ? "range:" + range.key : "";
+}
+
+// The innermost comment-range block whose markers enclose the node. Walking back to the nearest start marker is
+// not enough: a node deeper inside a range has other nodes between it and the marker, so the markers are read in
+// document order and the last range that is still open at the node wins. This runs only when no element wrapper
+// was found, so a page that uses element wrappers pays nothing for it.
+function innermostBlockRange(node) {
+  if (!node || typeof document === "undefined" || typeof document.createTreeWalker !== "function") return null;
+  const open = [];
+  let best = null;
+  const walker = document.createTreeWalker(document, 128);
+  for (let current = walker.nextNode(); current; current = walker.nextNode()) {
+    const data = current.data;
+    if (data.startsWith("rx-block:")) {
+      open.push({ key: data.slice("rx-block:".length), start: current });
+      continue;
+    }
+    if (data !== "/rx-block" || open.length === 0) continue;
+    const range = open.pop();
+    if (!(range.start.compareDocumentPosition(node) & 4) || !(current.compareDocumentPosition(node) & 2)) continue;
+    if (!best || (best.start.compareDocumentPosition(range.start) & 4)) best = range;
+  }
+  return best;
+}
+
+function blockKeyOfRange(range) {
+  return range && range.start ? "range:" + String(range.start.data).slice("rx-block:".length) : "";
+}
+
 function blockScopeContains(block, node) {
   if (!Array.isArray(block)) return block.contains(node);
   return block.some((root) => root === node || (root.nodeType === 1 && root.contains(node)));
@@ -1103,7 +1150,7 @@ function rangeNodesBetween(start, end) {
 // <tr> and <td> survive) and put back between the markers. Client children held across the patch are restored.
 function patchBlockRange(range, value) {
   const parent = range.start.parentNode;
-  const held = clientChildRoots.size > 0 || globalThis.__RESUX__?.componentIds ? holdClientChildrenOfBlock(range.nodes) : null;
+  const held = clientChildRoots.size > 0 || globalThis.__RESUX__?.componentIds ? holdClientChildrenOfBlock(range.nodes, blockKeyOfRange(range)) : null;
   for (const node of range.nodes) {
     if (node.nodeType === 1) {
       cleanupManagedTeleports(node);
@@ -1121,16 +1168,16 @@ function patchBlockRange(range, value) {
 // A block patch re-renders the whole block. Client-created children inside it are held aside in a
 // fragment, then put back in place of their new placeholder when the key (or, unkeyed, the position
 // among same-tag siblings) and the props match, so their state survives unrelated updates and reorders.
-function holdClientChildrenOfBlock(block) {
-  adoptServerChildrenOfBlock(block);
+function holdClientChildrenOfBlock(block, blockKey) {
+  const key = blockKey || blockOwnerKey(block);
+  adoptServerChildrenOfBlock(block, key);
   const held = [];
-  const range = Array.isArray(block);
   for (const [id, nodes] of clientChildRoots) {
     const first = nodes[0];
     if (!first || !first.isConnected || !blockScopeContains(block, first)) continue;
-    const owner = first.parentNode && first.parentNode.closest ? first.parentNode.closest("[data-rx-block]") : null;
-    // A range block (table rows) has no wrapper element, so its children belong to it unless a span block inside it owns them.
-    if (range ? owner && blockScopeContains(block, owner) : owner !== block) continue;
+    // A child that a block nested inside this one owns is that block's to hold, whether this block is an element
+    // or a range, so the question is asked in one place and answered the same way for both.
+    if (blockOwnerKey(first) !== key) continue;
     held.push({ id, nodes, meta: clientChildMeta.get(id) });
   }
   if (held.length === 0) return held;
@@ -1147,10 +1194,11 @@ function holdClientChildrenOfBlock(block) {
 // same DOM nodes) so a child that still has the same key, props and emits is put back instead of being
 // created again, and its state survives. Children with slot content, nested markers or unreadable
 // scopes are left alone and are created fresh, as before.
-function adoptServerChildrenOfBlock(block) {
+function adoptServerChildrenOfBlock(block, blockKey) {
   const payload = globalThis.__RESUX__;
   if (!payload || !payload.scopes || typeof document.createTreeWalker !== "function") return;
   const range = Array.isArray(block);
+  const ownerKey = blockKey || blockOwnerKey(block);
   const comments = [];
   for (const root of range ? block : [block]) {
     if (range && root.nodeType === 8) comments.push(root);
@@ -1176,12 +1224,14 @@ function adoptServerChildrenOfBlock(block) {
     const parts = start.data.split(":");
     const id = parts[1];
     const scope = payload.scopes[id];
-    const owner = start.parentNode && start.parentNode.closest ? start.parentNode.closest("[data-rx-block]") : null;
+    // The ownership question has to be asked before the markers are taken out: once the comment is detached it no
+    // longer sits in the range, and the answer would be that nobody owns it.
+    const childOwnerKey = blockOwnerKey(start);
     const nodes = [];
     for (let node = start.nextSibling; node && node !== end; node = node.nextSibling) nodes.push(node);
     start.remove();
     end.remove();
-    if (!scope || (range ? owner && blockScopeContains(block, owner) : owner && owner !== block) || nodes.length === 0 || scope.slots || clientChildRoots.has(id)) continue;
+    if (!scope || childOwnerKey !== ownerKey || nodes.length === 0 || scope.slots || clientChildRoots.has(id)) continue;
     // "rx-c:SCOPE::TAG:N" marks an unkeyed child: it is matched by position among same-tag siblings.
     const byPosition = parts.length === 5 && parts[2] === "";
     let key = parts.slice(2).join(":");
@@ -1325,8 +1375,7 @@ function isBlockChildScope(id) {
   const nodes = clientChildRoots.get(id);
   if (!nodes) return false;
   for (const node of nodes) {
-    const element = node && node.nodeType === 1 ? node : node && node.parentElement;
-    if (element && typeof element.closest === "function" && element.closest("[data-rx-block]")) return true;
+    if (blockOwnerKey(node)) return true;
   }
   return false;
 }

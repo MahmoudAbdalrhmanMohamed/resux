@@ -142,7 +142,8 @@ function renderElement(node, scope, locals, styleScopeId, scopeId, moduleId) {
       const blockId = blockChild.for?.blockId || blockChild.if?.blockId;
       if (blockId) {
         attrs.push('data-rx-block="' + scopeId + ':' + blockId + '"');
-        children = children.replace(/^<span[^>]*>|<\/span>$/g, "");
+        // The transition element becomes the block's owner, so the child's own wrapper goes, whichever kind it is.
+        children = children.replace(/^<span[^>]*>|<\/span>$/g, "").replace(/^<!--rx-block:[^>]*-->|<!--\/rx-block-->$/g, "");
       }
     }
     if (tag === "span") attrs.push('data-rx-contents="true"');

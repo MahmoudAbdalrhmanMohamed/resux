@@ -1087,7 +1087,7 @@ function applyPatches(scopeId, patches, options = {}) {
       continue;
     }
     if (patch.type === "block" && elements.length === 0) {
-      for (const range of findBlockRanges(scopeId + ":" + patch.id)) patchBlockRange(range, patch.value);
+      for (const range of findBlockRanges(scopeId + ":" + patch.id)) patchBlockRange(range, blockRangeFallthrough(range, patch.value));
       void mountVueIslands(document);
       needsLazyImageActivation = true;
       needsDelegatedEventRegistration = true;
@@ -1126,6 +1126,20 @@ function applyPatches(scopeId, patches, options = {}) {
   if (needsDelegatedEventRegistration) registerDelegatedEventsFromDom(document);
   if (pendingClientChildren.size > 0) void mountClientChildren(document);
   if (clientChildRoots.size > 0) releaseDetachedClientChildren();
+}
+
+// A block wrapped in a comment range keeps the parent's fallthrough attributes in a comment in front of its
+// start marker, because the range has no wrapper element to hold them and that comment sits outside the range
+// the patch replaces. The markup carries no attributes of its own, so they are put on the root here, the same way
+// data-rx-fall does it for a span block.
+function blockRangeFallthrough(range, value) {
+  const previous = range && range.start ? range.start.previousSibling : null;
+  if (!previous || previous.nodeType !== 8 || !previous.data.startsWith("rx-fall:")) return value;
+  if (typeof value !== "string" || value.indexOf("<") < 0) return value;
+  let attrs = null;
+  try { attrs = JSON.parse(decodeURIComponent(previous.data.slice("rx-fall:".length))); } catch (error) { return value; }
+  if (!Array.isArray(attrs) || attrs.length === 0) return value;
+  return injectAttrsIntoHtml(value, attrs);
 }
 
 // Puts the parent's attributes on the first element of html (a component's root). class and style are merged

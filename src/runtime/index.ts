@@ -4426,8 +4426,24 @@ function runtimeOrigin(runtimeConfig: RuntimeConfig): string | undefined {
 // whose element is one of these tags are wrapped in a comment range instead, which is legal anywhere in a table.
 const TABLE_BLOCK_TAGS = new Set(["thead", "tbody", "tfoot", "tr", "td", "th", "caption", "colgroup", "col"]);
 
+// Block level elements cannot sit inside the span a block normally uses: the parser closes the span first, so the
+// block's content ends up outside its wrapper. They get the comment range too.
+const BLOCK_LEVEL_CONTENT_TAGS = new Set([
+  "address", "article", "aside", "blockquote", "details", "dialog", "div", "dl", "dd", "dt", "fieldset",
+  "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr",
+  "li", "main", "nav", "ol", "p", "pre", "section", "table", "ul", "video", "audio", "canvas", "iframe",
+  "noscript", "template", "select", "option", "textarea", "picture"
+]);
+
 function wrapRenderedBlock(tag: string, scopeId: string, blockId: string, rendered: string): string {
-  if (TABLE_BLOCK_TAGS.has(String(tag).toLowerCase())) {
+  // The wrapper kind comes from the block's own tag, never from what it happens to render right now. A block
+  // that is hidden renders nothing, and a wrapper whose shape depends on that is a second way for the client
+  // to lose track of the block: hiding it and showing it again would change the wrapper, and the patch that
+  // shows it again would land on a different kind of wrapper than the one it was hidden with. A comment range
+  // is legal HTML around any content, so it is used for every block whose own tag is a table part, is block
+  // level, or is a component (whose root is not known until it renders).
+  const ownTag = String(tag).toLowerCase();
+  if (TABLE_BLOCK_TAGS.has(ownTag) || BLOCK_LEVEL_CONTENT_TAGS.has(ownTag) || /^[A-Z]/.test(String(tag))) {
     return `<!--rx-block:${scopeId}:${blockId}-->${rendered}<!--/rx-block-->`;
   }
   return `<span data-rx-block="${scopeId}:${blockId}">${rendered}</span>`;
@@ -9729,12 +9745,26 @@ export function injectRootEventAttributes(template: TemplateNode[], html: string
   if (!hasFallthroughRoot(template, components)) return html;
   const root = template.filter((node) => node.type !== "text" || node.value.trim().length > 0)[0] as ElementTemplateNode;
   if (!root.if) return applyRootAttributes(html, attrs);
-  // A v-if root renders inside <span data-rx-block>. The wrapper keeps the attributes so the browser can put them
-  // back when the block shows the root again after hiding it.
+  // A v-if root is wrapped in <span data-rx-block> when its own tag is inline, and in a comment range otherwise.
+  // Either way the wrapper is thrown away and rebuilt on every re-render, so the attributes ride in front of the
+  // block: on the span as data-rx-fall, on the range as a comment of its own, which the browser reads back and
+  // puts on the root again when the block shows it.
   const wrapperEnd = html.startsWith("<span data-rx-block") ? html.indexOf(">") : -1;
-  if (wrapperEnd < 0) return html;
-  const marked = `<span data-rx-fall="${escapeAttribute(JSON.stringify(attrs))}"${html.slice("<span".length, wrapperEnd + 1)}`;
-  return marked + applyRootAttributes(html.slice(wrapperEnd + 1), attrs);
+  if (wrapperEnd >= 0) {
+    const marked = `<span data-rx-fall="${escapeAttribute(JSON.stringify(attrs))}"${html.slice("<span".length, wrapperEnd + 1)}`;
+    return marked + applyRootAttributes(html.slice(wrapperEnd + 1), attrs);
+  }
+  if (html.startsWith("<!--rx-block:")) {
+    const startEnd = html.indexOf("-->") + 3;
+    return `<!--rx-fall:${encodeFallthroughComment(attrs)}-->` + html.slice(0, startEnd) + applyRootAttributes(html.slice(startEnd), attrs);
+  }
+  return html;
+}
+
+// The payload for a comment-range block travels inside a comment, and a comment may not contain "--", so it is
+// JSON, then percent-encoded with the hyphens escaped. The client's blockRangeFallthrough decodes it the same way.
+function encodeFallthroughComment(attrs: string[]): string {
+  return encodeURIComponent(JSON.stringify(attrs)).replace(/-/g, "%2D");
 }
 
 function applyRootAttributes(html: string, attrs: string[]): string {

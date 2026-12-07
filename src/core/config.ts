@@ -43,6 +43,7 @@ const RESUX_KNOWN_CONFIG_KEYS = [
   "modules",
   "packages",
   "routeRules",
+  "router",
   "runtimeConfig",
   "serverBuilder",
   "video",

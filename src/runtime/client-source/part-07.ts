@@ -750,6 +750,17 @@ function collectPatches(nodes, scope, locals, patches, styleScopeId, scopeId, mo
   }
 }
 
+// v-for iterates arrays. A plain object renders nothing, which used to happen with no sign at all, so in
+// development the render names the expression and the module instead of leaving an empty list to puzzle over.
+const warnedObjectFor = new Set();
+function warnObjectForExpression(expression, moduleId) {
+  if (!isClientDevMode()) return;
+  const key = moduleId + ":" + expression;
+  if (warnedObjectFor.has(key)) return;
+  warnedObjectFor.add(key);
+  console.warn('[resux] rx-for="' + expression + '" in ' + moduleId + ' was given an object, so it rendered nothing. v-for iterates arrays only: use Object.entries(...) or a computed array.');
+}
+
 function renderNode(node, scope, locals, styleScopeId, scopeId, moduleId) {
   if (node.type === "text") {
     return escapeHtml(node.value);
@@ -759,6 +770,9 @@ function renderNode(node, scope, locals, styleScopeId, scopeId, moduleId) {
   }
   if (node.for) {
     const items = evaluateExpression(node.for.source, scope, locals);
+    if (!Array.isArray(items) && items !== null && typeof items === "object") {
+      warnObjectForExpression(node.for.source, moduleId);
+    }
     const previousInFor = clientRenderInFor;
     clientRenderInFor = true;
     const rendered = Array.isArray(items)

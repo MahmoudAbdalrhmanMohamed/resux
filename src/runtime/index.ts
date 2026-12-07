@@ -801,6 +801,8 @@ interface RenderTemplateContext {
   scope: Record<string, unknown>;
   scopeId: string;
   moduleId: string;
+  /** The source file of the component being rendered, for warnings that should name where to look. */
+  componentFile?: string;
   styleScopeId?: string;
   route: RouteContext;
   runtimeConfig: RuntimeConfig;
@@ -3079,6 +3081,7 @@ class ResuxRenderer {
       scope,
       scopeId,
       moduleId: definition.id,
+      componentFile: definition.file,
       styleScopeId: definition.styleScopeId,
       route: this.route,
       runtimeConfig: this.runtimeConfig,
@@ -4305,6 +4308,9 @@ function renderTemplateNode(node: TemplateNode, context: RenderTemplateContext, 
 
   if (node.for) {
     const items = evaluateExpression(node.for.source, context.scope, locals);
+    if (!Array.isArray(items) && items !== null && typeof items === "object") {
+      warnObjectForExpression(node.for.source, context);
+    }
     const entries = Array.isArray(items) ? items : [];
     const rendered = entries
       .map((item, index) => {
@@ -4990,6 +4996,9 @@ async function renderTemplateNodeAsync(
 
   if (node.for) {
     const items = evaluateExpression(node.for.source, context.scope, locals);
+    if (!Array.isArray(items) && items !== null && typeof items === "object") {
+      warnObjectForExpression(node.for.source, context);
+    }
     const entries = Array.isArray(items) ? items : [];
     const rendered: string[] = [];
 
@@ -7865,6 +7874,7 @@ export class AsyncResuxRenderer {
         scope,
         scopeId,
         moduleId: definition.id,
+        componentFile: definition.file,
         styleScopeId: definition.styleScopeId,
         route: this.route,
         runtimeConfig: this.runtimeConfig,
@@ -9306,6 +9316,21 @@ function collectFallthroughEventAttributes(
 // so they are dropped. That covers more than one root element and a root component that cannot take them (v-if, several
 // roots or inheritAttrs false). Vue warns about the first; so does Resux, once per component. The parent's scoped-style marker is not an attribute
 // the author wrote, and inheritAttrs: false is an explicit opt-out, so neither counts.
+// v-for iterates arrays. A plain object renders nothing, which used to happen with no sign at all, so in
+// development the render names the expression and the file instead of leaving an empty list to puzzle over.
+const warnedObjectFor = new Set<string>();
+
+function warnObjectForExpression(expression: string, context: RenderTemplateContext): void {
+  if (typeof process !== "undefined" && process.env && process.env.NODE_ENV === "production") return;
+  const where = context.componentFile || context.moduleId;
+  const key = `${where}:${expression}`;
+  if (warnedObjectFor.has(key)) return;
+  warnedObjectFor.add(key);
+  console.warn(
+    `[resux] rx-for="${expression}" in ${where} was given an object, so it rendered nothing. v-for iterates arrays only: use Object.entries(...) or a computed array.`,
+  );
+}
+
 const warnedDroppedFallthrough = new Set<string>();
 
 function warnDroppedFallthrough(definition: ComponentDefinition, attrs: string[], components?: Record<string, ComponentDefinition>): void {

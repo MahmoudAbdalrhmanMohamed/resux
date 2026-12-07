@@ -3269,7 +3269,7 @@ function unwrapAwaitExpression(node: ts.Expression | undefined): ts.Expression |
 }
 
 function isTemplateRefFactory(name: string): boolean {
-    return ["ref", "computed", "toRef", "useState", "useAsyncData", "useFetch", "useResuxImage", "useError"].includes(name);
+    return ["ref", "computed", "toRef", "useState", "defineModel", "useAsyncData", "useFetch", "useResuxImage", "useError"].includes(name);
 }
 
 function isAsyncDataFactory(name: string): boolean {

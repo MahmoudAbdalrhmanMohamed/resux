@@ -3221,6 +3221,38 @@ function analyzeScript(script: string, file: string, inlineHandlers: GeneratedHa
 function inferTemplateRefBindings(script: string, file: string): Set<string> {
   const sourceFile = ts.createSourceFile(file, script, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const bindings = new Set<string>();
+  const factoryOfVariable = new Map<string, string>();
+
+  const calleeNameOf = (call: ts.CallExpression): string => {
+    const callee = call.expression;
+    return ts.isIdentifier(callee)
+      ? callee.text
+      : ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.name)
+        ? callee.name.text
+        : "";
+  };
+
+  // An async-data resource is often awaited through a variable before it is destructured, which is the shape
+  // the composables reference shows (`const request = useFetch(url)` then `const { data } = await request`).
+  // Record which variables hold one, so the destructuring below can name the factory it came from.
+  for (const statement of sourceFile.statements) {
+    if (!ts.isVariableStatement(statement)) {
+      continue;
+    }
+    for (const declaration of statement.declarationList.declarations) {
+      if (!ts.isIdentifier(declaration.name)) {
+        continue;
+      }
+      const initializer = unwrapAwaitExpression(declaration.initializer);
+      if (!initializer || !ts.isCallExpression(initializer)) {
+        continue;
+      }
+      const factoryName = calleeNameOf(initializer);
+      if (isAsyncDataFactory(factoryName)) {
+        factoryOfVariable.set(declaration.name.text, factoryName);
+      }
+    }
+  }
 
   for (const statement of sourceFile.statements) {
     if (!ts.isVariableStatement(statement)) {
@@ -3229,15 +3261,14 @@ function inferTemplateRefBindings(script: string, file: string): Set<string> {
 
     for (const declaration of statement.declarationList.declarations) {
       const initializer = unwrapAwaitExpression(declaration.initializer);
-      if (!initializer || !ts.isCallExpression(initializer)) {
+      if (!initializer) {
         continue;
       }
 
-      const callee = initializer.expression;
-      const calleeName = ts.isIdentifier(callee)
-        ? callee.text
-        : ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.name)
-          ? callee.name.text
+      const calleeName = ts.isCallExpression(initializer)
+        ? calleeNameOf(initializer)
+        : ts.isIdentifier(initializer)
+          ? factoryOfVariable.get(initializer.text) ?? ""
           : "";
 
       if (ts.isIdentifier(declaration.name) && isTemplateRefFactory(calleeName)) {
@@ -3269,7 +3300,7 @@ function unwrapAwaitExpression(node: ts.Expression | undefined): ts.Expression |
 }
 
 function isTemplateRefFactory(name: string): boolean {
-    return ["ref", "computed", "toRef", "useState", "defineModel", "useAsyncData", "useFetch", "useResuxImage", "useError"].includes(name);
+    return ["ref", "computed", "toRef", "useState", "useGlobalState", "defineModel", "useAsyncData", "useFetch", "useResuxImage", "useError"].includes(name);
 }
 
 function isAsyncDataFactory(name: string): boolean {

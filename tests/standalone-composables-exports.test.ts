@@ -10,12 +10,14 @@ describe("useGlobalState and apiURL are importable from the package", () => {
     const runtime = (await import("resuxjs/runtime")) as Record<string, unknown>;
     expect(typeof runtime.useGlobalState).toBe("function");
     expect(typeof runtime.apiURL).toBe("function");
+    expect(typeof runtime.$fetch).toBe("function");
   });
 
   it("root: both are reachable from the package root", async () => {
     const root = (await import("resuxjs")) as Record<string, unknown>;
     expect(typeof root.useGlobalState).toBe("function");
     expect(typeof root.apiURL).toBe("function");
+    expect(typeof root.$fetch).toBe("function");
   });
 
   it("a page calls the imported functions the way the docs show", async () => {

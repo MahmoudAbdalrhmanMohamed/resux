@@ -1079,6 +1079,10 @@ export function apiURL(path: string): string {
   return requireSetupContext("apiURL").apiURL(path);
 }
 
+export function $fetch<T = unknown>(url: string, init?: ResuxFetchInit): Promise<T> {
+  return requireSetupContext("$fetch").$fetch<T>(url, init);
+}
+
 export function useAsyncData<T>(
   key: string,
   handler?: (context: AsyncDataHandlerContext) => T | Promise<T>,

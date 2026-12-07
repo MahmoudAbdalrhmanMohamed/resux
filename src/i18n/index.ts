@@ -382,6 +382,7 @@ export function createI18nHeadEntry(routePath: string, routeOrigin?: string): { 
 }
 
 export default /* @__PURE__ */ defineResuxModule<ResuxI18nModuleOptions>({
+  meta: { configKey: "i18n" },
   defaults: {
     strategy: "prefix_except_default"
   },

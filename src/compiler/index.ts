@@ -4876,6 +4876,7 @@ function resolveBuiltinModule(specifier: string): BuiltinResuxModule | null {
 }
 
 const i18nBuiltinModule: BuiltinResuxModule = {
+  meta: { configKey: "i18n" },
   async setup(options, resux) {
     const imported = await import("../i18n/index.js");
     const module = imported.default ?? imported;

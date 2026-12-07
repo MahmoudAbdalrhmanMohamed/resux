@@ -18,6 +18,15 @@ async function buildFixture(name: string, config: string): Promise<string> {
   return path.join(root, ".resux", "public");
 }
 
+async function buildFixtureRoot(name: string, config: string): Promise<string> {
+  const root = path.join(os.tmpdir(), `resux-module-config-${name}-${Date.now()}`);
+  await write(root, "package.json", JSON.stringify({ name, private: true, type: "module" }));
+  await write(root, "pages/index.vue", "<template><main>ok</main></template>");
+  await write(root, "resux.config.ts", config);
+  await buildProject(root, path.join(root, ".resux"));
+  return root;
+}
+
 const exists = async (file: string): Promise<boolean> => {
   try {
     await access(file);
@@ -95,5 +104,25 @@ describe("module options from a top-level config key", () => {
     expect(sitemap).not.toContain("key.example");
     // `robots: false` comes from the key and survives the merge, so the tuple only overrides what it names.
     expect(await exists(path.join(publicDir, "robots.txt"))).toBe(false);
+  }, 120000);
+
+  it("gives the i18n module the options a project writes under `i18n`", async () => {
+    const root = await buildFixtureRoot(
+      "i18n-key",
+      `export default defineResuxConfig({
+  modules: ['resuxjs/i18n'],
+  i18n: {
+    defaultLocale: 'ar',
+    strategy: 'prefix',
+    locales: [{ code: 'ar', name: 'Arabic' }, { code: 'en', name: 'English' }]
+  }
+})
+`,
+    );
+
+    // The module writes the locale it was given into the app's runtime config, so the key reaching it is visible here.
+    const config = await readFile(path.join(root, ".resux", "server", "config.mjs"), "utf8");
+    expect(config).toContain('"defaultLocale": "ar"');
+    expect(config).toContain('"strategy": "prefix"');
   }, 120000);
 });

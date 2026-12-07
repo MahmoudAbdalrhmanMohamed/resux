@@ -111,6 +111,7 @@ export function useAeo(input: UseAeoInput = {}): void {
 }
 
 export default /* @__PURE__ */ defineResuxModule<ResuxAeoModuleOptions>({
+  meta: { configKey: "aeo" },
   defaults: {
     siteUrl: "",
     name: "",

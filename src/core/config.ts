@@ -73,13 +73,17 @@ export function isOneEditApart(left: string, right: string): boolean {
  * Warns about a top-level config key the framework does not read. A key one edit away from a real one names the likely
  * intent, which is what a typo needs; anything else only says it is not recognised.
  */
-function warnOnUnknownConfigKeys(input: Record<string, unknown>): void {
+export function warnOnUnknownConfigKeys(
+  input: Record<string, unknown>,
+  claimedKeys: readonly string[] = [],
+): void {
   if (typeof console === "undefined" || typeof console.warn !== "function") {
     return;
   }
+  const claimed = new Set(claimedKeys.map((key) => key.trim()).filter(Boolean));
   for (const key of Object.keys(input)) {
     const normalized = key.trim();
-    if (!normalized || RESUX_KNOWN_CONFIG_KEYS.includes(normalized)) {
+    if (!normalized || RESUX_KNOWN_CONFIG_KEYS.includes(normalized) || claimed.has(normalized)) {
       continue;
     }
     const suggestion = RESUX_KNOWN_CONFIG_KEYS.find((candidate) =>
@@ -115,8 +119,13 @@ function readSupportedValue(
   return resolved;
 }
 
-export function resolveResuxConfig(input: Record<string, unknown>): ResuxResolvedConfig {
-  warnOnUnknownConfigKeys(input);
+export function resolveResuxConfig(
+  input: Record<string, unknown>,
+  options: { deferUnknownKeyWarning?: boolean } = {},
+): ResuxResolvedConfig {
+  if (options.deferUnknownKeyWarning !== true) {
+    warnOnUnknownConfigKeys(input);
+  }
   const base = { ...input } as ResuxResolvedConfig;
   return {
     ...base,

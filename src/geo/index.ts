@@ -22,6 +22,7 @@ export interface ResuxGeoModuleOptions {
 }
 
 export default /* @__PURE__ */ defineResuxModule<ResuxGeoModuleOptions>({
+  meta: { configKey: "geo" },
   defaults: {
     aiCrawlers: "open" as AiCrawlerPolicy,
     deliveryReport: true,

@@ -1,6 +1,6 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { readBody, setHeader } from "resuxjs/runtime";
+import { getQuery, readBody, setHeader } from "resuxjs/runtime";
 
 describe("server event helpers", () => {
   it("sets response headers through the h3-style helper", () => {
@@ -23,6 +23,18 @@ describe("server event helpers", () => {
     setHeader(event, "x-app", "resux");
 
     expect(headers.get("x-app")).toBe("resux");
+  });
+
+  it("returns the query the server parsed onto the event", () => {
+    const event = {
+      path: "/api/search",
+      method: "GET",
+      query: { q: "resux", page: "2" },
+      params: {},
+      node: { req: { url: "/api/search?q=resux&page=2" }, res: {} }
+    };
+
+    expect(getQuery(event)).toEqual({ q: "resux", page: "2" });
   });
 
   it("reads JSON request bodies", async () => {

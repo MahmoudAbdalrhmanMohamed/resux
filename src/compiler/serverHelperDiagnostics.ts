@@ -55,7 +55,7 @@ export function warnUnsupportedHelperGlobals(options: UnsupportedHelperOptions):
   }
   const providedSet = new Set(provided);
   const shown = normalizeShownPath(file);
-  const supported = provided.slice().sort().join(", ");
+  const supported = provided.slice().sort((a, b) => a.localeCompare(b)).join(", ");
 
   for (const name of h3Names) {
     if (providedSet.has(name) || declared.has(name) || warnedHelpers.has(`${file}:${name}`)) {

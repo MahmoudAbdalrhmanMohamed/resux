@@ -91,6 +91,33 @@ describe("server: a child's own template reads its props by name", () => {
   });
 });
 
+describe("server: each child carries the position and tag the browser will look it up by", () => {
+  it("records the position of the children it rendered and marks a block's child", async () => {
+    const result = await renderPage([
+      boundChild,
+      { ...boundChild } as TemplateNode,
+      { ...boundChild } as TemplateNode,
+      { ...boundChild, if: { expression: "label.value", blockId: "i0" } } as TemplateNode
+    ]);
+    const scopes = Object.entries(result.payload.scopes as Record<string, { moduleId: string; childOrdinal?: number; childTag?: string; childInBlock?: boolean }>)
+      .filter(([, scope]) => scope.moduleId === "m1");
+    const positions = scopes.filter(([, scope]) => scope.childInBlock !== true).map(([, scope]) => scope.childOrdinal).sort();
+    expect(positions).toEqual([0, 1, 2]);
+    expect(scopes.filter(([, scope]) => scope.childInBlock === true)).toHaveLength(1);
+    expect(scopes.every(([, scope]) => scope.childTag === "PropBadge")).toBe(true);
+  });
+
+  it("counts a built-in that renders without a scope, so the positions after it still line up", async () => {
+    const result = await renderPage([
+      { type: "element", tag: "Icon", attrs: [{ kind: "static", name: "name", value: "lucide:check" }], events: [], children: [] } as TemplateNode,
+      boundChild
+    ]);
+    const child = Object.values(result.payload.scopes as Record<string, { moduleId: string; childOrdinal?: number }>)
+      .find((scope) => scope.moduleId === "m1");
+    expect(child?.childOrdinal).toBe(1);
+  });
+});
+
 describe("compiler: a bare prop name in a child template falls back to the scope props", () => {
   it("emits a scope.props lookup for the reference", () => {
     const compiled = compileVueSource(

@@ -679,6 +679,11 @@ export interface SerializedScope {
   emits?: Record<string, ComponentEmitBinding>;
   slots?: Record<string, ComponentSlotBinding>;
   asyncData: Record<string, SerializedAsyncData>;
+  /** Position among the component children the parent rendered itself, and the tag written in the parent. */
+  childOrdinal?: number;
+  childTag?: string;
+  /** True when a v-if / v-for block rendered this component, which then updates it itself. */
+  childInBlock?: boolean;
 }
 
 export interface SerializedAsyncData {
@@ -779,10 +784,17 @@ interface ScopeRecord {
   slots?: Record<string, ComponentSlotBinding>;
   id: string;
   moduleId: string;
+  /** The scope of the component that rendered this one, so a parent's re-render can reach the child it has. */
+  parentScopeId?: string;
   props: Record<string, unknown>;
   stateRefs: Record<string, Ref<unknown>>;
   globalStateKeys: Set<string>;
   asyncDataRefs: Record<string, AsyncDataResource<unknown>>;
+  /** Position among the component children the parent rendered itself, and the tag written in the parent. */
+  childOrdinal?: number;
+  childTag?: string;
+  /** True when a v-if / v-for block rendered this component, which then updates it itself. */
+  childInBlock?: boolean;
 }
 
 type ComponentProps = Record<string, unknown>;
@@ -803,13 +815,29 @@ type AsyncRenderComponent = (
   slots?: Record<string, ComponentSlotBinding>,
   rootAttrs?: string[],
   blockKey?: string,
+  parentScopeId?: string,
+  childPosition?: ChildPosition,
 ) => Promise<string>;
+
+/**
+ * Where a component child sits among the component children its parent rendered itself, so the browser can
+ * give a re-render's props to the child they belong to. A block's children are not part of that list: the
+ * block re-renders and updates its own children.
+ */
+interface ChildPosition {
+  ordinal: number;
+  tag: string;
+  /** True when a v-if / v-for block rendered this child, which updates it itself. */
+  inBlock?: boolean;
+}
 
 interface RenderTemplateContext {
   /** True while rendering the body of a v-for / v-if block, where keyed child components get adoption markers. */
   inBlock?: boolean;
   /** Per-block count of unkeyed component children by tag, so the browser can match them by position like Vue does. */
   blockPositions?: Map<string, number>;
+  /** Count of the component children this render has produced itself, in the order the browser's re-render counts them. */
+  childOrdinals?: { value: number };
   scope: Record<string, unknown>;
   scopeId: string;
   moduleId: string;
@@ -5206,6 +5234,11 @@ async function renderElementAsync(
     );
   }
 
+  // The browser counts every component tag the parent's own template contains, in template order, whether or
+  // not the server turned it into a component definition: <Icon>, <ResuxLink> and the image tags are children
+  // to the browser even when a built-in renders them. Counting here, once, for every component tag, is what
+  // keeps the two numberings in step; counting only the children that got a scope is what let them drift.
+  const childPosition = nextComponentChildPosition(node, context);
   const renderResolvedComponent = (component: ComponentDefinition) => {
     const props = collectComponentProps(node, context.scope, locals);
     const renderSlot: AsyncRenderNamedSlot = async (
@@ -5235,6 +5268,8 @@ async function renderElementAsync(
       collectComponentSlotBindings(node, context, locals),
       [...collectFallthroughAttributes(node, context, locals, component), ...(collectFallthroughEventAttributes(node, context, locals) ?? [])],
       collectBlockChildKey(node, context, props),
+      undefined,
+      childPosition,
     );
   };
 
@@ -8056,6 +8091,8 @@ export class AsyncResuxRenderer {
     // The locals a component's own template reads. Its props are those locals, the way Vue binds them, so a
     // child template that writes {{ label }} reads the prop its parent passed instead of reaching for a global.
     locals: Record<string, unknown> = declaredTemplateLocals(definition, props),
+    parentScopeId?: string,
+    childPosition?: ChildPosition,
   ): Promise<string> {
     this.collectComponentStyles(definition);
     this.renderedDefinitions.set(definition.id, definition);
@@ -8087,7 +8124,10 @@ export class AsyncResuxRenderer {
       globalStateKeys,
       asyncDataRefs,
       ...(emits ? { emits } : {}),
-      ...(slots ? { slots } : {})
+      ...(slots ? { slots } : {}),
+      ...(parentScopeId ? { parentScopeId } : {}),
+      ...(childPosition && !childPosition.inBlock ? { childOrdinal: childPosition.ordinal, childTag: childPosition.tag } : {}),
+      ...(childPosition && childPosition.inBlock ? { childInBlock: true, childTag: childPosition.tag } : {})
     };
 
     const rendered = await withActiveResuxApp(this.resuxApp, () => renderTemplateNodesAsync(
@@ -8104,6 +8144,7 @@ export class AsyncResuxRenderer {
         layouts: this.layouts,
         pageMeta: this.pageMeta,
         addHeadEntry: (entry) => insertHeadEntryWithPriority(this.headEntries, entry),
+        childOrdinals: { value: 0 },
         suppressTeleportReservations,
         renderPage,
         renderSlot,
@@ -8115,8 +8156,8 @@ export class AsyncResuxRenderer {
           ? undefined
           : (reservation, html) => this.commitTeleport(reservation, html)
       },
-      (component, props, slot, suppress, emits, slots, nativeAttrs, blockKey) =>
-        this.renderComponent(component, undefined, slot, props, suppress, emits, slots, nativeAttrs, blockKey),
+      (component, childProps, slot, suppress, emits, slots, nativeAttrs, blockKey, _parentScopeId, childPosition) =>
+        this.renderComponent(component, undefined, slot, childProps, suppress, emits, slots, nativeAttrs, blockKey, childProps, scopeId, childPosition),
       locals
     ));
     if (rootAttrs && rootAttrs.length > 0) warnDroppedFallthrough(definition, rootAttrs, this.components);
@@ -8197,6 +8238,9 @@ export class AsyncResuxRenderer {
       scopes[id] = {
         id,
         moduleId: scope.moduleId,
+        ...(scope.parentScopeId ? { parentScopeId: scope.parentScopeId } : {}),
+        ...(scope.childOrdinal !== undefined ? { childOrdinal: scope.childOrdinal, childTag: scope.childTag } : {}),
+        ...(scope.childInBlock ? { childInBlock: true, childTag: scope.childTag } : {}),
         props: serializeProps(scope.props),
         state: serializeRefs(scope.stateRefs),
         globalStateKeys: [...scope.globalStateKeys],
@@ -9549,6 +9593,22 @@ function collectFallthroughAttributes(
   // The parent's scoped styles also apply to the child's root element (like Vue).
   if (context.styleScopeId) attrs.push(`${context.styleScopeId}=""`);
   return attrs;
+}
+
+// A component child's position among the component children its parent rendered itself, which is the order the
+// browser counts them in. A block's children are not part of that list: the block re-renders and updates its
+// own children, so they are marked as the block's instead of taking a position.
+function nextComponentChildPosition(node: ElementTemplateNode, context: RenderTemplateContext): ChildPosition | undefined {
+  if (!/^[A-Z]/.test(String(node.tag || "")) && node.tag !== "component") {
+    return undefined;
+  }
+  if (context.inBlock) {
+    return { ordinal: -1, tag: node.tag, inBlock: true };
+  }
+  if (!context.childOrdinals) {
+    return undefined;
+  }
+  return { ordinal: context.childOrdinals.value++, tag: node.tag };
 }
 
 // A keyed component inside a v-for / v-if block is wrapped in a pair of comments that name its scope and key,

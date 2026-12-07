@@ -2022,6 +2022,27 @@ async function updateNitroConfigPrerenderRoutes(appRoot: string, outDir: string)
 
 const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
 
+const MEDIA_CACHE_OFF_VALUES = new Set(["false", "0", "off", "no"]);
+
+/**
+ * The `cache-control` header for a media response. A value the caller supplied explicitly is honoured: `false`, `0`,
+ * `off` and `no` mean do not cache, a positive number or a duration sets the max-age. Absent keeps the path default.
+ * The generated-image path parses the same values with parseImageCacheMaxAgeSeconds, so the two cannot drift.
+ */
+function resolveMediaCacheControlHeader(raw: string | null, transformed: boolean): string {
+  const normalized = raw?.trim().toLowerCase();
+  if (normalized) {
+    if (MEDIA_CACHE_OFF_VALUES.has(normalized)) {
+      return "no-store";
+    }
+    const seconds = parseImageCacheMaxAgeSeconds(normalized);
+    if (seconds) {
+      return `public, max-age=${seconds}`;
+    }
+  }
+  return transformed ? IMMUTABLE_CACHE_CONTROL : "public, max-age=86400";
+}
+
 /**
  * Adds a long-cache route rule for a folder whose file names carry a content hash. Hashed names are the only
  * reason a year-long immutable cache is safe here, so the caller passes a folder that never holds unhashed files.
@@ -5065,9 +5086,10 @@ async function serveResuxImage(
     return;
   }
   const { body, contentType } = media;
-  const cacheControl = shouldTransformImage(options)
-    ? "public, max-age=31536000, immutable"
-    : "public, max-age=86400";
+  const cacheControl = resolveMediaCacheControlHeader(
+    requestUrl.searchParams.get("cache") ?? requestUrl.searchParams.get("c"),
+    shouldTransformImage(options),
+  );
 
   response.writeHead(200, {
     "content-type": contentType,
@@ -5279,9 +5301,10 @@ async function serveResuxVideo(
     return;
   }
   const { body, contentType } = media;
-  const cacheControl = shouldTransformVideo(options)
-    ? "public, max-age=31536000, immutable"
-    : "public, max-age=86400";
+  const cacheControl = resolveMediaCacheControlHeader(
+    requestUrl.searchParams.get("cache") ?? requestUrl.searchParams.get("c"),
+    shouldTransformVideo(options),
+  );
 
   response.writeHead(200, {
     "content-type": contentType,

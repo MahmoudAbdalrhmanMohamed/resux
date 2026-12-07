@@ -127,6 +127,49 @@ describe("runtime SSR: media", () => {
     expect(preloadIndex).toBeLessThan(documentHtml.indexOf('name="description"'));
   });
 
+  it("serves an SVG source directly instead of routing it through the image endpoint", async () => {
+    const page = defineComponent({
+      id: "m-image-vector",
+      name: "ImageVectorPage",
+      file: "ImageVectorPage.vue",
+      handlers: [],
+      async script() {
+        return {};
+      },
+      template: [
+        {
+          type: "element",
+          tag: "ResuxImg",
+          attrs: [
+            { kind: "static", name: "src", value: "/images/logo.svg" },
+            { kind: "static", name: "alt", value: "Logo" },
+            { kind: "static", name: "width", value: "120" },
+            { kind: "static", name: "height", value: "60" },
+            { kind: "static", name: "sizes", value: "100vw" },
+            { kind: "static", name: "priority", value: "true" }
+          ],
+          events: [],
+          children: []
+        }
+      ]
+    });
+
+    const result = await renderApp({
+      page,
+      route: { path: "/", params: {}, query: {} },
+      runtimeConfig: { public: { image: { quality: 82 } } }
+    });
+
+    expect(result.html).toContain('src="/images/logo.svg"');
+    expect(result.html).not.toContain("/__resux/image");
+    expect(result.html).not.toContain("srcset");
+    expect(result.html).toContain('width="120"');
+    expect(result.html).toContain('height="60"');
+    expect(result.head.link ?? []).toEqual(
+      expect.arrayContaining([expect.objectContaining({ rel: "preload", as: "image", href: "/images/logo.svg" })])
+    );
+  });
+
   it("treats bare priority/preload attrs as true and emits responsive srcset for sizes-driven ResuxImg", async () => {
     const page = defineComponent({
       id: "m-image-hero-snippet",

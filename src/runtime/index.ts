@@ -5578,6 +5578,13 @@ function renderResuxImg(
     return "";
   }
 
+  // A vector source needs no transform: send it as it is so the browser keeps it crisp,
+  // and keep it away from the image endpoint, which can only hand back raster bytes.
+  if (isVectorImageSource(input.src) && !input.format) {
+    registerResuxImagePreload(context, input.src, undefined, input, input.preload);
+    return renderResuxImgTag(input, input.src, undefined, context.styleScopeId);
+  }
+
   const builder = createResuxImageBuilder(context.route, context.runtimeConfig, false);
   const src = builder(input.src, {
     provider: input.provider,
@@ -6951,6 +6958,18 @@ function resolveVideoSkipSeconds(
 function formatVideoSkipDuration(seconds: number): string {
   const normalized = resolveVideoSkipSeconds(seconds, 10);
   return Number.isInteger(normalized) ? `${Math.trunc(normalized)}s` : `${normalized}s`;
+}
+
+function isVectorImageSource(src: string): boolean {
+  const trimmed = src.trim();
+  if (!trimmed) {
+    return false;
+  }
+  if (trimmed.startsWith("data:image/svg")) {
+    return true;
+  }
+  const withoutQuery = trimmed.split("#")[0].split("?")[0].toLowerCase();
+  return withoutQuery.endsWith(".svg");
 }
 
 function renderResuxImgTag(

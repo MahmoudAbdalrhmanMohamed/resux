@@ -17,7 +17,7 @@ Minor release. Adds the `resuxjs/seo`, `resuxjs/aeo` and `resuxjs/geo` packages,
 ### Added
 
 - `resuxjs/seo` writes `sitemap.xml` and `robots.txt` from the route manifest the compiler already resolved, with include and exclude patterns, explicit URLs for dynamic pages, an optional `lastmod`, and robots allow, disallow and sitemap lines. It also emits hreflang alternates from the i18n languages. (#321)
-- `resuxjs/aeo` writes `llms.txt` and `llms-full.txt` and adds page-level JSON-LD and canonical links through `useAeo()`. (#322)
+- `resuxjs/aeo` writes `llms.txt` from the route manifest, writes `llms-full.txt` from the rendered pages after the build (or serves it at request time on a server target), and adds page-level JSON-LD and canonical links through `useAeo()`. (#322)
 - `resuxjs/geo` sets what the AI crawlers named in `robots.txt` may fetch (`aiCrawlers: 'search-only'`) and reports what a crawler that does not run JavaScript receives from each page, including the answer-time agents `robots.txt` cannot stop. (#326, #327)
 - `resux check --ai-delivery` prints that delivery report from the last build's `.output/public`. (#326)
 - Modules can serve their own routes through a `nitro:handlers` hook. The entries are written into `nitro.config.ts` ahead of the Resux catch-all, and the block is rebuilt every build, so a module that stops contributing leaves no route behind. (#324)

@@ -2001,6 +2001,16 @@ function compileTemplateNode(
   validateStaticMediaAttributes(node.tag, attrs, state.file, node);
   warnOnNamelessIcon(node.tag, attrs, state.file, node);
 
+  if (UNSUPPORTED_VUE_BUILTINS.has(node.tag)) {
+    throw new ResuxCompileError(
+      `[resux] <${node.tag}> is a Vue built-in that Resux does not implement: the runtime has no cache, no fallback `
+      + `slot and no boundary for it, so the page would build and then answer 500 "Unknown component <${node.tag}>" at `
+      + `request time. Put <${node.tag}> inside a Vue island, where it is Vue's own built-in, or write what you need `
+      + `with resumable markup.`,
+      locationFromVueNode(state.file, node),
+    );
+  }
+
   if (isComponentTagName(node.tag)) {
     assignComponentSlots(element, state);
   }
@@ -2065,6 +2075,10 @@ const BUILT_IN_CHILDREN_TAGS = new Set([
   "ResuxClientEnhance", "ResuxLoadingIndicator", "VueIsland", "Teleport",
   "Transition", "TransitionGroup"
 ]);
+
+// Vue built-ins Resux has no implementation behind. A page that uses one builds today and then answers 500
+// "Unknown component <KeepAlive>" at request time, so the compiler refuses it where the author can see it.
+const UNSUPPORTED_VUE_BUILTINS = new Set(["KeepAlive", "Suspense"]);
 
 // A literal media prop is checked while the page compiles, so a page that asks for something the runtime can never
 // honour fails the build instead of shipping an image or video that quietly differs from the request.

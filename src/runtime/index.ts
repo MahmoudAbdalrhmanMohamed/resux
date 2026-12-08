@@ -414,6 +414,7 @@ export interface ResuxClientPackageImportRegistry {
   importers?: string[];
   css?: Record<string, string[]>;
   declared?: string[];
+  modes?: Record<string, string>;
 }
 
 export interface ClientRuntimeSourceOptions {
@@ -9798,7 +9799,7 @@ function normalizePropName(name: string): string {
 
 function normalizeClientRuntimePackageRegistry(
   input?: ResuxClientPackageImportRegistry,
-): { importers: string[]; css: Record<string, string[]>; declared: string[] } {
+): { importers: string[]; css: Record<string, string[]>; declared: string[]; modes: Record<string, string> } {
   const importers = [...new Set(
     (Array.isArray(input?.importers) ? input?.importers : [])
       .map((entry) => String(entry || "").trim())
@@ -9809,6 +9810,17 @@ function normalizeClientRuntimePackageRegistry(
       .map((entry) => String(entry || "").trim())
       .filter((entry) => entry.length > 0),
   )].sort((left, right) => left.localeCompare(right));
+  const modesSource = input?.modes && typeof input.modes === "object" && !Array.isArray(input.modes)
+    ? input.modes
+    : {};
+  const modes: Record<string, string> = {};
+  for (const [packageName, mode] of Object.entries(modesSource)) {
+    const key = String(packageName || "").trim();
+    const value = typeof mode === "string" ? mode.trim() : "";
+    if (key && value) {
+      modes[key] = value;
+    }
+  }
   const cssSource = input?.css && typeof input.css === "object" && !Array.isArray(input.css)
     ? input.css
     : {};
@@ -9827,7 +9839,7 @@ function normalizeClientRuntimePackageRegistry(
       css[key] = normalizedEntries;
     }
   }
-  return { importers, css, declared };
+  return { importers, css, declared, modes };
 }
 
 function registerResuxGlobals() {
@@ -9914,6 +9926,7 @@ function createClientRuntimePackageRegistrySource(options: ClientRuntimeSourceOp
     `const resuxPackageImporters = {\n${importerBody}\n};`,
     `const resuxPackageCssImports = ${JSON.stringify(normalized.css)};`,
     `const resuxDeclaredPackages = new Set(${JSON.stringify(normalized.declared)});`,
+    `const resuxPackageModes = ${JSON.stringify(normalized.modes)};`,
   ].join("\n");
 }
 

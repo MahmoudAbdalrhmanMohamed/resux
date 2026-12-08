@@ -432,6 +432,11 @@ function resolvePackageMode(name, options = {}, config = {}) {
   if (clientOnlyList.includes(name)) {
     return "clientOnly";
   }
+  // The packages config is not public runtime config, so in the browser the mode usually has to come from the registry
+  // the build generated. Without this fallback a serverOnly package resolves as "ssr" and the serverOnly guard never fires.
+  if (typeof resuxPackageModes === "object" && resuxPackageModes && name in resuxPackageModes) {
+    return normalizePackageMode(resuxPackageModes[name], "ssr");
+  }
   return "ssr";
 }
 

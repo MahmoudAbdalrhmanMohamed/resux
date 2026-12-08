@@ -204,6 +204,7 @@ interface ClientRuntimePackageRegistry {
   importers: string[];
   cssByPackage: Record<string, string[]>;
   declared: string[];
+  modes: Record<string, string>;
 }
 
 interface CompileTemplateState {
@@ -1223,6 +1224,7 @@ async function writeViteClientRuntime(
         importers: packageRegistry.importers,
         css: packageRegistry.cssByPackage,
         declared: packageRegistry.declared,
+        modes: packageRegistry.modes,
       },
     }),
     "utf8",
@@ -6166,6 +6168,7 @@ function createClientRuntimePackageRegistry(
 ): ClientRuntimePackageRegistry {
   const importers = new Set<string>();
   const declaredPackages = new Set<string>();
+  const declaredModes = new Map<string, string>();
   const cssByPackage = normalizeConfiguredPackageCssMap(configuredPackages);
   const configuredModeMap = configuredPackages.mode && typeof configuredPackages.mode === "object" && !Array.isArray(configuredPackages.mode)
     ? configuredPackages.mode
@@ -6211,6 +6214,9 @@ function createClientRuntimePackageRegistry(
 
   for (const packageEntry of packageDiagnostics) {
     declaredPackages.add(packageEntry.name);
+    if (packageEntry.declaredMode) {
+      declaredModes.set(packageEntry.name, packageEntry.declaredMode);
+    }
     const includeImporter = packageEntry.declaredMode !== "serverOnly"
       && packageEntry.modes.some((mode) => mode !== "server");
     if (includeImporter) {
@@ -6258,10 +6264,19 @@ function createClientRuntimePackageRegistry(
     }
   }
 
+  // The client loader cannot read the app's packages config (it is not public runtime config), so the resolved mode of
+  // every declared package travels with the generated registry. Without it a serverOnly package looks like a client
+  // package whose importer went missing, and the user is told to install a package that is already installed.
+  const modes: Record<string, string> = {};
+  for (const packageName of [...declaredPackages].sort((left, right) => left.localeCompare(right))) {
+    modes[packageName] = declaredModes.get(packageName) ?? resolveConfiguredPackageMode(packageName, configuredPackages);
+  }
+
   return {
     importers: resolvedImporters,
     cssByPackage: normalizedCssByPackage,
     declared: [...declaredPackages].sort((left, right) => left.localeCompare(right)),
+    modes,
   };
 }
 

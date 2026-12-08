@@ -1307,6 +1307,22 @@ function renderScopeOf(scopeRecord) {
   return Object.assign(Object.create(scope || null), { props });
 }
 
+// The refs a setup created itself (ctx.ref, ctx.reactive) are not in stateRefs, so they are collected while the
+// script runs and subscribed afterwards. Without this a plain ref written from a timer would still render nothing.
+let activeScopeTracker = null;
+
+// Stops a disposed or replaced scope's watchers. A global ref's dep set keeps the old record reachable, so a watcher
+// left running would schedule a patch for a dead scope on every write, once more per navigation.
+function disposeScopeRecord(record) {
+  if (!record || !Array.isArray(record.stateWatchers)) {
+    return;
+  }
+  for (const watcher of record.stateWatchers) {
+    watcher.stop();
+  }
+  record.stateWatchers.length = 0;
+}
+
 export function createClientComponent(definition) {
   return {
     declaredProps: definition.declaredProps,
@@ -1321,8 +1337,16 @@ export function createClientComponent(definition) {
       const props = serializedScope.props ?? {};
       const setupContext = {
         props,
-        ref,
-        reactive,
+        ref(value) {
+          const created = ref(value);
+          if (activeScopeTracker) activeScopeTracker.refs.push(created);
+          return created;
+        },
+        reactive(value) {
+          const created = reactive(value);
+          if (activeScopeTracker) activeScopeTracker.reactives.push(created);
+          return created;
+        },
         computed,
         watch,
         watchEffect,
@@ -1507,10 +1531,18 @@ export function createClientComponent(definition) {
         },
         $device: useDevice()
       };
-      const scope = await withActiveSetupContext(setupContext, () => definition.script(setupContext));
+      const tracker = { refs: [], reactives: [] };
+      const previousTracker = activeScopeTracker;
+      activeScopeTracker = tracker;
+      let scope;
+      try {
+        scope = await withActiveSetupContext(setupContext, () => definition.script(setupContext));
+      } finally {
+        activeScopeTracker = previousTracker;
+      }
       bindTemplateRefs(scope, definition, serializedScope.id);
       serializedScope.globalStateKeys = [...globalStateKeys];
-      const record = { scopeId: serializedScope.id, scope, props, stateRefs, globalStateKeys, asyncDataRefs, pendingCompletions, emitQueue, patchQueued: false, runningHandler: false, stateWatchers: [] };
+      const record = { scopeId: serializedScope.id, scope, props, stateRefs, globalStateKeys, asyncDataRefs, pendingCompletions, emitQueue, createdRefs: tracker.refs, createdReactives: tracker.reactives, patchQueued: false, runningHandler: false, stateWatchers: [] };
       // A write that lands outside a handler has to reach the DOM on its own: a debounced fetch, a timer, a socket.
       // The watcher reads the ref, so a write patches the scopes that actually render it and nothing else.
       subscribeScopeStatePatches(record);
@@ -1600,6 +1632,18 @@ export function createClientComponent(definition) {
       for (const key of record.globalStateKeys || []) {
         const globalRef = globalStateRefs.get(key);
         if (globalRef) candidates.push(globalRef);
+      }
+      for (const created of record.createdRefs || []) {
+        candidates.push(created);
+      }
+      for (const created of record.createdReactives || []) {
+        if (!created || typeof created !== "object") continue;
+        const watcher = new __rxReactiveEffect(
+          () => { for (const key of Object.keys(created)) { created[key]; } },
+          () => scheduleScopePatch(record),
+        );
+        watcher.run();
+        record.stateWatchers.push(watcher);
       }
       for (const candidate of candidates) {
         if (!isRef(candidate)) continue;

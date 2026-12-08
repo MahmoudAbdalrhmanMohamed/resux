@@ -1495,6 +1495,7 @@ function releaseDetachedClientChildren() {
     clientChildRoots.delete(id);
     clientChildMeta.delete(id);
     clientSlotProviders.delete(id);
+    disposeScopeRecord(scopeCache.get(id));
     scopeCache.delete(id);
     if (payload && payload.scopes) delete payload.scopes[id];
   }

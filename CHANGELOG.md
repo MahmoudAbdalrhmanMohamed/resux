@@ -4,15 +4,97 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
-## [Unreleased]
+## [1.7.0] - 2026-12-08
+
+Minor release. The first click a visitor makes now patches, a type used in a template expression no longer becomes a scope binding, `getQuery` reads the query string through the nitro path, and a parent re-render keeps its component children. It also carries self-hosted fonts, a load-strategy selector on `ResuxVideo`, `definePageMeta({ resumeAtLoad: true })`, and the compiler, runtime and CI fixes from the audit since 1.6.0.
 
 ### Added
 
-- `useGlobalState`, `apiURL` and `$fetch` are exported from `resuxjs/runtime` and from the package root, so the imports in the reference docs resolve instead of failing the client build with `MISSING_EXPORT`. All three are runtime built-in globals that the compiler already auto-imports, so a project that exports its own `$fetch`, `apiURL` or `useGlobalState` now gets the build's collision warning: the built-in wins and the project's export has to be imported explicitly.
+- runtime: `useGlobalState`, `apiURL` and `$fetch` are exported from `resuxjs/runtime` and from the package root, so the imports in the reference docs resolve instead of failing the client build with `MISSING_EXPORT`. All three are runtime built-in globals that the compiler already auto-imports, so a project that exports its own `$fetch`, `apiURL` or `useGlobalState` now gets the build's collision warning: the built-in wins and the project's export has to be imported explicitly. (#371)
+
+- fonts: scan declared families, self-host them with a cache, and require the licence text (#426)
+- runtime: resume a page's scopes at load behind definePageMeta({ resumeAtLoad: true }) (#425)
+- runtime: give ResuxVideo a load-strategy selector over the loading machinery it already has (#422)
+- runtime: read the runtime config from the event in server handlers and server middleware (#420)
+- compiler: warn when an enhancement file lacks the .client suffix (#406)
+- compiler: auto-import composables, utils and shared at build time (#405)
+- errors: let clearError take a redirect (#400)
+
+### Fixed
+
+- compiler: do not bind a type used in a template expression to the scope (#434)
+- patch state written after an await in a delegated handler (#433)
+- runtime: read getQuery from the request URL when the event carries no parsed query (#432)
+- runtime: a block's wrapper is legal for its content, and its owner is found either way (#370)
+- useViewTransition is a page global, so a page can call it without an import (#377)
+- runtime: a top-level child receives its new props on a parent re-render (#369) (#431)
+- runtime: keep component children when the parent re-renders, matched by position and tag (#368)
+- halal: ignore machine-generated runs in the normalized variants (#424)
+- cli: keep hand-maintained nitro config on deploy --force and name what it drops (#421)
+- template: link the favicon templates/default already ships (#419)
+- compiler: fail the build when a plugin file does not export a plugin function (#418)
+- compiler: name the importing file when the server build rejects an asset suffix (#417)
+- compiler: bundle a ?url import in the server build instead of externalising it (#416)
+- cli: keep a compatibilityDate that lives in the nitro config a forced deploy rewrites (#415)
+- runtime: report a configured serverOnly package as serverOnly when a call form forces clientOnly (#414)
+- compiler: auto-import a name a script-less component uses in its template (#413)
+- halal: name the variant behind a built-output hit (#412)
+- compiler: resolve an enhancement's relative imports against the source tree (#411)
+- compiler: report a declared package that no app file uses (#410)
+- runtime: carry package modes into the generated client registry (#409)
+- runtime: log a failed delegated handler to the console (#408)
+- deploy: give the generated Dockerfile build the report signing secret (#407)
+- client: inject a package's CSS when a client enhancement imports it (#404)
+- deploy: keep the project's compatibilityDate when deploying nitro (#403)
+- media: apply a configured assetMaxAge to image and video responses (#402)
+- performance: make assetMaxAge and routePayloadNoStore reach the headers (#401)
+- fonts: warn when a build leaves Google-hosted families to fonts.googleapis.com (#399)
+- errors: keep the statusMessage a page threw (#398)
+- icons: compile statically named icons at build time (#397)
+- warn when an undeclared prop shadows a setup binding (#396)
+- make useError available while an error page renders (#395)
+- navigate on the origin the client actually runs on (#394)
+- mark prerendered documents static so client navigation uses payload files (#393)
+- warn when the client router is given a non-string target (#392)
+- serve SVG sources directly and report the real image content type (#391)
+- warn when a server handler uses an h3 helper resux cannot honor (#390)
+- getRouterParam and setResponseStatus in server handlers (#389)
+- blank generated names before the built-output scan (#388)
+- getQuery reads the server event's parsed query (#387)
+- warn when a page filename cannot be routed (#386)
+- warn when a message catalog cannot be loaded (#385)
+- warn when the i18n module is not registered (#384)
+- guard diagnostics say whether a hit is generated or written text (#383)
+- warn when the image builder is given an empty source (#382)
+- warn when useSeoMeta is given a nested object (#381)
+- useSeoMeta and useHead accept reactive input (#380)
+- useI18n locale and dir unwrap in template expressions (#379)
+- useAsyncData and useFetch resources unwrap their ref properties in templates (#378)
+- useResuxImage is not a ref factory, and the guard iterates the real list (#375)
+- useAeo is a page global, so a page can call it without an import (#374)
+- warn when v-for is given a plain object in development (#373)
+- runtime: TransitionGroup passes attributes through, from one shared prop list (#367)
+- runtime: reject state created without a factory (#364)
+- compiler: a child's own template reads its props by name (#366)
+- server: answer with the status a page error asks for (#365)
+- compiler: assign to a model member through the model, not a local copy (#363)
+- compiler: infer template ref bindings through a composable variable (#362)
+- compiler: bind defineModel to the template ref of the same name (#361)
+- config: treat router as a recognised config key (#359)
+- compiler: refuse <KeepAlive> and <Suspense> at compile time (#357)
 
 ### Changed
 
-- The runtime size budget measures the code that ships. `distRuntimeTotalBytes`, the whole `dist/runtime` directory, is still printed by the runtime report and labelled as including source maps, but it is no longer budgeted: on `2eb2d25` it read 1,918,668 bytes and 1,097,350 of those were source maps, and the ceiling had been raised from 1,500,000 to 1,920,000 across fifteen commits to stay above them. The binding guards are `distRuntimeJavaScriptBytes`, which counts the built runtime JavaScript, and `distRuntimeDeclarationBytes`, tightened from 400,000 to 50,000, a real ceiling for the 44,097 bytes it covers today.
+- The runtime size budget measures the code that ships. `distRuntimeTotalBytes`, the whole `dist/runtime` directory, is still printed by the runtime report and labelled as including source maps, but it is no longer budgeted: on `2eb2d25` it read 1,918,668 bytes and 1,097,350 of those were source maps, and the ceiling had been raised from 1,500,000 to 1,920,000 across fifteen commits to stay above them. The binding guards are `distRuntimeJavaScriptBytes`, which counts the built runtime JavaScript, and `distRuntimeDeclarationBytes`, tightened from 400,000 to 50,000, a real ceiling for the 44,097 bytes it covers today. (#423)
+
+- deps-dev: bump tsdown from 0.23.7 to 0.23.8 (#346)
+- deps: bump sharp to 0.35.6 on top of current main (#347)
+- deps-dev: bump eslint to 10.16.0 on top of current main (#348)
+- install ffmpeg from a pinned static build instead of the Ubuntu archive (#429)
+- deps: move rollup to 4.70.1 so npm 10 can install the lockfile (#428)
+- bound the ffmpeg install step so it fails in minutes, not at the job's limit (#427)
+- runtime: raise the dist runtime budget to 1,920,000 and record why (#372)
+- run the suite against an installed package (#360)
 
 ## [1.6.0] - 2026-12-07
 

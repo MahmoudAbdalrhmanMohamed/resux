@@ -1114,6 +1114,12 @@ function blockOwnerKey(node, rangeIndex) {
   return range ? "range:" + range.key : "";
 }
 
+// Cost, measured on a 500-child comment-range block, one re-render (scripts/bench-block-owner*.mjs):
+// 2137 ms when this walked the document per child, 72 ms in happy-dom and 12.5 ms in Chromium with the
+// index built once here, against 0.6 ms on main. What is left is one walk over the block's own content per
+// re-render, not one per child. If that ever has to go, the compiler knows which nodes belong to which block
+// when it creates them, so ownership could be written into a WeakMap at creation: O(1) per child, and the
+// walk leaves the design instead of getting cheaper.
 // The comment ranges inside one block, read once per patch. Only pages that use comment-range blocks ever build
 // one: an element-wrapped block passes no index at all and keeps the cheap element path it had before ranges
 // existed. The markers are read in document order so a range nested inside another is found as the innermost one.

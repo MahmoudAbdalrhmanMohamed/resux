@@ -38,6 +38,29 @@ describe("enhancement files without the .client suffix", () => {
     expect(messages).toContain(".client.ts");
   }, 30000);
 
+  it("stays quiet for a helper a registered enhancement imports, and still warns for an orphan", async () => {
+    const root = await makeProject("helper", {
+      "pages/index.vue": page,
+      "enhancements/helpers.ts": "export const helper = 1;\n",
+      "enhancements/orphan.ts": "export const orphan = 1;\n",
+    });
+    // The specifier is absolute because a relative import from an enhancement file does not resolve in the generated
+    // client module today; that gap is separate from this warning and is noted on the pull request.
+    const helperSpecifier = path.join(root, "enhancements", "helpers").split(path.sep).join("/");
+    await writeFile(
+      path.join(root, "enhancements", "probe.client.ts"),
+      `import { helper } from ${JSON.stringify(helperSpecifier)};\nexport default defineClientEnhancement("probe", () => () => { void helper; });\n`,
+      "utf8",
+    );
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await buildProject(root, path.join(root, ".resux"));
+
+    const messages = warn.mock.calls.map((call) => String(call[0])).join("\n");
+    expect(messages).not.toContain("enhancements/helpers.ts");
+    expect(messages).toContain("enhancements/orphan.ts");
+  }, 30000);
+
   it("stays quiet for a correctly named enhancement", async () => {
     const root = await makeProject("ok", {
       "pages/index.vue": page,

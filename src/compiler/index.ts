@@ -5577,10 +5577,47 @@ async function discoverSkippedClientEnhancementFiles(root: string): Promise<stri
   for (const relativeDir of CLIENT_ENHANCEMENT_DIR_CANDIDATES) {
     files.push(...await discoverSupportTsFilesInDir(path.join(root, relativeDir)));
   }
-  return unique(files)
-    .map((file) => path.resolve(file))
-    .filter((file) => !isClientEnhancementSupportFile(file))
+  const all = unique(files).map((file) => path.resolve(file));
+  const registered = all.filter((file) => isClientEnhancementSupportFile(file));
+  const candidates = all.filter((file) => !isClientEnhancementSupportFile(file));
+  if (candidates.length === 0) {
+    return [];
+  }
+  // A helper module that a registered enhancement imports is not a mistake, so it stays quiet. Walk the local import
+  // graph from the registered files and treat everything it reaches as intentional.
+  const byResolvedPath = new Map<string, string>();
+  for (const file of all) {
+    byResolvedPath.set(stripScriptExtension(file), file);
+  }
+  const reached = new Set<string>();
+  const queue = [...registered];
+  while (queue.length > 0) {
+    const current = queue.shift() as string;
+    let source = "";
+    try {
+      source = await readFile(current, "utf8");
+    } catch {
+      continue;
+    }
+    for (const record of collectPackageImportsFromSource(source)) {
+      if (!record.specifier.startsWith(".") && !record.specifier.startsWith("/")) {
+        continue;
+      }
+      const resolved = stripScriptExtension(path.resolve(path.dirname(current), record.specifier));
+      const target = byResolvedPath.get(resolved);
+      if (target && !reached.has(target)) {
+        reached.add(target);
+        queue.push(target);
+      }
+    }
+  }
+  return candidates
+    .filter((file) => !reached.has(file))
     .sort((left, right) => normalizePath(left).localeCompare(normalizePath(right)));
+}
+
+function stripScriptExtension(file: string): string {
+  return file.replace(/\.[cm]?[tj]s$/, "");
 }
 
 async function discoverClientEnhancementFiles(root: string): Promise<string[]> {

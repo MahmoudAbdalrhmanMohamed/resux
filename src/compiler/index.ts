@@ -9,7 +9,7 @@ import { compileStyle, parse as parseSfc, type SFCStyleBlock } from "@vue/compil
 import vuePlugin from "@vitejs/plugin-vue";
 import ts from "typescript";
 import { collectH3ExportNames, warnUnsupportedHelperGlobals } from "./serverHelperDiagnostics.js";
-import { build as viteBuild } from "vite";
+import { build as viteBuild, type Plugin } from "vite";
 import { createResux } from "../core/resux.js";
 import { warnOnUnknownConfigKeys } from "../core/config.js";
 import { cspDirectiveSources } from "../head/utils.js";
@@ -970,6 +970,99 @@ async function ensureGeneratedDirs(outDir: string, _dev: boolean): Promise<void>
 }
 
 const VITE_ASSET_QUERY = /[?&]url(&|$)/;
+const UNSUPPORTED_SERVER_ASSET_QUERY = /[?&](raw|inline|worker|sharedworker)(?:&|$)/;
+
+function decodeAssetQuerySpecifier(value: string): string {
+  return value.includes("%3F") || value.includes("%26")
+    ? value.replace(/%3F/gi, "?").replace(/%26/g, "&")
+    : value;
+}
+
+function unsupportedServerAssetQueryError(specifier: string, suffix: string, importer?: string): Error {
+  const origin = importer ? ` (imported by ${path.relative(process.cwd(), importer)})` : "";
+  const error = new Error(
+    `Resux cannot build ${specifier}${origin} for the server: Vite's \`?${suffix}\` import suffix is resolved by the bundler and does not exist in the server build. `
+    + "Move this import into a client-only module (a .client.ts enhancement or a clientOnly package adapter) and read the value in the browser, "
+    + "or import the file with `?url` and fetch it at runtime."
+  ) as Error & { resuxUnsupportedAssetQuery?: boolean };
+  error.resuxUnsupportedAssetQuery = true;
+  return error;
+}
+
+async function findUnsupportedAssetQueryInProject(root: string): Promise<string | null> {
+  const skip = new Set(["node_modules", ".git", ".resux", ".output", "dist", "public", ".nuxt"]);
+  const queue = [root];
+  while (queue.length > 0) {
+    const dir = queue.shift()!;
+    let entries: Array<{ name: string; isDirectory: () => boolean; isFile: () => boolean }>;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        if (!skip.has(entry.name)) queue.push(path.join(dir, entry.name));
+        continue;
+      }
+      if (!entry.isFile() || !/\.(?:[cm]?[jt]sx?|vue|css|scss|sass|less|styl|stylus)$/i.test(entry.name)) continue;
+      const file = path.join(dir, entry.name);
+      let source: string;
+      try {
+        source = await readFile(file, "utf8");
+      } catch {
+        continue;
+      }
+      for (const match of decodeAssetQuerySpecifier(source).matchAll(/["'`]([^"'`\n]*[?&](?:raw|inline|worker|sharedworker)(?:&[^"'`\n]*)?)["'`]/g)) {
+        const suffix = /[?&](raw|inline|worker|sharedworker)/.exec(match[1]!)?.[1] ?? "raw";
+        return unsupportedServerAssetQueryError(match[1]!, suffix, file).message;
+      }
+    }
+  }
+  return null;
+}
+
+async function findUnresolvedAssetQueryInServerBundle(outDir: string): Promise<string | null> {
+  const bundleDir = path.join(outDir, "server-bundle");
+  const queue = [bundleDir];
+  while (queue.length > 0) {
+    const dir = queue.shift()!;
+    let entries: Array<{ name: string; isDirectory: () => boolean; isFile: () => boolean }>;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        queue.push(full);
+        continue;
+      }
+      if (!entry.isFile() || !/\.mjs$/.test(entry.name)) continue;
+      const code = decodeAssetQuerySpecifier(await readFile(full, "utf8"));
+      const match = /(?:from|import)\s*\(?\s*["']([^"'\n]*[?&](?:raw|inline|worker|sharedworker)(?:&[^"'\n]*)?)["']/.exec(code);
+      if (match) {
+        const suffix = /[?&](raw|inline|worker|sharedworker)/.exec(match[1]!)?.[1] ?? "raw";
+        return unsupportedServerAssetQueryError(match[1]!, suffix).message;
+      }
+    }
+  }
+  return null;
+}
+
+function serverAssetQueryGuard(): Plugin {
+  return {
+    name: "resux-server-asset-query-guard",
+    enforce: "pre",
+    resolveId(source: string, importer?: string) {
+      const decoded = decodeAssetQuerySpecifier(source);
+      const match = UNSUPPORTED_SERVER_ASSET_QUERY.exec(decoded);
+      if (!match) return null;
+      throw unsupportedServerAssetQueryError(decoded, match[1]!, importer);
+    }
+  };
+}
 
 async function buildServerBundle(root: string, outDir: string): Promise<void> {
   try {
@@ -978,6 +1071,7 @@ async function buildServerBundle(root: string, outDir: string): Promise<void> {
       configFile: false,
       publicDir: false,
       appType: "custom",
+      plugins: [serverAssetQueryGuard()],
       clearScreen: false,
       logLevel: "warn",
       build: {
@@ -1007,9 +1101,16 @@ async function buildServerBundle(root: string, outDir: string): Promise<void> {
       }
     });
   } catch (error) {
+    if ((error as { resuxUnsupportedAssetQuery?: boolean } | null)?.resuxUnsupportedAssetQuery) throw error;
+    if (error instanceof RangeError && /call stack/i.test(error.message)) {
+      const found = await findUnsupportedAssetQueryInProject(root);
+      if (found) throw new Error(found);
+    }
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`Vite server build failed. Ensure vite is installed. ${message}`);
   }
+  const unresolved = await findUnresolvedAssetQueryInServerBundle(outDir);
+  if (unresolved) throw new Error(unresolved);
 }
 
 async function buildClientAssets(

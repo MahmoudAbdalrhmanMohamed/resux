@@ -546,6 +546,22 @@ for(const name of __rxEvents){
   __rxCleanups.push(()=>document.removeEventListener(name,listener,useCapture));
 }
 __rxScheduleDeferredTargets();
+function __rxResumeAtLoad(){
+  if(typeof document.querySelector!=="function") return;
+  const marked=document.querySelector('[data-rx-resume-at-load="true"]');
+  if(!marked || !marked.hasAttribute("data-rx-page")) return;
+  const boot=()=>{
+    void __rxLoad().then(()=>{
+      const resume=globalThis.__RESUX_RESUME_PAGE_SCOPES__;
+      return typeof resume==="function" ? resume() : undefined;
+    }).then(()=>{
+      __rxCleanup();
+    }).catch(()=>{});
+  };
+  if(document.readyState==="complete") boot();
+  else window.addEventListener("load",boot,{once:true});
+}
+__rxResumeAtLoad();
 `;
   const deferred = options.deferEnhancements === true || options.deferVueIslands === true;
   return deferred ? source : withoutDeferredTargetCode(source);

@@ -5144,9 +5144,10 @@ async function renderElementAsync(
   }
 
   if (node.tag === "ResuxPage") {
-    return context.renderPage
-      ? `<span data-rx-page="">${await context.renderPage(context.suppressTeleportReservations)}</span>`
-      : "";
+    if (!context.renderPage) return "";
+    const resumeAtLoad = context.pageMeta?.resumeAtLoad === true;
+    const pageRootAttributes = resumeAtLoad ? " data-rx-resume-at-load=\"true\"" : "";
+    return `<span data-rx-page=""${pageRootAttributes}>${await context.renderPage(context.suppressTeleportReservations)}</span>`;
   }
 
   if (node.tag === "ResuxLayout") {

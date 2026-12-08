@@ -27,6 +27,7 @@ async function activateDeferredClientTarget(target) {
 function installResux() {
   globalThis.__RESUX_DISPATCH_RESUMED_EVENT__ = (eventName, event) => handleDelegatedEvent(eventName, event);
   globalThis.__RESUX_ACTIVATE_DEFERRED_TARGET__ = (target) => activateDeferredClientTarget(target);
+  globalThis.__RESUX_RESUME_PAGE_SCOPES__ = () => resumePageScopesAtLoad();
   globalThis.__RESUX_ACTIVATE_DEFERRED__ = (targetOrSelector) => {
     const target = resolveDeferredActivationTarget(targetOrSelector);
     return target ? activateDeferredClientTarget(target) : Promise.resolve(false);

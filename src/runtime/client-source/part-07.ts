@@ -428,6 +428,64 @@ function headEntryKey(tag, attrs) {
   return tag + ":" + JSON.stringify(normalized);
 }
 
+// Resumes still running, so a second trigger for the same scope joins the first instead of mounting it twice.
+const resumeInFlight = new Map();
+
+async function mountScope(scopeId, moduleId, serializedScope, payload) {
+  const component = await importComponent(moduleId, payload.modules, devImportRevision);
+  let record = scopeCache.get(scopeId);
+  if (!record) {
+    record = await component.createScope(serializedScope, payload.route);
+    scopeCache.set(scopeId, record);
+  }
+  await prepareSlotProviders(scopeId);
+  return { component: component, record: record };
+}
+
+// The one mount sequence. A scope is created against its server-rendered markup here, whether the trigger is a
+// reader interaction or a page that opted into resume-at-load. Callers own what happens after the mount.
+async function resumeScope(scopeId, moduleIdOverride) {
+  const payload = globalThis.__RESUX__;
+  const serializedScope = payload && payload.scopes ? payload.scopes[scopeId] : null;
+  if (!serializedScope) {
+    return null;
+  }
+  const moduleId = moduleIdOverride || serializedScope.moduleId;
+  if (!moduleId) {
+    return null;
+  }
+  // A second trigger while the first is still importing or creating the scope has to join that work: two createScope
+  // calls would leave two records and the cache holding whichever finished last, so a click during a resume-at-load
+  // could run its handler against a record the cache no longer holds.
+  const inFlight = resumeInFlight.get(scopeId);
+  if (inFlight) {
+    return inFlight;
+  }
+  const started = mountScope(scopeId, moduleId, serializedScope, payload);
+  resumeInFlight.set(scopeId, started);
+  try {
+    return await started;
+  } finally {
+    resumeInFlight.delete(scopeId);
+  }
+}
+
+// Resume-at-load trigger: every scope the page server-rendered, mounted through resumeScope() with no handler run.
+async function resumePageScopesAtLoad() {
+  const payload = globalThis.__RESUX__;
+  if (!payload || !payload.scopes) {
+    return;
+  }
+  for (const scopeId of Object.keys(payload.scopes)) {
+    try {
+      await resumeScope(scopeId);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error("[resux] Failed to resume scope " + scopeId + " at load: " + message, error);
+    }
+  }
+}
+
 async function handleDelegatedEvent(eventName, event) {
   const target = event.target && event.target.closest
     ? event.target.closest("[data-rx-on-" + eventName + "]")
@@ -468,13 +526,12 @@ async function handleDelegatedEvent(eventName, event) {
     return;
   }
   try {
-    const component = await importComponent(moduleId, payload.modules, devImportRevision);
-    let scopeRecord = scopeCache.get(scopeId);
-    if (!scopeRecord) {
-      scopeRecord = await component.createScope(payload.scopes[scopeId], payload.route);
-      scopeCache.set(scopeId, scopeRecord);
+    const resumed = await resumeScope(scopeId, moduleId);
+    if (!resumed) {
+      return;
     }
-    await prepareSlotProviders(scopeId);
+    const component = resumed.component;
+    const scopeRecord = resumed.record;
     const patches = await component.run(scopeRecord, handlerName, event, readEventLocals(target, eventName));
     const serialized = component.serialize(scopeRecord);
     payload.scopes[scopeId].props = serialized.props;

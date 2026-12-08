@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import { parseSvgText } from "./parser.js";
+import { parseSvgText, sanitizeSvgBody } from "./parser.js";
 import type { IconData } from "./types.js";
 
 export interface IconifyJsonIcon {
@@ -122,7 +122,7 @@ export function loadOfflineIcon(prefix: string, name: string): IconData | null {
     viewBox,
     width,
     height,
-    body: iconEntry.body,
+    body: parsed?.body ?? sanitizeSvgBody(iconEntry.body),
     path: parsed?.path,
     paths: parsed?.paths,
     fill: parsed?.fill,

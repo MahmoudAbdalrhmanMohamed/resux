@@ -500,6 +500,27 @@ function formatVariationSettings(
   return settings.length ? settings.join(", ") : null;
 }
 
+/**
+ * A family's `variable` option defines a CSS custom property, and a google family is a family like any other: the
+ * documented pattern is a google family with `variable: '--font-inter'` and a stylesheet that reads `var(--font-inter)`.
+ * Self-hosted families already get their rule from buildCustomFontStyles, so this covers the google ones.
+ */
+function buildFamilyVariableRule(families: ResuxFontFamilyInput[]): string {
+  const variables: string[] = [];
+  for (const family of families) {
+    const familyName = sanitizeFontFamilyName(family.name);
+    const variable = normalizeCssVariable(family.variable);
+    if (!familyName || !variable) continue;
+    const fallbackNames = (family.fallbacks || [])
+      .map((fallback) => sanitizeFontFamilyName(fallback))
+      .filter(Boolean)
+      .map((fallback) => `"${escapeCssString(`${familyName} fallback: ${fallback}`)}"`);
+    const stack = [`"${escapeCssString(familyName)}"`, ...fallbackNames];
+    variables.push(`${variable}: ${stack.join(", ")};`);
+  }
+  return variables.length ? `:root { ${variables.join(" ")} }` : "";
+}
+
 function buildCustomFontStyles(
   families: ResuxFontFamilyInput[],
   options: ResuxFontsModuleOptions,
@@ -816,6 +837,7 @@ export default /* @__PURE__ */ defineResuxModule<ResuxFontsModuleOptions>({
       }
 
       const combinedInitialCss = [
+        buildFamilyVariableRule(googleFamilies),
         customStyles.initialCss,
         ...fallbackRules,
       ].filter(Boolean).join("\n");

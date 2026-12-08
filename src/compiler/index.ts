@@ -17,6 +17,9 @@ import type { ResuxHooks } from "../core/hooks.js";
 import { ResuxModuleContainer, type ResuxModuleContext as CoreResuxModuleContext, type ResuxModuleContributions } from "../core/module-container.js";
 import { buildLocalePath, normalizeI18nRuntimeConfig, type ResuxI18nRuntimeConfig } from "../i18n/shared.js";
 import { withResuxKitContext } from "../kit/index.js";
+import { DEFAULT_CUSTOM_COLLECTIONS_DIR } from "../icons/constants.js";
+import { resolveIconSync } from "../icons/resolver.js";
+import type { ResuxIconsConfig } from "../icons/types.js";
 import { isPathWithinBoundary } from "../security/path-boundary.js";
 import { isHalalScannedJsonFile } from "../halal-core/scanner/scanContent.js";
 import {
@@ -430,6 +433,7 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
     const { config: runtimeConfig, moduleContainer } = await readRuntimeConfig(absoluteRoot, absoluteOut, hooks);
     const contributions = moduleContainer.contributions;
     await hooks.callHook("config:resolved", { rootDir: absoluteRoot, buildDir: absoluteOut, config: runtimeConfig });
+    setCompileIconsConfig(readCompileIconsConfig(runtimeConfig, absoluteRoot));
     await hooks.callHook("app:resolve", { appRoot: absoluteRoot, outDir: absoluteOut });
 
     const routeRules = createRouteRules(runtimeConfig);
@@ -2057,6 +2061,10 @@ function compileTemplateNode(
     state.activeLocals.splice(state.activeLocals.length - addedLocals, addedLocals);
   }
 
+  if (MEDIA_ICON_TAGS.has(element.tag)) {
+    attachCompiledIcon(element, state.file);
+  }
+
   return element;
 }
 
@@ -2208,6 +2216,67 @@ function validateMediaNumberListAttribute(
 // accident, so the build says so once per source location. A name that arrives through a binding is not knowable at
 // compile time, so nothing is reported for it.
 const MEDIA_ICON_TAGS = new Set(["ResuxIcon", "Icon", "NuxtIcon"]);
+
+// The icons module extends runtime config with its normalized options, so the compiler reads them back here and
+// resolves a statically named <Icon> while the template model is being built. Resolving here is what makes the icon
+// real markup: the runtime renderer reads `iconData` off the node, so nothing is looked up in the browser and no
+// filesystem call happens at render time.
+let compileIconsConfig: ResuxIconsConfig | null = null;
+const warnedUnresolvedIcons = new Set<string>();
+
+export function setCompileIconsConfig(config: ResuxIconsConfig | null | undefined): void {
+  compileIconsConfig = config && typeof config === "object" ? config : null;
+}
+
+function readCompileIconsConfig(config: Record<string, unknown>, appRoot: string): ResuxIconsConfig | undefined {
+  // The icons module extends `runtimeConfig.public.icons`, and the config object here is the app config that holds it.
+  const appRuntimeConfig = (config as { runtimeConfig?: { public?: Record<string, unknown> } }).runtimeConfig;
+  const icons = appRuntimeConfig?.public?.icons ?? (config as { public?: Record<string, unknown> }).public?.icons;
+  if (!icons || typeof icons !== "object") {
+    return undefined;
+  }
+  // The build resolves icons from the app's own directory, not from wherever the compiler happened to be started.
+  const resolved = { ...(icons as ResuxIconsConfig) };
+  resolved.customCollectionsDir = path.resolve(appRoot, resolved.customCollectionsDir || DEFAULT_CUSTOM_COLLECTIONS_DIR);
+  return resolved;
+}
+
+/** Attaches the resolved icon to a statically named <Icon>; a name that arrives through a binding is left to the runtime. */
+function attachCompiledIcon(element: ElementTemplateNode, file: string): void {
+  if (!compileIconsConfig) {
+    return;
+  }
+  const hasDynamicName = element.attrs.some(
+    (attr) => attr.kind === "dynamic" && (attr.name === "name" || attr.name === "icon"),
+  );
+  if (hasDynamicName) {
+    return;
+  }
+  const nameAttr = element.attrs.find(
+    (attr) => attr.kind === "static" && (attr.name === "name" || attr.name === "icon") && attr.value.trim(),
+  );
+  if (!nameAttr) {
+    return;
+  }
+  const name = nameAttr.value.trim();
+  const data = resolveIconSync(name, compileIconsConfig);
+  if (data) {
+    element.iconData = data;
+    return;
+  }
+  // A page of placeholder circles and a green build is the worst outcome, so an icon that cannot be resolved says so.
+  const key = `${file}:${name}`;
+  if (warnedUnresolvedIcons.has(key)) {
+    return;
+  }
+  warnedUnresolvedIcons.add(key);
+  if (typeof console !== "undefined" && typeof console.warn === "function") {
+    const dir = compileIconsConfig.customCollectionsDir || "./assets/icons";
+    console.warn(
+      `[resux] Warning: icon "${name}" could not be resolved, so <${element.tag}> renders the placeholder icon (${file}). Install the collection package (@iconify-json/<collection>) or add the SVG under ${dir}.`,
+    );
+  }
+}
 const warnedIconLocations = new Set<string>();
 
 function warnOnNamelessIcon(

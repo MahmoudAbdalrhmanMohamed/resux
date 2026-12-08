@@ -569,6 +569,8 @@ export interface ElementTemplateNode {
   slotsId?: string;
   /** Parent template locals the slot content reads (captured by value for resume). */
   slotLocals?: string[];
+  /** An icon the compiler resolved at build time from a static name; the renderer uses it instead of the registry. */
+  iconData?: IconData;
 }
 
 export type SlotParam =
@@ -6417,12 +6419,16 @@ function renderResuxIcon(node: ElementTemplateNode, context: RenderTemplateConte
   const unstyled = readBooleanProp(props.unstyled, false);
   const className = stringifyAttributeValue("class", props.class ?? "").trim();
   const customStyle = stringifyAttributeValue("style", props.style ?? "").trim();
-  const registryData = iconRegistry[iconName];
+  const registryData = node.iconData ?? iconRegistry[iconName];
   const data: IconData = registryData ?? {
     path: "M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2S2 6.477 2 12s4.477 10 10 10zm0-2a8 8 0 1 1 0-16 8 8 0 0 1 0 16z",
     opacity: ".35",
     viewBox: "0 0 24 24"
   };
+  // The same mode the client component reads: the prop first, then the icons module option, then an svg.
+  const iconsModeOption = (context.runtimeConfig as { public?: { icons?: { mode?: string } } } | undefined)
+    ?.public?.icons?.mode;
+  const iconMode = String(props.mode ?? iconsModeOption ?? "svg").trim().toLowerCase();
   const sizeStyle = iconSize
     ? `font-size: ${iconSize}; width: ${iconSize}; height: ${iconSize};`
     : "";
@@ -6446,7 +6452,8 @@ function renderResuxIcon(node: ElementTemplateNode, context: RenderTemplateConte
   }
   appendStyleScopeAttribute(attrs, context.styleScopeId);
 
-  const paths = (data.paths?.length ? data.paths : [{ d: data.path || "", opacity: data.opacity }])
+  const bodyMarkup = data.body ? data.body : "";
+  const paths = bodyMarkup ? "" : (data.paths?.length ? data.paths : [{ d: data.path || "", opacity: data.opacity }])
     .map((entry) => {
       const pathAttrs = [
         `d="${escapeAttribute(entry.d)}"`,
@@ -6478,8 +6485,66 @@ function renderResuxIcon(node: ElementTemplateNode, context: RenderTemplateConte
   if (data.clipRule) svgAttrs.push(`clip-rule="${escapeAttribute(data.clipRule)}"`);
   if (data.opacity && data.paths?.length) svgAttrs.push(`opacity="${escapeAttribute(data.opacity)}"`);
 
-  const svgInside = `<svg ${svgAttrs.join(" ")}>${paths}</svg>`;
+  if (iconMode === "css") {
+    // A mask span instead of an svg: the glyph comes from CSS, so the element carries no icon markup at all.
+    const cssSize = iconSize || "1em";
+    const maskUri = `url('data:image/svg+xml;utf8,${encodeIconDataUri(iconSvgMarkupForMask(data, iconColor))}') no-repeat 50% 50%`;
+    const maskStyle = [
+      `width: ${cssSize}`,
+      `height: ${cssSize}`,
+      "display: inline-block",
+      "background-color: currentColor",
+      `mask: ${maskUri}`,
+      `-webkit-mask: ${maskUri}`,
+      "mask-size: 100% 100%",
+      "-webkit-mask-size: 100% 100%",
+    ].join("; ");
+    const cssClasses = [unstyled ? className : ["resux-icon", "resux-icon--css", className].filter(Boolean).join(" ")]
+      .filter(Boolean)
+      .join(" ");
+    const cssAttrs: string[] = [];
+    if (cssClasses) cssAttrs.push(`class="${escapeAttribute(cssClasses)}"`);
+    cssAttrs.push(`data-icon-name="${escapeAttribute(iconName)}"`);
+    if (!registryData) cssAttrs.push('data-icon-fallback="true"');
+    cssAttrs.push('aria-hidden="true"');
+    cssAttrs.push(`style="${escapeAttribute([maskStyle, colorStyle, customStyle].filter(Boolean).join("; "))}"`);
+    appendStyleScopeAttribute(cssAttrs, context.styleScopeId);
+    return `<span ${cssAttrs.join(" ")}></span>`;
+  }
+
+  const svgInside = `<svg ${svgAttrs.join(" ")}>${bodyMarkup || paths}</svg>`;
   return `<span ${attrs.join(" ")}>${svgInside}</span>`;
+}
+
+/** The standalone svg a css mask needs: the icon has to survive on its own as an image, outside the page's css. */
+function iconSvgMarkupForMask(data: IconData, iconColor: string): string {
+  const viewBox = data.viewBox || "0 0 24 24";
+  if (data.body) {
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}">${data.body}</svg>`;
+  }
+  const paths = (data.paths?.length ? data.paths : [{ d: data.path || "", opacity: data.opacity }])
+    .map((entry) => {
+      const entryAttrs = [`d="${entry.d}"`];
+      if (entry.opacity) entryAttrs.push(`opacity="${entry.opacity}"`);
+      if (entry.fill && !iconColor) entryAttrs.push(`fill="${entry.fill}"`);
+      if (entry.stroke) entryAttrs.push(`stroke="${entry.stroke}"`);
+      if (entry.strokeWidth) entryAttrs.push(`stroke-width="${entry.strokeWidth}"`);
+      if (entry.strokeLinecap) entryAttrs.push(`stroke-linecap="${entry.strokeLinecap}"`);
+      if (entry.strokeLinejoin) entryAttrs.push(`stroke-linejoin="${entry.strokeLinejoin}"`);
+      return `<path ${entryAttrs.join(" ")}/>`;
+    })
+    .join("");
+  const fill = iconColor ? "currentColor" : (data.fill || "currentColor");
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" fill="${fill}">${paths}</svg>`;
+}
+
+function encodeIconDataUri(svg: string): string {
+  return encodeURIComponent(svg.trim().replaceAll(/\s+/g, " "))
+    .replaceAll("%20", " ")
+    .replaceAll("%3D", "=")
+    .replaceAll("%3A", ":")
+    .replaceAll("%2F", "/")
+    .replaceAll("%22", "'");
 }
 
 function renderResuxPicture(

@@ -20,6 +20,13 @@ describe("useGlobalState and apiURL are importable from the package", () => {
     expect(typeof root.$fetch).toBe("function");
   });
 
+  it("names the composable when it is called outside a setup context", async () => {
+    const runtime = (await import("resuxjs/runtime")) as Record<string, any>;
+    expect(() => runtime.$fetch("/api/status")).toThrow(/\$fetch\(\) is only available/);
+    expect(() => runtime.apiURL("/api/status")).toThrow(/apiURL\(\) is only available/);
+    expect(() => runtime.useGlobalState("session")).toThrow(/useGlobalState\(\) is only available/);
+  });
+
   it("a page calls the imported functions the way the docs show", async () => {
     const { useGlobalState, apiURL } = (await import("resuxjs/runtime")) as Record<string, any>;
     const page = defineComponent({

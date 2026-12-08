@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+### Added
+
+- `useGlobalState`, `apiURL` and `$fetch` are exported from `resuxjs/runtime` and from the package root, so the imports in the reference docs resolve instead of failing the client build with `MISSING_EXPORT`. All three are runtime built-in globals that the compiler already auto-imports, so a project that exports its own `$fetch`, `apiURL` or `useGlobalState` now gets the build's collision warning: the built-in wins and the project's export has to be imported explicitly.
+
 ### Changed
 
 - The runtime size budget measures the code that ships. `distRuntimeTotalBytes`, the whole `dist/runtime` directory, is still printed by the runtime report and labelled as including source maps, but it is no longer budgeted: on `2eb2d25` it read 1,918,668 bytes and 1,097,350 of those were source maps, and the ceiling had been raised from 1,500,000 to 1,920,000 across fifteen commits to stay above them. The binding guards are `distRuntimeJavaScriptBytes`, which counts the built runtime JavaScript, and `distRuntimeDeclarationBytes`, tightened from 400,000 to 50,000, a real ceiling for the 44,097 bytes it covers today.

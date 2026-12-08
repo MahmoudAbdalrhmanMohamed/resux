@@ -4,7 +4,9 @@ export default defineResuxConfig({
   },
   modules: [
     "resux:security",
-    "resux:performance"
+    "resux:performance",
+    // Self-hosts the font families the app declares; autoScan: false turns it off.
+    "resuxjs/fonts"
   ],
   app: {
     head: {

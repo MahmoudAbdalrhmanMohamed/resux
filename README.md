@@ -197,13 +197,13 @@ Deep reference: https://mahmoudabdalrhmanmohamed.github.io/resux-docs/icons/
 
 ## Fonts (`resuxjs/fonts`)
 
-The first-party fonts module provides an integrated font engine with zero-config automatic scanning, Fontaine-based zero-CLS fallback metrics, local self-hosting, and semantic weight resolution:
+The first-party fonts module scans your app for the fonts it uses, self-hosts them, and adds Fontaine-based zero-CLS fallback metrics, semantic weight resolution and local family support:
 
 ```ts
 export default defineResuxConfig({
   modules: [
     ['resuxjs/fonts', {
-      autoScan: true, // Automatically scan CSS and self-host fonts with fontless
+      autoScan: true, // Scan app CSS and templates for font-family declarations and self-host them
       families: [
         {
           name: 'Inter',
@@ -218,11 +218,18 @@ export default defineResuxConfig({
 ```
 
 Key capabilities:
+- **Scanning and self-hosting (`autoScan`):** the build reads `font-family` declarations in `assets/`, `app/`, `components/`, `layouts/`, `pages/` and `public/` (`.css` files and `.vue` files, including `<style>` blocks and inline `style` attributes), resolves each family through the configured providers (Google Fonts by default), downloads the files once into a cache, and writes them to `public/_resux/fonts` with `@font-face` rules in the page head. Both the dev server and the build serve those files from your origin, so the browser never requests the font from a third party. The scan runs during `npm install` too, because `prepare` runs `resux prepare`, so the first download is paid at install time and the build after it reads the cache.
+- **A family that cannot be fetched fails the build:** the message names the family, the file and line that declare it, and the ways out: self-host it with `provider: 'local'` and `src`, add it to `scan.ignore`, or turn `autoScan` off. `scan.onError: 'warn'` builds anyway and keeps a runtime Google Fonts link for that family.
+- **Left alone:** generic stacks (`sans-serif`, `system-ui`, …), operating-system fonts (`Segoe UI`, `Helvetica`, …), `var(--font-…)` values, families that already declare their own `@font-face` rules, and families you list in `families` or `scan.ignore`.
+- **Cache:** downloads are cached in `node_modules/.cache/resux-fonts` (set `scan.cacheDir` to move it), so a rebuild reads the cache instead of the network. Delete that directory to force a fresh download.
+- **Licences travel with the files:** every self-hosted family gets its licence text next to it as `public/_resux/fonts/<family>-LICENSE.txt`, fetched from the provider (Google Fonts publishes one per family in the google/fonts repository, including the copyright line). A provider that publishes no licence text gets a file naming the family, the provider and where its terms live, and the build says so. A licence the provider does publish but this build cannot find fails the build, naming the family, every path it tried and `scan.onLicenceMissing: 'warn'` as the way to ship without the text. `fonts.json` records the provider, the exact source URLs, the fetch time and the licence file for each family.
+- **`public/_resux/fonts` is generated:** the starter templates scaffold with `public/_resux` in `.gitignore`, and `resux check` treats it as a required entry, so an app created before the scan existed gets a warning until `resux check --fix` appends it. Commit it deliberately if you want the files in the repository.
 - **Zero-CLS Metric Overrides:** Integrates `fontaine` to calculate and emit `@font-face` fallback rules with `size-adjust`, `ascent-override`, and `descent-override` matching your primary font to eliminate Cumulative Layout Shift (CLS).
-- **Zero-Config Scanning (`autoScan`):** Automatically detects `font-family` declarations across CSS and templates via `fontless`.
 - **Semantic Named Weights:** Normalizes weights like `thin`, `light`, `regular`, `semibold`, `bold`, `black` to numeric values.
 - **Variable Font Axes:** Support for variable font axis configurations (`axes: { wght: 700, wdth: 100 }`).
 - **Provider Support:** Seamlessly supports Google Fonts, local self-hosted files, and custom font providers.
+
+Scanning requests a variable weight range (`100 900`) for each discovered family and the `latin` subset; set `defaults.weights`, `defaults.styles` and `defaults.subsets` to change that, for example `subsets: ['latin', 'arabic']`.
 
 Deep reference: https://mahmoudabdalrhmanmohamed.github.io/resux-docs/fonts/
 

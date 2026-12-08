@@ -137,6 +137,7 @@ const REQUIRED_GITIGNORE_ENTRIES = [
   ".output",
   "dist",
   "node_modules",
+  "public/_resux",
   ".env",
   ".env.*",
   "!.env.example",

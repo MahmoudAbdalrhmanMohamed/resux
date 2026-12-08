@@ -1,4 +1,11 @@
 import { defineResuxModule } from "../kit/index.js";
+import {
+  createProviderResolver,
+  emitScannedFonts,
+  scanFontDeclarations,
+  scannedFontRequest,
+  type FontScanConfig,
+} from "./scan.js";
 
 // fontaine and fontless are build-time libraries. Static imports made every
 // runtime import of this entry (for example `googleFont` in a page) require them
@@ -83,8 +90,15 @@ export interface ResuxFontFamilyInput {
 
 
 export interface ResuxFontsModuleOptions {
-  /** Enable automatic CSS/template font scanning via fontless. Defaults to true. */
+  /**
+   * Scan the app's CSS and templates for `font-family` declarations and self-host what they use. Defaults to true.
+   * A discovered family is resolved through the configured providers, downloaded once, and served from
+   * `public/_resux/fonts`; a family that cannot be fetched fails the build unless `scan.onError` says otherwise.
+   */
   autoScan?: boolean;
+
+  /** How scanning treats a discovered family: which to leave alone, where to cache, and whether a failure stops the build. */
+  scan?: FontScanConfig;
 
   /** Global font defaults across all resolved families */
   defaults?: {
@@ -760,6 +774,59 @@ function mapConfiguredFamilyToFontless(family: ResuxFontFamilyInput): any[] {
   }];
 }
 
+/**
+ * Scanning runs in Resux's own pipeline. The compiler turns `<style>` blocks into component CSS and ships `assets/`
+ * and `public/` as static files, so fontless' Vite transform never sees an app's `font-family` declaration. This walks
+ * those sources instead, resolves each family through the providers the project enabled, and emits the files into
+ * `public/_resux/fonts`, where the dev server and the build both serve them.
+ */
+const FONT_SCAN_VERSION = "1";
+
+async function selfHostScannedFonts(
+  options: ResuxFontsModuleOptions,
+  resux: { rootDir?: string },
+  configuredFamilies: ResuxFontFamilyInput[],
+): Promise<{ css: string; unresolved: ResuxFontFamilyInput[] }> {
+  const rootDir = typeof resux.rootDir === "string" ? resux.rootDir : "";
+  if (!rootDir || options.autoScan === false) {
+    return { css: "", unresolved: [] };
+  }
+
+  const scanConfig: FontScanConfig = options.scan ?? {};
+  const discovered = await scanFontDeclarations(rootDir, {
+    ignore: scanConfig.ignore,
+    configured: configuredFamilies
+      .map((family) => sanitizeFontFamilyName(family.name))
+      .filter(Boolean),
+  });
+  if (discovered.length === 0) {
+    return { css: "", unresolved: [] };
+  }
+
+  const { resolve, fingerprint } = await createProviderResolver(
+    options.providers as Record<string, unknown> | undefined,
+  );
+  const result = await emitScannedFonts({
+    rootDir,
+    families: discovered,
+    resolve,
+    fingerprint,
+    version: FONT_SCAN_VERSION,
+    request: scannedFontRequest(options.defaults, (value) => normalizeWeight(value as number | string)),
+    cacheDir: scanConfig.cacheDir,
+    onError: scanConfig.onError,
+    onLicenceMissing: scanConfig.onLicenceMissing,
+    // A build that self-hosts fonts says which families it wrote, so the work is visible rather than assumed.
+    log: (message: string) => console.log(message),
+  });
+
+  return {
+    css: result.css,
+    // A family the scan could not self-host keeps the runtime stylesheet link the app had before.
+    unresolved: result.unresolved.map((name) => ({ name, provider: "google" as const })),
+  };
+}
+
 export default /* @__PURE__ */ defineResuxModule<ResuxFontsModuleOptions>({
   defaults: {
     google: [],
@@ -834,13 +901,28 @@ export default /* @__PURE__ */ defineResuxModule<ResuxFontsModuleOptions>({
       }
     }
 
+    // Scanning only runs for a real app root. Keeping the no-op branch synchronous matters: a mock context without a
+    // root (and the runtime import of this module in a page) must not defer the head this module registers.
+    const canScan = options.autoScan !== false
+      && typeof (resux as { rootDir?: unknown }).rootDir === "string"
+      && Boolean((resux as { rootDir?: string }).rootDir);
+    const scanned = canScan
+      ? await selfHostScannedFonts(
+        options,
+        resux as unknown as { rootDir?: string },
+        [...configuredFamilies, ...legacyGoogleFamilies],
+      )
+      : { css: "", unresolved: [] as ResuxFontFamilyInput[] };
+
     const googleFamilies = [
       ...legacyGoogleFamilies,
       ...configuredFamilies.filter((family) => resolveProvider(family) === "google"),
     ];
+    // Families the scan could not self-host keep a runtime stylesheet link instead of a local file.
+    const runtimeGoogleFamilies = [...googleFamilies, ...scanned.unresolved];
     const customFamilies = configuredFamilies.filter((family) => resolveProvider(family) !== "google");
 
-    if (!googleFamilies.length && !customFamilies.length) {
+    if (!runtimeGoogleFamilies.length && !customFamilies.length && !scanned.css) {
       return;
     }
 
@@ -861,7 +943,7 @@ export default /* @__PURE__ */ defineResuxModule<ResuxFontsModuleOptions>({
         lazy: [],
       };
 
-      for (const family of googleFamilies) {
+      for (const family of runtimeGoogleFamilies) {
         groups[resolveFamilyStrategy(family, options)].push(family);
       }
 
@@ -869,7 +951,7 @@ export default /* @__PURE__ */ defineResuxModule<ResuxFontsModuleOptions>({
       const headScripts: Array<Record<string, string>> = [];
       const headNoscripts: Array<Record<string, unknown>> = [];
 
-      if (googleFamilies.length > 0 && options.preconnect !== false) {
+      if (runtimeGoogleFamilies.length > 0 && options.preconnect !== false) {
         headLinks.push(
           { rel: "preconnect", href: "https://fonts.googleapis.com" },
           { rel: "preconnect", href: "https://fonts.gstatic.com", crossorigin: "" },
@@ -891,6 +973,7 @@ export default /* @__PURE__ */ defineResuxModule<ResuxFontsModuleOptions>({
       const combinedInitialCss = [
         buildFamilyVariableRule(googleFamilies),
         customStyles.initialCss,
+        scanned.css,
         ...fallbackRules,
       ].filter(Boolean).join("\n");
 

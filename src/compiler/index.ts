@@ -642,6 +642,9 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
     const components = allFiles.map((file) => compiledByFile.get(file)!);
     const layouts = layoutFiles.map((file) => compiledByFile.get(file)!);
     const plugins = unique(pluginFiles).sort((left, right) => normalizePath(left).localeCompare(normalizePath(right))).map((file, pluginIndex) => {
+      if (!clientEnhancementFileSet.has(normalizePath(path.resolve(file)))) {
+        assertPluginExportShape(file, absoluteRoot);
+      }
       const compiled = compilePluginFile(file, pluginIndex, absoluteOut, cacheBust);
       const mode = pluginModeByFile.get(file);
       if (mode) {
@@ -4879,6 +4882,36 @@ function supportFileMode(file: string): "all" | "server" | "client" {
 function supportFileBaseName(file: string): string {
   const extensionStripped = path.basename(file).replace(/\.[cm]?[tj]s$/, "");
   return extensionStripped.replace(/(?:\.global|\.client|\.server)+$/, "");
+}
+
+// A plugin is a function the runtime calls with the app. An object export (the shape people reach for first,
+// defineResuxPlugin({ name, setup })) only fails later, at render time, with "plugin is not a function" and no
+// file named. Refuse it at build time and say which file it is and which form works.
+function assertPluginExportShape(file: string, root: string): void {
+  const source = ts.sys.readFile(file);
+  if (!source) return;
+  const scriptKind = /\.[cm]?tsx$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, scriptKind);
+  let exported: ts.Expression | undefined;
+  for (const statement of sourceFile.statements) {
+    if (ts.isExportAssignment(statement) && !statement.isExportEquals) {
+      exported = statement.expression;
+      break;
+    }
+  }
+  if (!exported) return;
+  let shape: string | null = null;
+  if (ts.isObjectLiteralExpression(exported)) {
+    shape = "an object";
+  } else if (ts.isCallExpression(exported) && exported.arguments[0] && ts.isObjectLiteralExpression(exported.arguments[0]!)) {
+    shape = `an object passed to ${exported.expression.getText(sourceFile)}`;
+  }
+  if (!shape) return;
+  const relative = normalizePath(path.relative(root, file));
+  throw new Error(
+    `Resux plugin ${relative} exports ${shape}, so the app would fail at render time with "plugin is not a function". `
+    + "defineResuxPlugin expects a function that receives the app: export default defineResuxPlugin((app) => { ... })."
+  );
 }
 
 function compilePluginFile(file: string, index: number, outDir: string, cacheBust?: string): CompiledPlugin {

@@ -388,6 +388,67 @@ const SUPPORT_CLIENT_RUNTIME_HELPERS = [
   "useClientEnhancement",
 ] as const;
 
+// Names the generated component setup destructures from the runtime context. A project auto-import that collides with
+// one of these keeps the runtime name: the built-in wins and the project export must be imported explicitly.
+const COMPONENT_SETUP_GLOBALS = [
+  "ref",
+  "reactive",
+  "computed",
+  "watch",
+  "watchEffect",
+  "readonly",
+  "toRef",
+  "toRefs",
+  "unref",
+  "isRef",
+  "isReactive",
+  "isReadonly",
+  "nextTick",
+  "useState",
+  "useGlobalState",
+  "useAsyncData",
+  "useRoute",
+  "useRouter",
+  "useHead",
+  "useSeoMeta",
+  "useRuntimeConfig",
+  "useResuxApp",
+  "useResuxImage",
+  "apiURL",
+  "useFetch",
+  "$fetch",
+  "useError",
+  "clearError",
+  "showError",
+  "createError",
+  "useLazyPackage",
+  "useClientPackage",
+  "usePackageReady",
+  "defineLazyPackage",
+  "defineClientOnlyPackage",
+  "definePackageAdapter",
+  "defineClientEnhancement",
+  "useClientEnhancement",
+  "onMounted",
+  "definePageMeta",
+  "defineProps",
+  "defineEmits",
+  "defineExpose",
+  "defineSlots",
+  "defineOptions",
+  "defineModel",
+  "useLocalePath",
+  "useSwitchLocalePath",
+  "useI18n",
+  "useAeo",
+  "useDevice",
+  "$device",
+  "importComponent",
+  "scopeCache",
+  "devImportRevision",
+  "applyPatches",
+] as const;
+
 const CLIENT_ENHANCEMENT_DIR_CANDIDATES = [
   "client-enhancements",
   "enhancements",
@@ -521,11 +582,20 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
       idByFile.set(file, `m${index++}`);
     }
 
+    const componentAutoImportDirs = unique([
+      path.join(absoluteRoot, "composables"),
+      path.join(absoluteRoot, "utils"),
+      path.join(absoluteRoot, "shared"),
+      ...contributions.importDirs.map((dir) => path.resolve(absoluteRoot, dir))
+    ]);
+    const componentAutoImports = await discoverAutoImportsFromDirs(absoluteRoot, componentAutoImportDirs);
+    warnAboutRuntimeBuiltinCollisions(componentAutoImports);
     for (const file of allFiles) {
       const component = await compileVueFile(file, {
         id: idByFile.get(file)!,
         name: inferComponentName(absoluteRoot, file, componentDirs),
-        outDir: absoluteOut
+        outDir: absoluteOut,
+        autoImports: componentAutoImports
       });
       compiledByFile.set(file, component);
       await writeFile(path.join(absoluteOut, "server", `${component.id}.mjs`), component.serverSource, "utf8");
@@ -1220,17 +1290,18 @@ async function writeClientEnhancementManifests(
   }
 }
 
-export async function compileVueFile(file: string, options: { id: string; name?: string; outDir?: string }): Promise<CompiledComponent> {
+export async function compileVueFile(file: string, options: { id: string; name?: string; outDir?: string; autoImports?: Array<{ from: string; name: string }> }): Promise<CompiledComponent> {
   const source = await readFile(file, "utf8");
   return compileVueSource(source, {
     file,
     id: options.id,
     name: options.name ?? pascalCase(path.basename(file, ".vue")),
-    outDir: options.outDir
+    outDir: options.outDir,
+    autoImports: options.autoImports
   });
 }
 
-export function compileVueSource(source: string, options: { file: string; id: string; name: string; outDir?: string }): CompiledComponent {
+export function compileVueSource(source: string, options: { file: string; id: string; name: string; outDir?: string; autoImports?: Array<{ from: string; name: string }> }): CompiledComponent {
   const parsed = parseSfc(source, { filename: options.file });
   const descriptor = parsed.descriptor;
 
@@ -1238,7 +1309,7 @@ export function compileVueSource(source: string, options: { file: string; id: st
     throw new ResuxCompileError("Resux components need a <template> block.", locationFromOffset(options.file, source, 0));
   }
 
-  const script = descriptor.scriptSetup?.content ?? "";
+  const script = withAutoImportedNames(descriptor.scriptSetup?.content ?? "", options.file, options.autoImports ?? [], descriptor.template.content);
   const templateBindings = inferTemplateBindings(script, options.file);
   const template = compileTemplate(descriptor.template.content, options.file, templateBindings.refs, templateBindings.refProperties);
   const analysis = analyzeScript(script, options.file, template.inlineHandlers);
@@ -3889,7 +3960,7 @@ function createComponentModuleSource(options: {
     importsText,
     `const __template = ${JSON.stringify(options.template, null, 2)};`,
     `async function __rx_setup(__ctx) {`,
-    `const { ref, reactive, computed, watch, watchEffect, readonly, toRef, toRefs, unref, isRef, isReactive, isReadonly, nextTick, useState, useGlobalState, useAsyncData, useRoute, useRouter, useHead, useSeoMeta, useRuntimeConfig, useResuxApp, useResuxImage, apiURL, useFetch, $fetch, useError, clearError, showError, createError, useLazyPackage, useClientPackage, usePackageReady, defineLazyPackage, defineClientOnlyPackage, definePackageAdapter, defineClientEnhancement, useClientEnhancement, onMounted, definePageMeta, defineProps, defineEmits, defineExpose, defineSlots, defineOptions, defineModel, useLocalePath, useSwitchLocalePath, useI18n, useAeo, useDevice, $device, importComponent, scopeCache, devImportRevision, applyPatches } = __ctx;`,
+    `const { ${COMPONENT_SETUP_GLOBALS.join(", ")} } = __ctx;`,
     options.analysis.setupBody,
     `const __rx_expressions = {`,
     expressionClosures,
@@ -4951,6 +5022,57 @@ function createSupportModuleAutoImportPrefix(
   }
 
   return `${lines.join("\n")}\n`;
+}
+
+// composables/, utils/ and shared/ are declared as globals by the generated import declarations, so a component that
+// uses one without importing it must get the import from the compiler. Names the component declares itself, and names
+// that collide with the runtime setup globals, are left alone.
+// A project export whose name is also a runtime setup global is skipped: the built-in wins. Without a warning the page
+// builds and renders while the project's own export is never called, so the build names both sides of the collision.
+function warnAboutRuntimeBuiltinCollisions(autoImports: Array<{ from: string; name: string }>): void {
+  const runtimeNames = new Set<string>(COMPONENT_SETUP_GLOBALS as readonly string[]);
+  const reported = new Set<string>();
+  for (const entry of autoImports) {
+    if (!runtimeNames.has(entry.name) || reported.has(entry.name)) {
+      continue;
+    }
+    reported.add(entry.name);
+    if (typeof console !== "undefined" && typeof console.warn === "function") {
+      console.warn(
+        `[resux] Warning: ${entry.from} exports "${entry.name}", which collides with the runtime built-in "${entry.name}". The built-in wins and the export is not auto-imported; import it explicitly to use your own.`,
+      );
+    }
+  }
+}
+
+function withAutoImportedNames(
+  script: string,
+  file: string,
+  autoImports: Array<{ from: string; name: string }>,
+  templateSource = "",
+): string {
+  if (!script || autoImports.length === 0) {
+    return script;
+  }
+  const projectRoot = findProjectRoot(file);
+  const declared = collectSupportModuleTopLevelBindings(file, script);
+  const runtimeNames = new Set<string>(COMPONENT_SETUP_GLOBALS as readonly string[]);
+  const taken = new Set<string>();
+  const lines: string[] = [];
+  for (const entry of autoImports) {
+    const name = entry.name;
+    if (declared.has(name) || taken.has(name) || runtimeNames.has(name)) {
+      continue;
+    }
+    const usage = new RegExp(`(?<![\\w$])${name.replace(/\$/g, "\\$")}(?![\\w$])`);
+    if (!usage.test(script) && !usage.test(templateSource)) {
+      continue;
+    }
+    const absolute = path.resolve(projectRoot, entry.from).replace(/\.[cm]?[tj]s$/, "");
+    lines.push(`import { ${name} } from ${JSON.stringify(relativeImportPath(path.dirname(file), absolute))};`);
+    taken.add(name);
+  }
+  return lines.length ? `${lines.join("\n")}\n${script}` : script;
 }
 
 function collectSupportModuleTopLevelBindings(file: string, source: string): Set<string> {

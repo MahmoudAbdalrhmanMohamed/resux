@@ -19,6 +19,8 @@ export interface ResuxCompileVueSourceOptions {
   name: string;
   /** Enables development-only compiler diagnostics. */
   dev?: boolean;
+  /** Project exports declared as globals by the generated import declarations. */
+  autoImports?: Array<{ from: string; name: string }>;
 }
 
 export function compileVueSource(
@@ -38,6 +40,7 @@ export function compileVueSource(
         file: options.file,
         id: options.id,
         name: options.name,
+        autoImports: options.autoImports,
       },
     );
   } catch (error) {
@@ -50,7 +53,7 @@ export function compileVueSource(
 
 export async function compileVueFile(
   file: string,
-  options: { id: string; name?: string; dev?: boolean },
+  options: { id: string; name?: string; dev?: boolean; autoImports?: Array<{ from: string; name: string }> },
 ): Promise<CompiledComponent> {
   const source = await readFile(file, "utf8");
   return compileVueSource(source, {

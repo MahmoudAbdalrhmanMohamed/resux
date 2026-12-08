@@ -1510,8 +1510,12 @@ export function createClientComponent(definition) {
       const scope = await withActiveSetupContext(setupContext, () => definition.script(setupContext));
       bindTemplateRefs(scope, definition, serializedScope.id);
       serializedScope.globalStateKeys = [...globalStateKeys];
+      const record = { scopeId: serializedScope.id, scope, props, stateRefs, globalStateKeys, asyncDataRefs, pendingCompletions, emitQueue, patchQueued: false, runningHandler: false, stateWatchers: [] };
+      // A write that lands outside a handler has to reach the DOM on its own: a debounced fetch, a timer, a socket.
+      // The watcher reads the ref, so a write patches the scopes that actually render it and nothing else.
+      subscribeScopeStatePatches(record);
       await Promise.allSettled(mountedCallbacks.map((callback) => callback()));
-      return { scopeId: serializedScope.id, scope, props, stateRefs, globalStateKeys, asyncDataRefs, pendingCompletions, emitQueue };
+      return record;
     },
     async run(scopeRecord, handlerName, event, eventLocals = {}, emitArgs = null) {
       bindTemplateRefs(scopeRecord.scope, definition, scopeRecord.scopeId);
@@ -1519,12 +1523,17 @@ export function createClientComponent(definition) {
       if (typeof handler !== "function") {
         throw new Error("Missing resumable handler " + handlerName + ".");
       }
-      if (Object.keys(eventLocals).length > 0) {
-        await handler(event, eventLocals);
-      } else if (emitArgs) {
-        await handler(...emitArgs);
-      } else {
-        await handler(event);
+      scopeRecord.runningHandler = true;
+      try {
+        if (Object.keys(eventLocals).length > 0) {
+          await handler(event, eventLocals);
+        } else if (emitArgs) {
+          await handler(...emitArgs);
+        } else {
+          await handler(event);
+        }
+      } finally {
+        scopeRecord.runningHandler = false;
       }
       return renderClientPatches(definition.template, renderScopeOf(scopeRecord), definition.styleScopeId, scopeRecord.scopeId, definition.id);
     },
@@ -1583,6 +1592,39 @@ export function createClientComponent(definition) {
       };
     }
   };
+
+    // Reads every ref the scope can render, so a later write schedules a patch of this scope. The subscription is
+    // one effect per ref, which costs the client nothing on the wire and nothing at all until a ref changes.
+    function subscribeScopeStatePatches(record) {
+      const candidates = Object.values(record.stateRefs || {});
+      for (const key of record.globalStateKeys || []) {
+        const globalRef = globalStateRefs.get(key);
+        if (globalRef) candidates.push(globalRef);
+      }
+      for (const candidate of candidates) {
+        if (!isRef(candidate)) continue;
+        const watcher = new __rxReactiveEffect(
+          () => { candidate.value; },
+          () => scheduleScopePatch(record),
+        );
+        watcher.run();
+        record.stateWatchers.push(watcher);
+      }
+    }
+    // One patch per task: several writes in the same tick (a fetch that fills three refs) patch once. A task, not a
+    // microtask, because the patch has to land after the event dispatch that may be resuming this scope and running
+    // its handler: a patch queued during the resume would read the state from before the handler and write a stale
+    // value over what the user just typed. A write made while a handler runs is skipped, because the handler's own
+    // render pass already carries it.
+    function scheduleScopePatch(record) {
+      if (record.runningHandler || record.patchQueued) return;
+      record.patchQueued = true;
+      setTimeout(() => {
+        record.patchQueued = false;
+        if (record.runningHandler) return;
+        applyPatches(record.scopeId, renderClientPatches(definition.template, renderScopeOf(record), definition.styleScopeId, record.scopeId, definition.id));
+      }, 0);
+    }
 }
 
 function findSlotsOwner(nodes, slotsId) {

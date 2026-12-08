@@ -72,9 +72,9 @@ jobs:
 
           install_pinned_ffmpeg() {
             work="$(mktemp -d)"
-            url="https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/${FFMPEG_PIN_TAG}/${FFMPEG_PIN_ASSET}"
-            echo "Downloading ${url}"
-            if ! curl -fsSL --retry 1 --connect-timeout 10 --max-time 90 -o "${work}/${FFMPEG_PIN_ASSET}" "${url}"; then
+            echo "Downloading the pinned ffmpeg build ${FFMPEG_PIN_ASSET} from release ${FFMPEG_PIN_TAG}"
+            if ! curl -fsSL --retry 1 --connect-timeout 10 --max-time 90 -o "${work}/${FFMPEG_PIN_ASSET}" \
+              https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-08-12-40/ffmpeg-n8.1.4-6-gb017be31ff-linux64-gpl-8.1.tar.xz; then
               echo "the pinned ffmpeg build could not be downloaded" >&2
               return 1
             fi

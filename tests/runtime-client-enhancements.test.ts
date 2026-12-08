@@ -841,4 +841,79 @@ export const clientEnhancements = ["package-error-demo"];
     expect(packageErrorDetail).toContain(missingPackage);
     expect(packageErrorDetail).toContain("generated client registry");
   });
+  it("names the serverOnly reason instead of telling the user to install an installed package", async () => {
+    const tempDir = path.join(os.tmpdir(), `resux-enhancement-server-only-reason-${Date.now()}`);
+    await mkdir(tempDir, { recursive: true });
+    const runtimeFile = path.join(tempDir, "runtime-client.mjs");
+    const pluginFile = path.join(tempDir, "enhancement.mjs");
+    const manifestFile = path.join(tempDir, "client-enhancements.mjs");
+    const serverOnlyPackage = "resux-server-only-registry-package";
+    await writeFile(
+      runtimeFile,
+      getClientRuntimeSource({
+        packageRegistry: {
+          declared: [serverOnlyPackage],
+          modes: { [serverOnlyPackage]: "serverOnly" },
+        },
+      }),
+      "utf8",
+    );
+
+    const runtimeImportUrl = `${pathToFileURL(runtimeFile).href}?test=${nextRuntimeImportQuery()}`;
+    await writeFile(
+      pluginFile,
+      `import { defineClientEnhancement, useLazyPackage } from ${JSON.stringify(runtimeImportUrl)};
+defineClientEnhancement("server-only-demo", async (target) => {
+  try {
+    await useLazyPackage(${JSON.stringify(serverOnlyPackage)});
+  } catch (error) {
+    target.setAttribute("data-server-only-error", String(error && error.message ? error.message : error));
+    throw error;
+  }
+});
+`,
+      "utf8",
+    );
+    await writeFile(
+      manifestFile,
+      `import ${JSON.stringify(pathToFileURL(pluginFile).href)};
+export const clientEnhancements = ["server-only-demo"];
+`,
+      "utf8",
+    );
+
+    const window = new Window({ url: "http://localhost/" });
+    window.document.body.innerHTML = `
+      <div id="__resux">
+        <section id="server-only-target" data-resux-enhancement="server-only-demo" data-resux-trigger="immediate"></section>
+      </div>
+    `;
+    const target = window.document.getElementById("server-only-target") as HTMLElement;
+    let packageErrorDetail = "";
+    window.addEventListener("resux:package:error", (event) => {
+      packageErrorDetail = String((event as CustomEvent).detail?.error ?? "");
+    });
+
+    (window as unknown as { __RESUX_CLIENT_ENHANCEMENTS_SRC__?: string }).__RESUX_CLIENT_ENHANCEMENTS_SRC__ = pathToFileURL(manifestFile).href;
+    Object.assign(globalThis, {
+      document: window.document,
+      window,
+      location: window.location,
+      history: window.history,
+      __RESUX__: {
+        route: { path: "/", params: {}, query: {} },
+        scopes: {},
+        modules: {}
+      },
+      __RESUX_INSTALLED__: false
+    });
+
+    await import(runtimeImportUrl);
+    await waitForCondition(() => target.getAttribute("data-server-only-error") !== null, 15000);
+    const serverOnlyError = String(target.getAttribute("data-server-only-error") ?? "");
+    expect(serverOnlyError).toContain("marked serverOnly");
+    expect(serverOnlyError).toContain("cannot run in the browser");
+    expect(serverOnlyError).not.toContain("npm install");
+    expect(packageErrorDetail).not.toContain("npm install");
+  });
 });

@@ -69,6 +69,7 @@ declare global {
   const useResuxImage: () => ResuxImageBuilder;
   const apiURL: (path: string) => string;
   const useFetch: <T = unknown>(url: string, init?: ResuxFetchInit) => AsyncDataResource<T>;
+  const useRequestHeaders: (include?: string[]) => Record<string, string>;
   const $fetch: <T = unknown>(url: string, init?: ResuxFetchInit) => Promise<T>;
   const useError: () => Ref<ResuxError | null>;
   const clearError: () => void;

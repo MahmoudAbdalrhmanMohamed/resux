@@ -46,7 +46,7 @@ export interface MediaEndpointFixture {
 export async function startMediaEndpointFixture(
   name: string,
   files: Record<string, string | Buffer>,
-  options: { page?: string } = {},
+  options: { page?: string; beforeBuild?: (root: string) => Promise<void> } = {},
 ): Promise<MediaEndpointFixture> {
   const root = await mkdtemp(path.join(os.tmpdir(), `resux-${name}-`));
   const cleanup: Array<() => Promise<unknown>> = [() => rm(root, { recursive: true, force: true })];
@@ -65,6 +65,9 @@ export async function startMediaEndpointFixture(
       const target = path.join(root, relative);
       await mkdir(path.dirname(target), { recursive: true });
       await writeFile(target, contents);
+    }
+    if (options.beforeBuild) {
+      await options.beforeBuild(root);
     }
     await buildProject(root);
     await linkFrameworkPackage(root);

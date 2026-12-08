@@ -1,0 +1,1018 @@
+/**
+ * Real font scanning for the `resuxjs/fonts` module.
+ *
+ * The module used to hand the configured families to fontless' Vite plugin and stop there. Resux compiles SFC
+ * `<style>` blocks and ships app CSS as static files, so that plugin never sees a `font-family` an app declares:
+ * a family used only in CSS or a template was never resolved, no files were emitted, and nothing said so. This
+ * module walks the app's own CSS and templates, resolves each discovered family through the configured providers,
+ * downloads the files once into a cache, and writes them to `public/_resux/fonts` so both the dev server and the
+ * build serve them from the app's origin.
+ */
+
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import path from "node:path";
+
+/** Where the emitted files live under the app's public directory, and the URL they are served at. */
+export const PUBLIC_FONT_BASE = "/_resux/fonts";
+const PUBLIC_FONT_SEGMENTS = ["_resux", "fonts"] as const;
+
+/** Bump when the cache entry shape or the generated CSS changes, so old entries are not reused. */
+const CACHE_VERSION = 1;
+
+const MAX_FONT_BYTES = 8 * 1024 * 1024;
+const MAX_SCANNED_FILE_BYTES = 512 * 1024;
+const DOWNLOAD_TIMEOUT_MS = 15_000;
+
+/** Directories Resux apps keep CSS and templates in, relative to the app root. */
+const SCAN_DIRECTORIES = ["assets", "app", "components", "layouts", "pages", "public"] as const;
+const SCAN_ROOT_FILES = ["app.vue", "error.vue"] as const;
+const SKIPPED_DIRECTORIES = new Set([
+  "node_modules",
+  ".git",
+  ".resux",
+  ".resux-nitro",
+  ".nitro",
+  ".output",
+  ".vercel",
+  ".nuxt",
+  ".vite",
+  "coverage",
+  "dist",
+]);
+const SCANNABLE_EXTENSIONS = new Set([".vue", ".css"]);
+
+/** CSS-wide keywords and generic families: a browser resolves these itself, so there is nothing to fetch. */
+const CSS_KEYWORDS = new Set([
+  "inherit",
+  "initial",
+  "revert",
+  "revert-layer",
+  "unset",
+  "auto",
+]);
+const GENERIC_FAMILIES = new Set([
+  "serif",
+  "sans-serif",
+  "monospace",
+  "cursive",
+  "fantasy",
+  "system-ui",
+  "ui-serif",
+  "ui-sans-serif",
+  "ui-monospace",
+  "ui-rounded",
+  "math",
+  "emoji",
+  "fangsong",
+]);
+
+/**
+ * Families that name a typeface installed with an operating system. They are not on a provider, and a page that
+ * asks for one is asking for a system font, so scanning must not try to download them.
+ */
+const SYSTEM_FAMILIES = new Set([
+  "-apple-system",
+  "blinkmacsystemfont",
+  "segoe ui",
+  "segoe ui variable",
+  "segoe ui emoji",
+  "segoe ui symbol",
+  "calibri",
+  "cambria",
+  "candara",
+  "constantia",
+  "corbel",
+  "arial",
+  "arial black",
+  "arial narrow",
+  "helvetica",
+  "helvetica neue",
+  "verdana",
+  "tahoma",
+  "trebuchet ms",
+  "times",
+  "times new roman",
+  "georgia",
+  "garamond",
+  "palatino",
+  "book antiqua",
+  "courier",
+  "courier new",
+  "consolas",
+  "menlo",
+  "monaco",
+  "lucida console",
+  "lucida sans unicode",
+  "sf pro text",
+  "sf pro display",
+  "sf mono",
+  "new york",
+  "iowan old style",
+]);
+
+/**
+ * A `font-family` value, quoted segments included. It stops at the delimiters a declaration can end with: `;` and `}`
+ * in a stylesheet, a newline, and the quote that closes an inline `style="..."` attribute in a template.
+ */
+const FONT_FAMILY_DECLARATION = /font-family\s*:\s*((?:"[^"]*"|'[^']*'|[^;}{"'<>\n])+)/gi;
+const FONT_FACE_BLOCK = /@font-face\s*\{[^}]*\}/gi;
+const FONT_FACE_FAMILY = /font-family\s*:\s*([^;}]+)/i;
+
+export interface FontFamilyDeclaration {
+  /** The family name as written in the declaration. */
+  family: string;
+  /** The declaring file, relative to the app root. */
+  file: string;
+  /** 1-based line of the declaration. */
+  line: number;
+}
+
+export interface ScannedFontFamily {
+  family: string;
+  declarations: FontFamilyDeclaration[];
+}
+
+export interface FontScanConfig {
+  /** Family names the scanner must leave alone, for a font you self-host or never want fetched. */
+  ignore?: string[];
+  /**
+   * What to do when a discovered family cannot be resolved or downloaded. `"error"` (the default) fails the build;
+   * `"warn"` keeps building and leaves the family to a runtime stylesheet link.
+   */
+  onError?: "error" | "warn";
+  /**
+   * What to do when a provider that publishes licence text does not have it for a family. `"error"` (the default)
+   * fails the build, because files we redistribute without their licence are a compliance gap; `"warn"` writes a
+   * licence file naming the family, the provider and its terms page and keeps building. Providers that publish no
+   * licence text at all always take the warning path.
+   */
+  onLicenceMissing?: "error" | "warn";
+  /** Where downloaded files are cached between builds. Defaults to `node_modules/.cache/resux-fonts`. */
+  cacheDir?: string;
+}
+
+export interface FontResolutionRequest {
+  weights: string[];
+  styles: string[];
+  subsets: string[];
+}
+
+export interface ProviderFontSource {
+  url: string;
+  format?: string;
+  init?: RequestInit;
+}
+
+export interface ProviderFontFace {
+  src: ProviderFontSource[];
+  weight?: string | number | [number, number];
+  style?: string;
+  display?: string;
+  unicodeRange?: string[];
+  subset?: string;
+}
+
+export interface ResolvedFamily {
+  provider: string;
+  faces: ProviderFontFace[];
+}
+
+export type FontFamilyResolver = (
+  family: string,
+  request: FontResolutionRequest,
+) => Promise<ResolvedFamily | null>;
+
+export type FontFetcher = (url: string, init?: RequestInit) => Promise<Uint8Array>;
+
+/** A fetch that failed with an HTTP status, so a caller can tell "not there" from "could not reach it". */
+export class FontFetchError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "FontFetchError";
+    this.status = status;
+  }
+}
+
+export interface EmittedScannedFonts {
+  /** `@font-face` rules for every self-hosted family, ready to inline into the page head. */
+  css: string;
+  /** File names written under `public/_resux/fonts`. */
+  files: string[];
+  /** Families that were discovered but not self-hosted, in `onError: "warn"` mode only. */
+  unresolved: string[];
+  manifest: FontManifest;
+}
+
+export interface FontManifestFamily {
+  family: string;
+  provider: string;
+  weights: string[];
+  styles: string[];
+  subsets: string[];
+  files: string[];
+  sources: string[];
+  fetchedAt: string;
+  /** The licence that ships next to this family's files. */
+  licence: {
+    kind: string;
+    file: string;
+    source: string;
+    /** False when the provider publishes no licence text and the file only names the terms. */
+    textIncluded: boolean;
+  };
+}
+
+export interface FontManifest {
+  generatedBy: string;
+  version: string;
+  families: FontManifestFamily[];
+}
+
+export class ResuxFontScanError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ResuxFontScanError";
+  }
+}
+
+/** Replace a block with spaces, so line numbers survive and the block cannot match a declaration pattern. */
+function blankOut(value: string): string {
+  return value.replace(/[^\n]/g, " ");
+}
+
+export function stripFontFaceBlocks(source: string): string {
+  return source.replace(FONT_FACE_BLOCK, (block) => blankOut(block));
+}
+
+export function stripCssComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, (comment) => blankOut(comment));
+}
+
+/** A line lookup for a source string, so a declaration's offset becomes the line a person can open. */
+function createLineLookup(source: string): (index: number) => number {
+  const newlines: number[] = [];
+  for (let index = 0; index < source.length; index++) {
+    if (source.charCodeAt(index) === 10) {
+      newlines.push(index);
+    }
+  }
+  return (index: number) => {
+    let low = 0;
+    let high = newlines.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (newlines[middle] < index) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    return low + 1;
+  };
+}
+
+/** Split a `font-family` value on the commas that separate families, leaving `var(...)` intact. */
+function splitFamilyList(value: string): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let depth = 0;
+  for (const character of value) {
+    if (character === "(") {
+      depth += 1;
+    } else if (character === ")") {
+      depth = Math.max(0, depth - 1);
+    }
+    if (character === "," && depth === 0) {
+      parts.push(current);
+      current = "";
+      continue;
+    }
+    current += character;
+  }
+  parts.push(current);
+  return parts;
+}
+
+function unquoteFamily(value: string): string {
+  return value.trim().replace(/^["']|["']$/g, "").trim();
+}
+
+/**
+ * The first family in a stack that a provider could serve. A stack is a preference order, so the first name that is
+ * not a generic, a system font or a variable reference is the one the author means; the rest are fallbacks. A value
+ * that starts with `var()` resolves at runtime and cannot be resolved here.
+ */
+export function firstResolvableFamily(value: string): string | null {
+  for (const candidate of splitFamilyList(value)) {
+    const name = unquoteFamily(candidate);
+    if (!name) {
+      continue;
+    }
+    const lower = name.toLowerCase();
+    if (lower.startsWith("var(") || lower.startsWith("env(")) {
+      return null;
+    }
+    if (CSS_KEYWORDS.has(lower) || GENERIC_FAMILIES.has(lower) || SYSTEM_FAMILIES.has(lower)) {
+      continue;
+    }
+    return name;
+  }
+  return null;
+}
+
+/** The families this source declares `@font-face` rules for: those files are already self-hosted. */
+export function declaredFontFaces(source: string): string[] {
+  const names: string[] = [];
+  for (const block of source.matchAll(FONT_FACE_BLOCK)) {
+    const family = FONT_FACE_FAMILY.exec(block[0]);
+    if (!family) {
+      continue;
+    }
+    for (const candidate of splitFamilyList(family[1])) {
+      const name = unquoteFamily(candidate);
+      if (name) {
+        names.push(name.toLowerCase());
+      }
+    }
+  }
+  return names;
+}
+
+export function extractFontFamilyDeclarations(source: string): Array<{ family: string; line: number }> {
+  const text = stripCssComments(stripFontFaceBlocks(source));
+  const lineOf = createLineLookup(text);
+  const declarations: Array<{ family: string; line: number }> = [];
+  for (const match of text.matchAll(FONT_FAMILY_DECLARATION)) {
+    const family = firstResolvableFamily(match[1] ?? "");
+    if (!family) {
+      continue;
+    }
+    declarations.push({ family, line: lineOf(match.index ?? 0) });
+  }
+  return declarations;
+}
+
+async function listScannableFiles(rootDir: string): Promise<string[]> {
+  const files: string[] = [];
+  const visit = async (directory: string): Promise<void> => {
+    let entries;
+    try {
+      entries = await readdir(directory, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
+      if (entry.isDirectory()) {
+        if (SKIPPED_DIRECTORIES.has(entry.name) || entry.name.startsWith(".")) {
+          continue;
+        }
+        await visit(path.join(directory, entry.name));
+        continue;
+      }
+      if (!entry.isFile() || !SCANNABLE_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
+        continue;
+      }
+      const file = path.join(directory, entry.name);
+      const info = await stat(file).catch(() => null);
+      if (!info || info.size > MAX_SCANNED_FILE_BYTES) {
+        continue;
+      }
+      files.push(file);
+    }
+  };
+  for (const directory of SCAN_DIRECTORIES) {
+    await visit(path.join(rootDir, directory));
+  }
+  for (const file of SCAN_ROOT_FILES) {
+    const candidate = path.join(rootDir, file);
+    if (existsSync(candidate)) {
+      files.push(candidate);
+    }
+  }
+  return files;
+}
+
+/**
+ * Every family the app declares in its own CSS and templates, with the places it is declared, minus the families that
+ * need no work: generic and system stacks, families the app already declares `@font-face` rules for, families the
+ * project configures itself, and the ones `scan.ignore` names.
+ */
+export async function scanFontDeclarations(
+  rootDir: string,
+  options: { ignore?: string[]; configured?: string[] } = {},
+): Promise<ScannedFontFamily[]> {
+  const ignored = new Set((options.ignore ?? []).map((name) => name.trim().toLowerCase()).filter(Boolean));
+  const configured = new Set((options.configured ?? []).map((name) => name.trim().toLowerCase()).filter(Boolean));
+  const provided = new Set<string>();
+  const collected: FontFamilyDeclaration[] = [];
+
+  for (const file of await listScannableFiles(rootDir)) {
+    const source = await readFile(file, "utf8").catch(() => "");
+    if (!source) {
+      continue;
+    }
+    for (const family of declaredFontFaces(source)) {
+      provided.add(family);
+    }
+    const relative = path.relative(rootDir, file).split(path.sep).join("/");
+    for (const declaration of extractFontFamilyDeclarations(source)) {
+      collected.push({ family: declaration.family, file: relative, line: declaration.line });
+    }
+  }
+
+  const byFamily = new Map<string, ScannedFontFamily>();
+  for (const declaration of collected) {
+    const key = declaration.family.toLowerCase();
+    if (provided.has(key) || ignored.has(key) || configured.has(key)) {
+      continue;
+    }
+    const existing = byFamily.get(key);
+    if (existing) {
+      if (existing.declarations.length < 4) {
+        existing.declarations.push(declaration);
+      }
+      continue;
+    }
+    byFamily.set(key, { family: declaration.family, declarations: [declaration] });
+  }
+
+  return [...byFamily.values()].sort((left, right) => left.family.localeCompare(right.family));
+}
+
+function describeDeclarations(declarations: FontFamilyDeclaration[]): string {
+  const places = declarations.map((declaration) => `${declaration.file}:${declaration.line}`);
+  const shown = places.slice(0, 3).join(", ");
+  return places.length > 3 ? `${shown} and ${places.length - 3} more` : shown;
+}
+
+/**
+ * A resolver backed by unifont's providers. Only providers the project enables are consulted, so a project that turns
+ * Google off does not silently reach Google.
+ */
+export async function createProviderResolver(
+  providers: Record<string, unknown> | undefined,
+): Promise<{ resolve: FontFamilyResolver; fingerprint: string }> {
+  const configured = providers ?? {};
+  const enabled = (name: string, fallback: boolean): boolean => {
+    const value = configured[name];
+    return value === undefined ? fallback : value !== false;
+  };
+  const optionsOf = (name: string): Record<string, unknown> | undefined => {
+    const value = configured[name];
+    return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+  };
+
+  const names = ["google", "bunny", "fontshare", "fontsource"].filter((name) => enabled(name, name === "google"));
+  const fingerprint = names.join(",") || "none";
+  if (names.length === 0) {
+    return { resolve: async () => null, fingerprint };
+  }
+
+  const { createUnifont, providers: unifontProviders } = await import("unifont");
+  const instances = names.map((name) => {
+    const factory = (unifontProviders as Record<string, (options?: unknown) => unknown>)[name];
+    return factory(optionsOf(name));
+  });
+  const unifont = await createUnifont(instances as never);
+
+  const resolve: FontFamilyResolver = async (family, request) => {
+    const result = await unifont.resolveFont(family, {
+      weights: request.weights,
+      styles: request.styles as never,
+      subsets: request.subsets,
+      formats: ["woff2"],
+    });
+    if (!result?.fonts?.length) {
+      return null;
+    }
+    return {
+      provider: result.provider ?? names[0],
+      faces: result.fonts.map((font) => ({
+        src: font.src
+          .filter((source): source is { url: string; format?: string } => "url" in source)
+          .map((source) => ({ url: source.url, format: source.format, init: font.meta?.init })),
+        weight: font.weight,
+        style: font.style,
+        display: font.display,
+        unicodeRange: font.unicodeRange,
+        subset: font.meta?.subset,
+      })),
+    };
+  };
+
+  return { resolve, fingerprint };
+}
+
+export const defaultFontFetcher: FontFetcher = async (url, init) => {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error(`"${url}" is not a valid URL`);
+  }
+  if (parsed.protocol !== "https:") {
+    throw new Error(`refusing to download a font over ${parsed.protocol} (only https is allowed)`);
+  }
+  const response = await fetch(url, {
+    ...init,
+    signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+    redirect: "follow",
+  });
+  if (!response.ok) {
+    throw new FontFetchError(`${parsed.host} responded ${response.status}`, response.status);
+  }
+  const declared = Number(response.headers.get("content-length") ?? "0");
+  if (declared > MAX_FONT_BYTES) {
+    throw new Error(`${parsed.host} served ${declared} bytes, over the ${MAX_FONT_BYTES} byte limit`);
+  }
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes.byteLength > MAX_FONT_BYTES) {
+    throw new Error(`${parsed.host} served ${bytes.byteLength} bytes, over the ${MAX_FONT_BYTES} byte limit`);
+  }
+  return bytes;
+};
+
+/**
+ * Where a provider publishes the licence text for a family. Google Fonts keeps one directory per family in the
+ * google/fonts repository, under the licence it is released with, and the file starts with the family's copyright
+ * line: that text is what has to travel with the files we redistribute.
+ */
+const LICENCE_SOURCES: Record<string, (family: string) => string[]> = {
+  google: (family) => {
+    const slug = family.toLowerCase().replace(/[^a-z0-9]+/g, "");
+    return [
+      `https://raw.githubusercontent.com/google/fonts/main/ofl/${slug}/OFL.txt`,
+      `https://raw.githubusercontent.com/google/fonts/main/apache/${slug}/LICENSE.txt`,
+      `https://raw.githubusercontent.com/google/fonts/main/ufl/${slug}/UFL.txt`,
+      `https://raw.githubusercontent.com/google/fonts/main/ofl/${slug}/LICENSE.txt`,
+    ];
+  },
+};
+
+/** Where a provider without a licence text endpoint states its terms. */
+const LICENCE_URLS: Record<string, string> = {
+  google: "https://fonts.google.com/attribution",
+  bunny: "https://fonts.bunny.net",
+  fontshare: "https://www.fontshare.com/licenses",
+  fontsource: "https://fontsource.org",
+  npm: "https://www.npmjs.com",
+};
+
+function licenceKind(text: string): string {
+  if (/SIL Open Font License/i.test(text)) return "OFL-1.1";
+  if (/Apache License/i.test(text)) return "Apache-2.0";
+  if (/Ubuntu Font Licen[cs]e/i.test(text)) return "UFL-1.0";
+  return "see licence file";
+}
+
+interface FamilyLicence {
+  /** The file written next to the fonts, named after the family. */
+  name: string;
+  text: string;
+  kind: string;
+  /** The URL the text came from, or the provider's licence page when the provider publishes no text. */
+  source: string;
+  /** False when the provider publishes no licence text this build could read. */
+  textFound: boolean;
+}
+
+/**
+ * The licence that has to accompany a family's files. A provider that publishes the text gets it fetched, so the
+ * licence itself travels with the fonts; a provider that does not gets a file naming the family, the provider and the
+ * terms, which is recorded as such rather than passed off as the licence.
+ */
+async function resolveFamilyLicence(
+  provider: string,
+  family: string,
+  fetchFont: FontFetcher,
+  warn: (message: string) => void,
+  options: { onLicenceMissing?: "error" | "warn"; where: string },
+): Promise<FamilyLicence> {
+  const name = `${slugifyFamily(family)}-LICENSE.txt`;
+  const sources = LICENCE_SOURCES[provider]?.(family) ?? [];
+  for (const url of sources) {
+    try {
+      const text = new TextDecoder().decode(await fetchFont(url)).trim();
+      if (!text) {
+        continue;
+      }
+      return { name, text: `${text}\n`, kind: licenceKind(text), source: url, textFound: true };
+    } catch (error) {
+      if (error instanceof FontFetchError && error.status === 404) {
+        continue;
+      }
+      throw error;
+    }
+  }
+
+  const page = LICENCE_URLS[provider] ?? "the provider's site";
+  if (sources.length > 0 && options.onLicenceMissing !== "warn") {
+    throw new ResuxFontScanError([
+      `[resux:fonts] Cannot find the licence text for the font family "${family}" from ${provider}, used in ${options.where}.`,
+      `The ${provider} provider publishes a licence for every family it serves, so the files for "${family}" cannot be written without it.`,
+      `Checked ${sources.length} path${sources.length === 1 ? "" : "s"}, all missing:`,
+      ...sources.map((url) => `  ${url}`),
+      "A miss here usually means the family's directory in the provider's repository is named differently from the name this build derives from the family name.",
+      "The build stopped rather than ship the font files without the licence they are redistributed under. Do one of these:",
+      `  - self-host it: add { name: "${family}", provider: "local", src: "/fonts/your-file.woff2" } to the fonts families in resux.config.ts, with its licence file next to it`,
+      `  - ship without the text: set fonts.scan.onLicenceMissing: "warn" to write a licence file naming the source instead`,
+      `  - leave the family alone: add "${family}" to fonts.scan.ignore`,
+    ].join("\n"));
+  }
+  warn(
+    `[resux:fonts] No licence text found for "${family}" from ${provider}`
+    + (sources.length > 0 ? ` (checked ${sources.length} path${sources.length === 1 ? "" : "s"} under google/fonts)` : "")
+    + `. Wrote ${name} naming the family, the provider and ${page} instead. Add the licence text yourself if you redistribute these files.`,
+  );
+  return {
+    name,
+    text: [
+      `${family} (${provider})`,
+      "",
+      `Licence: ${page}`,
+      "",
+      "This build could not read the licence text from the provider, so this file records the family, the",
+      "provider and where its terms are published. Keep the provider's terms when you redistribute these files.",
+      "",
+    ].join("\n"),
+    kind: "see licence file",
+    source: page,
+    textFound: false,
+  };
+}
+
+function slugifyFamily(family: string): string {
+  return family.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "font";
+}
+
+/**
+ * The cache key covers everything that changes the emitted files: the cache format version, the providers consulted,
+ * the family, and the weights, styles and subsets requested.
+ */
+export function fontCacheKey(parts: {
+  fingerprint: string;
+  family: string;
+  request: FontResolutionRequest;
+}): string {
+  return createHash("sha256")
+    .update(JSON.stringify([
+      CACHE_VERSION,
+      parts.fingerprint,
+      parts.family.toLowerCase(),
+      parts.request.weights,
+      parts.request.styles,
+      parts.request.subsets,
+    ]))
+    .digest("hex")
+    .slice(0, 24);
+}
+
+interface FontCacheEntry {
+  family: string;
+  provider: string;
+  fingerprint: string;
+  request: FontResolutionRequest;
+  fetchedAt: string;
+  sourceUrls: string[];
+  files: Array<{ name: string; bytes: number; sha256: string }>;
+  css: string;
+  licence: FamilyLicence;
+}
+
+async function readCacheEntry(directory: string): Promise<FontCacheEntry | null> {
+  const file = path.join(directory, "entry.json");
+  const raw = await readFile(file, "utf8").catch(() => null);
+  if (!raw) {
+    return null;
+  }
+  let entry: FontCacheEntry;
+  try {
+    entry = JSON.parse(raw) as FontCacheEntry;
+  } catch {
+    return null;
+  }
+  if (!entry || !Array.isArray(entry.files) || typeof entry.css !== "string") {
+    return null;
+  }
+  // An entry written before licences travelled with the files is refetched rather than shipped without one.
+  if (!entry.licence || typeof entry.licence.text !== "string" || !entry.licence.name) {
+    return null;
+  }
+  for (const file of entry.files) {
+    const present = await stat(path.join(directory, file.name)).then((info) => info.size === file.bytes).catch(() => false);
+    if (!present) {
+      return null;
+    }
+  }
+  return entry;
+}
+
+function formatCssWeight(weight: ProviderFontFace["weight"]): string | null {
+  if (typeof weight === "number") {
+    return String(weight);
+  }
+  if (typeof weight === "string" && weight.trim()) {
+    return weight.trim();
+  }
+  if (Array.isArray(weight) && weight.length === 2) {
+    return `${weight[0]} ${weight[1]}`;
+  }
+  return null;
+}
+
+function buildFaceCss(
+  family: string,
+  face: ProviderFontFace,
+  fileUrl: string,
+  format: string | undefined,
+): string {
+  const declarations = [`font-family: "${family.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`];
+  if (face.style) {
+    declarations.push(`font-style: ${face.style}`);
+  }
+  const weight = formatCssWeight(face.weight);
+  if (weight) {
+    declarations.push(`font-weight: ${weight}`);
+  }
+  declarations.push(`font-display: ${face.display ?? "swap"}`);
+  declarations.push(`src: url("${fileUrl}")${format ? ` format("${format}")` : ""}`);
+  if (face.unicodeRange?.length) {
+    declarations.push(`unicode-range: ${face.unicodeRange.join(", ")}`);
+  }
+  return `@font-face { ${declarations.join("; ")}; }`;
+}
+
+function preferredSource(face: ProviderFontFace): ProviderFontSource | null {
+  const woff2 = face.src.find((source) => source.format === "woff2" || /\.woff2(?:[?#]|$)/i.test(source.url));
+  return woff2 ?? face.src[0] ?? null;
+}
+
+export interface EmitScannedFontsOptions {
+  rootDir: string;
+  families: ScannedFontFamily[];
+  resolve: FontFamilyResolver;
+  fingerprint: string;
+  version: string;
+  request: FontResolutionRequest;
+  cacheDir?: string;
+  onError?: "error" | "warn";
+  onLicenceMissing?: "error" | "warn";
+  fetchFont?: FontFetcher;
+  warn?: (message: string) => void;
+  log?: (message: string) => void;
+}
+
+function unresolvedMessage(
+  scanned: ScannedFontFamily,
+  reason: string,
+  details: string,
+): string {
+  const places = describeDeclarations(scanned.declarations);
+  return [
+    `[resux:fonts] Cannot self-host the font family "${scanned.family}" used in ${places}.`,
+    reason,
+    "The build stopped because the page would otherwise request that family from the provider at runtime.",
+    "Do one of these:",
+    `  - self-host it: add { name: "${scanned.family}", provider: "local", src: "/fonts/your-file.woff2" } to the fonts families in resux.config.ts`,
+    `  - leave it to a fallback: add "${scanned.family}" to fonts.scan.ignore`,
+    "  - stop scanning: set fonts.autoScan: false",
+    details,
+  ].filter(Boolean).join("\n");
+}
+
+/**
+ * Resolve, download and emit the discovered families. Files are cached by family and request, so a rebuild reads the
+ * cache instead of the network; the cache is the only thing that makes an offline rebuild work.
+ */
+export async function emitScannedFonts(options: EmitScannedFontsOptions): Promise<EmittedScannedFonts> {
+  const {
+    rootDir,
+    families,
+    resolve,
+    fingerprint,
+    version,
+    request,
+    onError = "error",
+    onLicenceMissing = "error",
+    fetchFont = defaultFontFetcher,
+    warn = (message: string) => console.warn(message),
+    log = () => {},
+  } = options;
+  const cacheRoot = options.cacheDir
+    ?? path.join(rootDir, "node_modules", ".cache", "resux-fonts");
+  const publicDirectory = path.join(rootDir, "public", ...PUBLIC_FONT_SEGMENTS);
+
+  const emitted: Array<{ family: FontManifestFamily; css: string }> = [];
+  const unresolved: string[] = [];
+  const failures: string[] = [];
+
+  for (const scanned of families) {
+    const key = fontCacheKey({ fingerprint, family: scanned.family, request });
+    const cacheDirectory = path.join(cacheRoot, key);
+    let entry = await readCacheEntry(cacheDirectory);
+    const fromCache = Boolean(entry);
+
+    if (!entry) {
+      try {
+        entry = await downloadFamily({
+          scanned,
+          request,
+          resolve,
+          fetchFont,
+          fingerprint,
+          cacheDirectory,
+          warn,
+          onLicenceMissing,
+        });
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        if (onError === "warn") {
+          warn(error instanceof ResuxFontScanError ? error.message : unresolvedMessage(scanned, reason, ""));
+          unresolved.push(scanned.family);
+          continue;
+        }
+        if (error instanceof ResuxFontScanError) {
+          // A licence miss already explains itself, names the paths it tried and the ways out; wrapping it in the
+          // font failure message would bury it under a second set of fixes that do not apply.
+          failures.push(error.message);
+          continue;
+        }
+        failures.push(unresolvedMessage(scanned, reason, ""));
+        continue;
+      }
+    }
+
+    await mkdir(publicDirectory, { recursive: true });
+    for (const file of entry.files) {
+      const target = path.join(publicDirectory, file.name);
+      const present = await stat(target).then((info) => info.size === file.bytes).catch(() => false);
+      if (!present) {
+        await copyFile(path.join(cacheDirectory, file.name), target);
+      }
+    }
+
+    await writeFile(path.join(publicDirectory, entry.licence.name), entry.licence.text, "utf8");
+
+    emitted.push({
+      css: entry.css,
+      family: {
+        family: entry.family,
+        provider: entry.provider,
+        weights: request.weights,
+        styles: request.styles,
+        subsets: request.subsets,
+        files: entry.files.map((file) => file.name),
+        sources: entry.sourceUrls,
+        fetchedAt: entry.fetchedAt,
+        licence: {
+          kind: entry.licence.kind,
+          file: entry.licence.name,
+          source: entry.licence.source,
+          textIncluded: entry.licence.textFound,
+        },
+      },
+    });
+    log(`[resux:fonts] self-hosted "${scanned.family}" (${entry.files.length} file${entry.files.length === 1 ? "" : "s"}, ${entry.provider}${fromCache ? ", from cache" : ""})`);
+  }
+
+  if (failures.length > 0) {
+    throw new ResuxFontScanError(failures.join("\n\n"));
+  }
+
+  const manifest: FontManifest = {
+    generatedBy: "resuxjs/fonts",
+    version,
+    families: emitted.map((entry) => entry.family),
+  };
+
+  if (emitted.length > 0) {
+    await writeManifest(publicDirectory, manifest);
+  }
+
+  return {
+    css: emitted.map((entry) => entry.css).filter(Boolean).join("\n"),
+    files: manifest.families.flatMap((family) => family.files),
+    unresolved,
+    manifest,
+  };
+}
+
+async function downloadFamily(options: {
+  scanned: ScannedFontFamily;
+  request: FontResolutionRequest;
+  resolve: FontFamilyResolver;
+  fetchFont: FontFetcher;
+  fingerprint: string;
+  cacheDirectory: string;
+  warn: (message: string) => void;
+  onLicenceMissing?: "error" | "warn";
+}): Promise<FontCacheEntry> {
+  const { scanned, request, resolve, fetchFont, fingerprint, cacheDirectory, warn } = options;
+  const resolved = await resolve(scanned.family, request);
+  if (!resolved || resolved.faces.length === 0) {
+    throw new Error(
+      `No configured font provider has a family named "${scanned.family}" (providers: ${fingerprint}).`,
+    );
+  }
+
+  const downloaded = new Map<string, { name: string; bytes: number; sha256: string; bytesData: Uint8Array; format?: string }>();
+  const rules: string[] = [];
+  const sourceUrls: string[] = [];
+
+  for (const face of resolved.faces) {
+    const source = preferredSource(face);
+    if (!source) {
+      continue;
+    }
+    sourceUrls.push(source.url);
+    let file = downloaded.get(source.url);
+    if (!file) {
+      const bytesData = await fetchFont(source.url, source.init);
+      const sha256 = createHash("sha256").update(bytesData).digest("hex");
+      const extension = source.format === "woff2" || /\.woff2(?:[?#]|$)/i.test(source.url) ? "woff2" : "woff";
+      file = {
+        name: `${slugifyFamily(scanned.family)}-${sha256.slice(0, 10)}.${extension}`,
+        bytes: bytesData.byteLength,
+        sha256,
+        bytesData,
+        format: source.format,
+      };
+      downloaded.set(source.url, file);
+    }
+    rules.push(buildFaceCss(scanned.family, face, `${PUBLIC_FONT_BASE}/${file.name}`, file.format));
+  }
+
+  if (downloaded.size === 0) {
+    throw new Error(`The provider resolved "${scanned.family}" but returned no downloadable font file.`);
+  }
+
+  await mkdir(cacheDirectory, { recursive: true });
+  const files: FontCacheEntry["files"] = [];
+  for (const file of downloaded.values()) {
+    await writeFile(path.join(cacheDirectory, file.name), file.bytesData);
+    files.push({ name: file.name, bytes: file.bytes, sha256: file.sha256 });
+  }
+
+  const licence = await resolveFamilyLicence(resolved.provider, scanned.family, fetchFont, warn, {
+    onLicenceMissing: options.onLicenceMissing,
+    where: describeDeclarations(scanned.declarations),
+  });
+
+  const entry: FontCacheEntry = {
+    family: scanned.family,
+    provider: resolved.provider,
+    fingerprint,
+    request,
+    fetchedAt: new Date().toISOString(),
+    sourceUrls: [...new Set(sourceUrls)],
+    files,
+    css: rules.join("\n"),
+    licence,
+  };
+  await writeFile(path.join(cacheDirectory, "entry.json"), `${JSON.stringify(entry, null, 2)}\n`, "utf8");
+  return entry;
+}
+
+async function writeManifest(publicDirectory: string, manifest: FontManifest): Promise<void> {
+  await mkdir(publicDirectory, { recursive: true });
+  const referenced = new Set(manifest.families.flatMap((family) => family.files));
+  const licences = new Set(manifest.families.map((family) => family.licence.file));
+  const existing = await readdir(publicDirectory).catch(() => [] as string[]);
+  for (const file of existing) {
+    const staleFont = file.endsWith(".woff2") && !referenced.has(file);
+    const staleLicence = file.endsWith("-LICENSE.txt") && !licences.has(file);
+    if (staleFont || staleLicence) {
+      await rm(path.join(publicDirectory, file), { force: true });
+    }
+  }
+  await writeFile(
+    path.join(publicDirectory, "fonts.json"),
+    `${JSON.stringify(manifest, null, 2)}\n`,
+    "utf8",
+  );
+}
+
+/** The weights a scanned family is downloaded at: the project's `defaults.weights`, or a variable range. */
+export function scannedFontRequest(
+  defaults: { weights?: unknown[]; styles?: unknown[]; subsets?: unknown[] } | undefined,
+  normalizeWeight: (value: unknown) => string | null,
+): FontResolutionRequest {
+  const weights = (defaults?.weights ?? [])
+    .map((weight) => normalizeWeight(weight))
+    .filter((weight): weight is string => Boolean(weight));
+  const styles = (defaults?.styles ?? [])
+    .map((style) => String(style).trim().toLowerCase())
+    .filter((style) => style === "normal" || style === "italic" || style === "oblique");
+  const subsets = (defaults?.subsets ?? [])
+    .map((subset) => String(subset).trim().toLowerCase())
+    .filter(Boolean);
+  return {
+    weights: weights.length > 0 ? [...new Set(weights)].sort() : ["100 900"],
+    styles: styles.length > 0 ? [...new Set(styles)] : ["normal"],
+    subsets: subsets.length > 0 ? [...new Set(subsets)] : ["latin"],
+  };
+}

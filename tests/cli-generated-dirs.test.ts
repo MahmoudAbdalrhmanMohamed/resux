@@ -87,6 +87,7 @@ describe("cli generated directory bootstrap", () => {
     expect(gitignore).toContain(".nitro");
     expect(gitignore).toContain(".env.*");
     expect(gitignore).toContain("!.env.example");
+    expect(gitignore).toContain("public/_resux");
     expect(sentinel).toContain("keep-me");
     await expect(directoryExists(path.join(root, ".resux-nitro"))).resolves.toBe(true);
     await expect(directoryExists(path.join(root, ".nitro"))).resolves.toBe(true);

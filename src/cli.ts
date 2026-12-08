@@ -3706,9 +3706,15 @@ function createErrorPayload(
   dev: boolean,
 ): ResuxError & { statusCode: number; statusMessage: string; message: string } {
   const message = error instanceof Error ? error.message : String(error);
+  // A page that threw createError({ statusMessage: "Record not found" }) wrote that on purpose, so it reaches the error
+  // page. The reason phrase for the status code stays the fallback for a page that threw nothing but a status.
+  const thrownStatusMessage = (error as { statusMessage?: unknown } | null | undefined)?.statusMessage;
+  const resolvedStatusMessage = typeof thrownStatusMessage === "string" && thrownStatusMessage.trim()
+    ? thrownStatusMessage.trim()
+    : statusMessage;
   const payload: ResuxError & { statusCode: number; statusMessage: string; message: string } = {
     statusCode,
-    statusMessage,
+    statusMessage: resolvedStatusMessage,
     message,
     name: error instanceof Error ? error.name : "Error",
   };

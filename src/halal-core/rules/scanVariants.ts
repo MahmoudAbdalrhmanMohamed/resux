@@ -163,26 +163,60 @@ export function collapseLetterSpacing(text: string): string {
   return text.replace(/(?<![a-z0-9])(?:[a-z][ \t._*\-]){3,}[a-z](?![a-z0-9])/g, (run) => run.replace(/[ \t._*\-]/g, ""));
 }
 
-export function scanVariants(text: string): string[] {
+export type ScanVariantKind =
+  | "raw"
+  | "normalized"
+  | "leetspeak"
+  | "leetspeak-raw"
+  | "collapsed-letters"
+  | "collapsed-letters-leetspeak"
+  | "unescaped"
+  | "unescaped-normalized"
+  | "unescaped-leetspeak"
+  | "unescaped-collapsed-letters";
+
+/**
+ * The variants scanVariants returns, each with the name of the transform that produced it. A hit that is not in the raw
+ * text has to say which transform found it: a report that can only say "a normalized form of the text" leaves the
+ * developer with nothing to look at, which is how a false positive in a bundle becomes a build nobody can unblock.
+ */
+export function scanNamedVariants(text: string): Array<{ kind: ScanVariantKind; text: string }> {
   const input = text.length > MAX_TEXT_LENGTH ? text.slice(0, MAX_TEXT_LENGTH) : text;
   const normalized = normalizeText(input);
-  const variants = new Set<string>([input, normalized]);
-  variants.add(undoLeetspeak(normalized));
-  // Keep the original letter case so a camelCase boundary survives the undo (getR1baQuote).
-  variants.add(undoLeetspeak(input));
   const collapsed = collapseLetterSpacing(normalized);
-  variants.add(collapsed);
-  variants.add(undoLeetspeak(collapsed));
+  const named: Array<{ kind: ScanVariantKind; text: string }> = [
+    { kind: "raw", text: input },
+    { kind: "normalized", text: normalized },
+    { kind: "leetspeak", text: undoLeetspeak(normalized) },
+    // Keep the original letter case so a camelCase boundary survives the undo (getR1baQuote).
+    { kind: "leetspeak-raw", text: undoLeetspeak(input) },
+    { kind: "collapsed-letters", text: collapsed },
+    { kind: "collapsed-letters-leetspeak", text: undoLeetspeak(collapsed) },
+  ];
   // Escapes and markup splits are decoded first, then normalized like the plain text.
   const unescaped = stripMarkupSplits(decodeEscapes(input));
   if (unescaped !== input) {
     const unescapedNormalized = normalizeText(unescaped);
-    variants.add(unescaped);
-    variants.add(unescapedNormalized);
-    variants.add(undoLeetspeak(unescapedNormalized));
-    variants.add(collapseLetterSpacing(unescapedNormalized));
+    named.push(
+      { kind: "unescaped", text: unescaped },
+      { kind: "unescaped-normalized", text: unescapedNormalized },
+      { kind: "unescaped-leetspeak", text: undoLeetspeak(unescapedNormalized) },
+      { kind: "unescaped-collapsed-letters", text: collapseLetterSpacing(unescapedNormalized) },
+    );
   }
-  return [...variants];
+  // A text two transforms produced the same way keeps its first name, in the order scanVariants returns them.
+  const seen = new Set<string>();
+  return named.filter((variant) => {
+    if (seen.has(variant.text)) {
+      return false;
+    }
+    seen.add(variant.text);
+    return true;
+  });
+}
+
+export function scanVariants(text: string): string[] {
+  return scanNamedVariants(text).map((variant) => variant.text);
 }
 
 export function withVariants(check: (text: string) => string[]): (text: string) => string[] {

@@ -382,7 +382,26 @@ export interface ResuxDeployOptions {
   nitroPreset?: string;
 }
 
+/** Public router options, the `public.router` block of `runtimeConfig`. */
+export interface ResuxRouterConfig {
+  /**
+   * Show the built-in loading indicator while a navigation or a client data request is in flight.
+   * Default: `true`. Set to `false` when the page draws its own progress UI.
+   */
+  loadingIndicator?: boolean;
+  [key: string]: JsonValue | undefined;
+}
+
+export interface ResuxRuntimeConfigInput {
+  public?: {
+    router?: ResuxRouterConfig;
+    [key: string]: JsonValue | ResuxRouterConfig | undefined;
+  };
+  [key: string]: unknown;
+}
+
 export interface ResuxConfigInput extends Record<string, unknown> {
+  runtimeConfig?: ResuxRuntimeConfigInput;
   builder?: string;
   serverBuilder?: string;
   buildDir?: string;
@@ -2686,6 +2705,35 @@ export function getBuiltinFrameworkStyleSource(): string {
 [data-rx-child],
 [data-rx-contents] {
   display: contents !important;
+}
+/* The default loading indicator. It is drawn from the attribute the runtime sets on the route container, so the
+   default path creates no element, schedules no timer and runs no interval: the browser owns the animation. A project
+   that ships its own [data-rx-loading-indicator] gets the determinate bar instead, and the runtime marks the document
+   root when it adopts one so these rules stand down. */
+html:not([data-rx-loading-element]) [data-route-transition="loading"]::before {
+  content: "";
+  position: fixed;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  height: 3px;
+  width: 100%;
+  background: var(--resux-loading-color, #2563eb);
+  transform-origin: 0 50%;
+  animation: resux-loading-sweep 1.2s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 2147483000;
+}
+@keyframes resux-loading-sweep {
+  0% { transform: scaleX(0); opacity: 1; }
+  50% { transform: scaleX(0.6); opacity: 1; }
+  100% { transform: scaleX(1); opacity: 0.35; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-rx-loading-element]) [data-route-transition="loading"]::before {
+    animation: none;
+    transform: none;
+    opacity: 0.9;
+  }
 }
 [data-rx-video-shell="true"] {
   position: relative;

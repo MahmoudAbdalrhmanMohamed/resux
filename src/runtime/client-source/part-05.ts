@@ -78,60 +78,73 @@ function setRouteLoading(active) {
 }
 
 let dataLoadingDepth=0;
-// A data request is the other half of "something is happening": a useFetch that takes 800ms leaves the page looking
-// frozen exactly like a slow navigation does. Every client $fetch runs inside this counter, so nested requests share
-// one indicator, and the route container is marked with the same attribute the default CSS draws from.
-function beginDataLoading(){
-  if(!readLoadingIndicatorEnabled())return ()=>{};
-  dataLoadingDepth++;
-  if(dataLoadingDepth===1)setRouteTransition("fetching");
-  return ()=>{
-    if(dataLoadingDepth>0)dataLoadingDepth--;
-    if(dataLoadingDepth===0)setRouteTransition("idle");
-  };
-}
+let navigationLoadingActive=false;
+
 function readLoadingIndicatorEnabled(){
   const config=globalThis.__RESUX__?.config?.public?.router??globalThis.__RESUX__?.config?.router??{};
   return config?.loadingIndicator!==false;
 }
-function setRouteTransition(state,options={}){
+// A navigation and a data request can overlap, so the mark is derived from both: it stays on until neither is
+// running, and whichever finishes first cannot clear it for the other.
+function applyLoadingMark(){
   const root=document.getElementById("__resux");
-  // A project can turn the indicator off: nothing is created, and the attribute the default CSS keys on is never set,
-  // so a page that ships its own progress UI pays nothing for this one.
-  if(!readLoadingIndicatorEnabled()){
-    if(root){root.removeAttribute("aria-busy");root.removeAttribute("data-route-transition")}
-    return;
-  }
-  const loader=getRouteTransitionIndicator();
-  if(!loader)return;
-  if(state==="start")routeTransitionStartedAt=Date.now();
-  const config=readRouteTransitionConfig(loader);
-  if(routeTransitionHideTimer){clearTimeout(routeTransitionHideTimer);routeTransitionHideTimer=0}
-  const progress=transitionProgress(state,options.progress,config.duration),message=options.message??transitionMessage(state);
-  updateRouteTransitionUi(loader,state,progress,message);
-  const active=state==="start"||state==="fetching"||state==="swapping";
-  if(active){showRouteTransition(loader,config.throttle,false);startRouteTransitionProgressTimer(loader,config.duration)}else stopRouteTransitionProgressTimer();
-  if(root){
-    if(state==="idle"||state==="complete"||state==="error"){root.removeAttribute("aria-busy");root.removeAttribute("data-route-transition")}
-    else{root.setAttribute("aria-busy","true");root.setAttribute("data-route-transition","loading")}
-  }
-  dispatchRouteTransition(state,options);
-  if(state==="idle"||state==="complete"||state==="error"){
-    const delay=state==="complete"?160:state==="error"?640:0;
-    routeTransitionHideTimer=setTimeout(()=>hideRouteTransition(loader),delay);
-  }
+  if(!root)return;
+  if(navigationLoadingActive||dataLoadingDepth>0){root.setAttribute("aria-busy","true");root.setAttribute("data-route-transition","loading")}
+  else{root.removeAttribute("aria-busy");root.removeAttribute("data-route-transition")}
 }
-function getRouteTransitionIndicator(){
+// Every client $fetch runs inside this counter, so nested requests share one mark and a slow fetch stops looking
+// like a frozen page.
+function beginDataLoading(){
+  if(!readLoadingIndicatorEnabled())return ()=>{};
+  dataLoadingDepth++;
+  if(dataLoadingDepth===1)setRouteTransition("fetching",{dataLoading:true});
+  return ()=>{
+    if(dataLoadingDepth>0)dataLoadingDepth--;
+    if(dataLoadingDepth===0&&!navigationLoadingActive)setRouteTransition("idle",{dataLoading:true});
+  };
+}
+function setRouteTransition(state,options={}){
+  // A project can turn the indicator off: nothing is marked and nothing is created, so a page that ships its own
+  // progress UI pays nothing for this one.
+  if(!readLoadingIndicatorEnabled()){navigationLoadingActive=false;applyLoadingMark();return}
+  // A data request shares the attribute but not the navigation flag, or it would keep the router's mark alive after
+  // the router settled.
+  const fromData=options?.dataLoading===true;
+  if(!fromData)navigationLoadingActive=state==="start"||state==="fetching"||state==="swapping";
+  if(state==="start"||(state==="fetching"&&!routeTransitionStartedAt))routeTransitionStartedAt=Date.now();
+  applyLoadingMark();
+  // The default indicator is this attribute plus the built-in CSS: no element, no timer, no interval, the browser
+  // owns the animation. A project that ships its own [data-rx-loading-indicator] gets the determinate bar and the
+  // aria-live announcement instead; the runtime adopts that element and never creates one.
+  const loader=adoptRouteTransitionIndicator();
+  // A request still running after the router settled is still a page that is loading, so the bar stays in its
+  // fetching state rather than dropping to idle for the length of the request.
+  const settled=state==="idle"||state==="complete"||state==="error";
+  const uiState=settled&&dataLoadingDepth>0?"fetching":state;
+  const uiActive=uiState==="start"||uiState==="fetching"||uiState==="swapping";
+  if(loader){
+    const config=readRouteTransitionConfig(loader);
+    if(routeTransitionHideTimer){clearTimeout(routeTransitionHideTimer);routeTransitionHideTimer=0}
+    const progress=transitionProgress(uiState,options.progress,config.duration),message=options.message??transitionMessage(uiState);
+    updateRouteTransitionUi(loader,uiState,progress,message);
+    if(uiActive){showRouteTransition(loader,config.throttle,false);startRouteTransitionProgressTimer(loader,config.duration)}
+    else{
+      stopRouteTransitionProgressTimer();
+      const delay=state==="complete"?160:state==="error"?640:0;
+      routeTransitionHideTimer=setTimeout(()=>hideRouteTransition(loader),delay);
+    }
+  }
+  if(!uiActive)routeTransitionStartedAt=0;
+  dispatchRouteTransition(state,fromData?{}:options);
+}
+function adoptRouteTransitionIndicator(){
   if(!readLoadingIndicatorEnabled())return null;
   if(routeTransitionIndicator?.isConnected)return routeTransitionIndicator;
-  return routeTransitionIndicator=document.querySelector("[data-rx-loading-indicator]")||createFallbackRouteTransitionIndicator();
-}
-function createFallbackRouteTransitionIndicator(){
-  if(!document.body)return null;
-  const el=document.createElement("div");
-  for(const [name,value] of [["data-rx-loading-indicator","true"],["hidden",""],["data-state","idle"],["aria-live","polite"],["aria-busy","false"],["data-duration","2000"],["data-throttle","200"],["style","--resux-loader-height: 3px; --resux-loader-color: #2563eb; --resux-loader-error-color: #dc2626;"]])el.setAttribute(name,value);
-  el.innerHTML='<div class="rx-loading-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="Idle"><span class="rx-loading-progress"></span></div>';
-  document.body.appendChild(el);return el;
+  const existing=document.querySelector("[data-rx-loading-indicator]");
+  if(!existing)return routeTransitionIndicator=null;
+  // Marking the document root lets the built-in CSS stand down, so an adopted element is the only bar on screen.
+  document.documentElement?.setAttribute?.("data-rx-loading-element","");
+  return routeTransitionIndicator=existing;
 }
 function readRouteTransitionConfig(loader){return{duration:readPositiveInt(loader?.dataset?.duration,2000,1),throttle:readPositiveInt(loader?.dataset?.throttle,200,0)}}
 function readPositiveInt(value,fallback,min){const n=Number.parseInt(String(value??""),10);return Number.isFinite(n)?Math.max(min,n):fallback}

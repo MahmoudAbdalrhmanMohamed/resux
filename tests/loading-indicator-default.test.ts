@@ -4,15 +4,21 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { Window } from "happy-dom";
 import { describe, expect, it } from "vitest";
+import { getBuiltinFrameworkStyleSource } from "resuxjs/runtime";
 import { writeClientRuntimeModule, nextRuntimeImportQuery, waitForCondition, waitForHtml } from "./helpers/runtime-fixtures.js";
 
-// A slow click has to show the visitor that something is happening. The cheapest honest shape is an attribute the
-// runtime already sets on the route container plus default CSS that draws from it: no element to create, no client
-// state to set up, nothing that needs hydration to be correct.
+// A slow click has to show the visitor that something is happening. The default is an attribute the runtime already
+// sets on the route container plus built-in CSS that draws from it: no element to create, no timer, no interval, and
+// nothing that needs hydration to be correct. A project that wants the determinate bar ships its own element.
 
 type Installed = { window: Window; release: () => void; root: () => Element | null };
 
-async function installPendingNavigation(config: Record<string, unknown> = {}): Promise<Installed> {
+const shippedIndicator = `<div data-rx-loading-indicator="true" hidden data-state="idle" aria-live="polite" aria-busy="false" data-duration="2000" data-throttle="0"><div class="rx-loading-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="Idle"><span class="rx-loading-progress"></span></div></div>`;
+
+async function installPendingNavigation(
+  config: Record<string, unknown> = {},
+  extraHtml = "",
+): Promise<Installed> {
   const tempDir = path.join(os.tmpdir(), `resux-loading-indicator-${Date.now()}-${nextRuntimeImportQuery()}`);
   await mkdir(tempDir, { recursive: true });
   const runtimeFile = path.join(tempDir, "runtime-client.mjs");
@@ -24,6 +30,7 @@ async function installPendingNavigation(config: Record<string, unknown> = {}): P
       <a href="/post/42">Post 42</a>
       <main>Home</main>
     </div>
+    ${extraHtml}
   `;
 
   let release: () => void = () => undefined;
@@ -85,11 +92,30 @@ describe("default loading indicator", () => {
     await waitForCondition(() => !root()?.hasAttribute("data-route-transition"));
   });
 
-  it("finds the indicator the runtime already ships instead of stacking a second one", async () => {
+  it("creates no indicator element, so the browser draws the default from the attribute and the built-in CSS", async () => {
     const { window, release, root } = await installPendingNavigation();
     clickLink(window);
     await waitForCondition(() => root()?.getAttribute("data-route-transition") === "loading");
+    expect(window.document.querySelectorAll("[data-rx-loading-indicator]").length).toBe(0);
+    release();
+    await waitForHtml(window, "<main>Post 42</main>");
+    await waitForCondition(() => !root()?.hasAttribute("data-route-transition"));
+
+    const css = getBuiltinFrameworkStyleSource();
+    expect(css).toContain('[data-route-transition="loading"]::before');
+    expect(css).toContain("@keyframes resux-loading-sweep");
+    expect(css).toContain("prefers-reduced-motion");
+  });
+
+  it("adopts the indicator a project ships instead of adding a second bar", async () => {
+    const { window, release, root } = await installPendingNavigation({}, shippedIndicator);
+    clickLink(window);
+    await waitForCondition(() => root()?.getAttribute("data-route-transition") === "loading");
+    const shipped = window.document.querySelector("[data-rx-loading-indicator]") as HTMLElement;
     expect(window.document.querySelectorAll("[data-rx-loading-indicator]").length).toBe(1);
+    expect(shipped.hasAttribute("hidden")).toBe(false);
+    expect(shipped.getAttribute("data-state")).not.toBe("idle");
+    expect(window.document.documentElement.hasAttribute("data-rx-loading-element")).toBe(true);
     release();
     await waitForHtml(window, "<main>Post 42</main>");
     await waitForCondition(() => !root()?.hasAttribute("data-route-transition"));

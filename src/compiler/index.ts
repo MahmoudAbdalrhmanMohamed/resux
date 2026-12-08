@@ -535,6 +535,15 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
       pluginFiles.push(entry.file);
     }
     const clientEnhancementFiles = await discoverClientEnhancementFiles(absoluteRoot);
+    // A file dropped into an enhancements directory without the .client suffix is not registered, and the only sign is a
+    // failing useClientEnhancement() call at runtime. Say so at build time instead.
+    for (const skipped of await discoverSkippedClientEnhancementFiles(absoluteRoot)) {
+      const relative = normalizePath(path.relative(absoluteRoot, skipped));
+      const baseName = path.basename(skipped).replace(/\.[cm]?[tj]s$/, "");
+      console.warn(
+        `[resux] Warning: ${relative} sits in an enhancements directory but its name does not end in .client.ts, so it is not registered. Rename it to ${baseName}.client.ts to register it as a client enhancement.`
+      );
+    }
     for (const file of clientEnhancementFiles) {
       if (!pluginModeByFile.has(file)) {
         pluginModeByFile.set(file, "client");
@@ -5561,6 +5570,17 @@ async function discoverSupportTsFiles(root: string, dirName: string): Promise<st
 
 function isClientEnhancementSupportFile(file: string): boolean {
   return /\.client\.[cm]?[tj]s$/.test(file) && !/\.d\.[cm]?[tj]s$/.test(file);
+}
+
+async function discoverSkippedClientEnhancementFiles(root: string): Promise<string[]> {
+  const files: string[] = [];
+  for (const relativeDir of CLIENT_ENHANCEMENT_DIR_CANDIDATES) {
+    files.push(...await discoverSupportTsFilesInDir(path.join(root, relativeDir)));
+  }
+  return unique(files)
+    .map((file) => path.resolve(file))
+    .filter((file) => !isClientEnhancementSupportFile(file))
+    .sort((left, right) => normalizePath(left).localeCompare(normalizePath(right)));
 }
 
 async function discoverClientEnhancementFiles(root: string): Promise<string[]> {

@@ -1277,18 +1277,6 @@ function updateClientChildProps(entry, nextProps, nextPropsJson) {
   }
 }
 
-// A model the child already holds follows the prop the parent sends, without reporting it back as a change.
-function syncModelProps(record, props) {
-  const models = record && record.models;
-  if (!models) return;
-  for (const name of Object.keys(models)) {
-    const entry = models[name];
-    if (entry && entry.holder.current !== (props ? props[name] : undefined)) {
-      entry.holder.current = props ? props[name] : undefined;
-    }
-  }
-}
-
 // The server render records which scope rendered each component (parentScopeId), so a parent's re-render can
 // reach the child it already has. Children of one parent keep the order they were rendered in.
 function clientChildScopeId(parentScopeId, ordinal, tag) {

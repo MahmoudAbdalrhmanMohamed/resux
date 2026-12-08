@@ -161,6 +161,18 @@ jobs:
       - run: npm install --no-save --no-audit --no-fund --ignore-scripts --package-lock=false playwright-core@1.60.0
       - name: Verify resumability in Chrome
         run: npm run test:browser
+      # A browser failure is often a scan verdict on a bundle nobody kept, which leaves nothing to diagnose from. The
+      # harness keeps the app it built when a check fails, so publish those build outputs with the failing run.
+      - name: Upload the browser build output when it fails
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: browser-build-output
+          path: |
+            ${{ runner.temp }}/resux-browser-*/browser-app/.output
+            /tmp/resux-browser-*/browser-app/.output
+          if-no-files-found: warn
+          retention-days: 7
 
   compatibility:
     name: Node ${{ matrix.node-version }} compatibility

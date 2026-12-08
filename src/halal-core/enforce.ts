@@ -2,6 +2,7 @@ import { scanProject } from "./scanner/scanProject.js";
 import { scanBuiltOutputParts, withBuiltOutputReviewPolicy } from "./scanner/scanBuiltOutput.js";
 import { scanDomains } from "./scanner/scanDomains.js";
 import { evaluateRules } from "./rules/defaultBlockedRules.js";
+import { scanNamedVariants } from "./rules/scanVariants.js";
 import { isSecondOpinionEnabled, runSecondOpinion } from "./ai/secondOpinion.js";
 import { loadProjectPolicy } from "./config.js";
 import { formatTerminalReport } from "./report/formatTerminalReport.js";
@@ -262,6 +263,48 @@ function describeBuiltOutputSpan(raw: string, offset: number, length: number): {
  * that came from a normalized form of the text (spaced letters, lookalike characters, joined literals) has
  * no offset in the raw file and is counted without one.
  */
+/** Characters a window may show on each side of a hit that came from a normalized variant. */
+const NORMALIZED_HIT_WINDOW = 24;
+
+/** Keeps a window taken from a bundle on one line: control characters become spaces, runs collapse. */
+function printableWindow(text: string): string {
+  return text.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ");
+}
+
+/**
+ * Names the transform that produced a hit the raw file does not contain, and where inside that transform it sits.
+ * The matched letters stay masked like every other hit location: the point is to hand the developer an offset they can
+ * look at, not to print the match again. Without this the report can only say "a normalized form of the text", which
+ * is unactionable when the transform is what invented the sequence.
+ */
+function describeNormalizedHit(appRoot: string, file: string, needles: string[]): string {
+  let raw: string;
+  try {
+    raw = readFileSync(path.join(appRoot, file), "utf8");
+  } catch {
+    return "could not be read again";
+  }
+  for (const variant of scanNamedVariants(raw)) {
+    if (variant.kind === "raw") {
+      continue;
+    }
+    const haystack = variant.text.toLowerCase();
+    for (const needle of needles) {
+      const at = haystack.indexOf(needle);
+      if (at === -1) {
+        continue;
+      }
+      const start = Math.max(0, at - NORMALIZED_HIT_WINDOW);
+      const end = Math.min(variant.text.length, at + needle.length + NORMALIZED_HIT_WINDOW);
+      const window = `${printableWindow(variant.text.slice(start, at))}${"*".repeat(needle.length)}${printableWindow(variant.text.slice(at + needle.length, end))}`;
+      const prefix = start > 0 ? "…" : "";
+      const suffix = end < variant.text.length ? "…" : "";
+      return `no offset in the raw text; the hit came from the "${variant.kind}" variant at offset ${at}: "${prefix}${window}${suffix}"`;
+    }
+  }
+  return "no offset in the raw file (the hit came from a normalized form of the text)";
+}
+
 export function printBuiltOutputHitLocations(
   appRoot: string,
   report: { matchedFiles: string[]; matchedSnippets: string[] },
@@ -292,7 +335,7 @@ export function printBuiltOutputHitLocations(
     }
     offsets.sort((a, b) => a - b);
     if (offsets.length === 0) {
-      lines.push(`- ${file}: no offset in the raw file (the hit came from a normalized form of the text)`);
+      lines.push(`- ${file}: ${describeNormalizedHit(appRoot, file, needles)}`);
       continue;
     }
     const spans = offsets.map((offset) => {

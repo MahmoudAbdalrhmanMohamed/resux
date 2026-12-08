@@ -67,9 +67,11 @@ describe("halal scanner text normalization helpers", () => {
     expect(scanVariants(text)).toContain(text);
   });
 
-  it("does not blow up on very large input", () => {
+  it("does not blow up on very large input, and does not truncate it", () => {
     const big = "a".repeat(3_000_000);
-    expect(scanVariants(big).every((variant) => variant.length <= 2_000_000)).toBe(true);
+    // The variants used to be cut at 2,000,000 characters, so padding a file with harmless bytes pushed written text
+    // past the end of the scan. They now cover the whole input.
+    expect(scanVariants(big).every((variant) => variant.length === big.length)).toBe(true);
   });
 });
 

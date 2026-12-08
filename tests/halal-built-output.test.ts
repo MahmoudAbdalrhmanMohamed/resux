@@ -79,6 +79,18 @@ describe("Halal Core built-output scan", () => {
     expect(report.status).toBe("blocked");
   });
 
+  it("catches a blocked word placed past the old 2,000,000-character scan cap", { timeout: 240_000 }, async () => {
+    // The variant passes used to stop at 2,000,000 characters, so padding a bundle pushed written text out of
+    // reach. The word below sits past that mark in a file over it, and the build-level scan has to name the file.
+    const padding = "x".repeat(2_100_000);
+    const root = await project({
+      ".output/server/chunks/big.mjs": `${padding}\nconst locale = { game: "${FLAGGED}" };`
+    });
+    const report = evaluateOutput(root);
+    expect(report.status).toBe("review_required");
+    expect(report.matchedFiles.some((file: string) => file.startsWith(".output/"))).toBe(true);
+  });
+
   it("passes clean output", async () => {
     const root = await project({
       ".output/server/index.mjs": "export default { msg: 'fresh bread' }",

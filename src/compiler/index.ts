@@ -535,6 +535,15 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
       pluginFiles.push(entry.file);
     }
     const clientEnhancementFiles = await discoverClientEnhancementFiles(absoluteRoot);
+    // A file dropped into an enhancements directory without the .client suffix is not registered, and the only sign is a
+    // failing useClientEnhancement() call at runtime. Say so at build time instead.
+    for (const skipped of await discoverSkippedClientEnhancementFiles(absoluteRoot)) {
+      const relative = normalizePath(path.relative(absoluteRoot, skipped));
+      const baseName = path.basename(skipped).replace(/\.[cm]?[tj]s$/, "");
+      console.warn(
+        `[resux] Warning: ${relative} sits in an enhancements directory but its name does not end in .client.ts, so it is not registered. Rename it to ${baseName}.client.ts to register it as a client enhancement.`
+      );
+    }
     for (const file of clientEnhancementFiles) {
       if (!pluginModeByFile.has(file)) {
         pluginModeByFile.set(file, "client");
@@ -5561,6 +5570,59 @@ async function discoverSupportTsFiles(root: string, dirName: string): Promise<st
 
 function isClientEnhancementSupportFile(file: string): boolean {
   return /\.client\.[cm]?[tj]s$/.test(file) && !/\.d\.[cm]?[tj]s$/.test(file);
+}
+
+async function discoverSkippedClientEnhancementFiles(root: string): Promise<string[]> {
+  const files: string[] = [];
+  for (const relativeDir of CLIENT_ENHANCEMENT_DIR_CANDIDATES) {
+    files.push(...await discoverSupportTsFilesInDir(path.join(root, relativeDir)));
+  }
+  const all = unique(files).map((file) => path.resolve(file));
+  const registered = all.filter((file) => isClientEnhancementSupportFile(file));
+  const candidates = all.filter((file) => !isClientEnhancementSupportFile(file));
+  if (candidates.length === 0) {
+    return [];
+  }
+  // A helper module that a registered enhancement imports is not a mistake, so it stays quiet. Walk the local import
+  // graph from the registered files and treat everything it reaches as intentional.
+  const byResolvedPath = new Map<string, string>();
+  for (const file of all) {
+    byResolvedPath.set(normalizePath(stripScriptExtension(file)), file);
+  }
+  const reached = new Set<string>();
+  const queue = [...registered];
+  while (queue.length > 0) {
+    const current = queue.shift() as string;
+    let source = "";
+    try {
+      source = await readFile(current, "utf8");
+    } catch {
+      continue;
+    }
+    for (const record of collectPackageImportsFromSource(source)) {
+      if (!isFileImportSpecifier(record.specifier)) {
+        continue;
+      }
+      const resolved = normalizePath(stripScriptExtension(path.resolve(path.dirname(current), record.specifier)));
+      const target = byResolvedPath.get(resolved);
+      if (target && !reached.has(target)) {
+        reached.add(target);
+        queue.push(target);
+      }
+    }
+  }
+  return candidates
+    .filter((file) => !reached.has(file))
+    .sort((left, right) => normalizePath(left).localeCompare(normalizePath(right)));
+}
+
+function stripScriptExtension(file: string): string {
+  return file.replace(/\.[cm]?[tj]s$/, "");
+}
+
+// A specifier that points at a file in the project rather than at a package: relative, absolute, or a Windows drive path.
+function isFileImportSpecifier(specifier: string): boolean {
+  return specifier.startsWith(".") || specifier.startsWith("/") || /^[A-Za-z]:[\\/]/.test(specifier);
 }
 
 async function discoverClientEnhancementFiles(root: string): Promise<string[]> {

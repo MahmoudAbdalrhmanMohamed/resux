@@ -7,18 +7,26 @@ import { describe, expect, it } from "vitest";
 import { getBuiltinFrameworkStyleSource } from "resuxjs/runtime";
 import { writeClientRuntimeModule, nextRuntimeImportQuery, waitForCondition, waitForHtml } from "./helpers/runtime-fixtures.js";
 
-// A slow click has to show the visitor that something is happening. The default is an attribute the runtime already
-// sets on the route container plus built-in CSS that draws from it: no element to create, no timer, no interval, and
-// nothing that needs hydration to be correct. A project that wants the determinate bar ships its own element.
+// A slow click has to show the visitor that something is happening, and a fast one must not flash a bar. The default
+// is an attribute the runtime sets on the route container plus built-in CSS that draws from it: no element to create,
+// no interval to run, nothing that needs hydration. The attribute waits before it appears and then stays a minimum
+// time, so a 50ms navigation paints nothing at all.
 
-type Installed = { window: Window; release: () => void; root: () => Element | null };
+type Installed = {
+  window: Window;
+  release: () => void;
+  root: () => Element | null;
+  marks: () => string[];
+};
 
 const shippedIndicator = `<div data-rx-loading-indicator="true" hidden data-state="idle" aria-live="polite" aria-busy="false" data-duration="2000" data-throttle="0"><div class="rx-loading-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="Idle"><span class="rx-loading-progress"></span></div></div>`;
 
 async function installPendingNavigation(
   config: Record<string, unknown> = {},
   extraHtml = "",
+  options: { slow?: boolean } = {},
 ): Promise<Installed> {
+  const slow = options.slow !== false;
   const tempDir = path.join(os.tmpdir(), `resux-loading-indicator-${Date.now()}-${nextRuntimeImportQuery()}`);
   await mkdir(tempDir, { recursive: true });
   const runtimeFile = path.join(tempDir, "runtime-client.mjs");
@@ -37,6 +45,20 @@ async function installPendingNavigation(
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
+  if (!slow) {
+    release();
+  }
+
+  const marks: string[] = [];
+  const root = window.document.getElementById("__resux")!;
+  const observer = new window.MutationObserver((records) => {
+    for (const record of records) {
+      if (record.attributeName === "data-route-transition") {
+        marks.push(String(root.getAttribute("data-route-transition")));
+      }
+    }
+  });
+  observer.observe(root, { attributes: true });
 
   Object.assign(globalThis, {
     document: window.document,
@@ -44,6 +66,7 @@ async function installPendingNavigation(
     location: window.location,
     history: window.history,
     scrollTo: () => undefined,
+    MutationObserver: window.MutationObserver,
     fetch: async () => {
       await gate;
       return new Response(
@@ -74,6 +97,7 @@ async function installPendingNavigation(
     window,
     release,
     root: () => window.document.getElementById("__resux"),
+    marks: () => marks,
   };
 }
 
@@ -82,7 +106,7 @@ function clickLink(window: Window): void {
 }
 
 describe("default loading indicator", () => {
-  it("marks the route container while a navigation is in flight", async () => {
+  it("marks the route container while a slow navigation is in flight", async () => {
     const { window, release, root } = await installPendingNavigation();
     clickLink(window);
     await waitForCondition(() => root()?.getAttribute("data-route-transition") === "loading");
@@ -92,6 +116,26 @@ describe("default loading indicator", () => {
     await waitForCondition(() => !root()?.hasAttribute("data-route-transition"));
   });
 
+  it("paints nothing at all for a navigation that finishes before the start delay", async () => {
+    const { window, root, marks } = await installPendingNavigation({}, "", { slow: false });
+    clickLink(window);
+    await waitForHtml(window, "<main>Post 42</main>");
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(marks()).toEqual([]);
+    expect(root()?.hasAttribute("data-route-transition")).toBe(false);
+  });
+
+  it("keeps the bar up for the minimum visible time once it has appeared", async () => {
+    const { window, release, root } = await installPendingNavigation();
+    clickLink(window);
+    await waitForCondition(() => root()?.getAttribute("data-route-transition") === "loading");
+    release();
+    await waitForHtml(window, "<main>Post 42</main>");
+    // The navigation is over, but the bar was just painted, so it stays for the rest of its minimum time.
+    expect(root()?.getAttribute("data-route-transition")).toBe("loading");
+    await waitForCondition(() => !root()?.hasAttribute("data-route-transition"), 1500);
+  });
+
   it("creates no indicator element, so the browser draws the default from the attribute and the built-in CSS", async () => {
     const { window, release, root } = await installPendingNavigation();
     clickLink(window);
@@ -99,7 +143,7 @@ describe("default loading indicator", () => {
     expect(window.document.querySelectorAll("[data-rx-loading-indicator]").length).toBe(0);
     release();
     await waitForHtml(window, "<main>Post 42</main>");
-    await waitForCondition(() => !root()?.hasAttribute("data-route-transition"));
+    await waitForCondition(() => !root()?.hasAttribute("data-route-transition"), 1500);
 
     const css = getBuiltinFrameworkStyleSource();
     expect(css).toContain('[data-route-transition="loading"]::before');
@@ -122,14 +166,15 @@ describe("default loading indicator", () => {
   });
 
   it("creates no indicator element and marks nothing when the project turns it off", async () => {
-    const { window, release, root } = await installPendingNavigation({ loadingIndicator: false });
+    const { window, release, root, marks } = await installPendingNavigation({ loadingIndicator: false });
     clickLink(window);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => setTimeout(resolve, 200));
     expect(root()?.hasAttribute("data-route-transition")).toBe(false);
     expect(window.document.querySelector("[data-rx-loading-indicator]")).toBeNull();
     release();
     await waitForHtml(window, "<main>Post 42</main>");
     expect(root()?.hasAttribute("data-route-transition")).toBe(false);
+    expect(marks()).toEqual([]);
     expect(window.document.querySelector("[data-rx-loading-indicator]")).toBeNull();
   });
 });

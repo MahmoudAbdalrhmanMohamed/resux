@@ -7,6 +7,7 @@ import { expectAllPass, runClientEngineProbe } from "./helpers/client-engine-pro
 // container is derived from the navigation and the data counter together, so neither can clear it for the other.
 
 const probe = `
+  const sleep = function (ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); };
   document.body.innerHTML = '<div id="__resux"><main>Home</main></div>';
   globalThis.__RESUX__ = {
     route: { path: "/" },
@@ -18,62 +19,48 @@ const probe = `
   const marked = function () { return root().getAttribute("data-route-transition") === "loading"; };
 
   const endFirst = beginDataLoading();
-  t(
-    "marks the route container while a data request is in flight",
-    marked() && root().getAttribute("aria-busy") === "true",
-    root().getAttribute("data-route-transition") + "/" + root().getAttribute("aria-busy")
-  );
+  await sleep(200);
+  t("marks the route container while a data request is in flight", marked() && root().getAttribute("aria-busy") === "true", root().getAttribute("data-route-transition") + "/" + root().getAttribute("aria-busy"));
 
   const endSecond = beginDataLoading();
   endFirst();
   t("keeps the mark while a nested request is still running", marked(), String(root().getAttribute("data-route-transition")));
 
   endSecond();
-  t(
-    "clears the mark when the last request finishes",
-    !root().hasAttribute("data-route-transition") && !root().hasAttribute("aria-busy"),
-    root().outerHTML.slice(0, 120)
-  );
+  t("stays up for the minimum visible time once it has appeared", marked(), String(root().getAttribute("data-route-transition")));
+  await sleep(400);
+  t("clears when the minimum visible time is over", !root().hasAttribute("data-route-transition") && !root().hasAttribute("aria-busy"), root().outerHTML.slice(0, 120));
 
   setRouteTransition("start");
+  await sleep(200);
   const endDuringNavigation = beginDataLoading();
   endDuringNavigation();
-  t(
-    "a data request finishing during a navigation keeps the navigation mark",
-    marked(),
-    String(root().getAttribute("data-route-transition"))
-  );
+  t("a data request finishing during a navigation keeps the navigation mark", marked(), String(root().getAttribute("data-route-transition")));
   setRouteTransition("idle");
+  await sleep(400);
   t("the navigation finishing clears the mark once no request is running", !marked(), String(root().getAttribute("data-route-transition")));
 
   const endDuringData = beginDataLoading();
+  await sleep(200);
   setRouteTransition("start");
   setRouteTransition("idle");
-  t(
-    "a navigation finishing during a data request keeps the data mark",
-    marked(),
-    String(root().getAttribute("data-route-transition"))
-  );
+  t("a navigation finishing during a data request keeps the data mark", marked(), String(root().getAttribute("data-route-transition")));
   endDuringData();
+  await sleep(400);
   t("the last request finishing clears the mark", !marked(), String(root().getAttribute("data-route-transition")));
 
-  document.body.insertAdjacentHTML(
-    "beforeend",
-    '<div data-rx-loading-indicator="true" hidden data-state="idle" data-duration="2000" data-throttle="0"><div role="progressbar"></div></div>'
-  );
+  document.body.insertAdjacentHTML("beforeend", '<div data-rx-loading-indicator="true" hidden data-state="idle" data-duration="2000" data-throttle="0"><div role="progressbar"></div></div>');
   const endWithElement = beginDataLoading();
   const loader = document.querySelector("[data-rx-loading-indicator]");
   const progress = Number(loader.style.getPropertyValue("--resux-progress").replace("%", ""));
-  t(
-    "a data request on its own starts the determinate bar near the start, not at the cap",
-    progress > 0 && progress <= 40,
-    String(progress)
-  );
+  t("a data request on its own starts the determinate bar near the start, not at the cap", progress > 0 && progress <= 40, String(progress));
   t("the adopted element is the only bar on screen", document.querySelectorAll("[data-rx-loading-indicator]").length === 1, String(document.querySelectorAll("[data-rx-loading-indicator]").length));
   endWithElement();
+  await sleep(400);
 
   globalThis.__RESUX__.config = { public: { router: { loadingIndicator: false } } };
   const endDisabled = beginDataLoading();
+  await sleep(200);
   t("marks nothing when the project turned the indicator off", !marked(), String(root().getAttribute("data-route-transition")));
   endDisabled();
 `;
@@ -82,7 +69,7 @@ describe("data loading", () => {
   it("marks the page while a client request is in flight and shares one mark with the router", async () => {
     const results = await runClientEngineProbe(probe);
     expectAllPass(results);
-    expect(results.length).toBe(10);
+    expect(results.length).toBe(11);
   });
 
   it("wraps every client $fetch, so a component that fetches is covered too", () => {

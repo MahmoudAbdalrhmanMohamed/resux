@@ -73,10 +73,6 @@ function serializeAsyncData(refs) {
   return output;
 }
 
-function setRouteLoading(active) {
-  setRouteTransition(active ? "fetching" : "idle");
-}
-
 let dataLoadingDepth=0;
 let navigationLoadingActive=false;
 
@@ -86,11 +82,48 @@ function readLoadingIndicatorEnabled(){
 }
 // A navigation and a data request can overlap, so the mark is derived from both: it stays on until neither is
 // running, and whichever finishes first cannot clear it for the other.
-function applyLoadingMark(){
+function loadingActive(){return navigationLoadingActive||dataLoadingDepth>0}
+// A request that finishes in 50ms must not paint a bar for two frames and restart its animation, and a bar that did
+// appear must not vanish before the eye registers it. So the default bar waits before it appears and then stays for a
+// minimum time. Both are timeouts on the attribute alone: no element, no interval, nothing to poll.
+const loadingShowDelay=120,loadingMinVisible=300;
+let loadingShowTimer=0,loadingHideTimer=0,loadingMarkedAt=0,loadingMarked=false;
+function paintLoadingMark(on){
   const root=document.getElementById("__resux");
   if(!root)return;
-  if(navigationLoadingActive||dataLoadingDepth>0){root.setAttribute("aria-busy","true");root.setAttribute("data-route-transition","loading")}
+  if(on){root.setAttribute("aria-busy","true");root.setAttribute("data-route-transition","loading")}
   else{root.removeAttribute("aria-busy");root.removeAttribute("data-route-transition")}
+}
+function clearLoadingTimers(){
+  if(loadingShowTimer){clearTimeout(loadingShowTimer);loadingShowTimer=0}
+  if(loadingHideTimer){clearTimeout(loadingHideTimer);loadingHideTimer=0}
+}
+function updateLoadingMark(){
+  // A project that ships its own element already governs its own timing with data-throttle, and that element is the
+  // bar on screen, so the attribute follows it immediately instead of being delayed a second time.
+  const elementOwned=!!(routeTransitionIndicator&&routeTransitionIndicator.isConnected);
+  if(loadingActive()){
+    if(loadingHideTimer){clearTimeout(loadingHideTimer);loadingHideTimer=0}
+    if(loadingMarked)return;
+    if(elementOwned){loadingMarked=true;loadingMarkedAt=Date.now();paintLoadingMark(true);return}
+    if(loadingShowTimer)return;
+    loadingShowTimer=setTimeout(()=>{
+      loadingShowTimer=0;
+      if(!loadingActive())return;
+      loadingMarked=true;loadingMarkedAt=Date.now();paintLoadingMark(true);
+    },loadingShowDelay);
+    return;
+  }
+  if(loadingShowTimer){clearTimeout(loadingShowTimer);loadingShowTimer=0}
+  if(!loadingMarked)return;
+  if(elementOwned){loadingMarked=false;paintLoadingMark(false);return}
+  if(loadingHideTimer)return;
+  const remaining=Math.max(0,loadingMinVisible-(Date.now()-loadingMarkedAt));
+  loadingHideTimer=setTimeout(()=>{
+    loadingHideTimer=0;
+    if(loadingActive())return;
+    loadingMarked=false;paintLoadingMark(false);
+  },remaining);
 }
 // Every client $fetch runs inside this counter, so nested requests share one mark and a slow fetch stops looking
 // like a frozen page.
@@ -106,17 +139,18 @@ function beginDataLoading(){
 function setRouteTransition(state,options={}){
   // A project can turn the indicator off: nothing is marked and nothing is created, so a page that ships its own
   // progress UI pays nothing for this one.
-  if(!readLoadingIndicatorEnabled()){navigationLoadingActive=false;applyLoadingMark();return}
+  if(!readLoadingIndicatorEnabled()){navigationLoadingActive=false;clearLoadingTimers();loadingMarked=false;paintLoadingMark(false);return}
   // A data request shares the attribute but not the navigation flag, or it would keep the router's mark alive after
   // the router settled.
   const fromData=options?.dataLoading===true;
   if(!fromData)navigationLoadingActive=state==="start"||state==="fetching"||state==="swapping";
   if(state==="start"||(state==="fetching"&&!routeTransitionStartedAt))routeTransitionStartedAt=Date.now();
-  applyLoadingMark();
-  // The default indicator is this attribute plus the built-in CSS: no element, no timer, no interval, the browser
-  // owns the animation. A project that ships its own [data-rx-loading-indicator] gets the determinate bar and the
-  // aria-live announcement instead; the runtime adopts that element and never creates one.
-  const loader=adoptRouteTransitionIndicator();
+  // The default indicator is this attribute plus the built-in CSS: no element, no interval, the browser owns the
+  // animation. A project that ships its own [data-rx-loading-indicator] gets the determinate bar and the aria-live
+  // announcement instead; the runtime adopts that element and never creates one.
+  adoptRouteTransitionIndicator();
+  updateLoadingMark();
+  const loader=routeTransitionIndicator;
   // A request still running after the router settled is still a page that is loading, so the bar stays in its
   // fetching state rather than dropping to idle for the length of the request.
   const settled=state==="idle"||state==="complete"||state==="error";

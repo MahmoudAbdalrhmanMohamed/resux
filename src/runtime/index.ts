@@ -1318,6 +1318,16 @@ function packageImportError(name: string, mode: ResuxPackageMode, cause: unknown
     );
   }
   if (/Cannot find module|Cannot find package|ERR_MODULE_NOT_FOUND|failed to resolve/i.test(reason)) {
+    // A mode on the call form overrides the configured one, so a package the project marks serverOnly reaches this
+    // branch as clientOnly when it is loaded through useClientPackage. Report the configuration rather than a missing
+    // install: the project asked for this package, and the browser is simply not where it may run.
+    const configuredMode = resolvePackageMode(name, {}, readRuntimePackagesConfig());
+    if (configuredMode === "serverOnly" && isClientRuntime()) {
+      return new Error(
+        `Package "${name}" is marked serverOnly and cannot run in the browser. ` +
+        `Load it on the server or change its packages.mode entry.`,
+      );
+    }
     return new Error(
       `Package "${name}" is not installed. Run "npm install ${name}" or remove this integration.`,
     );

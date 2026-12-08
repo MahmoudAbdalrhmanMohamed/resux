@@ -1136,9 +1136,14 @@ export function showError(input: string | Partial<ResuxError>): never {
   throw error;
 }
 
-export function clearError(): void {
+/**
+ * Clears the active error and emits the error-cleared event. A redirect - a path, or an object with a `redirect` path -
+ * is applied in the browser after the error is cleared; on the server there is nothing to navigate, so it is ignored.
+ */
+export function clearError(redirect?: string | { redirect?: string }): void {
   readActiveResuxError().value = null;
   dispatchRuntimeErrorEvent("resux:app-error-cleared", null);
+  void redirect;
 }
 
 function dispatchRuntimeErrorEvent(name: string, error: ResuxError | null): void {

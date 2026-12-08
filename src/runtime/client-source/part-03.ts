@@ -1419,8 +1419,8 @@ export function createClientComponent(definition) {
         useError() {
           return useActiveResuxError();
         },
-        clearError() {
-          clearError();
+        clearError(redirect) {
+          clearError(redirect);
         },
         showError(input) {
           return showError(input);

@@ -40,34 +40,82 @@ jobs:
         if: runner.os == 'Linux'
         run: node -e "require.resolve('@rolldown/binding-linux-x64-gnu')"
 
-      # The video transform tests need ffmpeg. The runner image does not guarantee it, and a plain
-      # `apt-get update` has no bound of its own: on 8 December this step ran for over ten minutes in
-      # one run, and another run of the same job was cancelled at its 30-minute limit. The install is
-      # not small - ffmpeg pulls 87 packages and 62.8 MB from the Ubuntu archive - so the bound has to
-      # fit the work: four minutes per attempt, one retry, and a nine-minute cap on the step.
+      # The video transform tests need ffmpeg. The runner image does not guarantee it.
+      #
+      # The apt path could not be relied on. On 8 December the Ubuntu archive could not deliver
+      # ffmpeg's 87 packages and 62.8 MB inside a four-minute attempt, twice in a row, and the
+      # required check went red on a mirror problem rather than on any code. A bound alone only
+      # turned a hang into a fast failure. So the primary path is now a pinned static build: one
+      # 62.5 MB asset over HTTPS instead of 87 packages from a shared archive.
+      #
+      # Pin provenance - copied from the release's own published checksums.sha256, not computed
+      # from a download:
+      #   project  FFmpeg-Builds, https://github.com/FFmpeg-Builds/FFmpeg-Builds
+      #   release  autobuild-2026-12-08-12-40 (a dated tag, not the moving `latest`)
+      #   asset    ffmpeg-n8.1.4-6-gb017be31ff-linux64-gpl-8.1.tar.xz
+      #   sha256   b979d3dc0e574da03186e30704e220a12118ea631adb5cdaf5f26704c9c3a019
+      #   source   <release>/checksums.sha256, read on 8 December 2026
+      # To move the pin, take the new asset's line from that release's checksums.sha256 and replace
+      # all four values together.
       - name: Install ffmpeg for the video transform tests
         shell: bash
-        timeout-minutes: 9
+        timeout-minutes: 6
+        env:
+          FFMPEG_PIN_TAG: autobuild-2026-12-08-12-40
+          FFMPEG_PIN_ASSET: ffmpeg-n8.1.4-6-gb017be31ff-linux64-gpl-8.1.tar.xz
+          FFMPEG_PIN_SHA256: b979d3dc0e574da03186e30704e220a12118ea631adb5cdaf5f26704c9c3a019
         run: |
           if command -v ffmpeg >/dev/null 2>&1; then
             echo "ffmpeg already present: $(ffmpeg -version | head -n 1)"
             exit 0
           fi
-          install_ffmpeg() {
+
+          install_pinned_ffmpeg() {
+            work="$(mktemp -d)"
+            url="https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/${FFMPEG_PIN_TAG}/${FFMPEG_PIN_ASSET}"
+            echo "Downloading ${url}"
+            if ! curl -fsSL --retry 1 --connect-timeout 10 --max-time 90 -o "${work}/${FFMPEG_PIN_ASSET}" "${url}"; then
+              echo "the pinned ffmpeg build could not be downloaded" >&2
+              return 1
+            fi
+            if ! echo "${FFMPEG_PIN_SHA256}  ${work}/${FFMPEG_PIN_ASSET}" | sha256sum -c -; then
+              echo "the downloaded ${FFMPEG_PIN_ASSET} does not match the pinned sha256" >&2
+              return 1
+            fi
+            if ! tar -xJf "${work}/${FFMPEG_PIN_ASSET}" -C "${work}"; then
+              echo "${FFMPEG_PIN_ASSET} could not be unpacked" >&2
+              return 1
+            fi
+            bin="$(find "${work}" -type f -name ffmpeg | head -n 1)"
+            if [ -z "${bin}" ]; then
+              echo "no ffmpeg binary inside ${FFMPEG_PIN_ASSET}" >&2
+              return 1
+            fi
+            sudo install -m 0755 "${bin}" /usr/local/bin/ffmpeg || return 1
+            probe="$(dirname "${bin}")/ffprobe"
+            if [ -f "${probe}" ]; then
+              sudo install -m 0755 "${probe}" /usr/local/bin/ffprobe || return 1
+            fi
+          }
+
+          if timeout 180 bash -c "$(declare -f install_pinned_ffmpeg); install_pinned_ffmpeg"; then
+            echo "ffmpeg installed from the pinned build: $(ffmpeg -version | head -n 1)"
+            exit 0
+          fi
+
+          # Fallback only, one bounded attempt: a dead asset host or a moved release should not
+          # redden the required check while the Ubuntu archive is healthy.
+          echo "the pinned build could not be installed; falling back to the Ubuntu archive" >&2
+          install_ffmpeg_apt() {
             apt_options=(-o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 -o Acquire::Retries=1)
             sudo apt-get update "${apt_options[@]}" \
               && sudo apt-get install -y --no-install-recommends "${apt_options[@]}" ffmpeg
           }
-          export -f install_ffmpeg
-          for attempt in 1 2; do
-            echo "Installing ffmpeg (attempt ${attempt} of 2)"
-            if timeout 240 bash -c install_ffmpeg; then
-              echo "ffmpeg installed: $(ffmpeg -version | head -n 1)"
-              exit 0
-            fi
-            echo "ffmpeg install attempt ${attempt} did not finish within four minutes" >&2
-          done
-          echo "ffmpeg could not be installed within the time limit; the video transform tests need it" >&2
+          if timeout 240 bash -c "$(declare -f install_ffmpeg_apt); install_ffmpeg_apt"; then
+            echo "ffmpeg installed from the Ubuntu archive: $(ffmpeg -version | head -n 1)"
+            exit 0
+          fi
+          echo "ffmpeg could not be installed by either path; the video transform tests need it" >&2
           exit 1
 
       - name: Run strict framework quality gates

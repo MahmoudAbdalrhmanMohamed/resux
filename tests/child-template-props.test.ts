@@ -118,6 +118,55 @@ describe("server: each child carries the position and tag the browser will look 
   });
 });
 
+describe("server: a child rendered into a slot is one of the page's own positions", () => {
+  const wrapper = defineComponent({
+    id: "m3", name: "Wrapper", file: "Wrapper.vue", handlers: [],
+    template: [{
+      type: "element", tag: "div", attrs: [], events: [],
+      children: [{ type: "element", tag: "slot", attrs: [], events: [], children: [] }]
+    }] as TemplateNode[],
+    async script() { return {}; }
+  });
+
+  async function renderWithSlot() {
+    const page = defineComponent({
+      id: "p1", name: "Page", file: "Page.vue", handlers: [],
+      template: [{
+        type: "element", tag: "Wrapper", attrs: [], events: [],
+        children: [boundChild]
+      }] as TemplateNode[],
+      async script(ctx: any) {
+        const label = ctx.ref("prop-value");
+        return { label };
+      }
+    });
+    return renderAppAsync({
+      page,
+      components: { PropBadge: badgeChild(), Wrapper: wrapper } as never,
+      modules: { m1: "/m1.mjs", m3: "/m3.mjs", p1: "/p1.mjs" },
+      route: { path: "/", params: {}, query: {}, fullPath: "/" } as never
+    });
+  }
+
+  it("renders the slot child's prop", async () => {
+    const result = await renderWithSlot();
+    expect(result.html).toContain(">prop-value<");
+  });
+
+  it("records the slot child after the wrapper, under the page scope", async () => {
+    const result = await renderWithSlot();
+    const scopes = Object.entries(result.payload.scopes as Record<string, { moduleId: string; parentScopeId?: string; childOrdinal?: number; childTag?: string; props?: Record<string, unknown> }>);
+    const page = scopes.find(([, scope]) => scope.moduleId === "p1");
+    const child = scopes.find(([, scope]) => scope.moduleId === "m1");
+    const wrapperScope = scopes.find(([, scope]) => scope.moduleId === "m3");
+    expect(child?.[1].parentScopeId).toBe(page?.[0]);
+    expect(child?.[1].childOrdinal).toBe(1);
+    expect(child?.[1].childTag).toBe("PropBadge");
+    expect(child?.[1].props).toEqual({ label: "prop-value" });
+    expect(wrapperScope?.[1].childOrdinal).toBe(0);
+  });
+});
+
 describe("compiler: a bare prop name in a child template falls back to the scope props", () => {
   it("emits a scope.props lookup for the reference", () => {
     const compiled = compileVueSource(

@@ -82,6 +82,44 @@ describe("client runtime: the parent's child positions map to the children it re
   });
 });
 
+describe("client runtime: a child the parent rendered into a slot is one of its positions", () => {
+  // A component inside a <slot> is rendered by the page that owns the slot content, so the server records it
+  // in the page's position list, after the wrapper that provides the slot. Its props come from the page's
+  // patch like any other child's; it is not reached through the wrapper's scope.
+  const slotSetup = `
+    const child = createClientComponent({
+      id: "m1", name: "Child", handlers: [], declaredProps: ["label"],
+      template: [{ type: "element", tag: "p", attrs: [], events: [], children: [{ type: "interpolation", expression: "props.label", bindingId: "b1" }] }],
+      async script(ctx) { const props = ctx.defineProps(); return { props }; }
+    });
+    globalThis.importComponent = async () => child;
+    globalThis.__RESUX__ = { route: { path: "/" }, modules: { p1: "/p1.mjs", m1: "/m1.mjs", m2: "/m2.mjs" }, componentIds: { Child: "m1", Wrapper: "m2" }, scopes: {
+      s1: { id: "s1", moduleId: "p1", props: {}, state: {}, globalStateKeys: [], asyncData: {} },
+      s2: { id: "s2", moduleId: "m2", parentScopeId: "s1", childOrdinal: 0, childTag: "Wrapper", props: {}, state: {}, globalStateKeys: [], asyncData: {} },
+      s3: { id: "s3", moduleId: "m1", parentScopeId: "s1", childOrdinal: 1, childTag: "Child", props: { label: "one" }, state: {}, globalStateKeys: [], asyncData: {} }
+    } };
+    document.body.innerHTML = '<div id="host"><div data-rx-child="s2"><p><span data-rx-text="s3:b1">one</span></p></div></div>';
+    const labelOf = (id) => globalThis.__RESUX__.scopes[id] && globalThis.__RESUX__.scopes[id].props.label;
+  `;
+
+  it("gives the slot child its new props at the position after the wrapper", async () => {
+    const results = await runClientEngineProbe(`${slotSetup}
+      await refreshClientChildProps("s1", { ordinal: 1, tag: "Child", props: { label: "two" } });
+      t("the slot child got the new prop", labelOf("s3") === "two", labelOf("s3"));
+    `);
+    expectAllPass(results);
+  });
+
+  it("does not write the slot child's props into the wrapper's scope", async () => {
+    const results = await runClientEngineProbe(`${slotSetup}
+      await refreshClientChildProps("s1", { ordinal: 1, tag: "Child", props: { label: "two" } });
+      const wrapper = globalThis.__RESUX__.scopes.s2;
+      t("the wrapper kept its own props", Object.keys(wrapper.props).length === 0, JSON.stringify(wrapper.props));
+    `);
+    expectAllPass(results);
+  });
+});
+
 describe("compiler: declared props reach the component scope", () => {
   const code = (source: string) => Object.values(compileVueSource(source, { file: "Child.vue", id: "m1", name: "Child" }) as Record<string, unknown>)
     .filter((value) => typeof value === "string")

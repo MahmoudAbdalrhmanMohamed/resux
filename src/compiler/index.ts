@@ -979,7 +979,9 @@ function decodeAssetQuerySpecifier(value: string): string {
 }
 
 function unsupportedServerAssetQueryError(specifier: string, suffix: string, importer?: string): Error {
-  const origin = importer ? ` (imported by ${path.relative(process.cwd(), importer)})` : "";
+  const origin = importer
+    ? ` (imported by ${path.relative(process.cwd(), importer).split(path.sep).join("/")})`
+    : "";
   const error = new Error(
     `Resux cannot build ${specifier}${origin} for the server: Vite's \`?${suffix}\` import suffix is resolved by the bundler and does not exist in the server build. `
     + "Move this import into a client-only module (a .client.ts enhancement or a clientOnly package adapter) and read the value in the browser, "

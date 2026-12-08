@@ -77,8 +77,32 @@ function setRouteLoading(active) {
   setRouteTransition(active ? "fetching" : "idle");
 }
 
+let dataLoadingDepth=0;
+// A data request is the other half of "something is happening": a useFetch that takes 800ms leaves the page looking
+// frozen exactly like a slow navigation does. Every client $fetch runs inside this counter, so nested requests share
+// one indicator, and the route container is marked with the same attribute the default CSS draws from.
+function beginDataLoading(){
+  if(!readLoadingIndicatorEnabled())return ()=>{};
+  dataLoadingDepth++;
+  if(dataLoadingDepth===1)setRouteTransition("fetching");
+  return ()=>{
+    if(dataLoadingDepth>0)dataLoadingDepth--;
+    if(dataLoadingDepth===0)setRouteTransition("idle");
+  };
+}
+function readLoadingIndicatorEnabled(){
+  const config=globalThis.__RESUX__?.config?.public?.router??globalThis.__RESUX__?.config?.router??{};
+  return config?.loadingIndicator!==false;
+}
 function setRouteTransition(state,options={}){
-  const loader=getRouteTransitionIndicator(),root=document.getElementById("__resux");
+  const root=document.getElementById("__resux");
+  // A project can turn the indicator off: nothing is created, and the attribute the default CSS keys on is never set,
+  // so a page that ships its own progress UI pays nothing for this one.
+  if(!readLoadingIndicatorEnabled()){
+    if(root){root.removeAttribute("aria-busy");root.removeAttribute("data-route-transition")}
+    return;
+  }
+  const loader=getRouteTransitionIndicator();
   if(!loader)return;
   if(state==="start")routeTransitionStartedAt=Date.now();
   const config=readRouteTransitionConfig(loader);
@@ -98,6 +122,7 @@ function setRouteTransition(state,options={}){
   }
 }
 function getRouteTransitionIndicator(){
+  if(!readLoadingIndicatorEnabled())return null;
   if(routeTransitionIndicator?.isConnected)return routeTransitionIndicator;
   return routeTransitionIndicator=document.querySelector("[data-rx-loading-indicator]")||createFallbackRouteTransitionIndicator();
 }

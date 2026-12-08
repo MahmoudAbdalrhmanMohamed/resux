@@ -1463,11 +1463,16 @@ export function createClientComponent(definition) {
           return {};
         },
         async $fetch(url, init) {
-          const response = await fetch(url, prepareFetchInit(init));
-          if (!response.ok) {
-            throw await createFetchError(url, response);
+          const endDataLoading = beginDataLoading();
+          try {
+            const response = await fetch(url, prepareFetchInit(init));
+            if (!response.ok) {
+              throw await createFetchError(url, response);
+            }
+            return await response.json();
+          } finally {
+            endDataLoading();
           }
-          return response.json();
         },
         useError() {
           return useActiveResuxError();

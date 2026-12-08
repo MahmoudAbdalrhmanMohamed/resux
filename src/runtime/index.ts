@@ -1071,6 +1071,18 @@ export function useState<T>(key: string, factory?: () => T): Ref<T> {
   return requireSetupContext("useState").useState(key, factory);
 }
 
+export function useGlobalState<T>(key: string, factory?: () => T): Ref<T> {
+  return requireSetupContext("useGlobalState").useGlobalState(key, factory);
+}
+
+export function apiURL(path: string): string {
+  return requireSetupContext("apiURL").apiURL(path);
+}
+
+export function $fetch<T = unknown>(url: string, init?: ResuxFetchInit): Promise<T> {
+  return requireSetupContext("$fetch").$fetch<T>(url, init);
+}
+
 export function useAsyncData<T>(
   key: string,
   handler?: (context: AsyncDataHandlerContext) => T | Promise<T>,

@@ -557,6 +557,13 @@ function packageImportError(name, mode, cause) {
     );
   }
   if (/Cannot find module|Cannot find package|ERR_MODULE_NOT_FOUND|failed to resolve/i.test(reason)) {
+    const configuredMode = resolvePackageMode(name, {}, readRuntimePackagesConfig());
+    if (configuredMode === "serverOnly" && isClientRuntime()) {
+      return new Error(
+        "Package \"" + name + "\" is marked serverOnly and cannot run in the browser. "
+        + "Load it on the server or change its packages.mode entry.",
+      );
+    }
     return new Error(
       "Package \"" + name + "\" is not installed. Run \"npm install " + name + "\" or remove this integration.",
     );
@@ -604,6 +611,15 @@ async function useLazyPackage(name, options = {}) {
     try {
       const importer = resolveRegisteredPackageImporter(packageName);
       if (!importer) {
+        // A mode on the call form overrides the configured one, so a package the project marks serverOnly reaches the
+        // client loader through useClientPackage. Report the configuration rather than a missing install: the project
+        // asked for this package, and the browser is simply not where it may run.
+        if (resolvePackageMode(packageName, {}, packageConfig) === "serverOnly" && isClientRuntime()) {
+          throw new Error(
+            "Package \"" + packageName + "\" is marked serverOnly and cannot run in the browser. "
+            + "Load it on the server or change its packages.mode entry.",
+          );
+        }
         if (resuxDeclaredPackages.has(packageName)) {
           throw new Error(
             "Package \"" + packageName + "\" is configured for client loading but is unavailable in the generated client registry. "

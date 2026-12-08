@@ -1849,6 +1849,10 @@ export async function generateDeploymentFiles(
 ): Promise<void> {
   await assertDirectory(appRoot);
 
+  if (force) {
+    await warnNitroConfigKeysNotOwned(appRoot);
+  }
+
   const files = [
     {
       relativePath: "DEPLOYMENT.md",
@@ -1858,7 +1862,11 @@ export async function generateDeploymentFiles(
       ? [
           {
             relativePath: "nitro.config.ts",
-            contents: createNitroConfig(await resolveConfiguredCompatibilityDate(appRoot)),
+            contents: createNitroConfig(
+              await resolveConfiguredCompatibilityDate(appRoot),
+              DEFAULT_PERFORMANCE_HEADERS,
+              await resolveConfiguredPrerenderRoutes(appRoot),
+            ),
           },
           {
             relativePath: ".resux-nitro/handler.ts",
@@ -2008,6 +2016,14 @@ async function updateNitroConfigPrerenderRoutes(appRoot: string, outDir: string)
       }
     }
   }
+
+  // Routes the project maintains by hand stay in the file: the generated ones are added, never substituted.
+  const existingRoutes = /prerender\s*:\s*\{[\s\S]*?routes\s*:\s*\[([\s\S]*?)\]/.exec(source)?.[1] ?? "";
+  const handMaintained = [...existingRoutes.matchAll(/["'`]([^"'`]+)["'`]/g)]
+    .map((match) => match[1]!.trim())
+    .filter(Boolean);
+  const mergedRoutes = [...handMaintained.filter((route) => !prerenderRoutes.includes(route)), ...prerenderRoutes];
+  prerenderRoutes = mergedRoutes;
 
   let updated = source;
   const prerenderBlockRegex = /prerender\s*:\s*\{[\s\S]*?\}/m;
@@ -2493,6 +2509,114 @@ async function resolveConfiguredCompatibilityDate(appRoot: string): Promise<stri
   return DEFAULT_NITRO_COMPATIBILITY_DATE;
 }
 
+const NITRO_CONFIG_KEYS_RESUX_OWNS = new Set([
+  "compatibilityDate",
+  "cloudflare",
+  "compressPublicAssets",
+  "ignore",
+  "scanDirs",
+  "plugins",
+  "publicAssets",
+  "serverAssets",
+  "handlers",
+  "routeRules",
+  "prerender",
+]);
+
+/**
+ * Prerender routes a project maintains by hand in `nitro.config.ts`. `--force` regenerates that file, and the static
+ * target rewrites its prerender block, so the routes are read first and merged back instead of replaced.
+ */
+async function resolveConfiguredPrerenderRoutes(appRoot: string): Promise<string[]> {
+  for (const name of ["nitro.config.ts", "nitro.config.mjs", "nitro.config.js"]) {
+    const file = path.join(appRoot, name);
+    if (!(await exists(file))) {
+      continue;
+    }
+    try {
+      const source = await readFile(file, "utf8");
+      const block = /prerender\s*:\s*\{([\s\S]*?)\n\s*\}/.exec(source);
+      const body = block?.[1] ?? "";
+      const routes = /routes\s*:\s*\[([\s\S]*?)\]/.exec(body)?.[1] ?? "";
+      const found = [...routes.matchAll(/["'`]([^"'`]+)["'`]/g)].map((match) => match[1]!.trim()).filter(Boolean);
+      // A spread or a variable contributes routes this cannot read. Say so rather than carry the literals and let the
+      // rest disappear when the file is rewritten.
+      const residue = routes.replace(/["'`][^"'`]*["'`]/g, "").replace(/[\s,]/g, "");
+      if (residue.length > 0) {
+        console.warn(
+          `resux: ${name} builds prerender.routes with something other than plain strings (${residue.slice(0, 40)}), `
+          + `so only the string routes are carried into the regenerated file. List those routes as strings, or re-add them after it is written.`,
+        );
+      }
+      return found;
+    } catch {
+      // Fall through to the next file, then to no carried routes.
+    }
+  }
+  return [];
+}
+
+/** Top-level keys in an existing `nitro.config.ts` that the generated file does not write, so `--force` would drop them. */
+async function warnNitroConfigKeysNotOwned(appRoot: string): Promise<void> {
+  for (const name of ["nitro.config.ts", "nitro.config.mjs", "nitro.config.js"]) {
+    const file = path.join(appRoot, name);
+    if (!(await exists(file))) {
+      continue;
+    }
+    try {
+      const source = await readFile(file, "utf8");
+      const body = /defineNitroConfig\s*\(\s*\{([\s\S]*)/.exec(source)?.[1] ?? "";
+      const keys: string[] = [];
+      let depth = 0;
+      let quote: string | null = null;
+      let previous = "{";
+      for (let index = 0; index < body.length; index += 1) {
+        const char = body[index]!;
+        if (quote) {
+          if (char === "\\") index += 1;
+          else if (char === quote) quote = null;
+          continue;
+        }
+        if (char === '"' || char === "'" || char === "`") {
+          let close = index + 1;
+          while (close < body.length && body[close] !== char) {
+            close += body[close] === "\\" ? 2 : 1;
+          }
+          const quoted = body.slice(index + 1, close);
+          if (depth === 0 && /^\s*:/.test(body.slice(close + 1))) {
+            keys.push(quoted);
+          }
+          index = close;
+          previous = '"';
+          continue;
+        }
+        if (char === "{" || char === "[" || char === "(") { depth += 1; previous = char; continue; }
+        if (char === "}" || char === "]" || char === ")") { depth -= 1; previous = char; continue; }
+        if (depth === 0 && (previous === "{" || previous === ",")) {
+          const match = /^\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*:/.exec(body.slice(index));
+          if (match) {
+            keys.push(match[1]!);
+            index += match[0].length - 1;
+            previous = ":";
+            continue;
+          }
+        }
+        if (!/\s/.test(char)) previous = char;
+      }
+      const notOwned = keys.filter((key) => !NITRO_CONFIG_KEYS_RESUX_OWNS.has(key));
+      if (notOwned.length > 0) {
+        console.warn(
+          `resux: ${name} sets ${notOwned.join(", ")}, which Resux does not generate. Regenerating it writes only the keys Resux owns, `
+          + `so keep those keys in a Nitro plugin or re-add them after the file is written.`,
+        );
+      }
+      return;
+    } catch {
+      return;
+    }
+  }
+}
+
 type ResolvedPerformanceHeaders = { assetMaxAge: number; routePayloadNoStore: boolean };
 
 // These are the values the performance module publishes; a build with no module keeps them.
@@ -2546,6 +2670,7 @@ async function resolveConfiguredPerformanceHeaders(appRoot: string): Promise<Res
 function createNitroConfig(
   compatibilityDate: string = DEFAULT_NITRO_COMPATIBILITY_DATE,
   performance: ResolvedPerformanceHeaders = DEFAULT_PERFORMANCE_HEADERS,
+  prerenderRoutes: string[] = [],
 ): string {
   // Nitro's own route rules are the single place that decides the asset and payload headers, so the values the
   // performance module publishes have to be written here rather than left at their defaults.
@@ -2677,7 +2802,9 @@ ${routePayloadRule}    "/__resux/dev-events": {
   },
   prerender: {
     crawlLinks: false,
-    routes: []
+    routes: ${prerenderRoutes.length === 0
+    ? "[]"
+    : `[\n      ${prerenderRoutes.map((route) => JSON.stringify(route)).join(",\n      ")}\n    ]`}
   }
 });
 `;

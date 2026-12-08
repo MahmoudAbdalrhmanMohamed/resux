@@ -969,6 +969,8 @@ async function ensureGeneratedDirs(outDir: string, _dev: boolean): Promise<void>
   await mkdir(path.join(outDir, "dev"), { recursive: true });
 }
 
+const VITE_ASSET_QUERY = /[?&]url(&|$)/;
+
 async function buildServerBundle(root: string, outDir: string): Promise<void> {
   try {
     await viteBuild({
@@ -987,6 +989,11 @@ async function buildServerBundle(root: string, outDir: string): Promise<void> {
         manifest: false,
         rollupOptions: {
           external: (id: string) => {
+            // `?url` is resolved by the bundler, not by Node, so it must stay inside the build. Externalising it
+            // leaves a specifier Node cannot resolve, and the page that imports it fails at request time with
+            // "does not provide an export named 'default'". Other Vite suffixes are not covered here; ?raw and
+            // ?inline on CSS are externalised by Vite's own SSR CSS handling and still fail at request time.
+            if (VITE_ASSET_QUERY.test(id)) return false;
             if (id === "resuxjs" || id.startsWith("resuxjs/")) return true;
             if (id.includes("node_modules") || (!id.startsWith(".") && !path.isAbsolute(id))) return true;
             return false;

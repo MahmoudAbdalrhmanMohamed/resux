@@ -1101,7 +1101,12 @@ async function buildServerBundle(root: string, outDir: string): Promise<void> {
       }
     });
   } catch (error) {
-    if ((error as { resuxUnsupportedAssetQuery?: boolean } | null)?.resuxUnsupportedAssetQuery) throw error;
+    if ((error as { resuxUnsupportedAssetQuery?: boolean } | null)?.resuxUnsupportedAssetQuery) {
+      // The guard sees a specifier Vite already resolved, so it has no importer to name. Scan the sources for the
+      // import instead, so the failure points at the file the project can open and edit.
+      const found = await findUnsupportedAssetQueryInProject(root);
+      throw found ? new Error(found) : error;
+    }
     if (error instanceof RangeError && /call stack/i.test(error.message)) {
       const found = await findUnsupportedAssetQueryInProject(root);
       if (found) throw new Error(found);
@@ -1110,7 +1115,10 @@ async function buildServerBundle(root: string, outDir: string): Promise<void> {
     throw new Error(`Vite server build failed. Ensure vite is installed. ${message}`);
   }
   const unresolved = await findUnresolvedAssetQueryInServerBundle(outDir);
-  if (unresolved) throw new Error(unresolved);
+  if (unresolved) {
+    const found = await findUnsupportedAssetQueryInProject(root);
+    throw new Error(found ?? unresolved);
+  }
 }
 
 async function buildClientAssets(

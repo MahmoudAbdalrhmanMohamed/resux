@@ -48,5 +48,6 @@ describe("server build: unsupported Vite asset suffixes fail loudly", () => {
     expect(message).not.toContain("Maximum call stack size exceeded");
     expect(message.toLowerCase()).toContain("client-only");
     expect(message).toContain("?url");
+    expect(message).toContain("pages/index.vue");
   }, 120000);
 });

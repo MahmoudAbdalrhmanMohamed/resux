@@ -7,7 +7,8 @@ describe("fonts module", () => {
     const resux = {
       addVitePlugin(plugin: any) { plugins.push(plugin); },
       addHead() {},
-      extendRuntimeConfig() {}
+      extendRuntimeConfig() {},
+      hook() {}
     };
     await fontsModule.setup({}, resux as any);
     expect(plugins.length).toBeGreaterThan(0);
@@ -19,7 +20,8 @@ describe("fonts module", () => {
     const resux = {
       addVitePlugin(plugin: any) { plugins.push(plugin); },
       addHead() {},
-      extendRuntimeConfig() {}
+      extendRuntimeConfig() {},
+      hook() {}
     };
     await fontsModule.setup({ autoScan: false }, resux as any);
     expect(plugins).toHaveLength(0);
@@ -28,7 +30,8 @@ describe("fonts module", () => {
   it("does not throw when addVitePlugin is not provided on resux", async () => {
     const resux = {
       addHead() {},
-      extendRuntimeConfig() {}
+      extendRuntimeConfig() {},
+      hook() {}
     };
     await expect(fontsModule.setup({}, resux as any)).resolves.toBeUndefined();
   });
@@ -38,7 +41,8 @@ describe("fonts module", () => {
     const resux = {
       addVitePlugin(plugin: any) { plugins.push(plugin); },
       addHead() {},
-      extendRuntimeConfig() {}
+      extendRuntimeConfig() {},
+      hook() {}
     };
     await fontsModule.setup(
       {
@@ -71,7 +75,8 @@ describe("fonts module", () => {
     const resux = {
       addVitePlugin(plugin: any) { plugins.push(plugin); },
       addHead(head: any) { headList.push(head); },
-      extendRuntimeConfig() {}
+      extendRuntimeConfig() {},
+      hook() {}
     };
     await fontsModule.setup(
       {

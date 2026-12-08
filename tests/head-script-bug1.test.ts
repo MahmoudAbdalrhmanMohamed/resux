@@ -76,7 +76,8 @@ describe("bug 1: head script rendering and execution", () => {
       strategy: "lazy"
     }, {
       addHead(head: any) { addedHeads.push(head); },
-      extendRuntimeConfig() {}
+      extendRuntimeConfig() {},
+      hook() {}
     } as any);
 
     const head = addedHeads[0];

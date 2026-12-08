@@ -2415,10 +2415,34 @@ export async function readBody<T = unknown>(event: EventHandlerEvent): Promise<T
 }
 
 export function getQuery(event: EventHandlerEvent): Record<string, string | string[]> {
-  // The server event already carries the parsed query. h3's getQuery parses the
+  // The Resux server already carries the parsed query. h3's getQuery parses the
   // query string out of event.path, and Resux sets path to the pathname alone, so
   // delegating to it returned {} for every real request.
-  return event.query;
+  const attached = (event as { query?: Record<string, string | string[]> }).query;
+  if (attached && Object.keys(attached).length > 0) {
+    return attached;
+  }
+  // A handler reached through the nitro path gets an h3 event instead: the same
+  // shape, but nothing has parsed the query onto it, so the raw request URL is
+  // the only place the query string survives.
+  const rawUrl = (event as { node?: { req?: { url?: string } } }).node?.req?.url;
+  const source = typeof rawUrl === "string" && rawUrl.length > 0 ? rawUrl : event.path;
+  const queryIndex = source.indexOf("?");
+  if (queryIndex === -1) {
+    return attached ?? {};
+  }
+  const query: Record<string, string | string[]> = {};
+  for (const [key, value] of new URLSearchParams(source.slice(queryIndex + 1))) {
+    const existing = query[key];
+    if (existing === undefined) {
+      query[key] = value;
+    } else if (Array.isArray(existing)) {
+      existing.push(value);
+    } else {
+      query[key] = [existing, value];
+    }
+  }
+  return query;
 }
 
 export function setHeader(event: EventHandlerEvent, name: string, value: number | string | string[]): void {

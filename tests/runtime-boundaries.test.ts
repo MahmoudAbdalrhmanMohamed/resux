@@ -47,6 +47,18 @@ describe("runtime package boundaries", () => {
     }
   });
 
+  it("budgets the shipped runtime, not the directory total that counts source maps", async () => {
+    const budgets = JSON.parse(
+      await readFile(path.resolve("runtime-size-budget.json"), "utf8")
+    ) as Record<string, number>;
+
+    // distRuntimeTotalBytes is the whole dist/runtime directory, so it counts .map files: 1,097,350 of
+    // 1,918,668 bytes on 2eb2d25. Source maps are debug-only, so the budget covers what ships instead.
+    expect("distRuntimeTotalBytes" in budgets).toBe(false);
+    expect(budgets.distRuntimeJavaScriptBytes).toBeGreaterThan(0);
+    expect(budgets.distRuntimeDeclarationBytes).toBeGreaterThan(0);
+  });
+
   it("reports every size-budget failure without stopping at the first one", () => {
     const failures = checkRuntimeBudgets(
       {

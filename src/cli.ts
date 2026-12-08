@@ -5814,7 +5814,7 @@ async function runServerMiddleware(
 ): Promise<boolean> {
   for (const entry of manifest.serverMiddleware ?? []) {
     const result = await entry.handler(
-      createServerEvent(request, response, requestUrl, {}),
+      createServerEvent(request, response, requestUrl, {}, manifest.runtimeConfig),
     );
 
     if (response.writableEnded) {
@@ -6170,7 +6170,7 @@ async function serveServerHandler(
   let result: unknown;
   try {
     result = await matched.route.handler(
-      createServerEvent(request, response, requestUrl, matched.params),
+      createServerEvent(request, response, requestUrl, matched.params, manifest.runtimeConfig),
     );
   } catch (error) {
     const errorResponse = createServerHandlerErrorResponse(error);
@@ -6280,12 +6280,14 @@ function createServerEvent(
   response: ServerResponse,
   requestUrl: URL,
   params: Record<string, string>,
+  runtimeConfig?: RuntimeConfig,
 ) {
   return {
     path: requestUrl.pathname,
     method: request.method ?? "GET",
     query: readQuery(requestUrl),
     params,
+    context: runtimeConfig ? { resuxRuntimeConfig: runtimeConfig } : {},
     node: {
       req: request,
       res: response,

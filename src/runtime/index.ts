@@ -492,6 +492,8 @@ export interface EventHandlerEvent {
   method: string;
   query: Record<string, string | string[]>;
   params: Record<string, string>;
+  /** Per-request context. `useRuntimeConfig(event)` reads `context.resuxRuntimeConfig` from here. */
+  context?: Record<string, unknown>;
   node: {
     req: unknown;
     res: unknown;
@@ -1066,7 +1068,17 @@ export function useRouter(): ResuxRouter {
   return createServerRouter();
 }
 
-export function useRuntimeConfig(): RuntimeConfig {
+export function useRuntimeConfig(event?: { context?: Record<string, unknown> }): RuntimeConfig {
+  if (event) {
+    const fromEvent = event.context?.resuxRuntimeConfig;
+    if (fromEvent && typeof fromEvent === "object") {
+      return fromEvent as RuntimeConfig;
+    }
+    throw new Error(
+      "useRuntimeConfig(event) found no runtime config on the event. Pass the event your server handler or server middleware received; "
+      + "inside a component setup call useRuntimeConfig() with no argument.",
+    );
+  }
   // Same rule as useRoute(): inside a component setup the setup context owns the config.
   const setup = readActiveSetupContext();
   if (setup) {

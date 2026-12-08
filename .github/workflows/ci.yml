@@ -40,8 +40,35 @@ jobs:
         if: runner.os == 'Linux'
         run: node -e "require.resolve('@rolldown/binding-linux-x64-gnu')"
 
+      # The video transform tests need ffmpeg. The runner image does not guarantee it, and a plain
+      # `apt-get update` has no bound of its own: on 8 December this step ran for over ten minutes in
+      # one run, and another run of the same job was cancelled at its 30-minute limit. The install is
+      # not small - ffmpeg pulls 87 packages and 62.8 MB from the Ubuntu archive - so the bound has to
+      # fit the work: four minutes per attempt, one retry, and a nine-minute cap on the step.
       - name: Install ffmpeg for the video transform tests
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+        shell: bash
+        timeout-minutes: 9
+        run: |
+          if command -v ffmpeg >/dev/null 2>&1; then
+            echo "ffmpeg already present: $(ffmpeg -version | head -n 1)"
+            exit 0
+          fi
+          install_ffmpeg() {
+            apt_options=(-o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 -o Acquire::Retries=1)
+            sudo apt-get update "${apt_options[@]}" \
+              && sudo apt-get install -y --no-install-recommends "${apt_options[@]}" ffmpeg
+          }
+          export -f install_ffmpeg
+          for attempt in 1 2; do
+            echo "Installing ffmpeg (attempt ${attempt} of 2)"
+            if timeout 240 bash -c install_ffmpeg; then
+              echo "ffmpeg installed: $(ffmpeg -version | head -n 1)"
+              exit 0
+            fi
+            echo "ffmpeg install attempt ${attempt} did not finish within four minutes" >&2
+          done
+          echo "ffmpeg could not be installed within the time limit; the video transform tests need it" >&2
+          exit 1
 
       - name: Run strict framework quality gates
         env:

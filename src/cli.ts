@@ -2040,6 +2040,31 @@ const MEDIA_CACHE_OFF_VALUES = new Set(["false", "0", "off", "no"]);
  * `off` and `no` mean do not cache, a positive number or a duration sets the max-age. Absent keeps the path default.
  * The generated-image path parses the same values with parseImageCacheMaxAgeSeconds, so the two cannot drift.
  */
+/**
+ * The assetMaxAge the performance module was given, or null when the option was not set. A configured value applies to
+ * every media response; without one, each case keeps its own default below.
+ */
+async function readConfiguredMediaAssetMaxAge(options: {
+  outDir: string;
+  dev?: boolean;
+}): Promise<number | null> {
+  try {
+    const manifest = await importManifest(options.outDir, options.dev === true);
+    const performanceModule = manifest.runtimeConfig?.public?.performanceModule;
+    if (!performanceModule || typeof performanceModule !== "object" || Array.isArray(performanceModule)) {
+      return null;
+    }
+    const moduleConfig = performanceModule as Record<string, unknown>;
+    const configured = moduleConfig.assetMaxAgeConfigured === true;
+    const maxAge = moduleConfig.assetMaxAge;
+    return configured && typeof maxAge === "number" && Number.isFinite(maxAge) && maxAge >= 0
+      ? Math.floor(maxAge)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 function resolveMediaCacheControlHeader(
   raw: string | null,
   transformed: boolean,
@@ -3399,12 +3424,12 @@ async function handleRequest(
     }
 
     if (requestUrl.pathname === "/__resux/image") {
-      await serveResuxImage(request, response, requestUrl, requestOrigin);
+      await serveResuxImage(request, response, requestUrl, requestOrigin, options);
       return;
     }
 
     if (requestUrl.pathname === "/__resux/video") {
-      await serveResuxVideo(request, response, requestUrl, requestOrigin);
+      await serveResuxVideo(request, response, requestUrl, requestOrigin, options);
       return;
     }
 
@@ -5214,6 +5239,7 @@ async function serveResuxImage(
   response: ServerResponse,
   requestUrl: URL,
   requestOrigin: string,
+  serverOptions: { outDir: string; dev?: boolean },
 ): Promise<void> {
   const method = request.method ?? "GET";
   if (method !== "GET" && method !== "HEAD") {
@@ -5263,6 +5289,7 @@ async function serveResuxImage(
   const cacheControl = resolveMediaCacheControlHeader(
     requestUrl.searchParams.get("cache") ?? requestUrl.searchParams.get("c"),
     shouldTransformImage(options),
+    await readConfiguredMediaAssetMaxAge(serverOptions),
   );
 
   response.writeHead(200, {
@@ -5432,6 +5459,7 @@ async function serveResuxVideo(
   response: ServerResponse,
   requestUrl: URL,
   requestOrigin: string,
+  serverOptions: { outDir: string; dev?: boolean },
 ): Promise<void> {
   const method = request.method ?? "GET";
   if (method !== "GET" && method !== "HEAD") {
@@ -5479,6 +5507,7 @@ async function serveResuxVideo(
   const cacheControl = resolveMediaCacheControlHeader(
     requestUrl.searchParams.get("cache") ?? requestUrl.searchParams.get("c"),
     shouldTransformVideo(options),
+    await readConfiguredMediaAssetMaxAge(serverOptions),
   );
 
   response.writeHead(200, {

@@ -483,11 +483,14 @@ async function handleDelegatedEvent(eventName, event) {
     applyPatches(scopeId, patches);
     await drainComponentEmits(scopeId, scopeRecord);
   } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    // Without this a handler that throws is silent unless the application listens for the event below.
+    console.error("[resux] Handler \"" + handlerName + "\" failed: " + message, error);
     dispatchManagedEvent(typeof document !== "undefined" ? document : null, "resux:handler-error", {
       event: eventName,
       scopeId,
       handler: handlerName,
-      message: error instanceof Error ? error.message : String(error)
+      message
     });
   }
 }

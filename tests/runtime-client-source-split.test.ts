@@ -17,6 +17,12 @@ describe("client runtime source is split into parts", () => {
     }
   });
 
+  it("reports a failed delegated handler to the console as well as to the handler-error event", () => {
+    const source = getClientRuntimeSource();
+    expect(source).toContain('[resux] Handler');
+    expect(source).toContain('"resux:handler-error"');
+  });
+
   it("joins the parts into one script with the package registry and transition tags filled in", () => {
     const source = getClientRuntimeSource();
     expect(source.startsWith("\nconst scopeCache = new Map();")).toBe(true);

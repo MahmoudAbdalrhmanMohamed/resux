@@ -6388,14 +6388,55 @@ async function analyzePackageUsage(
     }
   }
 
+  // A package declared in packages config that no app file imports still produces a client chunk, and nothing said so:
+  // `resux inspect packages` printed an empty list for it, so the validation step the docs recommend could not see it.
+  const declaredOnly = new Set<string>();
+  const configuredCssByPackage = normalizeConfiguredPackageCssMap(configuredPackages);
+  const configuredModeMap = configuredPackages.mode && typeof configuredPackages.mode === "object" && !Array.isArray(configuredPackages.mode)
+    ? configuredPackages.mode
+    : {};
+  const declaredNames = new Set<string>([
+    ...normalizeConfiguredPackageList(configuredPackages.lazy),
+    ...normalizeConfiguredPackageList(configuredPackages.clientOnly),
+    ...(Array.isArray(configuredPackages.serverOnly) ? configuredPackages.serverOnly.map((entry) => String(entry ?? "")) : []),
+    ...Object.keys(configuredModeMap),
+    ...Object.keys(configuredCssByPackage),
+  ]);
+  for (const declaredName of declaredNames) {
+    const name = declaredName.trim();
+    if (!name || map.has(name)) {
+      continue;
+    }
+    declaredOnly.add(name);
+    map.set(name, {
+      files: new Set<string>(),
+      modes: new Set<PackageUsageMode>(),
+      dynamic: false,
+      specifiers: new Set<string>(),
+      cssImports: new Set<string>(configuredCssByPackage[name] ?? []),
+      declaredMode: resolveConfiguredPackageMode(name, configuredPackages),
+      warnings: new Set<string>([
+        `Package "${name}" is declared in packages config but no app file uses it. Its client chunk is emitted and no page loads it.`,
+      ]),
+    });
+    if (typeof console !== "undefined" && typeof console.warn === "function") {
+      console.warn(
+        `[resux] Warning: package "${name}" is declared in packages config but no app file uses it. `
+        + `Its client chunk is emitted and no page loads it. Remove it from packages config or use it.`,
+      );
+    }
+  }
+
   const output: PackageManifestEntry[] = [];
   for (const [name, usage] of map.entries()) {
     let missing = false;
-    try {
-      require.resolve(name, { paths: [appRoot] });
-    } catch {
-      missing = true;
-      usage.warnings.add(`Package "${name}" is imported but not installed.`);
+    if (!declaredOnly.has(name)) {
+      try {
+        require.resolve(name, { paths: [appRoot] });
+      } catch {
+        missing = true;
+        usage.warnings.add(`Package "${name}" is imported but not installed.`);
+      }
     }
     output.push({
       name,

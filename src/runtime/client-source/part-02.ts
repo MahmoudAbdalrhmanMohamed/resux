@@ -458,6 +458,30 @@ function resolveRegisteredPackageImporter(name) {
   return typeof importer === "function" ? importer : undefined;
 }
 
+function readEnhancementPackageNames(name) {
+  const registry = typeof globalThis !== "undefined" ? globalThis.__RESUX_CLIENT_ENHANCEMENT_PACKAGES__ : undefined;
+  const packages = registry && typeof registry === "object" ? registry[name] : undefined;
+  return Array.isArray(packages)
+    ? packages.map((entry) => String(entry || "").trim()).filter(Boolean)
+    : [];
+}
+
+// The cookbook promise: a package's CSS arrives together with the enhancement that uses it. A CSS failure is reported
+// on the element and in the console but does not stop the enhancement from running.
+async function injectEnhancementPackageCss(target, name) {
+  for (const packageName of readEnhancementPackageNames(name)) {
+    try {
+      await injectClientPackageCss([], packageName);
+    } catch (error) {
+      const message = getEnhancementErrorMessage(error);
+      if (target && typeof target.setAttribute === "function") {
+        target.setAttribute("data-rx-enhancement-css-error", message);
+      }
+      console.warn("[resux:enhancement] failed to load package CSS for \"" + packageName + "\": " + message);
+    }
+  }
+}
+
 async function injectClientPackageCss(cssEntries, packageName) {
   if (!isClientRuntime()) {
     return;
@@ -909,6 +933,7 @@ async function useClientEnhancement(name, options = {}) {
       elementId: readEnhancementElementId(target),
     });
     try {
+      await injectEnhancementPackageCss(target, normalized);
       const setupPayload = createEnhancementSetupPayload(trigger, normalizedEnhancementOptions);
       teardown = await setup(target, setupPayload);
       if (disposed) {

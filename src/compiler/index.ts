@@ -675,6 +675,7 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
       readConfiguredPackages(runtimeConfig),
       packageDiagnostics,
     );
+    const clientEnhancementPackages = await resolveClientEnhancementPackages(clientEnhancements, packageRegistry);
     const buildCompatibilityId = createBuildCompatibilityId({
       runtimeConfig,
       routes,
@@ -706,7 +707,7 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
       );
       runtimeClientSrc = clientAssets.runtimeClientSrc;
       entrySrc = clientAssets.entrySrc;
-      await writeClientEnhancementManifests(absoluteOut, clientEnhancements, entrySrc);
+      await writeClientEnhancementManifests(absoluteOut, clientEnhancements, entrySrc, clientEnhancementPackages);
       await hooks.callHook("vite:compiled", { outDir: absoluteOut, dev: false });
     }
     await ensureServerComponentModules(absoluteOut, components);
@@ -1151,23 +1152,67 @@ async function writeViteClientRuntime(
   return runtimeInput;
 }
 
-function createClientEnhancementManifestSource(entries: ClientEnhancementManifestEntry[], entrySrc?: Record<string, string>): string {
+// Which packages each enhancement imports, limited to packages that configure CSS. The client runtime reads this map
+// from the manifest module and injects a package's stylesheet when that enhancement runs, which is what the cookbook
+// promises: the CSS arrives together with the enhancement's own JavaScript.
+export async function resolveClientEnhancementPackages(
+  entries: ClientEnhancementManifestEntry[],
+  packageRegistry: ClientRuntimePackageRegistry,
+): Promise<Record<string, string[]>> {
+  const cssPackages = Object.keys(packageRegistry.cssByPackage);
+  const packagesByEnhancement: Record<string, string[]> = {};
+  if (cssPackages.length === 0) {
+    return packagesByEnhancement;
+  }
+  for (const entry of entries) {
+    let sourceText = "";
+    try {
+      sourceText = await readFile(entry.file, "utf8");
+    } catch {
+      continue;
+    }
+    const imported = new Set<string>();
+    for (const record of collectPackageImportsFromSource(sourceText)) {
+      const packageName = normalizePackageName(record.specifier);
+      if (packageName && cssPackages.includes(packageName)) {
+        imported.add(packageName);
+      }
+    }
+    if (imported.size > 0) {
+      packagesByEnhancement[entry.name] = [...imported].sort((a, b) => a.localeCompare(b));
+    }
+  }
+  return packagesByEnhancement;
+}
+
+function createClientEnhancementManifestSource(
+  entries: ClientEnhancementManifestEntry[],
+  entrySrc?: Record<string, string>,
+  packagesByEnhancement: Record<string, string[]> = {},
+): string {
   const imports = entries
     .map((entry) => `import ${JSON.stringify(entrySrc?.[`plugins/${entry.id}`] ?? entry.src)};`)
     .join("\n");
   const names = [...new Set(entries.map((entry) => entry.name))];
-  if (imports) {
-    return `${imports}\n\nexport const clientEnhancements = ${JSON.stringify(names, null, 2)};\n`;
+  const lines = [`export const clientEnhancements = ${JSON.stringify(names, null, 2)};`];
+  // A project with no enhancements gets exactly the manifest it got before this registry existed: no map, no global.
+  if (entries.length > 0) {
+    lines.push(`export const clientEnhancementPackages = ${JSON.stringify(packagesByEnhancement)};`);
+    lines.push('if (typeof globalThis !== "undefined") {');
+    lines.push("  globalThis.__RESUX_CLIENT_ENHANCEMENT_PACKAGES__ = clientEnhancementPackages;");
+    lines.push("}");
   }
-  return `export const clientEnhancements = ${JSON.stringify(names, null, 2)};\n`;
+  const manifest = `${lines.join("\n")}\n`;
+  return imports ? `${imports}\n\n${manifest}` : manifest;
 }
 
 async function writeClientEnhancementManifests(
   outDir: string,
   entries: ClientEnhancementManifestEntry[],
   entrySrc?: Record<string, string>,
+  packagesByEnhancement: Record<string, string[]> = {},
 ): Promise<void> {
-  const source = createClientEnhancementManifestSource(entries, entrySrc);
+  const source = createClientEnhancementManifestSource(entries, entrySrc, packagesByEnhancement);
   await writeFile(path.join(outDir, "client-enhancements.mjs"), source, "utf8");
   for (const dir of ["vite-client", "client"]) {
     await mkdir(path.join(outDir, dir), { recursive: true });

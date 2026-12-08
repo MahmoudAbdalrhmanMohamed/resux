@@ -110,7 +110,7 @@ async function fetchRoutePayloadUncached(routePath){
   try{
     const response=await fetch(url,{headers:{accept:"application/json"},...(controller?{signal:controller.signal}:{})});
     if(!response.ok)throw new Error("Route payload request failed: "+response.status);
-    return await response.json();
+    return normalizeClientPayloadOrigin(await response.json());
   }catch(error){
     if(controller?.signal.aborted)throw new Error("Route payload request timed out after "+ROUTE_PAYLOAD_TIMEOUT_MS+"ms.");
     throw error;

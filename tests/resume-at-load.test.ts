@@ -18,7 +18,7 @@ describe("resume at load is an explicit per-page opt-in", () => {
   it("only accepts the marker on the page root, never on a nested element", () => {
     const source = getResumeBootstrapSource({ eventNames: [] });
 
-    expect(source).toContain('if(!marked || !marked.hasAttribute("data-rx-page")) return;');
+    expect(source).toContain('if(!marked||!marked.hasAttribute("data-rx-page"))return;');
   });
 
   it("does nothing when no element carries the marker", () => {
@@ -34,7 +34,7 @@ describe("resume at load is an explicit per-page opt-in", () => {
 
     expect(plain).toContain("__rxResumeAtLoad();");
     expect(deferred).toContain("__rxResumeAtLoad();");
-    expect(plain).toContain('if(!marked || !marked.hasAttribute("data-rx-page")) return;');
+    expect(plain).toContain('if(!marked||!marked.hasAttribute("data-rx-page"))return;');
   });
 
   it("still schedules deferred targets at bootstrap, before any interaction", () => {

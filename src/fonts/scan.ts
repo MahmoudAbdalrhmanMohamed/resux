@@ -1011,7 +1011,9 @@ export function scannedFontRequest(
     .map((subset) => String(subset).trim().toLowerCase())
     .filter(Boolean);
   return {
-    weights: weights.length > 0 ? [...new Set(weights)].sort() : ["100 900"],
+    weights: weights.length > 0
+      ? [...new Set(weights)].sort((a, b) => a.localeCompare(b, "en", { numeric: true }))
+      : ["100 900"],
     styles: styles.length > 0 ? [...new Set(styles)] : ["normal"],
     subsets: subsets.length > 0 ? [...new Set(subsets)] : ["latin"],
   };

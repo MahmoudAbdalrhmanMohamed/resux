@@ -64,7 +64,7 @@ declare global {
   const useRouter: () => ResuxRouter;
   const useHead: (input: HeadEntry) => void;
   const useSeoMeta: (input: SeoMetaInput) => void;
-  const useRuntimeConfig: () => RuntimeConfig;
+  const useRuntimeConfig: (event?: { context?: Record<string, unknown> }) => RuntimeConfig;
   const useResuxApp: () => ResuxAppLike;
   const useResuxImage: () => ResuxImageBuilder;
   const apiURL: (path: string) => string;

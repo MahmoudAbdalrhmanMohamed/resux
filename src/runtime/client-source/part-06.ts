@@ -1375,6 +1375,7 @@ function mergePersistentLayoutPayload(previousPayload, nextPayload, preservedSco
 function clearScopeCacheExcept(preservedScopeIds) {
   for (const scopeId of scopeCache.keys()) {
     if (!preservedScopeIds.has(scopeId)) {
+      disposeScopeRecord(scopeCache.get(scopeId));
       scopeCache.delete(scopeId);
     }
   }
@@ -1397,6 +1398,7 @@ async function hotUpdateActiveScopes() {
     await Promise.all([...scopeCache.entries()].map(async ([scopeId, scopeRecord]) => {
     const serializedScope = payload.scopes[scopeId];
     if (!serializedScope) {
+      disposeScopeRecord(scopeRecord);
       scopeCache.delete(scopeId);
       return;
     }
@@ -1407,6 +1409,7 @@ async function hotUpdateActiveScopes() {
       ...component.serialize(scopeRecord)
     };
     const nextScopeRecord = await component.createScope(snapshot, payload.route);
+    disposeScopeRecord(scopeRecord);
     scopeCache.set(scopeId, nextScopeRecord);
     const patches = component.render(nextScopeRecord);
     const serialized = component.serialize(nextScopeRecord);

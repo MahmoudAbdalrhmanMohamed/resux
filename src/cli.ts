@@ -3608,6 +3608,7 @@ async function serveErrorDocument(
           error: errorPayload,
         },
         error: errorPayload,
+        dev: options.dev,
         route: {
           path: statusCode === 404 ? "/404" : "/500",
           params: {},
@@ -5619,6 +5620,7 @@ async function renderRoute(
     runtimeConfig: manifest.runtimeConfig,
     appHead: manifest.appHead,
     plugins: resolveManifestPlugins(manifest),
+    dev: options.dev,
   });
 
   rendered.payload.pageMeta = matched.route.meta ?? {};

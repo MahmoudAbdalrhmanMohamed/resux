@@ -56,7 +56,11 @@ describe("server payload for client-rendered block components", () => {
 
   it("keeps the server-rendered first paint of the block unchanged", async () => {
     const hidden = await render(blockWithBadge);
-    expect(hidden.html).toContain('data-rx-block="s0:b0"');
+    // The block's own tag decides its wrapper, so a hidden block is wrapped the same way a shown one is. For a
+    // block-level tag that is a comment range, and nothing is invented between the markers.
+    expect(hidden.html).toContain("<!--rx-block:s0:b0-->");
+    expect(hidden.html).toContain("<!--/rx-block-->");
+    expect(hidden.html).not.toContain("data-rx-block");
     expect(hidden.html).not.toContain("data-rx-child");
   });
 });
@@ -74,7 +78,7 @@ describe("client runtime: components inside blocks", () => {
     document.body.innerHTML = '<div id="host"><span data-rx-block="s0:b0" style="display: contents;"></span></div>';
     const blockNode = { type: "element", tag: "div", attrs: [], events: [], if: { expression: "show", blockId: "b0" },
       children: [{ type: "element", tag: "Badge", attrs: [], events: [], children: [] }] };
-    const render = (show) => { const h = renderNode(blockNode, { show }, {}, "", "s0", "p1"); return h.slice(h.indexOf(">") + 1, h.lastIndexOf("</span>")); };
+    const render = (show) => { const h = renderNode(blockNode, { show }, {}, "", "s0", "p1"); return h.replace(new RegExp("^<span[^>]*>|</span>$", "g"), "").replace(new RegExp("^<!--rx-block:[^>]*-->|<!--/rx-block-->$", "g"), ""); };
     const settle = () => new Promise((r) => setTimeout(r, 30));
   `;
 

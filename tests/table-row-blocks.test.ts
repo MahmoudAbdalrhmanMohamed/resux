@@ -41,7 +41,7 @@ describe("server output for blocks on table elements", () => {
     expect(html.match(/<tr[ >]/g)).toHaveLength(3);
   });
 
-  it("uses a comment range for v-if on tr and td, and a span everywhere else", async () => {
+  it("uses a comment range for block-level and table tags, and a span only for an inline tag", async () => {
     const template: TemplateNode[] = [{
       type: "element", tag: "table", attrs: [], events: [], children: [{
         type: "element", tag: "tbody", attrs: [], events: [], children: [{
@@ -54,12 +54,21 @@ describe("server output for blocks on table elements", () => {
         type: "element", tag: "li", attrs: [], events: [], for: { source: "items.value", value: "r", blockId: "b2" },
         children: [{ type: "interpolation", expression: "r", bindingId: "b3" }],
       }],
+    }, {
+      type: "element", tag: "p", attrs: [], events: [], children: [{
+        type: "element", tag: "a", attrs: [], events: [], if: { expression: "show.value", blockId: "b4" },
+        children: [{ type: "text", value: "y" }],
+      }],
     }];
     const { html } = await serverRender(template, ["a"], { show: true });
+    // The wrapper is chosen from the block's own tag and nothing else, so a block never changes wrapper when it
+    // hides and shows. Block-level and table tags cannot sit in a span, so they get a comment range; only an
+    // inline tag still uses the span.
     expect(html).toContain("<!--rx-block:s0:b0-->");
     expect(html).toContain("<!--rx-block:s0:b1-->");
-    expect(html.match(/<!--\/rx-block-->/g)).toHaveLength(2);
-    expect(html).toContain('<span data-rx-block="s0:b2">');
+    expect(html).toContain("<!--rx-block:s0:b2-->");
+    expect(html.match(/<!--\/rx-block-->/g)).toHaveLength(3);
+    expect(html).toContain('<span data-rx-block="s0:b4">');
   });
 });
 

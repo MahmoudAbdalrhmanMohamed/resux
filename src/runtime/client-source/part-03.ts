@@ -1539,10 +1539,17 @@ export function createClientComponent(definition) {
         return html;
       }
       if (!root.if) return injectAttrsIntoHtml(html, attrs);
-      // A v-if root sits inside <span data-rx-block>; the wrapper keeps the attributes for later re-renders.
+      // A v-if root sits inside a wrapper that is thrown away on every re-render: <span data-rx-block> when the
+      // root's own tag is inline, a comment range otherwise. The attributes ride in front of it either way.
       const wrapperEnd = html.indexOf("<span data-rx-block") === 0 ? html.indexOf(">") : -1;
-      if (wrapperEnd < 0) return html;
-      return '<span data-rx-fall="' + escapeAttribute(JSON.stringify(attrs)) + '"' + html.slice(5, wrapperEnd + 1) + injectAttrsIntoHtml(html.slice(wrapperEnd + 1), attrs);
+      if (wrapperEnd >= 0) {
+        return '<span data-rx-fall="' + escapeAttribute(JSON.stringify(attrs)) + '"' + html.slice(5, wrapperEnd + 1) + injectAttrsIntoHtml(html.slice(wrapperEnd + 1), attrs);
+      }
+      if (html.indexOf("<!--rx-block:") === 0) {
+        const startEnd = html.indexOf("-->") + 3;
+        return '<!--rx-fall:' + encodeURIComponent(JSON.stringify(attrs)).replace(/-/g, "%2D") + '-->' + html.slice(0, startEnd) + injectAttrsIntoHtml(html.slice(startEnd), attrs);
+      }
+      return html;
     },
     // Renders one slot of a component tag written in this component's template (found by its slots id) with the
     // live scope and the locals captured in the payload, so a resumed child shows the parent's current content.

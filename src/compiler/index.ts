@@ -1017,6 +1017,24 @@ async function buildClientAssets(
   contributions?: ResuxModuleContributions
 ): Promise<{ runtimeClientSrc: string; entrySrc: Record<string, string> }> {
   const inputRoot = path.join(outDir, "vite-client");
+  // Entry modules are copies of app files placed under <out>/vite-client/<kind>/, so a relative import inside one of
+  // them resolves against the generated folder instead of the directory of the file it was copied from. Remember where
+  // each emitted entry came from so the resolver below can send its relative imports back to the source tree.
+  const emittedEntryDirs = new Map<string, string>();
+  const rememberEntryDir = (entryName: string, sourceFile: string) => {
+    if (sourceFile) {
+      emittedEntryDirs.set(entryName, path.dirname(sourceFile));
+    }
+  };
+  for (const component of components) {
+    rememberEntryDir(`handlers/${component.id}.mjs`, component.file);
+  }
+  for (const plugin of plugins.filter((entry) => entry.mode !== "server")) {
+    rememberEntryDir(`plugins/${plugin.id}.mjs`, plugin.file);
+  }
+  for (const entry of middleware.filter((candidate) => candidate.mode !== "server")) {
+    rememberEntryDir(`middleware/${entry.id}.mjs`, entry.file);
+  }
   const runtimeInput = await writeViteClientRuntime(outDir, packageRegistry);
   const runtimeClientFile = createRuntimeClientFileName(
     (await readFile(runtimeInput, "utf8")) + "\n" + getClientRuntimeMediaSource(),
@@ -1065,6 +1083,23 @@ async function buildClientAssets(
       logLevel: "warn",
       plugins: [
         vuePlugin(),
+        {
+          name: "resux:emitted-entry-source-dir",
+          enforce: "pre",
+          async resolveId(
+            this: { resolve: (source: string, importer?: string, options?: { skipSelf?: boolean }) => Promise<{ id: string } | null> },
+            source: string,
+            importer?: string,
+          ) {
+            if (!importer || !source.startsWith(".")) return null;
+            const entryDir = emittedEntryDirs.get(normalizePath(path.relative(inputRoot, importer.split("?")[0])));
+            if (!entryDir) return null;
+            // Falls through to the default resolution when the file is not in the source tree, so a relative specifier
+            // that really did mean a generated sibling still resolves the old way.
+            const resolved = await this.resolve(path.resolve(entryDir, source), importer, { skipSelf: true });
+            return resolved ? resolved.id : null;
+          }
+        },
         // Every module that imports the runtime by its fixed name is emitted importing the content-hashed file, so
         // the whole app shares one runtime instance and a new release never meets a stale cached runtime.
         {

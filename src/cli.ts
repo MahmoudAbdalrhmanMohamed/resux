@@ -1842,7 +1842,7 @@ async function ensureSafeProjectFiles(
   return { created, updated, missing };
 }
 
-async function generateDeploymentFiles(
+export async function generateDeploymentFiles(
   appRoot: string,
   preset: DeployPreset,
   force: boolean,
@@ -1858,7 +1858,7 @@ async function generateDeploymentFiles(
       ? [
           {
             relativePath: "nitro.config.ts",
-            contents: createNitroConfig(),
+            contents: createNitroConfig(await resolveConfiguredCompatibilityDate(appRoot)),
           },
           {
             relativePath: ".resux-nitro/handler.ts",

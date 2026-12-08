@@ -5107,7 +5107,10 @@ function withAutoImportedNames(
   autoImports: Array<{ from: string; name: string }>,
   templateSource = "",
 ): string {
-  if (!script || autoImports.length === 0) {
+  // A component with no <script setup> block still renders a template, and the template can name an auto-imported
+  // export. Returning early on an empty script left those names unresolved: a value rendered as an empty span and a
+  // call threw at render time.
+  if (autoImports.length === 0) {
     return script;
   }
   const projectRoot = findProjectRoot(file);

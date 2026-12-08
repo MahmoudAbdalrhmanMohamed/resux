@@ -56,9 +56,21 @@ function showError(input) {
   throw error;
 }
 
-function clearError() {
+function clearError(redirect) {
   useActiveResuxError().value = null;
   dispatchRuntimeErrorEvent("resux:app-error-cleared", null);
+  // A redirect is optional and never implicit: a function named clear should not move the user on its own. With one,
+  // the error is cleared first, then the page navigates - the recovery a "Try again" button needs.
+  const target = clearErrorRedirectTarget(redirect);
+  if (!target || typeof location === "undefined") return;
+  const navigation = navigateTo(target);
+  if (navigation && typeof navigation.catch === "function") navigation.catch(function () {});
+}
+
+function clearErrorRedirectTarget(input) {
+  if (typeof input === "string") return input;
+  if (input && typeof input === "object" && typeof input.redirect === "string") return input.redirect;
+  return null;
 }
 
 function dispatchRuntimeErrorEvent(name, error) {

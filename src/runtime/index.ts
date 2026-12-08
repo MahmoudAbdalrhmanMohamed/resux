@@ -94,6 +94,7 @@ export type {
   ReactiveEffectOptions,
   ReactiveEffectRunner
 } from "../reactivity/index.js";
+import { normalizeRequestHeaders } from "./request-headers.js";
 export { useViewTransition } from "./view-transitions/index.js";
 export type { ResuxViewTransition, ResuxViewTransitionOptions } from "./view-transitions/index.js";
 
@@ -625,6 +626,7 @@ export interface SetupContext {
   apiURL(path: string): string;
   useResuxImage(): ResuxImageBuilder;
   useFetch<T>(url: string, init?: ResuxFetchInit): AsyncDataResource<T>;
+  useRequestHeaders(include?: string[]): Record<string, string>;
   $fetch<T>(url: string, init?: ResuxFetchInit): Promise<T>;
   useError(): Ref<ResuxError | null>;
   clearError(): void;
@@ -738,6 +740,8 @@ export interface RenderAppOptions {
   error?: ResuxError | null;
   /** Development render: turns on diagnostics that would only slow a production render down. */
   dev?: boolean;
+  /** The incoming request's headers, which useRequestHeaders() reads for this render. Absent in a client render. */
+  requestHeaders?: Record<string, string>;
 }
 
 export interface RenderResult {
@@ -1092,6 +1096,15 @@ export function useAsyncData<T>(
 
 export function useFetch<T>(url: string, init?: ResuxFetchInit): AsyncDataResource<T> {
   return requireSetupContext("useFetch").useFetch<T>(url, init);
+}
+
+/**
+ * The incoming request's headers for the server render this setup is running in, with lowercase names. Pass the names
+ * to narrow it to the ones the page reads. A client render has no request behind it, so it returns an empty object
+ * there: state the first paint needs has to be read during SSR and carried in the payload.
+ */
+export function useRequestHeaders(include?: string[]): Record<string, string> {
+  return requireSetupContext("useRequestHeaders").useRequestHeaders(include);
 }
 
 export function useHead(input: HeadInput): void {
@@ -3166,7 +3179,8 @@ class ResuxRenderer {
     private readonly route: RouteContext,
     private readonly components: Record<string, ComponentDefinition>,
     private readonly modules: Record<string, string>,
-    private readonly runtimeConfig: RuntimeConfig = { public: {} }
+    private readonly runtimeConfig: RuntimeConfig = { public: {} },
+    private readonly requestHeaders: Record<string, string> = {}
   ) {
     this.resuxApp = createResuxApp(route, modules, runtimeConfig);
   }
@@ -3192,7 +3206,8 @@ class ResuxRenderer {
       this.resuxApp,
       this.runtimeConfig,
       this.globalStateRefs,
-      globalStateKeys
+      globalStateKeys,
+      this.requestHeaders
     );
     const scope = await withActiveResuxApp(this.resuxApp, () => withActiveSetupContext(setupContext, () => definition.script(setupContext)));
 
@@ -3493,7 +3508,8 @@ export function createServerSetupContext(
   resuxApp: ResuxAppLike,
   runtimeConfig: RuntimeConfig,
   globalStateRefs: Record<string, Ref<unknown>> = Object.create(null) as Record<string, Ref<unknown>>,
-  globalStateKeys: Set<string> = new Set()
+  globalStateKeys: Set<string> = new Set(),
+  requestHeaders: Record<string, string> = {}
 ): SetupContext {
   const apiURL = (url: string): string => resolveServerApiURL(url, route, runtimeConfig);
   const fetchJson = async <T>(url: string, init?: ResuxFetchInit): Promise<T> => {
@@ -3634,6 +3650,15 @@ export function createServerSetupContext(
 
     $fetch<T>(url: string, init?: RequestInit): Promise<T> {
       return fetchJson<T>(url, init);
+    },
+
+    useRequestHeaders(include?: string[]): Record<string, string> {
+      const entries = Object.entries(requestHeaders);
+      if (!include || include.length === 0) {
+        return Object.fromEntries(entries);
+      }
+      const wanted = new Set(include.map((name) => name.toLowerCase()));
+      return Object.fromEntries(entries.filter(([name]) => wanted.has(name)));
     },
 
     useError(): Ref<ResuxError | null> {
@@ -8127,7 +8152,8 @@ export class AsyncResuxRenderer {
     private readonly layouts: Record<string, ComponentDefinition> = {},
     private readonly pageMeta: PageMeta = {},
     private readonly runtimeConfig: RuntimeConfig = { public: {} },
-    private readonly dev = false
+    private readonly dev = false,
+    private readonly requestHeaders: Record<string, string> = {}
   ) {
     this.resuxApp = createResuxApp(route, modules, runtimeConfig);
   }
@@ -8163,7 +8189,8 @@ export class AsyncResuxRenderer {
       this.resuxApp,
       this.runtimeConfig,
       this.globalStateRefs,
-      globalStateKeys
+      globalStateKeys,
+      this.requestHeaders
     );
     const scope = await withActiveResuxApp(this.resuxApp, () => withActiveSetupContext(setupContext, () => definition.script(setupContext)));
     if (this.dev) {
@@ -8340,7 +8367,8 @@ export async function renderAppAsync(options: RenderAppOptions): Promise<RenderR
     options.layouts ?? {},
     pageMeta,
     runtimeConfig,
-    options.dev === true
+    options.dev === true,
+    normalizeRequestHeaders(options.requestHeaders)
   );
 
   // An error page reads the error it is rendered for through useError(). The error belongs to this render, so it is

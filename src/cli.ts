@@ -58,6 +58,7 @@ import {
   type ServerMiddleware,
 } from "./runtime/index.js";
 export * from "./runtime/index.js";
+import { normalizeRequestHeaders } from "./runtime/request-headers.js";
 
 import {
   enforceDevGuard,
@@ -3674,6 +3675,7 @@ async function handleRequest(
       manifest,
       requestOrigin,
       request.headers["user-agent"],
+      normalizeRequestHeaders(request.headers),
     );
 
     if (!rendered) {
@@ -3683,6 +3685,7 @@ async function handleRequest(
         manifest,
         404,
         "Page not found",
+        normalizeRequestHeaders(request.headers),
       );
       return;
     }
@@ -3742,7 +3745,7 @@ async function handleRequest(
       } catch {}
       return;
     }
-    await serveErrorDocument(response, options, undefined, resolveErrorStatusCode(error), error);
+    await serveErrorDocument(response, options, undefined, resolveErrorStatusCode(error), error, normalizeRequestHeaders(request.headers));
   }
 }
 
@@ -3818,6 +3821,7 @@ async function serveErrorDocument(
   loadedManifest: LoadedManifest | undefined,
   statusCode: number,
   error: unknown,
+  requestHeaders?: Record<string, string>,
 ): Promise<void> {
   if (response.writableEnded || response.headersSent) {
     try {
@@ -3859,6 +3863,7 @@ async function serveErrorDocument(
         runtimeConfig: manifest.runtimeConfig,
         appHead: manifest.appHead,
         plugins: resolveManifestPlugins(manifest),
+        requestHeaders,
       });
       response.writeHead(statusCode, {
         "content-type": "text/html; charset=utf-8",
@@ -4062,6 +4067,7 @@ async function serveRoutePayload(
     manifest,
     requestOrigin,
     request.headers["user-agent"],
+    normalizeRequestHeaders(request.headers),
   );
 
   if (!rendered) {
@@ -5840,6 +5846,7 @@ async function renderRoute(
   loadedManifest?: LoadedManifest,
   requestOrigin?: string,
   userAgent?: string,
+  requestHeaders?: Record<string, string>,
 ): Promise<RenderRouteOutcome> {
   if (options.dev && !loadedManifest) {
     await ensureDevBuild(
@@ -5888,6 +5895,7 @@ async function renderRoute(
     appHead: manifest.appHead,
     plugins: resolveManifestPlugins(manifest),
     dev: options.dev,
+    requestHeaders,
   });
 
   rendered.payload.pageMeta = matched.route.meta ?? {};

@@ -1286,6 +1286,9 @@ export function useAsyncData(...args) {
 export function useFetch(...args) {
   return requireActiveSetupContext("useFetch").useFetch(...args);
 }
+export function useRequestHeaders(...args) {
+  return requireActiveSetupContext("useRequestHeaders").useRequestHeaders(...args);
+}
 export function useHead(...args) {
   return requireActiveSetupContext("useHead").useHead(...args);
 }
@@ -1428,6 +1431,11 @@ export function createClientComponent(definition) {
         useFetch(url, init) {
           const key = createFetchAsyncDataKey(url, init);
           return setupContext.useAsyncData(key, () => setupContext.$fetch(url, init));
+        },
+        useRequestHeaders() {
+          // A client render has no incoming request behind it. The server render is the only place a header exists, so
+          // this answers with nothing rather than pretending one arrived.
+          return {};
         },
         async $fetch(url, init) {
           const response = await fetch(url, prepareFetchInit(init));

@@ -2792,7 +2792,15 @@ function createInlineEventHandler(
     .join("\n");
   state.inlineHandlers.push({
     name,
-    source: `function ${name}($event, __rx_event_locals = {}) {\n${localBindings}${localBindings ? "\n" : ""}${transformed.transformed}\n}`,
+    // The expression is returned rather than run as a statement: a handler that
+    // calls an async function (`@click="pick('bowl')"`) must hand its promise back
+    // to the delegated dispatcher, which awaits the handler and only then renders
+    // patches. Dropping the promise rendered the state from before the await, so
+    // the write after it reached the DOM on the next interaction instead.
+    //
+    // An expression that evaluates to a function (`@click="() => pick('bowl')"`) is
+    // called with the event, the way a directly bound listener would call it.
+    source: `function ${name}($event, __rx_event_locals = {}) {\n${localBindings}${localBindings ? "\n" : ""}const __rx_handler_value = (${transformed.transformed});\nreturn typeof __rx_handler_value === "function" ? __rx_handler_value($event) : __rx_handler_value;\n}`,
     locals: capturedLocals
   });
   return { name, locals: capturedLocals };

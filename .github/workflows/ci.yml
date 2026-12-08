@@ -60,10 +60,6 @@ jobs:
       - name: Install ffmpeg for the video transform tests
         shell: bash
         timeout-minutes: 6
-        env:
-          FFMPEG_PIN_TAG: autobuild-2026-12-08-12-40
-          FFMPEG_PIN_ASSET: ffmpeg-n8.1.4-6-gb017be31ff-linux64-gpl-8.1.tar.xz
-          FFMPEG_PIN_SHA256: b979d3dc0e574da03186e30704e220a12118ea631adb5cdaf5f26704c9c3a019
         run: |
           if command -v ffmpeg >/dev/null 2>&1; then
             echo "ffmpeg already present: $(ffmpeg -version | head -n 1)"
@@ -71,24 +67,24 @@ jobs:
           fi
 
           install_pinned_ffmpeg() {
-            work="$(mktemp -d)"
-            echo "Downloading the pinned ffmpeg build ${FFMPEG_PIN_ASSET} from release ${FFMPEG_PIN_TAG}"
-            if ! curl -fsSL --retry 1 --connect-timeout 10 --max-time 90 -o "${work}/${FFMPEG_PIN_ASSET}" \
+            mkdir -p /tmp/ffmpeg-pinned
+            echo "Downloading the pinned ffmpeg build from release autobuild-2026-12-08-12-40"
+            if ! curl -fsSL --retry 1 --connect-timeout 10 --max-time 90 -o /tmp/ffmpeg-pinned/ffmpeg.tar.xz \
               https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-08-12-40/ffmpeg-n8.1.4-6-gb017be31ff-linux64-gpl-8.1.tar.xz; then
               echo "the pinned ffmpeg build could not be downloaded" >&2
               return 1
             fi
-            if ! echo "${FFMPEG_PIN_SHA256}  ${work}/${FFMPEG_PIN_ASSET}" | sha256sum -c -; then
-              echo "the downloaded ${FFMPEG_PIN_ASSET} does not match the pinned sha256" >&2
+            if ! echo "b979d3dc0e574da03186e30704e220a12118ea631adb5cdaf5f26704c9c3a019  /tmp/ffmpeg-pinned/ffmpeg.tar.xz" | sha256sum -c -; then
+              echo "the downloaded build does not match the pinned sha256" >&2
               return 1
             fi
-            if ! tar -xJf "${work}/${FFMPEG_PIN_ASSET}" -C "${work}"; then
-              echo "${FFMPEG_PIN_ASSET} could not be unpacked" >&2
+            if ! tar -xJf /tmp/ffmpeg-pinned/ffmpeg.tar.xz -C /tmp/ffmpeg-pinned; then
+              echo "the pinned ffmpeg build could not be unpacked" >&2
               return 1
             fi
-            bin="$(find "${work}" -type f -name ffmpeg | head -n 1)"
+            bin="$(find /tmp/ffmpeg-pinned -type f -name ffmpeg | head -n 1)"
             if [ -z "${bin}" ]; then
-              echo "no ffmpeg binary inside ${FFMPEG_PIN_ASSET}" >&2
+              echo "no ffmpeg binary inside the pinned build" >&2
               return 1
             fi
             sudo install -m 0755 "${bin}" /usr/local/bin/ffmpeg || return 1

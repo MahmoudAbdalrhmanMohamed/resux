@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+### Changed
+
+- The runtime size budget measures the code that ships. `distRuntimeTotalBytes`, the whole `dist/runtime` directory, is still printed by the runtime report and labelled as including source maps, but it is no longer budgeted: on `2eb2d25` it read 1,918,668 bytes and 1,097,350 of those were source maps, and the ceiling had been raised from 1,500,000 to 1,920,000 across fifteen commits to stay above them. The binding guards are `distRuntimeJavaScriptBytes`, which counts the built runtime JavaScript, and `distRuntimeDeclarationBytes`, tightened from 400,000 to 50,000, a real ceiling for the 44,097 bytes it covers today.
+
 ## [1.6.0] - 2026-12-07
 
 Minor release. A link marks the route it points at, and an SFC `<Transition>` keeps its children.

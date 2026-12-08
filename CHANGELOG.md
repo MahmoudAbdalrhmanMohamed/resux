@@ -4,6 +4,24 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [1.7.1] - 2026-12-09
+
+Patch release. A page's server-side data can read the request headers, state written outside a handler patches itself on a task, and the loading indicator covers client data requests instead of only route transitions.
+
+### Added
+
+- runtime: `useRequestHeaders()` in page setup, so server-side data can read the incoming request's cookies and headers. It answers with an empty object on a client render, and nothing from the request is serialized into the page payload. (#436)
+- runtime: the loading indicator now covers client data requests as well as route transitions. `runtimeConfig.public.router.loadingIndicator: false` turns it off, and a project that ships its own `[data-rx-loading-indicator]` element keeps it: the runtime adopts that element instead of drawing the built-in bar. (#438)
+
+### Changed
+
+- runtime: the default loading indicator creates no element and runs no interval. It is an attribute on the route container plus built-in CSS, with a 120ms start delay and a 300ms minimum visible time, so a navigation that finishes in under 120ms shows no bar at all. The built-in style block grows by 417 bytes gzip on every HTML response, inline and therefore not separately cacheable, and the generated client runtime grows by about 1.9k characters (401.6 KiB raw, 91.8 KiB gzip, inside the 500 KB and 100 KB budgets). (#438)
+- runtime: client data requests now emit `resux:route-transition` with `fetching` and `idle`. A listener that treated that event as navigation-only should check `state` before acting on it. (#438)
+
+### Fixed
+
+- runtime: state written outside a handler, after the handler has settled, now schedules its own patch on a task instead of waiting for the next interaction. A write from a timer, a socket callback or a later macrotask reaches the DOM on the next task. (#437)
+
 ## [1.7.0] - 2026-12-08
 
 Minor release. The first click a visitor makes now patches, a type used in a template expression no longer becomes a scope binding, `getQuery` reads the query string through the nitro path, and a parent re-render keeps its component children. It also carries self-hosted fonts, a load-strategy selector on `ResuxVideo`, `definePageMeta({ resumeAtLoad: true })`, and the compiler, runtime and CI fixes from the audit since 1.6.0.

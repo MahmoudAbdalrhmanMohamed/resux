@@ -1938,7 +1938,10 @@ async function ensureNitroBuildFiles(appRoot: string, options: { updatePrerender
     await writeDeploymentFile(
       appRoot,
       "nitro.config.ts",
-      createNitroConfig(await resolveConfiguredCompatibilityDate(appRoot)),
+      createNitroConfig(
+        await resolveConfiguredCompatibilityDate(appRoot),
+        await resolveConfiguredPerformanceHeaders(appRoot),
+      ),
       false,
     );
   } else {
@@ -2037,7 +2040,11 @@ const MEDIA_CACHE_OFF_VALUES = new Set(["false", "0", "off", "no"]);
  * `off` and `no` mean do not cache, a positive number or a duration sets the max-age. Absent keeps the path default.
  * The generated-image path parses the same values with parseImageCacheMaxAgeSeconds, so the two cannot drift.
  */
-function resolveMediaCacheControlHeader(raw: string | null, transformed: boolean): string {
+function resolveMediaCacheControlHeader(
+  raw: string | null,
+  transformed: boolean,
+  assetMaxAge: number | null = null,
+): string {
   const normalized = raw?.trim().toLowerCase();
   if (normalized) {
     if (MEDIA_CACHE_OFF_VALUES.has(normalized)) {
@@ -2047,6 +2054,9 @@ function resolveMediaCacheControlHeader(raw: string | null, transformed: boolean
     if (seconds) {
       return `public, max-age=${seconds}`;
     }
+  }
+  if (assetMaxAge !== null) {
+    return `public, max-age=${assetMaxAge}, immutable`;
   }
   return transformed ? IMMUTABLE_CACHE_CONTROL : "public, max-age=86400";
 }
@@ -2452,7 +2462,71 @@ async function resolveConfiguredCompatibilityDate(appRoot: string): Promise<stri
   return DEFAULT_NITRO_COMPATIBILITY_DATE;
 }
 
-function createNitroConfig(compatibilityDate: string = DEFAULT_NITRO_COMPATIBILITY_DATE): string {
+type ResolvedPerformanceHeaders = { assetMaxAge: number; routePayloadNoStore: boolean };
+
+// These are the values the performance module publishes; a build with no module keeps them.
+const DEFAULT_PERFORMANCE_HEADERS: ResolvedPerformanceHeaders = {
+  assetMaxAge: 31536000,
+  routePayloadNoStore: true,
+};
+
+// The generated Nitro config cannot execute project code, so the performance options are read as literals, the same
+// way resolveConfiguredCompatibilityDate reads the compatibility date.
+async function resolveConfiguredPerformanceHeaders(appRoot: string): Promise<ResolvedPerformanceHeaders> {
+  for (const name of ["resux.config.ts", "resux.config.mjs", "resux.config.js"]) {
+    const file = path.join(appRoot, name);
+    if (!(await exists(file))) {
+      continue;
+    }
+    try {
+      const source = await readFile(file, "utf8");
+      // Built-in module ids reach the config as "performance", "resux:performance", "resuxjs/performance" or
+      // "@resuxjs/performance"; any of them means the options below apply.
+      if (!/["'`](?:(?:@?resuxjs|resux)[:/])?performance["'`]/.test(source)) {
+        return DEFAULT_PERFORMANCE_HEADERS;
+      }
+      const maxAge = /assetMaxAge\s*:\s*(\d+)/.exec(source);
+      const noStore = /routePayloadNoStore\s*:\s*(true|false)/.exec(source);
+      // An option set to something that is not a literal cannot be read without executing project code. Warn
+      // rather than fall back silently: the developer set the option and would otherwise get the default.
+      if (!maxAge && /assetMaxAge\s*:/.test(source)) {
+        console.warn(
+          "resux: could not read assetMaxAge from the config at build time; the generated headers use the default of " +
+            `${DEFAULT_PERFORMANCE_HEADERS.assetMaxAge} seconds. Write it as a number literal to change it.`,
+        );
+      }
+      if (!noStore && /routePayloadNoStore\s*:/.test(source)) {
+        console.warn(
+          "resux: could not read routePayloadNoStore from the config at build time; the generated headers use the " +
+            `default of ${DEFAULT_PERFORMANCE_HEADERS.routePayloadNoStore}. Write it as a boolean literal to change it.`,
+        );
+      }
+      return {
+        assetMaxAge: maxAge ? Number(maxAge[1]) : DEFAULT_PERFORMANCE_HEADERS.assetMaxAge,
+        routePayloadNoStore: noStore ? noStore[1] === "true" : DEFAULT_PERFORMANCE_HEADERS.routePayloadNoStore,
+      };
+    } catch {
+      // Fall back to the defaults below.
+    }
+  }
+  return DEFAULT_PERFORMANCE_HEADERS;
+}
+
+function createNitroConfig(
+  compatibilityDate: string = DEFAULT_NITRO_COMPATIBILITY_DATE,
+  performance: ResolvedPerformanceHeaders = DEFAULT_PERFORMANCE_HEADERS,
+): string {
+  // Nitro's own route rules are the single place that decides the asset and payload headers, so the values the
+  // performance module publishes have to be written here rather than left at their defaults.
+  const assetCacheControl = `public, max-age=${performance.assetMaxAge}, immutable`;
+  const routePayloadRule = performance.routePayloadNoStore
+    ? `    "/__resux/route": {
+      headers: {
+        "cache-control": "no-store"
+      }
+    },
+`
+    : "";
   return `import { defineNitroConfig } from "nitropack/config";
 import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
@@ -2512,12 +2586,7 @@ export default defineNitroConfig({
     }
   ],
   routeRules: {
-    "/__resux/route": {
-      headers: {
-        "cache-control": "no-store"
-      }
-    },
-    "/__resux/dev-events": {
+${routePayloadRule}    "/__resux/dev-events": {
       headers: {
         "cache-control": "no-store"
       }
@@ -2547,8 +2616,8 @@ export default defineNitroConfig({
         "cache-control": "no-store"
       }
     },
-    "/__resux/runtime/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } },
-    "/__resux/chunks/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } },
+    "/__resux/runtime/**": { headers: { "cache-control": "${assetCacheControl}" } },
+    "/__resux/chunks/**": { headers: { "cache-control": "${assetCacheControl}" } },
     "/__resux/client-enhancements.mjs": {
       headers: {
         "cache-control": "no-store"
@@ -2556,7 +2625,12 @@ export default defineNitroConfig({
     },
     "/__resux/image": {
       headers: {
-        "cache-control": "public, max-age=31536000, immutable"
+        "cache-control": "${assetCacheControl}"
+      }
+    },
+    "/__resux/video": {
+      headers: {
+        "cache-control": "${assetCacheControl}"
       }
     },
     "/api/**": {
@@ -3368,7 +3442,7 @@ async function handleRequest(
         await serveViteResuxAsset(response, options.vite, requestUrl.pathname, options.outDir);
         return;
       }
-      await serveResuxAsset(response, options.outDir, requestUrl.pathname);
+      await serveResuxAsset(response, options.outDir, requestUrl.pathname, { dev: options.dev });
       return;
     }
 
@@ -3794,6 +3868,14 @@ async function serveRoutePayload(
     );
   }
   const manifest = await importManifest(options.outDir, options.dev);
+  const performanceModuleConfig = manifest.runtimeConfig?.public?.performanceModule;
+  // Absent or not an object means no module was configured, and the documented default is no-store.
+  const routePayloadNoStore =
+    !performanceModuleConfig ||
+    typeof performanceModuleConfig !== "object" ||
+    Array.isArray(performanceModuleConfig)
+      ? true
+      : (performanceModuleConfig as Record<string, unknown>).routePayloadNoStore !== false;
   const routeRule = matchRouteRule(manifest.routeRules, targetUrl.pathname);
 
   if (routeRule?.redirect) {
@@ -3848,10 +3930,21 @@ async function serveRoutePayload(
   }
 
   const normalizedRendered = withPrioritizedHeadImagePreloads(rendered);
-  response.writeHead(200, {
+  const payloadHeaders: Record<string, string> = {
     "content-type": "application/json; charset=utf-8",
-    "cache-control": "no-store",
-  });
+  };
+  // The performance module owns this decision. With routePayloadNoStore on (the default) the payload endpoint is
+  // no-store. Turned off, the framework must not force it either: the generated config has no rule for this path, and
+  // the catch-all page rule's no-store is dropped here so a developer's own rule for /__resux/route can stand.
+  if (routePayloadNoStore) {
+    payloadHeaders["cache-control"] = "no-store";
+  } else {
+    const inherited = response.getHeader("cache-control");
+    if (typeof inherited === "string" && inherited.trim() === "no-store") {
+      response.removeHeader("cache-control");
+    }
+  }
+  response.writeHead(200, payloadHeaders);
   response.end(JSON.stringify({
     html: normalizedRendered.html,
     payload: normalizedRendered.payload,
@@ -6531,6 +6624,7 @@ async function serveResuxAsset(
   response: ServerResponse,
   outDir: string,
   pathname: string,
+  options: { dev?: boolean } = {},
 ): Promise<void> {
   const relative = resolveResuxAssetPath(pathname);
 
@@ -6567,9 +6661,33 @@ async function serveResuxAsset(
   }
 
   const fileContents = await readFile(resolved);
+  // Content-hashed runtime and chunk modules can be cached for as long as the performance module says; every other
+  // /__resux/ path keeps a fixed file name across builds and must not be cached as immutable.
+  const isHashedAsset = /^\/__resux\/(?:runtime|chunks)\//.test(pathname);
+  let cacheControl = "no-store";
+  if (isHashedAsset) {
+    let assetMaxAge = 31536000;
+    try {
+      const manifest = await importManifest(outDir, options.dev === true);
+      const performanceModule = manifest.runtimeConfig?.public?.performanceModule;
+      if (
+        performanceModule &&
+        typeof performanceModule === "object" &&
+        !Array.isArray(performanceModule)
+      ) {
+        const configured = (performanceModule as Record<string, unknown>).assetMaxAge;
+        if (typeof configured === "number" && Number.isFinite(configured) && configured >= 0) {
+          assetMaxAge = Math.floor(configured);
+        }
+      }
+    } catch {
+      // A missing manifest keeps the documented default.
+    }
+    cacheControl = `public, max-age=${assetMaxAge}, immutable`;
+  }
   response.writeHead(200, {
     "content-type": mimeType(resolved),
-    "cache-control": "no-store",
+    "cache-control": cacheControl,
   });
   response.end(fileContents);
 }

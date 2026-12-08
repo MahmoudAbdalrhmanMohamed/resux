@@ -399,12 +399,16 @@ defineClientEnhancement("imported-helper", async (target) => {
     expect(manifest.routeRules["/**"].headers["x-app"]).toBe("resux");
     expect(manifest.routeRules["/**"].headers["content-security-policy"]).toBe("default-src 'self'");
     expect(manifest.routeRules["/__resux/handlers/**"].cache).toBe(false);
-    expect(manifest.routeRules["/__resux/route"].cache).toBe(false);
+    // The asset and payload cache rules are decided by the generated nitro.config.ts, which writes the values the
+    // performance module publishes, so the runtime manifest no longer carries a second copy of them.
+    expect(manifest.routeRules["/__resux/route"]).toBeUndefined();
     expect(manifest.runtimeConfig.public.securityHeaders).toBe(true);
     expect(manifest.runtimeConfig.public.performanceModule.assetMaxAge).toBe(120);
     expect(manifest.runtimeConfig.public.performanceModule.inlineCss).toBe(true);
     expect(manifest.runtimeConfig.public.performanceModule.inlineCssMaxBytes).toBe(65536);
-    expect(manifestJson.routeRules["/__resux/runtime-client.mjs"].cache).toBe(false);
+    // Same reason: the unhashed runtime client's no-store comes from the generated nitro.config.ts, not from a
+    // module route rule, so the manifest no longer lists it.
+    expect(manifestJson.routeRules["/__resux/runtime-client.mjs"]).toBeUndefined();
   }, 20000);
 
   it("inlines small local CSS when the performance module is enabled for production", async () => {

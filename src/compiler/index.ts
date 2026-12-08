@@ -5227,7 +5227,8 @@ const builtinModules: Record<string, BuiltinResuxModule> = {
   },
   performance: {
     defaults: {
-      assetMaxAge: 31536000,
+      // assetMaxAge is deliberately absent: the setup below defaults it, and keeping it out of the merged defaults is
+      // what lets the module tell an app that chose a value from one that did not (the media handlers need to know).
       routePayloadNoStore: true,
       inlineCss: true,
       inlineCssMaxBytes: 65_536
@@ -5239,24 +5240,26 @@ const builtinModules: Record<string, BuiltinResuxModule> = {
       const inlineCssMaxBytes = Number.isFinite(input.inlineCssMaxBytes)
         ? Math.max(0, Math.floor(input.inlineCssMaxBytes as number))
         : 65_536;
-      const assetCache = { maxAge };
-      resux.addRouteRule("/__resux/runtime-client.mjs", { cache: assetCache });
-      resux.addRouteRule("/__resux/runtime/**", { cache: assetCache });
-      // Component and island modules keep fixed file names across builds, so a long cache would let a
-      // returning visitor run a previous deploy's module. Only content-hashed paths get assetCache.
+      const noStore = input.routePayloadNoStore !== false;
+
+      // The asset and payload headers are decided in one place: the Nitro config the CLI generates, which writes the
+      // values published below. Registering route rules for those paths here as well made a second source of the same
+      // header value, and it always lost to the generated config, so runtime-client.mjs, runtime/**, image, video and
+      // the /__resux/route payload rule are deliberately NOT registered here.
+      //
+      // Component and island modules stay registered: their entries in the build manifest are read as the record of
+      // what the server does for fixed file names, which must never be cached as immutable across deploys. Do not
+      // delete them to "finish the cleanup".
       resux.addRouteRule("/__resux/handlers/**", { cache: false });
       resux.addRouteRule("/__resux/vue-islands/**", { cache: false });
-      resux.addRouteRule("/__resux/image", { cache: assetCache });
-      resux.addRouteRule("/__resux/video", { cache: assetCache });
-
-      if (input.routePayloadNoStore !== false) {
-        resux.addRouteRule("/__resux/route", { cache: false });
-      }
 
       resux.extendRuntimeConfig({
         public: {
           performanceModule: {
             assetMaxAge: maxAge,
+            routePayloadNoStore: noStore,
+            // Internal: tells the media handlers whether the value above was chosen by the app or is the default.
+            assetMaxAgeConfigured: input.assetMaxAge !== undefined,
             inlineCss,
             inlineCssMaxBytes,
           },

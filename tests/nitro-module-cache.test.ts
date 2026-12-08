@@ -92,6 +92,62 @@ describe("fixed-name module caching", () => {
     expect(await readFile(path.join(root, "nitro.config.ts"), "utf8")).toBe(config);
   }, 60000);
 
+  it("writes the performance module's asset and payload header values into the generated nitro config", async () => {
+    const configured = await scaffold("headers-configured");
+    await writeFile(
+      path.join(configured, "resux.config.ts"),
+      'export default defineResuxConfig({ modules: [["resux:performance", { assetMaxAge: 60, routePayloadNoStore: false }]] })\n',
+      "utf8",
+    );
+    await runResuxCli(["check", configured, "--fix"]);
+    const config = await readFile(path.join(configured, "nitro.config.ts"), "utf8");
+    expect(config).toContain('"/__resux/runtime/**": { headers: { "cache-control": "public, max-age=60, immutable" } }');
+    expect(config).toContain('"/__resux/chunks/**": { headers: { "cache-control": "public, max-age=60, immutable" } }');
+    expect(blockFor(config, "/__resux/image")).toContain('"cache-control": "public, max-age=60, immutable"');
+    expect(blockFor(config, "/__resux/video")).toContain('"cache-control": "public, max-age=60, immutable"');
+    // routePayloadNoStore: false means no rule at all for the payload endpoint, which is what the module documents.
+    expect(blockFor(config, "/__resux/route")).toBeNull();
+
+    const defaults = await scaffold("headers-default");
+    await writeFile(
+      path.join(defaults, "resux.config.ts"),
+      'export default defineResuxConfig({ modules: ["resux:performance"] })\n',
+      "utf8",
+    );
+    await runResuxCli(["check", defaults, "--fix"]);
+    const defaultConfig = await readFile(path.join(defaults, "nitro.config.ts"), "utf8");
+    expect(defaultConfig).toContain('"/__resux/runtime/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } }');
+    expect(blockFor(defaultConfig, "/__resux/route")).toContain('"cache-control": "no-store"');
+
+    const noModule = await scaffold("headers-none");
+    await runResuxCli(["check", noModule, "--fix"]);
+    const bareConfig = await readFile(path.join(noModule, "nitro.config.ts"), "utf8");
+    expect(bareConfig).toContain('"/__resux/runtime/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } }');
+    expect(blockFor(bareConfig, "/__resux/route")).toContain('"cache-control": "no-store"');
+  }, 90000);
+
+  it("tells the media handlers whether assetMaxAge was chosen by the app or is the default", async () => {
+    const configured = await scaffold("media-configured");
+    await writeFile(
+      path.join(configured, "resux.config.ts"),
+      'export default defineResuxConfig({ modules: [["resux:performance", { assetMaxAge: 60 }]] })\n',
+      "utf8",
+    );
+    await buildProject(configured, path.join(configured, ".resux"));
+    const configuredManifest = await readFile(path.join(configured, ".resux", "server", "manifest.mjs"), "utf8");
+    expect(configuredManifest).toContain('"assetMaxAgeConfigured": true');
+
+    const defaults = await scaffold("media-default");
+    await writeFile(
+      path.join(defaults, "resux.config.ts"),
+      'export default defineResuxConfig({ modules: [["resux:performance", {}]] })\n',
+      "utf8",
+    );
+    await buildProject(defaults, path.join(defaults, ".resux"));
+    const defaultManifest = await readFile(path.join(defaults, ".resux", "server", "manifest.mjs"), "utf8");
+    expect(defaultManifest).toContain('"assetMaxAgeConfigured": false');
+  }, 90000);
+
   it("marks component and island modules no-store in the runtime manifest", async () => {
     const root = await scaffold("manifest");
     await writeFile(path.join(root, "resux.config.ts"), 'export default defineResuxConfig({ modules: ["resux:performance"] })\n', "utf8");
@@ -106,6 +162,8 @@ describe("fixed-name module caching", () => {
     };
     expect(ruleFor("/__resux/handlers/**")).toContain('"cache": false');
     expect(ruleFor("/__resux/vue-islands/**")).toContain('"cache": false');
-    expect(ruleFor("/__resux/runtime/**")).toContain('"maxAge": 31536000');
+    // Hashed asset paths are not registered by the module any more: their cache-control comes from the generated
+    // nitro.config.ts, which reads assetMaxAge. One source per header value.
+    expect(rules).not.toContain('"/__resux/runtime/**"');
   }, 120000);
 });

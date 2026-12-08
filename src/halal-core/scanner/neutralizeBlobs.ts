@@ -103,3 +103,18 @@ export function neutralizeBlobs(text: string): string {
   const out = pieces.join("");
   return decodedParts.length > 0 ? `${out}\n${decodedParts.join("\n")}` : out;
 }
+
+// Machine-generated runs: a hash, a base64 payload, an inlined binary. Their letters are not words, and a
+// normalization pass (leetspeak undo, letter-spacing collapse) can turn four of them into a keyword by chance.
+// Blanking keeps the text length so every other offset in the file still points at the same place.
+const GENERATED_BASE64_RUN = /[A-Za-z0-9+/_-]{200,}={0,2}/g;
+const GENERATED_HEX_RUN = /[0-9a-fA-F]{32,}/g;
+
+export function blankGeneratedRuns(text: string): string {
+  if (text.length < 32) {
+    return text;
+  }
+  return text
+    .replace(GENERATED_BASE64_RUN, (run) => " ".repeat(run.length))
+    .replace(GENERATED_HEX_RUN, (run) => " ".repeat(run.length));
+}

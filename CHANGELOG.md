@@ -18,6 +18,10 @@ Patch release. A page's server-side data can read the request headers, state wri
 - runtime: the default loading indicator creates no element and runs no interval. It is an attribute on the route container plus built-in CSS, with a 120ms start delay and a 300ms minimum visible time, so a navigation that finishes in under 120ms shows no bar at all. The built-in style block grows by 417 bytes gzip on every HTML response, inline and therefore not separately cacheable, and the generated client runtime grows by about 1.9k characters (401.6 KiB raw, 91.8 KiB gzip, inside the 500 KB and 100 KB budgets). (#438)
 - runtime: client data requests now emit `resux:route-transition` with `fetching` and `idle`. A listener that treated that event as navigation-only should check `state` before acting on it. (#438)
 
+### Removed
+
+- component: the `estimatedProgress` prop on `<ResuxLoadingIndicator>` is gone. It took a function, a function does not cross to the browser in the payload, and no client code read the `data-estimated-progress` attribute it emitted, so passing one never changed the bar. (#439)
+
 ### Fixed
 
 - runtime: state written outside a handler, after the handler has settled, now schedules its own patch on a task instead of waiting for the next interaction. A write from a timer, a socket callback or a later macrotask reaches the DOM on the next task. (#437)

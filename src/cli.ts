@@ -2470,18 +2470,24 @@ async function resolveConfiguredCompatibilityDate(appRoot: string): Promise<stri
   // Read the literal from the config file, the same way resolveConfiguredBuildDir does, so generating the Nitro config
   // never executes project code. A date written as a variable is not seen here, which is the existing behaviour of the
   // other config values the CLI reads at this stage.
-  for (const name of ["resux.config.ts", "resux.config.mjs", "resux.config.js"]) {
-    const file = path.join(appRoot, name);
-    if (!(await exists(file))) {
-      continue;
-    }
-    try {
-      const match = /compatibilityDate\s*:\s*["'`]([^"'`]+)["'`]/.exec(await readFile(file, "utf8"));
-      if (match?.[1]) {
-        return resolveResuxConfig({ compatibilityDate: match[1] }).compatibilityDate;
+  //
+  // The Nitro config is read too, and only after the Resux config: `--force` regenerates `nitro.config.ts`, and a date
+  // the project put in that file is the date its build has been using. Rewriting it to the built-in default silently
+  // changed the app's compatibility date on a re-deploy.
+  for (const names of [["resux.config.ts", "resux.config.mjs", "resux.config.js"], ["nitro.config.ts", "nitro.config.mjs", "nitro.config.js"]]) {
+    for (const name of names) {
+      const file = path.join(appRoot, name);
+      if (!(await exists(file))) {
+        continue;
       }
-    } catch {
-      // Fall back to the generated default.
+      try {
+        const match = /compatibilityDate\s*:\s*["'`]([^"'`]+)["'`]/.exec(await readFile(file, "utf8"));
+        if (match?.[1]) {
+          return resolveResuxConfig({ compatibilityDate: match[1] }).compatibilityDate;
+        }
+      } catch {
+        // Fall back to the next file, then to the generated default.
+      }
     }
   }
   return DEFAULT_NITRO_COMPATIBILITY_DATE;

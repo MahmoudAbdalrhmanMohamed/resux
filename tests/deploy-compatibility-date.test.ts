@@ -38,6 +38,32 @@ describe("resux deploy --preset nitro keeps the project's compatibility date", (
     expect(config).not.toContain(DEFAULT_DATE);
   });
 
+  it("carries forward a compatibilityDate that lives only in the nitro.config.ts it rewrites", async () => {
+    const root = await createProject("export default defineResuxConfig({})\n");
+    await writeFile(
+      path.join(root, "nitro.config.ts"),
+      'import { defineNitroConfig } from "nitropack/config";\n\nexport default defineNitroConfig({\n  compatibilityDate: "2025-11-20"\n});\n',
+      "utf8",
+    );
+    await deployNitroPreset(root);
+    const config = await readNitroConfig(root);
+    expect(config).toContain('compatibilityDate: "2025-11-20"');
+    expect(config).not.toContain(DEFAULT_DATE);
+  });
+
+  it("keeps the Resux config date ahead of a date in the nitro config", async () => {
+    const root = await createProject("export default defineResuxConfig({ compatibilityDate: \"2026-01-15\" })\n");
+    await writeFile(
+      path.join(root, "nitro.config.ts"),
+      'import { defineNitroConfig } from "nitropack/config";\n\nexport default defineNitroConfig({\n  compatibilityDate: "2025-11-20"\n});\n',
+      "utf8",
+    );
+    await deployNitroPreset(root);
+    const config = await readNitroConfig(root);
+    expect(config).toContain('compatibilityDate: "2026-01-15"');
+    expect(config).not.toContain("2025-11-20");
+  });
+
   it("still writes the default when the project configures no date", async () => {
     const root = await createProject("export default defineResuxConfig({})\n");
     await deployNitroPreset(root);

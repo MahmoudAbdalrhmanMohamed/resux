@@ -58,6 +58,7 @@ describe("module head composition regressions", () => {
         addedHeads.push(head);
       },
       extendRuntimeConfig() {},
+      hook() {},
     } as any);
 
     const script = addedHeads[0].script[0].innerHTML as string;

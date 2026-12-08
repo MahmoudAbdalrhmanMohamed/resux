@@ -39,6 +39,48 @@ describe("client runtime: the parent's child positions map to the children it re
     expectAllPass(results);
   });
 
+  it("reads a comment-range block without walking the whole document for each child", async () => {
+    // The same question on a page whose block is a comment range, which has no wrapper element to ask. Reading
+    // the document per child made a 200-child block cost hundreds of milliseconds; the answer has to come from
+    // the block's own nodes and the child's own siblings, never from a walk rooted at the document.
+    const results = await runClientEngineProbe(`${setup}
+      document.body.innerHTML = '<div id="host"><!--rx-block:b7--><!--rx-c:s5::Child:0--><p><span data-rx-text="s5:b1">block</span></p><!--/rx-c--><!--/rx-block--></div>';
+      const host = document.getElementById('host');
+      const start = [...host.childNodes].find((n) => n.nodeType === 8 && n.data === 'rx-block:b7');
+      const end = [...host.childNodes].find((n) => n.nodeType === 8 && n.data === '/rx-block');
+      const nodes = [];
+      for (let node = start.nextSibling; node && node !== end; node = node.nextSibling) nodes.push(node);
+      const roots = [];
+      const realWalker = document.createTreeWalker.bind(document);
+      document.createTreeWalker = (root, ...rest) => { roots.push(root); return realWalker(root, ...rest); };
+      adoptServerChildrenOfBlock(nodes, 'range:b7');
+      document.createTreeWalker = realWalker;
+      const documentWalks = roots.filter((root) => root === document).length;
+      t("no walk was rooted at the document", documentWalks === 0, String(documentWalks) + " of " + roots.length + " walks");
+      t("the block's child was adopted", globalThis.__RESUX__.scopes.s5.props.label === "block");
+    `);
+    expectAllPass(results);
+  });
+
+  it("never looks outside an element-wrapped block, so a page without comment ranges pays no document walk", async () => {
+    // The ownership question is asked once per held child. When the answer could only come from a comment range,
+    // an earlier version read the whole document for every child, which cost children multiplied by page size.
+    // The block in this page is wrapped in a span, so the element answer is enough and nothing may walk the
+    // document: every tree walk taken during the patch has to stay inside the block.
+    const results = await runClientEngineProbe(`${setup}
+      const block = document.querySelector('[data-rx-block]');
+      const roots = [];
+      const realWalker = document.createTreeWalker.bind(document);
+      document.createTreeWalker = (root, ...rest) => { roots.push(root); return realWalker(root, ...rest); };
+      adoptServerChildrenOfBlock(block);
+      document.createTreeWalker = realWalker;
+      const outside = roots.filter((root) => root !== block && !block.contains(root));
+      t("no walk reached outside the block", outside.length === 0, String(roots.length) + " walks, " + outside.length + " outside");
+      t("the patch still adopted the block's child", globalThis.__RESUX__.scopes.s5.props.label === "block");
+    `);
+    expectAllPass(results);
+  });
+
   it("writes nothing when no child sits at that position", async () => {
     const results = await runClientEngineProbe(`${setup}
       adoptServerChildrenOfBlock(document.querySelector('[data-rx-block]'));

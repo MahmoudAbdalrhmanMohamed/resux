@@ -1098,37 +1098,81 @@ function findBlockRanges(key) {
 // Every block-ownership question goes through here, so there is one place to change rather than a fourth caller
 // to forget. An element wrapper is checked first, which keeps the meaning the callers had before ranges existed:
 // a node inside a nested span block belongs to that block, not to a range around it.
-function blockOwnerKey(node) {
+//
+// The range half must not walk the document per call: a block patch asks this once per child it holds, so a
+// document-wide walk here costs children multiplied by the whole page. Callers that already have a block in hand
+// build one index per patch (buildBlockRangeIndex) and pass it in; a caller with no block in hand falls back to
+// rangeOwnerOf, which only looks at the node's own preceding siblings and its ancestors.
+function blockOwnerKey(node, rangeIndex) {
   const element = node && node.nodeType === 1 ? node : node && node.parentElement;
   if (element && typeof element.closest === "function") {
     const owner = element.closest("[data-rx-block]");
     if (owner) return "el:" + owner.getAttribute("data-rx-block");
   }
-  const range = innermostBlockRange(node);
+  if (rangeIndex) return ownerKeyFromIndex(rangeIndex, node);
+  const range = rangeOwnerOf(node);
   return range ? "range:" + range.key : "";
 }
 
-// The innermost comment-range block whose markers enclose the node. Walking back to the nearest start marker is
-// not enough: a node deeper inside a range has other nodes between it and the marker, so the markers are read in
-// document order and the last range that is still open at the node wins. This runs only when no element wrapper
-// was found, so a page that uses element wrappers pays nothing for it.
-function innermostBlockRange(node) {
-  if (!node || typeof document === "undefined" || typeof document.createTreeWalker !== "function") return null;
+// The comment ranges inside one block, read once per patch. Only pages that use comment-range blocks ever build
+// one: an element-wrapped block passes no index at all and keeps the cheap element path it had before ranges
+// existed. The markers are read in document order so a range nested inside another is found as the innermost one.
+function buildBlockRangeIndex(roots) {
+  if (!Array.isArray(roots) || typeof document === "undefined" || typeof document.createTreeWalker !== "function") return null;
   const open = [];
-  let best = null;
-  const walker = document.createTreeWalker(document, 128);
-  for (let current = walker.nextNode(); current; current = walker.nextNode()) {
-    const data = current.data;
-    if (data.startsWith("rx-block:")) {
-      open.push({ key: data.slice("rx-block:".length), start: current });
+  const index = [];
+  for (const root of roots) {
+    if (!root) continue;
+    if (root.nodeType === 8) {
+      const data = root.data;
+      if (data.startsWith("rx-block:")) open.push({ key: data.slice("rx-block:".length), start: root });
+      else if (data === "/rx-block" && open.length > 0) { const range = open.pop(); range.end = root; index.push(range); }
       continue;
     }
-    if (data !== "/rx-block" || open.length === 0) continue;
-    const range = open.pop();
-    if (!(range.start.compareDocumentPosition(node) & 4) || !(current.compareDocumentPosition(node) & 2)) continue;
+    if (root.nodeType !== 1) continue;
+    const walker = document.createTreeWalker(root, 128);
+    for (let current = walker.nextNode(); current; current = walker.nextNode()) {
+      const data = current.data;
+      if (data.startsWith("rx-block:")) { open.push({ key: data.slice("rx-block:".length), start: current }); continue; }
+      if (data !== "/rx-block" || open.length === 0) continue;
+      const range = open.pop();
+      range.end = current;
+      index.push(range);
+    }
+  }
+  return index.length > 0 ? index : null;
+}
+
+// The innermost indexed range that encloses the node. Later starts win, which is the nested range.
+function ownerKeyFromIndex(index, node) {
+  if (!index || !node) return "";
+  let best = null;
+  for (const range of index) {
+    if (!range.end) continue;
+    if (!(range.start.compareDocumentPosition(node) & 4)) continue;
+    if (!(range.end.compareDocumentPosition(node) & 2)) continue;
     if (!best || (best.start.compareDocumentPosition(range.start) & 4)) best = range;
   }
-  return best;
+  return best ? "range:" + best.key : "";
+}
+
+// The innermost comment range around the node, found without walking the document: at each level, scan the
+// node's preceding siblings for the nearest start marker that no closing marker after it has closed. The first
+// one found from the node upwards is the innermost range. Cost is bounded by the node's own siblings and depth.
+function rangeOwnerOf(node) {
+  if (!node || node.nodeType === undefined) return null;
+  let closed = 0;
+  for (let current = node; current; current = current.parentNode) {
+    for (let sibling = current.previousSibling; sibling; sibling = sibling.previousSibling) {
+      if (sibling.nodeType !== 8) continue;
+      const data = sibling.data;
+      if (data === "/rx-block") { closed++; continue; }
+      if (!data.startsWith("rx-block:")) continue;
+      if (closed > 0) { closed--; continue; }
+      return { key: data.slice("rx-block:".length), start: sibling };
+    }
+  }
+  return null;
 }
 
 function blockKeyOfRange(range) {
@@ -1169,15 +1213,17 @@ function patchBlockRange(range, value) {
 // fragment, then put back in place of their new placeholder when the key (or, unkeyed, the position
 // among same-tag siblings) and the props match, so their state survives unrelated updates and reorders.
 function holdClientChildrenOfBlock(block, blockKey) {
-  const key = blockKey || blockOwnerKey(block);
-  adoptServerChildrenOfBlock(block, key);
+  // One index per patch, built only for a comment-range block: an element block keeps the element path alone.
+  const rangeIndex = Array.isArray(block) ? buildBlockRangeIndex(block) : null;
+  const key = blockKey || blockOwnerKey(block, rangeIndex);
+  adoptServerChildrenOfBlock(block, key, rangeIndex);
   const held = [];
   for (const [id, nodes] of clientChildRoots) {
     const first = nodes[0];
     if (!first || !first.isConnected || !blockScopeContains(block, first)) continue;
     // A child that a block nested inside this one owns is that block's to hold, whether this block is an element
     // or a range, so the question is asked in one place and answered the same way for both.
-    if (blockOwnerKey(first) !== key) continue;
+    if (blockOwnerKey(first, rangeIndex) !== key) continue;
     held.push({ id, nodes, meta: clientChildMeta.get(id) });
   }
   if (held.length === 0) return held;
@@ -1194,11 +1240,11 @@ function holdClientChildrenOfBlock(block, blockKey) {
 // same DOM nodes) so a child that still has the same key, props and emits is put back instead of being
 // created again, and its state survives. Children with slot content, nested markers or unreadable
 // scopes are left alone and are created fresh, as before.
-function adoptServerChildrenOfBlock(block, blockKey) {
+function adoptServerChildrenOfBlock(block, blockKey, rangeIndex) {
   const payload = globalThis.__RESUX__;
   if (!payload || !payload.scopes || typeof document.createTreeWalker !== "function") return;
   const range = Array.isArray(block);
-  const ownerKey = blockKey || blockOwnerKey(block);
+  const ownerKey = blockKey || blockOwnerKey(block, rangeIndex);
   const comments = [];
   for (const root of range ? block : [block]) {
     if (range && root.nodeType === 8) comments.push(root);
@@ -1226,7 +1272,7 @@ function adoptServerChildrenOfBlock(block, blockKey) {
     const scope = payload.scopes[id];
     // The ownership question has to be asked before the markers are taken out: once the comment is detached it no
     // longer sits in the range, and the answer would be that nobody owns it.
-    const childOwnerKey = blockOwnerKey(start);
+    const childOwnerKey = blockOwnerKey(start, rangeIndex);
     const nodes = [];
     for (let node = start.nextSibling; node && node !== end; node = node.nextSibling) nodes.push(node);
     start.remove();

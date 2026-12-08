@@ -1321,6 +1321,7 @@ function disposeScopeRecord(record) {
     watcher.stop();
   }
   record.stateWatchers.length = 0;
+  record.disposed = true;
 }
 
 export function createClientComponent(definition) {
@@ -1540,12 +1541,14 @@ export function createClientComponent(definition) {
       } finally {
         activeScopeTracker = previousTracker;
       }
-      bindTemplateRefs(scope, definition, serializedScope.id);
       serializedScope.globalStateKeys = [...globalStateKeys];
       const record = { scopeId: serializedScope.id, scope, props, stateRefs, globalStateKeys, asyncDataRefs, pendingCompletions, emitQueue, createdRefs: tracker.refs, createdReactives: tracker.reactives, patchQueued: false, runningHandler: false, stateWatchers: [] };
       // A write that lands outside a handler has to reach the DOM on its own: a debounced fetch, a timer, a socket.
       // The watcher reads the ref, so a write patches the scopes that actually render it and nothing else.
+      // Subscribe before bindTemplateRefs wraps a template ref in its DOM-reading getter: that getter warns once when
+      // the element is missing, and a read from this subscription would swallow the warning the developer needs.
       subscribeScopeStatePatches(record);
+      bindTemplateRefs(scope, definition, serializedScope.id);
       await Promise.allSettled(mountedCallbacks.map((callback) => callback()));
       return record;
     },
@@ -1665,7 +1668,9 @@ export function createClientComponent(definition) {
       record.patchQueued = true;
       setTimeout(() => {
         record.patchQueued = false;
-        if (record.runningHandler) return;
+        // The scope may have been disposed between the write and this task, and a page torn down by a test or a
+        // document swap has no DOM left to patch.
+        if (record.disposed || record.runningHandler || typeof document === "undefined") return;
         applyPatches(record.scopeId, renderClientPatches(definition.template, renderScopeOf(record), definition.styleScopeId, record.scopeId, definition.id));
       }, 0);
     }

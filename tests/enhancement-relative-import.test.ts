@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { buildProject } from "resuxjs/compiler";
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -53,4 +53,35 @@ describe("a client enhancement that imports a sibling helper by relative path", 
     expect(bundle).toContain("hello from sibling helper");
     expect(warnings.join("\n")).not.toContain("sibling.ts");
   }, 120000);
+
+// Vite canonicalizes module ids to real paths, so a build root behind a symlink (/var -> /private/var on macOS) used to
+// hand the resolver an importer that no longer matched the recorded entry, and the relative import broke again.
+it.skipIf(process.platform === "win32")("still resolves the helper when the app root is reached through a symlink", async () => {
+  const real = path.join(os.tmpdir(), `resux-enhancement-relative-real-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  const link = `${real}-link`;
+  await mkdir(path.join(real, "pages"), { recursive: true });
+  await mkdir(path.join(real, "enhancements"), { recursive: true });
+  await writeFile(
+    path.join(real, "pages", "index.vue"),
+    `<template><main><div data-resux-enhancement="demo" data-resux-trigger="interaction">x</div></main></template>`,
+  );
+  await writeFile(
+    path.join(real, "enhancements", "sibling.ts"),
+    `export function greet() {\n  return "hello from sibling helper";\n}\n`,
+  );
+  await writeFile(
+    path.join(real, "enhancements", "demo.client.ts"),
+    `import { greet } from "./sibling";\n\nexport const demoEnhancement = defineClientEnhancement("demo", async (target) => {\n  target.setAttribute("data-greeting", greet());\n  return () => {};\n});\n`,
+  );
+  await writeFile(path.join(real, "resux.config.ts"), "export default defineResuxConfig({})\n");
+  await symlink(real, link);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const result = await buildProject(link);
+    const bundle = await readClientBundle(path.join(result.outDir, "client"));
+    expect(bundle).toContain("hello from sibling helper");
+  } finally {
+    warn.mockRestore();
+  }
+}, 120000);
 });

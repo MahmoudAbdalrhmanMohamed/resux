@@ -2938,6 +2938,13 @@ function transformTemplateExpressionCode(
 
   const visit = (current: ts.Node): void => {
     if (ts.isIdentifier(current)) {
+      // A name that only appears in a type position is erased when the component
+      // compiles, so the expression does not read it as a value. Emitting it as a
+      // scope binding produced `let Shop = ... undefined` in the resumed scope,
+      // which surfaced at render as "Shop is not defined".
+      if (isInsideTypeNode(current)) {
+        return;
+      }
       const parent = current.parent;
       const refProperties = refPropertyBindings.get(current.text);
       const isRefPropertyRead = refProperties !== undefined
@@ -3002,6 +3009,17 @@ function transformTemplateExpressionCode(
   }
   
   return { transformed, identifiers: [...identifiers] };
+}
+
+// A type is erased when the component compiles, so a name inside one (`Shop` in
+// `(shop as Shop).name` or `pick<Shop>(shop)`) is not a value the expression reads.
+function isInsideTypeNode(node: ts.Node): boolean {
+  for (let current: ts.Node | undefined = node.parent; current; current = current.parent) {
+    if (ts.isTypeNode(current)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 // An identifier that is a parameter of an enclosing function (or the parameter

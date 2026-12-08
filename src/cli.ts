@@ -2733,12 +2733,17 @@ export default fromNodeMiddleware((req, res, next) => {
 }
 
 function createDockerfile(): string {
-  return `FROM node:24-alpine AS build
+  return `# syntax=docker/dockerfile:1
+FROM node:24-alpine AS build
 WORKDIR /app
 COPY package*.json ./
-RUN npm install
+RUN npm ci
 COPY . .
-RUN npm run build
+# The production build signs the Halal report and the production server verifies it, so the build needs the same secret
+# the runtime gets. BuildKit mounts it for this step only, so it never reaches a layer or the image history:
+#   docker build --secret id=resux_halal_report_signing_secret,src=./.halal-secret -t resux-app .
+RUN --mount=type=secret,id=resux_halal_report_signing_secret,required=true \\
+    RESUX_HALAL_REPORT_SIGNING_SECRET="$(cat /run/secrets/resux_halal_report_signing_secret)" npm run build
 RUN npm prune --omit=dev
 
 FROM node:24-alpine AS runner

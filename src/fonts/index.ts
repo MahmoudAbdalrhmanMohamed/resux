@@ -282,6 +282,53 @@ function fontFamilySourceUrls(input: ResuxFontFamilyInput): string[] {
   return urls;
 }
 
+const FONT_FILE_EXTENSION = /\.(?:woff2?|ttf|otf|eot)$/i;
+
+async function listFontFiles(directory: string, prefix = ""): Promise<string[]> {
+  const { existsSync, readdirSync } = await import("node:fs");
+  const path = await import("node:path");
+  if (!existsSync(directory)) return [];
+  const found: string[] = [];
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      found.push(...(await listFontFiles(path.join(directory, entry.name), relative)));
+    } else if (FONT_FILE_EXTENSION.test(entry.name)) {
+      found.push(relative);
+    }
+  }
+  return found;
+}
+
+/**
+ * A Google-hosted family is linked from fonts.googleapis.com at runtime, and the automatic self-hosting path does not
+ * run yet, so a build that ships one says so instead of leaving the request to be discovered in production. It stays a
+ * warning: an app that is happy serving Google fonts should still build.
+ */
+async function warnAboutGoogleHostedFamilies(
+  families: ResuxFontFamilyInput[],
+  appRoot: string,
+  outDir: string,
+): Promise<void> {
+  const path = await import("node:path");
+  const remoteFamilies = families.filter(
+    (family) => resolveProvider(family) === "google" && fontFamilySourceUrls(family).length === 0,
+  );
+  if (!remoteFamilies.length) return;
+  const built = await listFontFiles(path.join(outDir, "public"));
+  const shipped = new Set(await listFontFiles(path.join(appRoot, "public")));
+  if (built.some((file) => !shipped.has(file))) return;
+  const names = remoteFamilies
+    .map((family) => sanitizeFontFamilyName(family.name))
+    .filter((name): name is string => Boolean(name));
+  if (!names.length) return;
+  const label = names.length === 1 ? "family" : "families";
+  const pronoun = names.length === 1 ? "it" : "them";
+  console.warn(
+    `[resux] Warning: font ${label} ${names.map((name) => `"${name}"`).join(", ")} ${names.length === 1 ? "is" : "are"} Google-hosted and this build self-hosted no font files, so the page will request ${pronoun} from fonts.googleapis.com at runtime. Automatic self-hosting (autoScan) does not run yet; to serve the fonts from your own origin, self-host the files and configure the family with provider: 'local' and src.`,
+  );
+}
+
 function addGoogleFontGroup(
   families: ResuxFontFamilyInput[],
   strategy: ResuxFontStrategy,
@@ -795,6 +842,11 @@ export default /* @__PURE__ */ defineResuxModule<ResuxFontsModuleOptions>({
 
     if (!googleFamilies.length && !customFamilies.length) {
       return;
+    }
+
+    if (googleFamilies.length > 0) {
+      const familiesToCheck = [...googleFamilies];
+      resux.hook("build:done", ({ appRoot, outDir }) => warnAboutGoogleHostedFamilies(familiesToCheck, appRoot, outDir));
     }
 
     const allFamilies = [...legacyGoogleFamilies, ...configuredFamilies];

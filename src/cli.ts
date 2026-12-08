@@ -49,6 +49,7 @@ import {
   type HeadEntry,
   type PageMeta,
   type RenderResult,
+  type ResuxError,
   type ResuxPlugin,
   type ResuxRouteMiddleware,
   type RouteContext,
@@ -3606,6 +3607,7 @@ async function serveErrorDocument(
         pageProps: {
           error: errorPayload,
         },
+        error: errorPayload,
         route: {
           path: statusCode === 404 ? "/404" : "/500",
           params: {},
@@ -3701,26 +3703,19 @@ function createErrorPayload(
   statusCode: number,
   statusMessage: string,
   dev: boolean,
-) {
+): ResuxError & { statusCode: number; statusMessage: string; message: string } {
   const message = error instanceof Error ? error.message : String(error);
-  const payload: {
-    statusCode: number;
-    statusMessage: string;
-    message: string;
-    name?: string;
-    stack?: string;
-    cause?: unknown;
-  } = {
+  const payload: ResuxError & { statusCode: number; statusMessage: string; message: string } = {
     statusCode,
     statusMessage,
     message,
+    name: error instanceof Error ? error.name : "Error",
   };
 
   if (dev && error instanceof Error) {
-    payload.name = error.name;
     payload.stack = error.stack;
     if ("cause" in error && error.cause) {
-      payload.cause = serializeErrorCause(error.cause);
+      (payload as { cause?: unknown }).cause = serializeErrorCause(error.cause);
     }
   }
 

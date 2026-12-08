@@ -694,6 +694,8 @@ export interface ResuxPayload {
   plugins?: ClientPluginManifestRecord[];
   middleware?: ClientRouteMiddlewareManifestRecord[];
   pageMeta?: PageMeta;
+  /** The error an error page is rendered with, so useError() has it in the browser as well as on the server. */
+  error?: ResuxError | null;
 }
 
 export interface RouteRecord {
@@ -720,6 +722,8 @@ export interface RenderAppOptions {
   runtimeConfig?: RuntimeConfig;
   appHead?: HeadEntry;
   plugins?: ResuxPlugin[];
+  /** The error an error page is rendered for. useError() returns it for the whole render. */
+  error?: ResuxError | null;
 }
 
 export interface RenderResult {
@@ -3535,7 +3539,9 @@ export function createServerSetupContext(
     },
 
     useError(): Ref<ResuxError | null> {
-      return readActiveResuxError();
+      // The setup context knows the app it renders for, so it reads that app's error directly instead of asking which
+      // app happens to be active.
+      return resuxErrorByApp.get(resuxApp) ?? readActiveResuxError();
     },
 
     clearError(): void {
@@ -7924,7 +7930,7 @@ export class AsyncResuxRenderer {
     blockKey?: string,
     // The locals a component's own template reads. Its props are those locals, the way Vue binds them, so a
     // child template that writes {{ label }} reads the prop its parent passed instead of reaching for a global.
-    locals: Record<string, unknown> = props,
+    locals: Record<string, unknown> = declaredTemplateLocals(definition, props),
   ): Promise<string> {
     this.collectComponentStyles(definition);
     this.renderedDefinitions.set(definition.id, definition);
@@ -8109,6 +8115,12 @@ export async function renderAppAsync(options: RenderAppOptions): Promise<RenderR
     runtimeConfig
   );
 
+  // An error page reads the error it is rendered for through useError(). The error belongs to this render, so it is
+  // seeded on the render's own app before anything reads it, and the page render below runs inside that app.
+  if (options.error) {
+    resuxErrorByApp.set(renderer.resuxApp, ref<ResuxError | null>(options.error));
+  }
+
   for (const plugin of options.plugins ?? []) {
     await withActiveResuxApp(renderer.resuxApp, () => plugin(renderer.resuxApp));
   }
@@ -8122,14 +8134,20 @@ export async function renderAppAsync(options: RenderAppOptions): Promise<RenderR
       options.pageProps ?? {},
       suppressTeleportReservations,
     );
-  const html = options.app
-    ? await renderer.renderComponent(options.app, pageRenderer)
-    : await pageRenderer();
+  const renderPage = async () =>
+    options.app
+      ? await renderer.renderComponent(options.app, pageRenderer)
+      : await pageRenderer();
+  const html = options.error ? await withActiveResuxApp(renderer.resuxApp, renderPage) : await renderPage();
 
   const teleports = renderer.createTeleports();
+  const payload = renderer.createPayload();
+  if (options.error) {
+    payload.error = options.error;
+  }
   return {
     html,
-    payload: renderer.createPayload(),
+    payload,
     head: mergeHead(renderer.headEntries),
     ...(Object.keys(teleports).length > 0 ? { teleports } : {})
   };
@@ -9646,6 +9664,23 @@ function collectSlotElementProps(
     props[normalizePropName(attr.name)] = attr.kind === "static" ? attr.value : evaluateExpression(attr.value, context.scope, locals);
   }
   return props;
+}
+
+// A template's `locals` are the props the component actually declares. Passing every prop it is given would let an
+// undeclared prop shadow the component's own binding of the same name, which is how useError() lost to a plain `error`
+// prop. When the compiler could not resolve the declared props, nothing is filtered.
+function declaredTemplateLocals(definition: ComponentDefinition, props: ComponentProps): Record<string, unknown> {
+  const declared = Array.isArray(definition.declaredProps) ? new Set(definition.declaredProps.map(normalizePropName)) : null;
+  if (!declared) {
+    return props;
+  }
+  const locals: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(props)) {
+    if (declared.has(normalizePropName(key))) {
+      locals[key] = value;
+    }
+  }
+  return locals;
 }
 
 function normalizePropName(name: string): string {

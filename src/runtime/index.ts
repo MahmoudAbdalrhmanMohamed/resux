@@ -724,6 +724,8 @@ export interface RenderAppOptions {
   plugins?: ResuxPlugin[];
   /** The error an error page is rendered for. useError() returns it for the whole render. */
   error?: ResuxError | null;
+  /** Development render: turns on diagnostics that would only slow a production render down. */
+  dev?: boolean;
 }
 
 export interface RenderResult {
@@ -7913,7 +7915,8 @@ export class AsyncResuxRenderer {
     private readonly vueIslands: Record<string, string> = {},
     private readonly layouts: Record<string, ComponentDefinition> = {},
     private readonly pageMeta: PageMeta = {},
-    private readonly runtimeConfig: RuntimeConfig = { public: {} }
+    private readonly runtimeConfig: RuntimeConfig = { public: {} },
+    private readonly dev = false
   ) {
     this.resuxApp = createResuxApp(route, modules, runtimeConfig);
   }
@@ -7950,6 +7953,9 @@ export class AsyncResuxRenderer {
       globalStateKeys
     );
     const scope = await withActiveResuxApp(this.resuxApp, () => withActiveSetupContext(setupContext, () => definition.script(setupContext)));
+    if (this.dev) {
+      warnSetupBindingShadowedByUndeclaredProp(definition, props, scope);
+    }
 
     this.scopes[scopeId] = {
       id: scopeId,
@@ -8112,7 +8118,8 @@ export async function renderAppAsync(options: RenderAppOptions): Promise<RenderR
     options.vueIslands ?? {},
     options.layouts ?? {},
     pageMeta,
-    runtimeConfig
+    runtimeConfig,
+    options.dev === true
   );
 
   // An error page reads the error it is rendered for through useError(). The error belongs to this render, so it is
@@ -9664,6 +9671,38 @@ function collectSlotElementProps(
     props[normalizePropName(attr.name)] = attr.kind === "static" ? attr.value : evaluateExpression(attr.value, context.scope, locals);
   }
   return props;
+}
+
+// A component's template sees the props it declares, so a setup binding with the same name as an undeclared prop is the
+// binding the template reads. That is easy to trip over - an error page's `const error = useError()` next to an `error`
+// prop - so a development render says so once per component and name. The framework's own props are declared, so they
+// never reach this path.
+const warnedUndeclaredPropShadowing = new Set<string>();
+
+function warnSetupBindingShadowedByUndeclaredProp(
+  definition: ComponentDefinition,
+  props: ComponentProps,
+  scope: Record<string, unknown>
+): void {
+  const declared = Array.isArray(definition.declaredProps) ? new Set(definition.declaredProps.map(normalizePropName)) : null;
+  if (!declared) {
+    return;
+  }
+  for (const key of Object.keys(props)) {
+    if (declared.has(normalizePropName(key)) || !Object.prototype.hasOwnProperty.call(scope, key)) {
+      continue;
+    }
+    const warningKey = definition.id + ":" + key;
+    if (warnedUndeclaredPropShadowing.has(warningKey)) {
+      continue;
+    }
+    warnedUndeclaredPropShadowing.add(warningKey);
+    console.warn(
+      "[resux] <" + (definition.name || definition.id) + '> returns "' + key + '" from its setup and is also given "' + key +
+        '" as a prop it does not declare. The setup binding is what its template reads; declare the prop with ' +
+        "defineProps if the template should read the value the parent passed."
+    );
+  }
 }
 
 // A template's `locals` are the props the component actually declares. Passing every prop it is given would let an

@@ -547,19 +547,13 @@ for(const name of __rxEvents){
 }
 __rxScheduleDeferredTargets();
 function __rxResumeAtLoad(){
-  if(typeof document.querySelector!=="function") return;
-  const marked=document.querySelector('[data-rx-resume-at-load="true"]');
-  if(!marked || !marked.hasAttribute("data-rx-page")) return;
-  const boot=()=>{
-    void __rxLoad().then(()=>{
-      const resume=globalThis.__RESUX_RESUME_PAGE_SCOPES__;
-      return typeof resume==="function" ? resume() : undefined;
-    }).then(()=>{
-      __rxCleanup();
-    }).catch(()=>{});
-  };
-  if(document.readyState==="complete") boot();
-  else window.addEventListener("load",boot,{once:true});
+  const marked=typeof document.querySelector==="function"?document.querySelector('[data-rx-resume-at-load="true"]'):null;
+  if(!marked||!marked.hasAttribute("data-rx-page"))return;
+  const boot=()=>void __rxLoad().then(()=>{
+    const resume=globalThis.__RESUX_RESUME_PAGE_SCOPES__;
+    if(typeof resume==="function")return resume();
+  }).then(__rxCleanup).catch(()=>{});
+  document.readyState==="complete"?boot():window.addEventListener("load",boot,{once:true});
 }
 __rxResumeAtLoad();
 `;

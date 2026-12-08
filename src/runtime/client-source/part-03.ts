@@ -1284,6 +1284,17 @@ export function useSeoMeta(...args) {
   return requireActiveSetupContext("useSeoMeta").useSeoMeta(...args);
 }
 
+// A component's own template reads its props by name, the way Vue does, and the setup return only carries them
+// when the author assigned defineProps. The props the scope record holds are the ones the parent sent, so a
+// render reads them through the scope: a child re-render after a click used to resolve them to undefined and
+// write empty text.
+function renderScopeOf(scopeRecord) {
+  const props = scopeRecord && scopeRecord.props;
+  const scope = scopeRecord && scopeRecord.scope;
+  if (!props || Object.keys(props).length === 0) return scope;
+  return Object.assign(Object.create(scope || null), { props });
+}
+
 export function createClientComponent(definition) {
   return {
     declaredProps: definition.declaredProps,
@@ -1498,10 +1509,10 @@ export function createClientComponent(definition) {
       } else {
         await handler(event);
       }
-      return renderClientPatches(definition.template, scopeRecord.scope, definition.styleScopeId, scopeRecord.scopeId, definition.id);
+      return renderClientPatches(definition.template, renderScopeOf(scopeRecord), definition.styleScopeId, scopeRecord.scopeId, definition.id);
     },
     render(scopeRecord) {
-      return renderClientPatches(definition.template, scopeRecord.scope, definition.styleScopeId, scopeRecord.scopeId, definition.id);
+      return renderClientPatches(definition.template, renderScopeOf(scopeRecord), definition.styleScopeId, scopeRecord.scopeId, definition.id);
     },
     // Adds the parent's fallthrough listeners (<Child @click="go" />) to this component's root element.
     injectRootAttrs(html, attrs) {
@@ -1532,12 +1543,12 @@ export function createClientComponent(definition) {
       const slot = owner.slots[name];
       const slotLocals = bindClientSlotLocals(slot.param, props, locals || {});
       return slot.children
-        .map((child) => renderNode(child, scopeRecord.scope, slotLocals, definition.styleScopeId, scopeRecord.scopeId, definition.id))
+        .map((child) => renderNode(child, renderScopeOf(scopeRecord), slotLocals, definition.styleScopeId, scopeRecord.scopeId, definition.id))
         .join("");
     },
     renderHtml(scopeRecord) {
       return definition.template
-        .map((node) => renderNode(node, scopeRecord.scope, {}, definition.styleScopeId, scopeRecord.scopeId, definition.id))
+        .map((node) => renderNode(node, renderScopeOf(scopeRecord), {}, definition.styleScopeId, scopeRecord.scopeId, definition.id))
         .join("");
     },
     serialize(scopeRecord) {

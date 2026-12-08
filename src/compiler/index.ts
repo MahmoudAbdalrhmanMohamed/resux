@@ -4103,6 +4103,11 @@ function createComponentModuleSource(options: {
   const factory = options.client ? "createClientComponent" : "defineComponent";
   const attrOptions = readAttrFallthroughOptions(options.analysis.sourceFile);
   
+  // A component's template reads its props by name, the way Vue does, and the render scope is what a template
+  // lookup can see, so the declared props belong on it. Only when the author did not assign defineProps to a
+  // variable: then `props` is already their own binding and theirs to keep.
+  const declaredPropNames = attrOptions.props ?? [];
+  const propsOnScope = declaredPropNames.length > 0 && !options.analysis.bindings.includes("props");
   const expressionClosures = (options.expressions ?? []).map((expr) => {
     const destructure = expr.locals.length > 0
       ? expr.locals.map(id => `let ${id} = (locals && "${id}" in locals) ? locals.${id} : (scope && "${id}" in scope) ? scope.${id} : (scope && scope.props && typeof scope.props === "object" && "${id}" in scope.props) ? scope.props.${id} : (typeof globalThis !== "undefined" && "${id}" in globalThis) ? globalThis.${id} : undefined;
@@ -4152,10 +4157,11 @@ function createComponentModuleSource(options: {
     `async function __rx_setup(__ctx) {`,
     `const { ${COMPONENT_SETUP_GLOBALS.join(", ")} } = __ctx;`,
     options.analysis.setupBody,
+    propsOnScope ? `const __rx_props = __ctx.defineProps();` : "",
     `const __rx_expressions = {`,
     expressionClosures,
     `};`,
-    `return { ${options.analysis.bindings.join(", ")}, __rx_expressions };`,
+    `return { ${options.analysis.bindings.join(", ")}${propsOnScope ? ", props: __rx_props" : ""}, __rx_expressions };`,
     `}`,
     `export default ${factory}({`,
     `id: ${JSON.stringify(options.id)},`,

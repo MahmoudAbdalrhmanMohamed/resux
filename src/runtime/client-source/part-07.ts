@@ -1277,6 +1277,81 @@ function updateClientChildProps(entry, nextProps, nextPropsJson) {
   }
 }
 
+// The server render records which scope rendered each component (parentScopeId), so a parent's re-render can
+// reach the child it already has. Children of one parent keep the order they were rendered in.
+function clientChildScopeId(parentScopeId, ordinal, tag) {
+  const payload = globalThis.__RESUX__;
+  if (!payload || !payload.scopes) return "";
+  for (const id of Object.keys(payload.scopes)) {
+    const scope = payload.scopes[id];
+    if (!scope || scope.parentScopeId !== parentScopeId) continue;
+    // A child that a block rendered belongs to that block's own re-render, not to the parent's position list.
+    // Skipping it here only keeps the parent's ordinals lined up with the children it rendered itself; the
+    // block still gives its child new props through its own patch, so block children keep updating.
+    if (scope.childInBlock || isBlockChildScope(id)) continue;
+    // The server recorded the position and tag of each child it rendered, which is the same order the
+    // browser counts them in. The order of the scope records is not that order: a component the server did
+    // not render has no record, and matching by record order wrote one child's props into another.
+    if (scope.childOrdinal !== ordinal) continue;
+    if (tag && scope.childTag && scope.childTag !== tag) continue;
+    return id;
+  }
+  return "";
+}
+
+// A server-rendered child inside a block is held and re-rendered by that block, so it is not one of the
+// parent's own children for the parent's ordinal list.
+function isBlockChildScope(id) {
+  const nodes = clientChildRoots.get(id);
+  if (!nodes) return false;
+  for (const node of nodes) {
+    const element = node && node.nodeType === 1 ? node : node && node.parentElement;
+    if (element && typeof element.closest === "function" && element.closest("[data-rx-block]")) return true;
+  }
+  return false;
+}
+
+// A component that the server rendered keeps its DOM and state; when the parent re-renders with different props
+// it renders again in place, the same way a component inside a block does when its props change.
+async function refreshClientChildProps(parentScopeId, patch) {
+  const payload = globalThis.__RESUX__;
+  const childId = clientChildScopeId(parentScopeId, patch.ordinal, patch.tag);
+  if (!childId) {
+    // No child of this parent sits at that position. Guessing one is what wrote another child's props into
+    // it, so the child keeps the DOM it has and a development build says which one could not be identified.
+    if (globalThis.__RESUX_DEV__) {
+      console.warn("[resux] Could not find the <" + patch.tag + "> at position " + patch.ordinal + " under scope " + parentScopeId + ", so it kept its current content.");
+    }
+    return;
+  }
+  if (!payload || !payload.scopes[childId]) return;
+  const scopeRecord = payload.scopes[childId];
+  try {
+    const component = await importComponent(scopeRecord.moduleId, payload.modules, devImportRevision);
+    // The import is async, and the same pass can drop this child's scope: a block it lives in may have
+    // re-rendered and released it while the module loaded. Creating a scope from a record that is gone is
+    // what threw, so the record is checked again here and the child is left to the block that owns it.
+    if (!payload.scopes[childId]) return;
+    let record = scopeCache.get(childId);
+    if (!record) {
+      record = await component.createScope(payload.scopes[childId], payload.route);
+      scopeCache.set(childId, record);
+    }
+    const declared = Array.isArray(component.declaredProps)
+      ? new Set(component.declaredProps.map((name) => String(name).replace(/-([a-zA-Z0-9])/g, (_, char) => char.toUpperCase())))
+      : null;
+    const nextProps = {};
+    for (const name of Object.keys(patch.props || {})) {
+      if (!declared || declared.has(name)) nextProps[name] = patch.props[name];
+    }
+    const nextJson = stableChildJson(nextProps);
+    if (stableChildJson(record.props) === nextJson) return;
+    updateClientChildProps({ id: childId, meta: { component, tag: patch.tag, propsJson: stableChildJson(record.props) } }, nextProps, nextJson);
+  } catch (error) {
+    console.error("[resux] Failed to give <" + patch.tag + "> its new props.", error);
+  }
+}
+
 function releaseDetachedClientChildren() {
   const payload = globalThis.__RESUX__;
   for (const [id, nodes] of Array.from(clientChildRoots)) {

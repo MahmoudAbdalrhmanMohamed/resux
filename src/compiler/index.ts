@@ -984,13 +984,20 @@ function unsupportedServerAssetQueryError(specifier: string, suffix: string, imp
     `Resux cannot build ${specifier}${origin} for the server: Vite's \`?${suffix}\` import suffix is resolved by the bundler and does not exist in the server build. `
     + "Move this import into a client-only module (a .client.ts enhancement or a clientOnly package adapter) and read the value in the browser, "
     + "or import the file with `?url` and fetch it at runtime."
-  ) as Error & { resuxUnsupportedAssetQuery?: boolean };
+  ) as Error & { resuxUnsupportedAssetQuery?: boolean; resuxUnsupportedAssetQuerySpecifier?: string };
   error.resuxUnsupportedAssetQuery = true;
+  error.resuxUnsupportedAssetQuerySpecifier = specifier;
   return error;
 }
 
-async function findUnsupportedAssetQueryInProject(root: string): Promise<string | null> {
+function isClientOnlySource(file: string): boolean {
+  return path.basename(file).includes(".client.") || file.split(path.sep).includes("client-enhancements");
+}
+
+async function findUnsupportedAssetQueryInProject(root: string, hint?: string): Promise<string | null> {
   const skip = new Set(["node_modules", ".git", ".resux", ".output", "dist", "public", ".nuxt"]);
+  const hintBase = hint ? path.basename(hint.split(/[?#]/)[0]!) : null;
+  let fallback: string | null = null;
   const queue = [root];
   while (queue.length > 0) {
     const dir = queue.shift()!;
@@ -1007,6 +1014,9 @@ async function findUnsupportedAssetQueryInProject(root: string): Promise<string 
       }
       if (!entry.isFile() || !/\.(?:[cm]?[jt]sx?|vue|css|scss|sass|less|styl|stylus)$/i.test(entry.name)) continue;
       const file = path.join(dir, entry.name);
+      // A client-only module is exactly where the message tells people to put these imports, so never
+      // point the failure at one: it cannot be what the server build choked on.
+      if (isClientOnlySource(file)) continue;
       let source: string;
       try {
         source = await readFile(file, "utf8");
@@ -1015,14 +1025,16 @@ async function findUnsupportedAssetQueryInProject(root: string): Promise<string 
       }
       for (const match of decodeAssetQuerySpecifier(source).matchAll(/["'`]([^"'`\n]*[?&](?:raw|inline|worker|sharedworker)(?:&[^"'`\n]*)?)["'`]/g)) {
         const suffix = /[?&](raw|inline|worker|sharedworker)/.exec(match[1]!)?.[1] ?? "raw";
-        return unsupportedServerAssetQueryError(match[1]!, suffix, file).message;
+        const message = unsupportedServerAssetQueryError(match[1]!, suffix, file).message;
+        if (hintBase && path.basename(match[1]!.split(/[?#]/)[0]!) === hintBase) return message;
+        fallback ??= message;
       }
     }
   }
-  return null;
+  return fallback;
 }
 
-async function findUnresolvedAssetQueryInServerBundle(outDir: string): Promise<string | null> {
+async function findUnresolvedAssetQueryInServerBundle(outDir: string): Promise<{ specifier: string; message: string } | null> {
   const bundleDir = path.join(outDir, "server-bundle");
   const queue = [bundleDir];
   while (queue.length > 0) {
@@ -1044,7 +1056,7 @@ async function findUnresolvedAssetQueryInServerBundle(outDir: string): Promise<s
       const match = /(?:from|import)\s*\(?\s*["']([^"'\n]*[?&](?:raw|inline|worker|sharedworker)(?:&[^"'\n]*)?)["']/.exec(code);
       if (match) {
         const suffix = /[?&](raw|inline|worker|sharedworker)/.exec(match[1]!)?.[1] ?? "raw";
-        return unsupportedServerAssetQueryError(match[1]!, suffix).message;
+        return { specifier: match[1]!, message: unsupportedServerAssetQueryError(match[1]!, suffix).message };
       }
     }
   }
@@ -1104,7 +1116,8 @@ async function buildServerBundle(root: string, outDir: string): Promise<void> {
     if ((error as { resuxUnsupportedAssetQuery?: boolean } | null)?.resuxUnsupportedAssetQuery) {
       // The guard sees a specifier Vite already resolved, so it has no importer to name. Scan the sources for the
       // import instead, so the failure points at the file the project can open and edit.
-      const found = await findUnsupportedAssetQueryInProject(root);
+      const specifier = (error as { resuxUnsupportedAssetQuerySpecifier?: string }).resuxUnsupportedAssetQuerySpecifier;
+      const found = await findUnsupportedAssetQueryInProject(root, specifier);
       throw found ? new Error(found) : error;
     }
     if (error instanceof RangeError && /call stack/i.test(error.message)) {
@@ -1116,8 +1129,8 @@ async function buildServerBundle(root: string, outDir: string): Promise<void> {
   }
   const unresolved = await findUnresolvedAssetQueryInServerBundle(outDir);
   if (unresolved) {
-    const found = await findUnsupportedAssetQueryInProject(root);
-    throw new Error(found ?? unresolved);
+    const found = await findUnsupportedAssetQueryInProject(root, unresolved.specifier);
+    throw new Error(found ?? unresolved.message);
   }
 }
 

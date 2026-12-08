@@ -5758,6 +5758,31 @@ function appendServerDeferredVideoPoster(
   if (deferredPoster) attrs.push(`poster="${escapeAttribute(deferredPoster)}"`);
 }
 
+const VIDEO_LOAD_STRATEGIES = ["eager", "lazy", "visible", "page-ready"] as const;
+type ResuxVideoLoadStrategy = (typeof VIDEO_LOAD_STRATEGIES)[number];
+
+/**
+ * `load-strategy` selects one of the loading behaviours ResuxVideo already implements, so a page can state the
+ * strategy once instead of combining `loading`, `lazy` and `defer-until-page-ready`. A prop written on the element
+ * still wins over the strategy, because it is the more specific statement: `load-strategy="eager" loading="lazy"`
+ * loads lazily. `lazy` and `visible` are the same hand-off (the source is withheld and taken on intersection).
+ */
+function resolveVideoLoadStrategy(value: string | undefined): ResuxVideoLoadStrategy | null {
+  if (!value) {
+    return null;
+  }
+  const normalized = value.trim().toLowerCase();
+  const match = VIDEO_LOAD_STRATEGIES.find((strategy) => strategy === normalized);
+  if (match) {
+    return match;
+  }
+  console.warn(
+    `[resux] ResuxVideo: unknown load-strategy "${value}". Use one of ${VIDEO_LOAD_STRATEGIES.join(", ")}; `
+    + "the loading, lazy and defer-until-page-ready props still apply.",
+  );
+  return null;
+}
+
 function renderResuxVideo(
   node: ElementTemplateNode,
   context: RenderTemplateContext,
@@ -5766,15 +5791,18 @@ function renderResuxVideo(
   const props = collectComponentProps(node, context.scope, locals);
   const hero = readBooleanProp(props.hero, false);
   const priority = readBooleanProp(props.priority, hero);
-  const deferUntilPageReady = readBooleanProp(props.deferUntilPageReady, false);
+  const loadStrategy = resolveVideoLoadStrategy(readStringProp(props.loadStrategy ?? props["load-strategy"]));
+  const strategyDefersPageReady = loadStrategy === "page-ready";
+  const strategyWithholdsSource = strategyDefersPageReady || loadStrategy === "lazy" || loadStrategy === "visible";
+  const deferUntilPageReady = readBooleanProp(props.deferUntilPageReady, false) || strategyDefersPageReady;
   const revealOnPageReady = readBooleanProp(props.revealOnPageReady, priority || hero || deferUntilPageReady);
   const chunkLoading = readBooleanProp(props.chunkLoading, false) || readBooleanProp(props.chunked, false);
   const preloadLink = readBooleanProp(props.preloadLink, priority || hero);
   const fetchPriority = readStringProp(props.fetchpriority ?? props.fetchPriority)
     ?? ((priority || hero) ? "high" : undefined);
-  const explicitLoading = readStringProp(props.loading);
+  const explicitLoading = readStringProp(props.loading) ?? (strategyWithholdsSource ? "lazy" : undefined);
   const explicitLazy = props.lazy === undefined
-    ? undefined
+    ? (strategyWithholdsSource ? true : undefined)
     : readBooleanProp(props.lazy, true);
   const lazy = explicitLazy ?? (explicitLoading ? explicitLoading === "lazy" : false);
   const deferLazy = explicitLoading === "lazy" || explicitLazy === true || lazy || deferUntilPageReady;

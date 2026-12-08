@@ -532,6 +532,10 @@ async function handleDelegatedEvent(eventName, event) {
     }
     const component = resumed.component;
     const scopeRecord = resumed.record;
+    // The browser only sets currentTarget while it is dispatching, and resuming a scope awaited above, so a
+    // handler that reads event.currentTarget saw null. Put the element the event was delegated from back on
+    // the event, which is what a directly bound listener would have given the handler.
+    restoreEventCurrentTarget(event, target);
     const patches = await component.run(scopeRecord, handlerName, event, readEventLocals(target, eventName));
     const serialized = component.serialize(scopeRecord);
     payload.scopes[scopeId].props = serialized.props;
@@ -549,6 +553,18 @@ async function handleDelegatedEvent(eventName, event) {
       handler: handlerName,
       message
     });
+  }
+}
+
+// The browser only sets currentTarget while it is dispatching, and the delegated dispatcher awaits before it
+// runs the handler, so a handler that read event.currentTarget saw null. Put the delegated element back on the
+// event, which is what a directly bound listener would have given the handler.
+function restoreEventCurrentTarget(event, target) {
+  if (!event || event.currentTarget === target) return;
+  try {
+    Object.defineProperty(event, "currentTarget", { value: target, configurable: true });
+  } catch {
+    // A host event that refuses the override keeps whatever it had.
   }
 }
 

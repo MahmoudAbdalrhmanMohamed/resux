@@ -1,4 +1,5 @@
 import { robotsBypassAgents } from "./geo/crawlers.js";
+import { contentTypeFromImageBytes } from "./media/imageContentType.js";
 import { formatAiDeliveryReport, scanAiDelivery } from "./geo/delivery.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import { readdirSync, statSync, watch } from "node:fs";
@@ -4590,11 +4591,12 @@ async function transformResuxImage(
     }
 
     const transformed = await pipeline.toBuffer();
+    const declaredType = shouldConvertFormat && outputFormat
+      ? mimeTypeFromImageFormat(outputFormat)
+      : contentType ?? "application/octet-stream";
     return {
       buffer: transformed,
-      contentType: shouldConvertFormat && outputFormat
-        ? mimeTypeFromImageFormat(outputFormat)
-        : contentType ?? "application/octet-stream",
+      contentType: contentTypeFromImageBytes(transformed) ?? declaredType,
     };
   } catch {
     return null;

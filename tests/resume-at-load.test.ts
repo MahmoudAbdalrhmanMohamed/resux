@@ -11,7 +11,7 @@ describe("resume at load is an explicit per-page opt-in", () => {
     expect(source).toContain("function __rxResumeAtLoad(){");
     expect(source).toContain('document.querySelector(\'[data-rx-resume-at-load="true"]\')');
     expect(source).toContain('const resume=globalThis.__RESUX_RESUME_PAGE_SCOPES__;');
-    expect(source).toContain('if(document.readyState==="complete") boot();');
+    expect(source).toContain('document.readyState==="complete"?boot():window.addEventListener("load",boot,{once:true})');
     expect(source).toContain("__rxResumeAtLoad();");
   });
 

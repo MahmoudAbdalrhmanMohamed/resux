@@ -5587,7 +5587,7 @@ async function discoverSkippedClientEnhancementFiles(root: string): Promise<stri
   // graph from the registered files and treat everything it reaches as intentional.
   const byResolvedPath = new Map<string, string>();
   for (const file of all) {
-    byResolvedPath.set(stripScriptExtension(file), file);
+    byResolvedPath.set(normalizePath(stripScriptExtension(file)), file);
   }
   const reached = new Set<string>();
   const queue = [...registered];
@@ -5600,10 +5600,10 @@ async function discoverSkippedClientEnhancementFiles(root: string): Promise<stri
       continue;
     }
     for (const record of collectPackageImportsFromSource(source)) {
-      if (!record.specifier.startsWith(".") && !record.specifier.startsWith("/")) {
+      if (!isFileImportSpecifier(record.specifier)) {
         continue;
       }
-      const resolved = stripScriptExtension(path.resolve(path.dirname(current), record.specifier));
+      const resolved = normalizePath(stripScriptExtension(path.resolve(path.dirname(current), record.specifier)));
       const target = byResolvedPath.get(resolved);
       if (target && !reached.has(target)) {
         reached.add(target);
@@ -5618,6 +5618,11 @@ async function discoverSkippedClientEnhancementFiles(root: string): Promise<stri
 
 function stripScriptExtension(file: string): string {
   return file.replace(/\.[cm]?[tj]s$/, "");
+}
+
+// A specifier that points at a file in the project rather than at a package: relative, absolute, or a Windows drive path.
+function isFileImportSpecifier(specifier: string): boolean {
+  return specifier.startsWith(".") || specifier.startsWith("/") || /^[A-Za-z]:[\\/]/.test(specifier);
 }
 
 async function discoverClientEnhancementFiles(root: string): Promise<string[]> {

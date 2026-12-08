@@ -3,7 +3,7 @@ export const clientRuntimePart01 = String.raw`
 const scopeCache = new Map();
 function normalizeClientRouteOrigin(route){if(!route||typeof route!=="object")return route;if(typeof location==="undefined"||!location||!location.origin)return route;if(route.origin===location.origin)return route;const next=Object.assign({},route);next.origin=location.origin;return next}
 function normalizeClientPayloadOrigin(payload){if(!payload||typeof payload!=="object")return payload;if(payload.route)payload.route=normalizeClientRouteOrigin(payload.route);if(payload.payload&&typeof payload.payload==="object"&&payload.payload.route)payload.payload.route=normalizeClientRouteOrigin(payload.payload.route);return payload}
-if(!globalThis.__RESUX__&&typeof document!=="undefined"){const __rxPayloadData=document.getElementById("__rx_payload");if(__rxPayloadData){globalThis.__RESUX__=normalizeClientPayloadOrigin(JSON.parse(__rxPayloadData.textContent));if(__rxPayloadData.hasAttribute("data-static"))globalThis.__RESUX_STATIC__=true}}
+if(!globalThis.__RESUX__&&typeof document!=="undefined"){const __rxPayloadData=document.getElementById("__rx_payload");if(__rxPayloadData){globalThis.__RESUX__=normalizeClientPayloadOrigin(JSON.parse(__rxPayloadData.textContent));if(__rxPayloadData.hasAttribute("data-static"))globalThis.__RESUX_STATIC__=true;if(globalThis.__RESUX__&&globalThis.__RESUX__.error)globalThis.__RESUX_INITIAL_ERROR__=globalThis.__RESUX__.error}}
 
 function parseUserAgent(ua) {
   const userAgent = ua || "";

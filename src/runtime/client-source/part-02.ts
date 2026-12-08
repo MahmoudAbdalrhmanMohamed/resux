@@ -70,7 +70,9 @@ function dispatchRuntimeErrorEvent(name, error) {
 
 function useActiveResuxError() {
   if (!activeResuxError) {
-    activeResuxError = ref(null);
+    // An error page ships the error it was rendered for in its payload, so useError() returns that error in the
+    // browser too, not only on the server.
+    activeResuxError = ref(globalThis.__RESUX_INITIAL_ERROR__ || null);
   }
   return activeResuxError;
 }

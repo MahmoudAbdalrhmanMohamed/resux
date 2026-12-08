@@ -589,6 +589,7 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
       ...contributions.importDirs.map((dir) => path.resolve(absoluteRoot, dir))
     ]);
     const componentAutoImports = await discoverAutoImportsFromDirs(absoluteRoot, componentAutoImportDirs);
+    warnAboutRuntimeBuiltinCollisions(componentAutoImports);
     for (const file of allFiles) {
       const component = await compileVueFile(file, {
         id: idByFile.get(file)!,
@@ -5026,6 +5027,24 @@ function createSupportModuleAutoImportPrefix(
 // composables/, utils/ and shared/ are declared as globals by the generated import declarations, so a component that
 // uses one without importing it must get the import from the compiler. Names the component declares itself, and names
 // that collide with the runtime setup globals, are left alone.
+// A project export whose name is also a runtime setup global is skipped: the built-in wins. Without a warning the page
+// builds and renders while the project's own export is never called, so the build names both sides of the collision.
+function warnAboutRuntimeBuiltinCollisions(autoImports: Array<{ from: string; name: string }>): void {
+  const runtimeNames = new Set<string>(COMPONENT_SETUP_GLOBALS as readonly string[]);
+  const reported = new Set<string>();
+  for (const entry of autoImports) {
+    if (!runtimeNames.has(entry.name) || reported.has(entry.name)) {
+      continue;
+    }
+    reported.add(entry.name);
+    if (typeof console !== "undefined" && typeof console.warn === "function") {
+      console.warn(
+        `[resux] Warning: ${entry.from} exports "${entry.name}", which collides with the runtime built-in "${entry.name}". The built-in wins and the export is not auto-imported; import it explicitly to use your own.`,
+      );
+    }
+  }
+}
+
 function withAutoImportedNames(
   script: string,
   file: string,

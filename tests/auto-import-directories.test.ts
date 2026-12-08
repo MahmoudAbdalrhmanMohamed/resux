@@ -65,10 +65,26 @@ const count = useState("collision-key", () => 7);
     });
     const outDir = path.join(root, ".resux");
 
-    await buildProject(root, outDir);
+    const warnings: string[] = [];
+    const originalWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warnings.push(args.map((value) => String(value)).join(" "));
+    };
+    try {
+      await buildProject(root, outDir);
+    } finally {
+      console.warn = originalWarn;
+    }
 
     const source = await moduleUsing(outDir, "collision-key");
     expect(source).not.toContain("imported/composables/useState.mjs");
+
+    // The collision is reported rather than silently swallowed, and the warning names the project export and the
+    // runtime built-in it lost to.
+    const collisionWarning = warnings.find((line) => line.includes("useState") && line.includes("runtime built-in"));
+    expect(collisionWarning).toBeTruthy();
+    expect(collisionWarning).toContain("./composables/useState");
+    expect(collisionWarning).toContain('"useState"');
   }, 30000);
 
   it("leaves a name the component declares itself alone", async () => {

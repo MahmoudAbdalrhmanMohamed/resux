@@ -1515,14 +1515,16 @@ async function mountVueIslandElement(el, islands) {
 
   // A full page load already has the island's stylesheet linked in the head. A client navigation swaps only the body,
   // so the stylesheet has to be linked here, before the island mounts, or the island paints unstyled and then shifts.
-  await ensureVueIslandStyleLinks(name);
+  // The link and the chunk import start together and both are awaited before the mount: fetching the CSS first and the
+  // module after it would make every navigation to an island page pay the two in series and show the island later.
+  const styleLinksReady = ensureVueIslandStyleLinks(name);
 
   const token = { cancelled: false };
   mountingVueIslands.set(el, token);
   el.setAttribute("data-rx-vue-status", "loading");
   try {
     const props = JSON.parse(el.getAttribute("data-rx-vue-props") || "{}");
-    const island = await import(/* @vite-ignore */ modulePath);
+    const [island] = await Promise.all([import(/* @vite-ignore */ modulePath), styleLinksReady]);
     if (token.cancelled || !el.isConnected) {
       return;
     }

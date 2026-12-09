@@ -134,6 +134,7 @@ describe("script and style bindings warn at build time", () => {
     expect(found).toHaveLength(1);
     expect(found[0]).toContain("<script>");
     expect(found[0]).toContain("useHead");
+    expect(found[0]).toContain('If you meant a literal "{{", ignore this warning');
     expect(found[0]).toContain("Fold.vue");
   });
 

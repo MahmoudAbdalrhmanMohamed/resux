@@ -2039,7 +2039,7 @@ function warnBindingInScriptOrStyle(tag: string, children: TemplateChildNode[], 
   console.warn(
     `[resux] Warning: an interpolation inside <${name}> is not supported: the parser reads its content as raw text, ` +
     `so "{{ }}" reaches the page literally. Use the head config, such as useHead({ ${name}: [...] }), to add ` +
-    `${name} content. (${file})`,
+    `${name} content. If you meant a literal "{{", ignore this warning. (${file})`,
   );
 }
 

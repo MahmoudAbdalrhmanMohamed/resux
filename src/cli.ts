@@ -251,6 +251,8 @@ interface LoadedManifest {
   runtimeConfig?: RuntimeConfig;
   runtimeClientSrc?: string | null;
   appHead?: HeadEntry;
+  /** Snapshot entries the app declares for every page, from resux.config. */
+  appSnapshot?: Array<{ key: string; path: string; target: string }>;
   routeRules?: Record<string, RouteRule>;
   routes: LoadedRouteRecord[];
   matchRoute(pathname: string): { route: LoadedRouteRecord; params: Record<string, string> } | null;
@@ -5982,6 +5984,7 @@ async function renderRoute(
     vueIslandCss: manifest.vueIslandCss,
     runtimeConfig: manifest.runtimeConfig,
     appHead: manifest.appHead,
+    appSnapshot: manifest.appSnapshot,
     plugins: resolveManifestPlugins(manifest),
     dev: options.dev,
     requestHeaders,

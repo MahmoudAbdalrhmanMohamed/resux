@@ -1021,6 +1021,24 @@ async function useClientEnhancement(name, options = {}) {
   };
 }
 
+// The reactivity helpers are public exports of the server entry as well, so a browser module can import them
+// from either specifier. They are already defined in this runtime, so exporting them costs the chunk no bytes
+// and keeps "resuxjs/runtime" from pulling a second copy of the server runtime in for them.
+export {
+  ref,
+  computed,
+  reactive,
+  readonly,
+  watch,
+  watchEffect,
+  nextTick,
+  unref,
+  toRef,
+  toRefs,
+  isRef,
+  isReactive,
+};
+
 export {
   useLazyPackage,
   useClientPackage,

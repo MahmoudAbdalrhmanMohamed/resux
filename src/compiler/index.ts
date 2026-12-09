@@ -1252,14 +1252,18 @@ async function buildClientAssets(
     rememberEntryDir(`middleware/${entry.id}.mjs`, entry.file);
   }
   const runtimeInput = await writeViteClientRuntime(outDir, packageRegistry);
+  const runtimeClientSource = (await readFile(runtimeInput, "utf8")) + "\n" + getClientRuntimeMediaSource();
   const runtimeClientFile = createRuntimeClientFileName(
-    (await readFile(runtimeInput, "utf8")) + "\n" + getClientRuntimeMediaSource(),
+    runtimeClientSource,
     [
     "vue",
     "resuxjs",
     ...packageRegistry.declared
   ]);
   const runtimeClientSrc = `/__resux/${runtimeClientFile}`;
+  // The names the shared client runtime actually exports, so a browser module that imports anything else
+  // from the framework specifiers fails the build here instead of the page.
+  const clientRuntimeExports = collectClientRuntimeExports(runtimeClientSource);
 
   const input: Record<string, string> = {
     "runtime-client": runtimeInput
@@ -1362,8 +1366,29 @@ async function buildClientAssets(
           resolveId(id: string) {
             if (id === RUNTIME_CLIENT_LITERAL_SRC) return { id: runtimeClientSrc, external: true };
             // Page and shared-module code may import the setup composables from the bare "resuxjs"
-            // specifier; the client runtime exports the same five delegating helpers.
-            if (id === "resuxjs") return { id: runtimeClientSrc, external: true };
+            // specifier or from "resuxjs/runtime"; both reach the same delegating helpers, the way
+            // compilePluginFile already rewrites both for a plugin's client source.
+            if (CLIENT_RUNTIME_SPECIFIERS.has(id)) return { id: runtimeClientSrc, external: true };
+            return null;
+          }
+        },
+        // An aliased import of a name the client runtime does not export would leave the browser to throw
+        // "does not provide an export named ..." on load, so the build stops with the name instead.
+        {
+          name: "resux:client-runtime-imports",
+          // Known gap, left open on purpose: "export * from" and a namespace import are not checked, because
+          // telling which names a star export really reaches needs the resolved module, and a guard that fires
+          // on legitimate code is worse than the gap.
+          transform(code: string, id: string) {
+            const missing = findMissingClientRuntimeImports(code, id, clientRuntimeExports);
+            if (missing.length > 0) {
+              throw new ResuxCompileError(
+                `Cannot import ${missing.join(", ")} from "resuxjs" or "resuxjs/runtime" in browser code: `
+                + "the client runtime does not export it. Browser code can import the setup composables (useState, "
+                + "useGlobalState, useAsyncData, useFetch, useRequestHeaders, useHead, useSeoMeta, apiURL, $fetch) and the "
+                + "client enhancement helpers; a server-only helper belongs in a handler or a server middleware."
+              );
+            }
             return null;
           }
         },
@@ -1513,6 +1538,71 @@ async function writeDependencyChunkManifest(outDir: string, chunks: Record<strin
 }
 
 const RUNTIME_CLIENT_LITERAL_SRC = "/__resux/runtime-client.mjs";
+
+// The specifiers a module can use for the setup composables. Both reach the shared client runtime: importing
+// the runtime subpath from a browser module used to bundle the server runtime, which then cost the page chunk
+// an extra 3.8 KB raw / 1.4 KB gzip and threw "useState() is only available while executing a Resux component
+// setup" at click time.
+const CLIENT_RUNTIME_SPECIFIERS = new Set(["resuxjs", "resuxjs/runtime"]);
+
+function collectClientRuntimeExports(source: string): Set<string> {
+  const parsed = ts.createSourceFile("client-runtime.mjs", source, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
+  const names = new Set<string>();
+  for (const statement of parsed.statements) {
+    if (ts.isExportDeclaration(statement)) {
+      if (statement.exportClause && ts.isNamedExports(statement.exportClause)) {
+        for (const element of statement.exportClause.elements) {
+          if (!element.isTypeOnly) names.add(element.name.text);
+        }
+      }
+      continue;
+    }
+    const exported = ts.canHaveModifiers(statement)
+      && Boolean(ts.getModifiers(statement)?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword));
+    if (!exported) continue;
+    if (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) {
+      if (statement.name) names.add(statement.name.text);
+      continue;
+    }
+    if (ts.isVariableStatement(statement)) {
+      for (const declaration of statement.declarationList.declarations) {
+        if (ts.isIdentifier(declaration.name)) names.add(declaration.name.text);
+      }
+    }
+  }
+  return names;
+}
+
+function findMissingClientRuntimeImports(source: string, id: string, clientRuntimeExports: Set<string>): string[] {
+  if (id.includes("/node_modules/") || id.includes("/__resux/") || id.startsWith("\0")) return [];
+  if (!/resuxjs/.test(source)) return [];
+  const parsed = ts.createSourceFile(id, source, ts.ScriptTarget.Latest, false, /\.[jt]sx$/.test(id) ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const missing = new Set<string>();
+  const check = (bindings: ts.NodeArray<ts.ImportSpecifier | ts.ExportSpecifier>) => {
+    for (const element of bindings) {
+      if (element.isTypeOnly) continue;
+      const name = (element.propertyName ?? element.name).text;
+      if (!clientRuntimeExports.has(name)) missing.add(name);
+    }
+  };
+  for (const statement of parsed.statements) {
+    if (ts.isImportDeclaration(statement)) {
+      const specifier = statement.moduleSpecifier;
+      if (!ts.isStringLiteral(specifier) || !CLIENT_RUNTIME_SPECIFIERS.has(specifier.text)) continue;
+      const clause = statement.importClause;
+      if (!clause || clause.isTypeOnly) continue;
+      const bindings = clause.namedBindings;
+      if (bindings && ts.isNamedImports(bindings)) check(bindings.elements);
+      continue;
+    }
+    if (ts.isExportDeclaration(statement) && !statement.isTypeOnly && statement.moduleSpecifier) {
+      const specifier = statement.moduleSpecifier;
+      if (!ts.isStringLiteral(specifier) || !CLIENT_RUNTIME_SPECIFIERS.has(specifier.text)) continue;
+      if (statement.exportClause && ts.isNamedExports(statement.exportClause)) check(statement.exportClause.elements);
+    }
+  }
+  return [...missing];
+}
 
 // The name depends on the generated runtime source, on the bundler version that minifies it and on the
 // versions of the packages the runtime bundles, so it changes whenever the emitted bytes could change.

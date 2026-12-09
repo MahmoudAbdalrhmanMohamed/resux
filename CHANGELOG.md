@@ -8,7 +8,7 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ### Fixed
 
-- runtime: a declared snapshot on a target the runtime patches through a text binding now keeps the marked node in the document. The program wrote the value with `textContent` on the declared target, which removed the marked node inside it, and since `applyPatches` re-queries the DOM for a text patch, every later patch stopped matching: the store's cart badge showed the stored count at first paint and then stayed there while storage moved from 1 to 2 to 3. The value is now written into the marked node itself, whichever marker names it, and the state the page resumes with is seeded at the declared path.
+- runtime: a declared snapshot on a target the runtime patches through a text binding now keeps the marked node in the document. The program wrote the value with `textContent` on the declared target, which removed the marked node inside it, and since `applyPatches` re-queries the DOM for a text patch, every later patch stopped matching: the store's cart badge showed the stored count at first paint and then stayed there while storage moved from 1 to 2 to 3. The value is now written into the marked node itself, whichever marker names it, so the node the runtime patches stays on screen. That write is what this release proves, at first paint and through later updates.
 - runtime: a target that wraps a raw-text host is fixed by the same change. The program looks for `[data-rx-text],[data-rx-text-host]` and reads the marker from either, so a target wrapping a `<textarea data-rx-text-host>` no longer loses the host and its marker when the stored value is written.
 
 ### Changed
@@ -17,9 +17,9 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ### Notes
 
-- runtime: on a page whose values live in a store that hydrates itself, the resumed scope state is empty, so the snapshot is a first-paint hint rather than a seeded value: the stored value is written before paint and the store's own hydration decides what the next patch shows. Seeding a value that lives in a global store key is not supported yet.
-- runtime: the snapshot program grows to 1,553 bytes raw and 789 gzipped (was 699 / 433 in 1.10.0), and a page with one declaration costs 1,690 raw / 867 gzipped in total (was 836 / 510; two declarations 1,732 / 882). Only a page that declares a snapshot pays it. The program text is still identical on every page, so one CSP hash still covers it: `getSnapshotCspHash()`.
+- runtime: what the snapshot program seeds is the state the page resumes with, at the declared path, and only where that state already carries the path. A built page boots with every scope's state empty, so on such a page the seed does not run: the declaration is a first-paint hint, and the runtime's own state patches over the stored value at the next update. Measured in Chrome on a built page whose count is a ref in its own scope: the stored 5 shows at first paint and the badge reads 2 after a click, because the resumed state was the server's 1. An app that seeds its own state, as the store does by hydrating its cart, keeps the stored value. Seeding a page's own scope state is the next piece of work, not part of this release, and until it lands nothing warns about this shape, because the ownership check treats an empty state as nothing to judge.
 - runtime: two known limits, both documented rather than fixed: two declarations naming the same path with different storage keys collide and the last seed wins, and a binding whose expression is not the declared path is reverted by the next patch with nothing able to detect it.
+- runtime: the snapshot program grows to 1,553 bytes raw and 789 gzipped (was 699 / 433 in 1.10.0), and a page with one declaration costs 1,690 raw / 867 gzipped in total (was 836 / 510; two declarations 1,732 / 882). Only a page that declares a snapshot pays it. The program text is still identical on every page, so one CSP hash still covers it: `getSnapshotCspHash()`.
 
 ## [1.10.0] - 2026-12-09
 

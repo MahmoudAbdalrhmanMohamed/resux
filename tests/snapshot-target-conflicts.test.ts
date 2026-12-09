@@ -47,11 +47,28 @@ describe("snapshot target ownership", () => {
 
   it("reports every target it cannot resolve, rather than saying nothing", () => {
     const html = `<div id="__resux"><div data-rx-vue-island="CartBadge"><span class="badge" id="b">0</span></div></div>`;
-    for (const target of [".badge", "span#b", "#__resux #b", '[data-x="1"]']) {
+    for (const target of [".badge", '[data-x="1"]']) {
       expect(findSnapshotTargetConflicts(html, [entry(target)])).toEqual([
         { target, owner: "unchecked" },
       ]);
     }
+  });
+
+  it("resolves the trailing id of a compound selector", () => {
+    const html = `<div id="__resux"><div data-rx-vue-island="CartBadge"><span class="badge" id="b">0</span></div></div>`;
+    for (const target of ["span#b", "#__resux #b"]) {
+      expect(findSnapshotTargetConflicts(html, [entry(target)])).toEqual([
+        { target, owner: "island", island: "CartBadge" },
+      ]);
+    }
+  });
+
+  it("resolves a target in a document where the same id also appears as text in a script", () => {
+    const html = `<div id="__resux"><script>var s = '<span id="cart-badge" data-rx-text="s2:b0">0</span>';</script>`
+      + `<header><span id="cart-badge" data-rx-text="s3:b0">0</span></header></div>`;
+    expect(findSnapshotTargetConflicts(html, [entry("#cart-badge")])).toEqual([
+      { target: "#cart-badge", owner: "text-binding" },
+    ]);
   });
 
   it("still reports the targets it can resolve when another cannot be checked", () => {

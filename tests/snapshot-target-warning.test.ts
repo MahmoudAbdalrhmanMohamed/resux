@@ -93,6 +93,17 @@ describe("a snapshot target the runtime owns is reported", () => {
     expect(after).toHaveLength(1);
   }, 30000);
 
+  it("reports when the same declarations are clean on one render and owned on the next", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    await renderWith([staticBadge], "/cart-conditional");
+    const before = error.mock.calls.filter((call) => String(call[0]).includes("/cart-conditional"));
+    expect(before).toHaveLength(0);
+    await renderWith([boundBadge], "/cart-conditional");
+    const after = error.mock.calls.filter((call) => String(call[0]).includes("/cart-conditional"));
+    expect(after).toHaveLength(1);
+    expect(String(after[0][0])).toContain("#cart-badge");
+  }, 30000);
+
   it("says nothing about a target the runtime does not patch", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const html = await renderWith([staticBadge], "/cart-static");

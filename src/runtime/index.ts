@@ -2774,7 +2774,6 @@ function stripResumeAtLoadMarker(html: string): string {
 }
 
 const warnedSnapshotTargetConflicts = new Set<string>();
-const warnedSnapshotTargetRoutes = new Map<string, string>();
 
 /**
  * The snapshot owns display values in static markup. A value the runtime patches, inside an island's container or in a
@@ -2790,13 +2789,10 @@ function warnSnapshotTargetsOwnedByRuntime(
     return;
   }
   const route = routePath || "an unnamed route";
-  // The declarations a route carries are the same on every render, so remember what was already reported for this
-  // route and skip the scan rather than walk the whole document again for a page that renders often.
-  const signature = entries.map((entry) => `${entry.target}\u0000${entry.key}\u0000${entry.path}`).join("\u0001");
-  if (warnedSnapshotTargetRoutes.get(route) === signature) {
-    return;
-  }
-  warnedSnapshotTargetRoutes.set(route, signature);
+  // The same declarations on the same route can be clean on one render and owned on the next, because ownership lives
+  // in the document, not in the declaration: a badge rendered only when the cart is not empty, a flag-gated block. So
+  // there is no skip before the check. Detection is per target rather than per document, and the report is memoised on
+  // the owner that was found.
   for (const conflict of findSnapshotTargetConflicts(html, entries)) {
     const seen = `${route}\u0000${conflict.target}\u0000${conflict.owner}`;
     if (warnedSnapshotTargetConflicts.has(seen)) {

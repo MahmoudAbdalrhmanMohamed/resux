@@ -137,13 +137,11 @@ export interface SnapshotTargetConflict {
   island?: string;
 }
 
-const SIMPLE_ID_SELECTOR = /^#([A-Za-z][A-Za-z0-9_-]*)$/;
-const HTML_TAG = /<(\/?)([A-Za-z][A-Za-z0-9:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
+const TRAILING_ID = /(?:^|[\s>+~])(?:[A-Za-z][A-Za-z0-9-]*)?#([A-Za-z][A-Za-z0-9_-]*)$/;
+const TAG_AT = /<(\/?)([A-Za-z][A-Za-z0-9:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/y;
 const VOID_ELEMENTS = new Set([
   "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr",
 ]);
-// A target is resolved against the rendered output, so a selector this cannot resolve is reported as unknown rather
-// than guessed at.
 const RAW_TEXT_ELEMENTS = new Set(["script", "style", "textarea", "title"]);
 
 function readHtmlAttribute(attributes: string, name: string): string | undefined {
@@ -156,104 +154,185 @@ function readHtmlAttribute(attributes: string, name: string): string | undefined
 }
 
 /**
+ * The `#id` a selector ends with, which is the part that can be resolved against the output. A compound selector keeps
+ * its trailing id (`span#badge`, `#panel #badge`); the rest of the selector is not verified here.
+ */
+export function resolveSnapshotTargetId(selector: string): string | undefined {
+  const match = TRAILING_ID.exec(selector.trim());
+  return match ? match[1] : undefined;
+}
+
+/** Where each `id="<id>"` starts in the document. */
+function idOccurrences(html: string, id: string): number[] {
+  const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(`\\sid\\s*=\\s*(?:"${escaped}"|'${escaped}')`, "gi");
+  const found: number[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(html)) !== null) {
+    found.push(match.index);
+  }
+  return found;
+}
+
+function readTagAt(html: string, index: number): { name: string; attributes: string; end: number } | undefined {
+  TAG_AT.lastIndex = index;
+  const match = TAG_AT.exec(html);
+  if (!match || match[1] === "/") {
+    return undefined;
+  }
+  return { name: match[2].toLowerCase(), attributes: match[3] ?? "", end: index + match[0].length };
+}
+
+/** True when the offset sits inside a script, style, textarea or title body, where a tag is text. */
+function insideRawText(html: string, offset: number): boolean {
+  for (const name of RAW_TEXT_ELEMENTS) {
+    let opens = 0;
+    for (let index = html.indexOf(`<${name}`, 0); index >= 0 && index < offset; index = html.indexOf(`<${name}`, index + 1)) {
+      opens += 1;
+    }
+    if (opens === 0) {
+      continue;
+    }
+    let closes = 0;
+    for (let index = html.indexOf(`</${name}`, 0); index >= 0 && index < offset; index = html.indexOf(`</${name}`, index + 1)) {
+      closes += 1;
+    }
+    if (opens > closes) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** The open elements above this one, innermost first, as attribute strings. */
+function ancestorAttributes(html: string, tagStart: number): string[] {
+  const ancestors: string[] = [];
+  const skip = new Map<string, number>();
+  let cursor = tagStart;
+  while (cursor > 0) {
+    const open = html.lastIndexOf("<", cursor - 1);
+    if (open < 0) {
+      break;
+    }
+    TAG_AT.lastIndex = open;
+    const match = TAG_AT.exec(html);
+    if (!match) {
+      cursor = open;
+      continue;
+    }
+    const name = match[2].toLowerCase();
+    if (match[1] === "/") {
+      skip.set(name, (skip.get(name) ?? 0) + 1);
+      cursor = open;
+      continue;
+    }
+    const pending = skip.get(name) ?? 0;
+    if (pending > 0) {
+      skip.set(name, pending - 1);
+      cursor = open;
+      continue;
+    }
+    if (!VOID_ELEMENTS.has(name)) {
+      ancestors.push(match[3] ?? "");
+    }
+    cursor = open;
+  }
+  return ancestors;
+}
+
+function hasBindingAttribute(attributes: string): boolean {
+  return readHtmlAttribute(attributes, "data-rx-text") !== undefined
+    || readHtmlAttribute(attributes, "data-rx-text-host") !== undefined;
+}
+
+/** A binding inside the element's own subtree: writing textContent over it would drop the node the runtime patches. */
+function subtreeHasBinding(html: string, element: { name: string; end: number }): boolean {
+  if (VOID_ELEMENTS.has(element.name)) {
+    return false;
+  }
+  let depth = 1;
+  let cursor = element.end;
+  while (cursor < html.length) {
+    const next = html.indexOf("<", cursor);
+    if (next < 0) {
+      return false;
+    }
+    TAG_AT.lastIndex = next;
+    const match = TAG_AT.exec(html);
+    if (!match) {
+      cursor = next + 1;
+      continue;
+    }
+    const name = match[2].toLowerCase();
+    if (match[1] === "/") {
+      if (name === element.name) {
+        depth -= 1;
+        if (depth === 0) {
+          return false;
+        }
+      }
+      cursor = next + match[0].length;
+      continue;
+    }
+    if (hasBindingAttribute(match[3] ?? "")) {
+      return true;
+    }
+    if (!VOID_ELEMENTS.has(name) && !RAW_TEXT_ELEMENTS.has(name)) {
+      depth += 1;
+    }
+    cursor = next + match[0].length;
+  }
+  return false;
+}
+
+/**
  * Finds the declared targets that the runtime also owns: one inside a server-rendered island container, and one that
  * is, or contains, a `data-rx-text` binding node. The snapshot is for display values in static markup; a value the
  * runtime patches has to come from the state the runtime resumed with.
+ *
+ * The work is per target, not per document: locate each declared target, then inspect that element and its ancestors.
+ * A target the selector cannot resolve is reported as unchecked rather than passed over in silence.
  */
 export function findSnapshotTargetConflicts(html: string, entries: SnapshotEntry[]): SnapshotTargetConflict[] {
   if (!html || entries.length === 0) {
     return [];
   }
-  const targets = new Map<string, SnapshotEntry>();
   const conflicts = new Map<string, SnapshotTargetConflict>();
   for (const entry of entries) {
-    const simple = SIMPLE_ID_SELECTOR.exec(entry.target.trim());
-    if (simple) {
-      targets.set(simple[1], entry);
-    } else {
-      // The program resolves any selector with `document.querySelector`, so these are legal declarations. Nothing here
-      // can resolve them against the output, and saying nothing would be the silence this check exists to end.
+    const id = resolveSnapshotTargetId(entry.target);
+    if (!id) {
       conflicts.set(entry.target, { target: entry.target, owner: "unchecked" });
-    }
-  }
-  // Declared order, so the report reads the way the page declared it.
-  const inDeclaredOrder = (): SnapshotTargetConflict[] => {
-    const reported: SnapshotTargetConflict[] = [];
-    for (const entry of entries) {
-      const conflict = conflicts.get(entry.target);
-      if (conflict && !reported.includes(conflict)) {
-        reported.push(conflict);
-      }
-    }
-    return reported;
-  };
-  if (targets.size === 0) {
-    return inDeclaredOrder();
-  }
-  const open: { tag: string; island?: string }[] = [];
-  const openTargets: { id: string; depth: number }[] = [];
-  let rawTextDepth = -1;
-  HTML_TAG.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = HTML_TAG.exec(html)) !== null) {
-    const closing = match[1] === "/";
-    const tag = match[2].toLowerCase();
-    const attributes = match[3] ?? "";
-    if (rawTextDepth >= 0) {
-      // Inside a script, style, textarea or title, a `<` is text until the element closes.
-      if (closing && tag === open[rawTextDepth]?.tag) {
-        open.length = rawTextDepth;
-        openTargets.length = openTargets.filter((target) => target.depth < rawTextDepth).length;
-        rawTextDepth = -1;
-      }
       continue;
     }
-    if (closing) {
-      let index = -1;
-      for (let position = open.length - 1; position >= 0; position -= 1) {
-        if (open[position].tag === tag) {
-          index = position;
-          break;
-        }
+    for (const offset of idOccurrences(html, id)) {
+      if (insideRawText(html, offset)) {
+        continue;
       }
-      if (index >= 0) {
-        open.length = index;
-        openTargets.length = openTargets.filter((target) => target.depth <= index).length;
+      const tagStart = html.lastIndexOf("<", offset);
+      const element = tagStart >= 0 ? readTagAt(html, tagStart) : undefined;
+      if (!element || readHtmlAttribute(element.attributes, "id") !== id) {
+        continue;
       }
-      continue;
-    }
-    const currentIsland = [...open].reverse().find((element) => element.island)?.island;
-    const id = readHtmlAttribute(attributes, "id");
-    const isBinding = readHtmlAttribute(attributes, "data-rx-text") !== undefined
-      || readHtmlAttribute(attributes, "data-rx-text-host") !== undefined;
-    if (id && targets.has(id)) {
-      const entry = targets.get(id)!;
-      const island = currentIsland ?? readHtmlAttribute(attributes, "data-rx-vue-island");
-      if (isBinding) {
+      if (hasBindingAttribute(element.attributes) || subtreeHasBinding(html, element)) {
         conflicts.set(entry.target, { target: entry.target, owner: "text-binding" });
-      } else if (island) {
+        break;
+      }
+      const island = readHtmlAttribute(element.attributes, "data-rx-vue-island")
+        ?? ancestorAttributes(html, tagStart)
+          .map((attributes) => readHtmlAttribute(attributes, "data-rx-vue-island"))
+          .find((value) => value !== undefined);
+      if (island !== undefined) {
         conflicts.set(entry.target, { target: entry.target, owner: "island", island });
+        break;
       }
-      if (!VOID_ELEMENTS.has(tag)) {
-        openTargets.push({ id, depth: open.length });
-      }
-    } else if (isBinding && openTargets.length > 0) {
-      // The target itself is plain markup, but the runtime patches a binding inside it: writing textContent over the
-      // target would drop that node, and the patch that follows would put the server value back.
-      for (const openTarget of openTargets) {
-        const entry = targets.get(openTarget.id)!;
-        if (!conflicts.has(entry.target)) {
-          conflicts.set(entry.target, { target: entry.target, owner: "text-binding" });
-        }
-      }
-    }
-    if (VOID_ELEMENTS.has(tag)) {
-      continue;
-    }
-    open.push({ tag, island: readHtmlAttribute(attributes, "data-rx-vue-island") });
-    if (RAW_TEXT_ELEMENTS.has(tag)) {
-      rawTextDepth = open.length - 1;
     }
   }
-  return inDeclaredOrder();
+  const reported: SnapshotTargetConflict[] = [];
+  for (const entry of entries) {
+    const conflict = conflicts.get(entry.target);
+    if (conflict && !reported.includes(conflict)) {
+      reported.push(conflict);
+    }
+  }
+  return reported;
 }

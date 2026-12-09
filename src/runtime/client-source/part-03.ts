@@ -1296,6 +1296,31 @@ export function useSeoMeta(...args) {
   return requireActiveSetupContext("useSeoMeta").useSeoMeta(...args);
 }
 
+// The routing, config and error helpers are setup-scope methods here, so a module-level import reaches the
+// active scope the same way useState does. A browser module that imported these from the runtime subpath used
+// to bundle the server runtime instead.
+export function useRoute(...args) {
+  return requireActiveSetupContext("useRoute").useRoute(...args);
+}
+export function useRouter(...args) {
+  return requireActiveSetupContext("useRouter").useRouter(...args);
+}
+export function useRuntimeConfig(...args) {
+  return requireActiveSetupContext("useRuntimeConfig").useRuntimeConfig(...args);
+}
+export function useError(...args) {
+  return requireActiveSetupContext("useError").useError(...args);
+}
+export function useI18n(...args) {
+  return requireActiveSetupContext("useI18n").useI18n(...args);
+}
+export function useLocalePath(...args) {
+  return requireActiveSetupContext("useLocalePath").useLocalePath(...args);
+}
+export function useSwitchLocalePath(...args) {
+  return requireActiveSetupContext("useSwitchLocalePath").useSwitchLocalePath(...args);
+}
+
 // A component's own template reads its props by name, the way Vue does, and the setup return only carries them
 // when the author assigned defineProps. The props the scope record holds are the ones the parent sent, so a
 // render reads them through the scope: a child re-render after a click used to resolve them to undefined and

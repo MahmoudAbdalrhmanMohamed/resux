@@ -4,6 +4,16 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [1.8.1] - 2026-12-09
+
+Patch release. Scoped styles inside a Vue island are delivered again, on a full page load and on a client-side navigation.
+
+### Fixed
+
+- compiler: an island's scoped styles were compiled and emitted as a real CSS asset but nothing linked it, so the island mounted with default computed styles and no CSS request was ever made. The build now records each island's stylesheets and the page head links the ones it renders. (#443)
+- compiler: the recorded list was the island's own chunk only, so a component rendered inside two islands had its scoped CSS split into a shared chunk and recorded for neither of them. Each entry is now the island's full CSS closure, its own chunk's imported CSS plus that of every chunk it imports. (#443)
+- runtime: a client-side navigation replaces only the body, so the head link could not carry the island's stylesheet and the island mounted unstyled. The page's island-to-stylesheet map now travels in the client payload and the island loader links any missing stylesheet in parallel with importing the island's module, then mounts. If a stylesheet does not settle, the loader stops waiting after 1.5 s and mounts the island anyway, so the worst case is an unstyled island rather than a missing one. (#443)
+
 ## [1.8.0] - 2026-12-09
 
 Minor release. A page's server-side data can read the request headers, state written outside a handler patches itself on a task, and the loading indicator covers client data requests instead of only route transitions.

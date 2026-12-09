@@ -2741,9 +2741,22 @@ function hasEagerClientRuntimeWork(
   return false;
 }
 
-/** The page-root tag the renderer writes when a page opts into resume-at-load, and the same tag without it. */
-const PAGE_ROOT_RESUME_AT_LOAD_MARKER = '<span data-rx-page="" data-rx-resume-at-load="true"';
-const PAGE_ROOT_WITHOUT_RESUME_AT_LOAD = '<span data-rx-page=""';
+/**
+ * A page root that opted into resume-at-load: a `<span>` carrying both `data-rx-page` and the marker, in that order.
+ * Matched as a shape rather than one exact serialisation, because the root tag reaches this code from more than one
+ * writer and coupling detection to one spelling is how the marker went unseen before.
+ */
+const PAGE_ROOT_RESUME_AT_LOAD = /<span\b[^>]*\bdata-rx-page\b[^>]*\bdata-rx-resume-at-load="true"/;
+const RESUME_AT_LOAD_ATTRIBUTE = ' data-rx-resume-at-load="true"';
+
+/** Removes the opt-in attribute from the page root, and only from there: page content is never a target. */
+function stripResumeAtLoadMarker(html: string): string {
+  const match = PAGE_ROOT_RESUME_AT_LOAD.exec(html);
+  if (!match) return html;
+  const start = match.index;
+  const end = start + match[0].length;
+  return html.slice(0, start) + match[0].replace(RESUME_AT_LOAD_ATTRIBUTE, "") + html.slice(end);
+}
 
 const warnedResumeAtLoadWithoutClientWork = new Set<string>();
 
@@ -2929,13 +2942,13 @@ function createDefaultHtmlContext(
   // module either. The marker is left out of the HTML so a dead attribute never ships, and the opt-in is reported
   // instead of dropped in silence. The report is a warning rather than a failed build in 1.8.x, because a patch must
   // not break a page that built before it; it becomes a build failure in 1.9.
-  // The marker is matched with the page-root prefix the renderer writes, not as a bare attribute: a page that
-  // documents the flag serves that text as content, and it must reach the browser untouched.
+  // The marker is matched on the page root, not as a bare attribute anywhere in the page: a page that documents the
+  // flag serves that text as content, and it must reach the browser untouched.
   let renderedAppHtml = result.html;
-  let pageResumesAtLoad = renderedAppHtml.includes(PAGE_ROOT_RESUME_AT_LOAD_MARKER);
+  let pageResumesAtLoad = PAGE_ROOT_RESUME_AT_LOAD.test(renderedAppHtml);
   if (pageResumesAtLoad && bootPlan.mode === "none") {
     pageResumesAtLoad = false;
-    renderedAppHtml = renderedAppHtml.replace(PAGE_ROOT_RESUME_AT_LOAD_MARKER, PAGE_ROOT_WITHOUT_RESUME_AT_LOAD);
+    renderedAppHtml = stripResumeAtLoadMarker(renderedAppHtml);
     warnResumeAtLoadWithoutClientWork(result.payload?.route?.path);
   }
   const resumeBootstrap = bootPlan.mode === "interaction"

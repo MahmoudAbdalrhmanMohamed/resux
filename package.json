@@ -90,7 +90,7 @@
     "test:fixtures": "node scripts/test-fixtures.mjs",
     "test:templates": "node scripts/test-templates.mjs",
     "test:site-types": "node scripts/test-site-types.mjs",
-    "test:browser": "node scripts/test-browser.mjs && node scripts/test-theme-browser.mjs && node scripts/test-theme-tailwind.mjs && node scripts/test-theme-csp.mjs && node scripts/test-strict-csp.mjs && node scripts/test-strict-csp-inline-hash.mjs && node scripts/test-browser-checkbox-radio-model.mjs && node scripts/test-browser-select-model.mjs && node scripts/test-nitro-event-contract.mjs",
+    "test:browser": "node scripts/test-browser.mjs && node scripts/test-theme-browser.mjs && node scripts/test-theme-tailwind.mjs && node scripts/test-theme-csp.mjs && node scripts/test-strict-csp.mjs && node scripts/test-strict-csp-inline-hash.mjs && node scripts/test-browser-checkbox-radio-model.mjs && node scripts/test-browser-select-model.mjs && node scripts/test-browser-form-raw-text.mjs && node scripts/test-nitro-event-contract.mjs",
     "bench": "node scripts/benchmark.mjs",
     "test:build": "npm run build",
     "test:deploy": "npm run verify:deploy-targets",

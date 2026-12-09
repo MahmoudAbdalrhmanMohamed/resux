@@ -1037,7 +1037,17 @@ function applyPatches(scopeId, patches, options = {}) {
     }
     const elements = document.querySelectorAll(managedTeleportPatchSelector(scopeId, patch));
     if (patch.type === "text") {
-      elements.forEach((element) => { element.textContent = patch.value; });
+      elements.forEach((element) => {
+        if (!element.hasAttribute("data-rx-text-host")) {
+          element.textContent = patch.value;
+          return;
+        }
+        // A raw-text element carries the binding itself: the patch rebuilds its whole text and keeps a textarea's
+        // value in step, since its text content only sets the default value once the field has been typed in.
+        const next = (element.getAttribute("data-rx-text-before") || "") + patch.value + (element.getAttribute("data-rx-text-after") || "");
+        element.textContent = next;
+        if (element.tagName === "TEXTAREA") element.value = next;
+      });
       continue;
     }
     if (patch.type === "attr") {

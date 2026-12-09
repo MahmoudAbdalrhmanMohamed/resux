@@ -64,6 +64,7 @@ export default {
     "/__resux/client-enhancements.mjs": noStore,
     "/__resux/runtime/**": immutableAsset,
     "/__resux/chunks/**": immutableAsset,
+    "/__resux/assets/**": immutableAsset,
     "/__resux/image": immutableAsset,
     "/api/**": noStore,
     "/**": noStore

@@ -2741,6 +2741,25 @@ function hasEagerClientRuntimeWork(
   return false;
 }
 
+const warnedResumeAtLoadWithoutClientWork = new Set<string>();
+
+/** A page can ask to resume at load and have no client code to do it with. That used to be silent; it is not now. */
+function warnResumeAtLoadWithoutClientWork(routePath: string | undefined): void {
+  const route = routePath || "an unnamed route";
+  if (warnedResumeAtLoadWithoutClientWork.has(route)) return;
+  warnedResumeAtLoadWithoutClientWork.add(route);
+  const message =
+    `[resux] ${route} sets resumeAtLoad, but the page has no client code to resume with: no resumable event handler, `
+    + "no deferred enhancement, no Vue island, no lazy media and no teleport. The marker was left out of the HTML and "
+    + "the page will not resume at load. Give the page a resumable event handler, or drop the flag. This becomes a "
+    + "build failure in 1.9.";
+  if (typeof process !== "undefined" && process.env && process.env.NODE_ENV === "production") {
+    console.warn(message);
+    return;
+  }
+  console.error(message);
+}
+
 export function getClientRuntimeBootPlan(result: RenderResult): ResuxClientBootPlan {
   const eventNames = collectResumableEventNames(result.html);
   const enhancementTriggers = collectEnhancementTriggers(result.html);
@@ -2882,8 +2901,7 @@ function createDefaultHtmlContext(
 ): RenderHtmlContext {
   const bootPlan = getClientRuntimeBootPlan(result);
   const needsClientRuntime = bootPlan.mode !== "none";
-  const renderedAppHtml = result.html;
-  const pageIslandCss = islandCssForPage(renderedAppHtml, options.vueIslandCss);
+  const pageIslandCss = islandCssForPage(result.html, options.vueIslandCss);
   const { videoCss: _documentVideoCss, ...payloadWithoutVideoCss } = result.payload;
   const payloadObject = pageIslandCss ? { ...payloadWithoutVideoCss, vueIslandCss: pageIslandCss } : payloadWithoutVideoCss;
   const payload = needsClientRuntime
@@ -2902,7 +2920,18 @@ function createDefaultHtmlContext(
     : "";
   // The resume-at-load block is only emitted for a page that carries the marker, so an app that never opts in keeps
   // the previous bootstrap text byte for byte, and its script hash keeps working.
-  const pageResumesAtLoad = renderedAppHtml.includes('data-rx-resume-at-load="true"');
+  //
+  // A marked page whose plan is "none" has no client code to act on the marker: no inline bootstrap, and no runtime
+  // module either. The marker is left out of the HTML so a dead attribute never ships, and the opt-in is reported
+  // instead of dropped in silence. The report is a warning rather than a failed build in 1.8.x, because a patch must
+  // not break a page that built before it; it becomes a build failure in 1.9.
+  let renderedAppHtml = result.html;
+  let pageResumesAtLoad = renderedAppHtml.includes('data-rx-resume-at-load="true"');
+  if (pageResumesAtLoad && bootPlan.mode === "none") {
+    pageResumesAtLoad = false;
+    renderedAppHtml = renderedAppHtml.replace(' data-rx-resume-at-load="true"', "");
+    warnResumeAtLoadWithoutClientWork(result.payload?.route?.path);
+  }
   const resumeBootstrap = bootPlan.mode === "interaction"
     ? getStaticResumeBootstrapSource(bootPlan.deferEnhancements || bootPlan.deferVueIslands, pageResumesAtLoad)
     : "";

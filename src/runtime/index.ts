@@ -5094,8 +5094,10 @@ function collectNativeElementAttributes(
       resolvedRef = value.trim();
     }
     const isViewTransitionAttr = attrName === "data-view-transition" || attrName === "view-transition";
-    if (!isViewTransitionAttr && (value === false || value === null || value === undefined)) continue;
-    if (isViewTransitionAttr && (value === null || value === undefined)) continue;
+    if (value === null || value === undefined) continue;
+    // A false value means "absent" only where the attribute's presence is the value. Everywhere else it is the string
+    // "false", which is what the client patch writes, so both sides agree on what a page gets.
+    if (!isViewTransitionAttr && value === false && isBooleanAttribute(attrName)) continue;
 
     attrs.push(`${attrName}="${escapeAttribute(stringifyAttributeValue(attrName, value))}"`);
   }
@@ -9111,12 +9113,29 @@ function allowsInlineScriptElementForCsp(csp: string): boolean {
   return sources === null || sources.includes("'unsafe-inline'");
 }
 
+// The attributes whose presence is the value. One list, used by the server render, the client patch and the script
+// attribute renderer, because three copies of this rule is how the server and the client came to disagree on `false`.
+const BOOLEAN_ATTRIBUTES = new Set([
+  "allowfullscreen", "async", "autofocus", "autoplay", "capture", "checked", "controls", "default", "defer",
+  "disabled", "disablepictureinpicture", "disableremoteplayback", "download", "formnovalidate", "hidden", "inert",
+  "ismap", "itemscope", "loop", "multiple", "muted", "nomodule", "novalidate", "open", "playsinline", "readonly",
+  "required", "reversed", "selected", "shadowrootclonable", "shadowrootdelegatesfocus", "shadowrootserializable",
+  "webkitdirectory",
+]);
+
+function isBooleanAttribute(name: string): boolean {
+  return BOOLEAN_ATTRIBUTES.has(name.toLowerCase());
+}
+
 const SCRIPT_BOOLEAN_ATTRIBUTES = new Set(["async", "defer", "nomodule"]);
 
 function renderScriptAttributes(attributes: Record<string, unknown>): string {
   return Object.entries(attributes)
     .map(([key, value]) => {
-      if (value === null || value === undefined || value === false) {
+      if (value === null || value === undefined) {
+        return "";
+      }
+      if (value === false && isBooleanAttribute(key)) {
         return "";
       }
       if (SCRIPT_BOOLEAN_ATTRIBUTES.has(key)) {
@@ -10376,6 +10395,7 @@ export function getClientRuntimeSource(options: ClientRuntimeSourceOptions = {})
     clientRuntimePart07,
     JSON.stringify([...unsafeTransitionContainerTags]),
     clientRuntimePart08,
+    `const BOOLEAN_ATTRIBUTES=new Set(${JSON.stringify([...BOOLEAN_ATTRIBUTES])});`,
     clientRuntimePart09,
     clientRuntimeMediaSharedExports,
   ].join("");

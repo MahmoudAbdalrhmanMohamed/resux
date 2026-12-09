@@ -85,7 +85,7 @@ export function getStaticSnapshotSource(): string {
   return [
     '(function(){var e=document.getElementById("' + SNAPSHOT_JSON_ID + '");if(!e)return;var d;try{d=JSON.parse(e.textContent)}catch(_){return}',
     'if(!d||!d.e||d.v!==' + SNAPSHOT_FORMAT + ")return;",
-    "function r(){var c={};for(var i=0;i<d.e.length;i++){var s=d.e[i],v;if(!(s.k in c)){v=void 0;try{var w=localStorage.getItem(s.k);v=w===null?void 0:JSON.parse(w)}catch(_){}c[s.k]=v}v=c[s.k];",
+    "function r(){var c=Object.create(null);for(var i=0;i<d.e.length;i++){var s=d.e[i],v;if(!(s.k in c)){v=void 0;try{var w=localStorage.getItem(s.k);v=w===null?void 0:JSON.parse(w)}catch(_){}c[s.k]=v}v=c[s.k];",
     'var p=s.p.split("."),j;for(j=0;j<p.length;j++){if(v===null||typeof v!=="object"){v=void 0;break}v=v[p[j]]}',
     'if(typeof v!=="string"&&typeof v!=="number"&&typeof v!=="boolean")continue;',
     // One entry with a selector this document cannot parse costs only itself: without this guard the throw would end

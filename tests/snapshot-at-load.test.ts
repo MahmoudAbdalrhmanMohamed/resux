@@ -335,3 +335,47 @@ describe("the block survives the two failure modes a review found", () => {
     ])).toEqual([{ key: "nun-cart", path: "count", target: "#first" }]);
   });
 });
+
+describe("a storage key that names a prototype member is read like any other", () => {
+  const page: ComponentDefinition = defineComponent({
+    id: "snapshot-prototype-key-page",
+    handlers: [],
+    async script() {
+      return {};
+    },
+    template: [{
+      type: "element",
+      tag: "main",
+      attrs: [],
+      events: [],
+      children: [{
+        type: "element",
+        tag: "span",
+        attrs: [{ kind: "static", name: "id", value: "proto-badge" }],
+        events: [],
+        children: [{ type: "text", value: "0" }],
+      }],
+    }],
+  });
+
+  it("reads it instead of treating it as already cached", async () => {
+    const result = await renderApp({
+      page,
+      route: { path: "/cart", params: {}, query: {} },
+      pageMeta: { snapshot: [
+        { key: "constructor", path: "count", target: "#proto-badge" },
+        { key: "toString", path: "count", target: "#proto-badge" },
+      ] },
+    });
+    const html = renderDocument(result, "Cart");
+    localStorage.setItem("constructor", JSON.stringify({ count: 4 }));
+    localStorage.setItem("toString", JSON.stringify({ count: 6 }));
+    document.documentElement.innerHTML = html.replace(/^<!doctype html>/i, "");
+    const program = Array.from(document.querySelectorAll("script"))
+      .find((element) => !element.getAttribute("type") && element.textContent?.includes("localStorage"));
+    new Function(program!.textContent!)();
+
+    // A plain object cache treats both keys as present and reads neither, so the badge would keep the server value.
+    expect(document.getElementById("proto-badge")?.textContent).toBe("6");
+  }, 30000);
+});

@@ -5209,28 +5209,39 @@ function renderRawTextContent(
   locals: Record<string, unknown>,
 ): RawTextContent | undefined {
   const binding = nodes.length === 1 ? nodes[0] : undefined;
-  if (!binding || binding.type !== "interpolation") {
+  if (binding?.type !== "interpolation") {
     return undefined;
   }
   const value = stringifyValue(evaluateExpression(binding.expression, context.scope, locals));
   return { bindingId: binding.bindingId, html: escapeHtml(value) };
 }
 
+// The content of a native element: the html directive wins, then a raw-text element's bare text, then the normal
+// child renderer. The callback keeps the sync and the async renderer on one path.
+function nativeElementContent(
+  tag: string,
+  node: ElementTemplateNode,
+  context: RenderTemplateContext,
+  locals: Record<string, unknown>,
+  renderChildren: () => string | Promise<string>,
+): { children: string | Promise<string>; rawText?: RawTextContent } {
+  if (node.html) {
+    return { children: sanitizeHtml(evaluateExpression(node.html.expression, context.scope, locals)) };
+  }
+  const rawText = RAW_TEXT_CONTENT_TAGS.has(tag) ? renderRawTextContent(node.children, context, locals) : undefined;
+  return rawText ? { children: rawText.html, rawText } : { children: renderChildren() };
+}
+
 function renderNativeElement(node: ElementTemplateNode, context: RenderTemplateContext, locals: Record<string, unknown>): string {
   const attrs = collectNativeElementAttributes(node, context, locals);
   applyActiveLinkAttributes(node, context, locals, attrs);
   const tag = nativeElementTag(node);
-  const rawText = RAW_TEXT_CONTENT_TAGS.has(tag) ? renderRawTextContent(node.children, context, locals) : undefined;
-  let children: string;
-  if (node.html) {
-    children = sanitizeHtml(evaluateExpression(node.html.expression, context.scope, locals));
-  } else if (rawText) {
-    attrs.push(`data-rx-text-host="${context.scopeId}:${rawText.bindingId}"`);
-    children = rawText.html;
-  } else {
-    children = renderTemplateNodes(node.children, context, locals);
+  const content = nativeElementContent(tag, node, context, locals, () => renderTemplateNodes(node.children, context, locals));
+  if (content.rawText) {
+    attrs.push(`data-rx-text-host="${context.scopeId}:${content.rawText.bindingId}"`);
   }
   const attrText = attrs.length > 0 ? ` ${attrs.join(" ")}` : "";
+  const children = content.children as string;
   return `<${tag}${attrText}>${tag === "select" ? markSelectedOption(children, attrText) : children}${closingTag(tag)}`;
 }
 
@@ -5506,17 +5517,18 @@ async function renderNativeElementAsync(
   const attrs = collectNativeElementAttributes(node, context, locals);
   applyActiveLinkAttributes(node, context, locals, attrs);
   const tag = nativeElementTag(node);
-  const rawText = RAW_TEXT_CONTENT_TAGS.has(tag) ? renderRawTextContent(node.children, context, locals) : undefined;
-  let children: string;
-  if (node.html) {
-    children = sanitizeHtml(evaluateExpression(node.html.expression, context.scope, locals));
-  } else if (rawText) {
-    attrs.push(`data-rx-text-host="${context.scopeId}:${rawText.bindingId}"`);
-    children = rawText.html;
-  } else {
-    children = await renderTemplateNodesAsync(node.children, context, renderComponent, locals);
+  const content = nativeElementContent(
+    tag,
+    node,
+    context,
+    locals,
+    () => renderTemplateNodesAsync(node.children, context, renderComponent, locals),
+  );
+  if (content.rawText) {
+    attrs.push(`data-rx-text-host="${context.scopeId}:${content.rawText.bindingId}"`);
   }
   const attrText = attrs.length > 0 ? ` ${attrs.join(" ")}` : "";
+  const children = await content.children;
   return `<${tag}${attrText}>${tag === "select" ? markSelectedOption(children, attrText) : children}${closingTag(tag)}`;
 }
 

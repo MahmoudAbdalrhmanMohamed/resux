@@ -27,6 +27,7 @@ import {
   watchEffect
 } from "../reactivity/index.js";
 import type { ComputedRef, MaybeRefOrGetter, Ref, WatchCallback, WatchOptions, WatchSource, WatchStopHandle } from "../reactivity/index.js";
+import { normalizeSnapshotEntries, renderSnapshotBlock } from "./snapshot.js";
 import {
   getResumeBootstrapData,
   getStaticResumeBootstrapSource,
@@ -169,6 +170,14 @@ export interface PageMeta {
    * serially.
    */
   resumeAtLoad?: boolean;
+  /**
+   * Persisted display values this page wants correct before first paint. Each entry names the storage key, the dot
+   * path inside the stored JSON, and the element that shows it; the element's server-rendered text is the fallback.
+   * Off by default: a page that declares nothing carries no JSON block and no script, and pays zero bytes. This is
+   * for display only, so it boots no component and attaches no handler; a page that needs real resumption sets
+   * `resumeAtLoad` instead.
+   */
+  snapshot?: Array<{ key: string; path: string; target: string }>;
   [key: string]: unknown;
 }
 
@@ -2952,6 +2961,9 @@ function createDefaultHtmlContext(
     renderedAppHtml = stripResumeAtLoadMarker(renderedAppHtml);
     warnResumeAtLoadWithoutClientWork(result.payload?.route?.path);
   }
+  // A page that declares snapshot entries carries them at the end of the body, where every target is already parsed.
+  // The program writes text only, so a stored value can never become markup.
+  const snapshotBlock = renderSnapshotBlock(normalizeSnapshotEntries(result.payload?.pageMeta?.snapshot));
   const resumeBootstrap = bootPlan.mode === "interaction"
     ? getStaticResumeBootstrapSource(bootPlan.deferEnhancements || bootPlan.deferVueIslands, pageResumesAtLoad)
     : "";
@@ -2997,6 +3009,7 @@ function createDefaultHtmlContext(
         ? `<script type="application/json" id="${RESUX_RESUME_BOOT_DATA_ID}">${resumeBootData}</script>`
           + `<script type="module"${nonce ? ` nonce="${escapeAttribute(nonce)}"` : ""}>${resumeBootstrap}</script>`
         : ""),
+    snapshotBlock,
   ];
 
   return {

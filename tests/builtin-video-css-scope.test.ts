@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   defineComponent,
@@ -102,5 +103,14 @@ describe("the video stylesheet is emitted only on pages that render a video", ()
     const payloadMatch = /<script type="application\/json" id="__rx_payload"[^>]*>([\s\S]*?)<\/script>/.exec(html);
     expect(payloadMatch).not.toBeNull();
     expect(payloadMatch?.[1] ?? "").not.toContain(VIDEO_RULE);
+  });
+
+  it("injects the player's stylesheet before the route swap, not after it", () => {
+    const source = readFileSync(new URL("../src/runtime/client-source/part-05.ts", import.meta.url), "utf8");
+    const injectIndex = source.indexOf("ensureRouteVideoStyles(nextPayload");
+    const swapIndex = source.indexOf("preserved=replaceRouteHtml(root,result.html,preserveLayout)");
+    expect(swapIndex).toBeGreaterThan(-1);
+    expect(injectIndex).toBeGreaterThan(-1);
+    expect(injectIndex).toBeLessThan(swapIndex);
   });
 });

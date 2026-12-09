@@ -1025,6 +1025,14 @@ function patchTransitionVisibility(element, shouldHide) {
   return true;
 }
 
+// The attributes whose presence is the value: false removes them, anything else keeps them. Kept explicit and short on
+// purpose, because adding a name here changes what a false value means for it.
+const BOOLEAN_ATTRIBUTES = new Set([
+  "allowfullscreen", "async", "autofocus", "autoplay", "checked", "controls", "default", "defer", "disabled",
+  "formnovalidate", "hidden", "inert", "ismap", "itemscope", "loop", "multiple", "muted", "nomodule", "novalidate",
+  "open", "playsinline", "readonly", "required", "reversed", "selected",
+]);
+
 function applyPatches(scopeId, patches, options = {}) {
   let needsLazyImageActivation = false;
   let needsActiveLinkSync = false;
@@ -1061,7 +1069,13 @@ function applyPatches(scopeId, patches, options = {}) {
           return;
         }
         const isViewTransitionAttr = patch.attr === "data-view-transition" || patch.attr === "view-transition";
-        const removeAttribute = patch.value === "" || (!isViewTransitionAttr && patch.value === "false") || patch.value == null;
+        // Only a real boolean attribute means "absent" when its value is false. Everything else, aria-* included, is a
+        // value: aria-expanded="false" is not the same thing as no aria-expanded, and removing it also loses the
+        // position the attribute had in the tag.
+        const isBooleanAttr = BOOLEAN_ATTRIBUTES.has(String(patch.attr || "").toLowerCase());
+        const removeAttribute = patch.value === ""
+          || (patch.value === "false" && isBooleanAttr && !isViewTransitionAttr)
+          || patch.value == null;
         if (patch.attr === "id") {
           const previousId = element.getAttribute("id");
           const nextId = removeAttribute ? null : String(patch.value);

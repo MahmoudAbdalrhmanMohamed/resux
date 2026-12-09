@@ -175,7 +175,7 @@ describe("View Transitions Types & Detection", () => {
 
         const clientSource = getClientRuntimeSource();
         expect(clientSource).toContain('const isViewTransitionAttr = attrName === "data-view-transition" || attrName === "view-transition";');
-        expect(clientSource).toContain('if (value !== null && value !== undefined && (value !== false || isViewTransitionAttr || !BOOLEAN_ATTRIBUTES.has(String(attrName).toLowerCase())))');
+        expect(clientSource).toContain('if (value !== null && value !== undefined && (!isFalseBooleanAttributeValue(attrName, value) || isViewTransitionAttr))');
       });
     });
 

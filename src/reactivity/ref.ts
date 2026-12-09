@@ -1,9 +1,9 @@
 import { trackEffects, triggerEffects, isTracking, type Dep } from "./effect.js";
 import { reactive, toRaw } from "./reactive.js";
-import type { Ref } from "./types.js";
+import type { Ref, RefShape } from "./types.js";
 import { hasChanged, isObject, ReactiveFlags } from "./utils.js";
 
-class RefImpl<T> implements Ref<T> {
+class RefImpl<T> implements RefShape<T> {
   readonly __v_isRef = true as const;
   private dep?: Dep;
   private _value: T;
@@ -41,7 +41,7 @@ class RefImpl<T> implements Ref<T> {
   }
 }
 
-class ObjectRefImpl<T extends object, K extends keyof T> implements Ref<T[K]> {
+class ObjectRefImpl<T extends object, K extends keyof T> implements RefShape<T[K]> {
   readonly __v_isRef = true as const;
 
   constructor(
@@ -64,7 +64,9 @@ export function ref<T>(value: T): Ref<T> {
   if (isRef(value)) {
     return value as Ref<T>;
   }
-  return new RefImpl(value);
+  // The brand is a type-only symbol that no value carries, so the assertion is where the type and the object
+  // legitimately part company. Vue's own ref() asserts the same way for the same reason.
+  return new RefImpl(value) as unknown as Ref<T>;
 }
 
 export function isRef(value: unknown): value is Ref {
@@ -77,7 +79,8 @@ export function unref<T>(value: T | Ref<T>): T {
 
 export function toRef<T extends object, K extends keyof T>(object: T, key: K, defaultValue?: T[K]): Ref<T[K]> {
   const value = object[key];
-  return isRef(value) ? value as Ref<T[K]> : new ObjectRefImpl(object, key, defaultValue);
+  // Same type-only brand as ref(): an existing ref already carries it, the wrapper needs the assertion.
+  return isRef(value) ? value as Ref<T[K]> : new ObjectRefImpl(object, key, defaultValue) as unknown as Ref<T[K]>;
 }
 
 export function toRefs<T extends object>(object: T): { [K in keyof T]: Ref<T[K]> } {

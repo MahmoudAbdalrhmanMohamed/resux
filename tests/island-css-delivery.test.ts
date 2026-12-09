@@ -66,7 +66,8 @@ describe("island stylesheet in the page head", () => {
     const html = renderDocument(islandPage(["Styled", "Styled"]), "Page", { vueIslandCss: css });
 
     expect(html).toContain('<link rel="stylesheet" href="/__resux/assets/Styled-a1.css">');
-    expect(html.split("/__resux/assets/Styled-a1.css").length - 1).toBe(1);
+    // Once as the head link. The same href also rides in the payload's island CSS map, which is not a second link.
+    expect(html.split('href="/__resux/assets/Styled-a1.css"').length - 1).toBe(1);
     expect(html.indexOf("/__resux/assets/Styled-a1.css")).toBeLessThan(html.indexOf("</head>"));
   });
 

@@ -14,6 +14,20 @@ export interface HalalCheckResult {
   /** Allowlist entries that were not applied, with the reason. */
   allowlistNotes?: Array<{ path: string; reason: string }>;
   explanation?: string;
+  /**
+   * The report format this file was written at. Format 2 always records `requireAuthenticated`, true or false, so a
+   * file at this format that carries no such field was edited after the build: the field cannot be stripped to make
+   * an artifact look like one that never recorded a requirement. A report with no format is format 1, written
+   * before the field existed, and keeps the behaviour it had.
+   */
+  reportFormat?: number;
+  /**
+   * Whether the build required an authenticated report (policy.halalAI.requireAuthenticated or
+   * RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED at build time). It is part of the signed payload, so a start reads
+   * the requirement from the artifact it serves: RESUX_HALAL_ALLOW_UNVERIFIABLE_REPORT is an operator's decision
+   * about an artifact that never recorded a requirement, and it cannot excuse one that did.
+   */
+  requireAuthenticated?: boolean;
   signature?: string;
   createdDate?: string;
   secondOpinion?: {

@@ -530,8 +530,14 @@ function guardReportAtStart(outDir: string, rejection: string): void {
   // artifact carries it and a start enforces it. That is the difference between the operator's escape hatch and a
   // requirement the project set: RESUX_HALAL_ALLOW_UNVERIFIABLE_REPORT excuses an artifact that never recorded a
   // requirement, and cannot excuse one that did. A report written before the field existed records nothing.
+  const reportFormat = typeof report?.reportFormat === "number" ? report.reportFormat : undefined;
+  const declaresCurrentFormat = reportFormat !== undefined && reportFormat >= 2;
   const requirementRecorded = report?.requireAuthenticated === true;
-  const requireAuthenticated = requirementRecorded || requireAuthenticatedFromEnv() || Boolean(secret);
+  // A file at the current format always records the requirement, true or false. A missing field there is not an
+  // older artifact, it is an edited one, and it is refused before any signature question so the escape hatch
+  // cannot excuse it.
+  const requirementMissing = declaresCurrentFormat && typeof report?.requireAuthenticated !== "boolean";
+  const requireAuthenticated = requirementRecorded || requirementMissing || requireAuthenticatedFromEnv() || Boolean(secret);
 
   // A blocked verdict is fatal whatever else is true about the file. It is read from the report itself, before
   // any signature question, so an artifact nothing here can verify is still refused for the verdict it records.
@@ -548,6 +554,13 @@ function guardReportAtStart(outDir: string, rejection: string): void {
     const reasons = Array.isArray(report?.reasons) ? (report?.reasons as unknown[]).map(String).join(", ") : "";
     console.error(
       `\x1b[31m[resux-halal-core] ${rejection}: the Halal report records a blocked build${reasons ? ` (${reasons})` : ""}. A blocked build cannot be served: remove what the policy blocks and rebuild, or restore the artifact the last allowed build wrote.\x1b[0m`,
+    );
+    process.exit(1);
+  }
+
+  if (requirementMissing) {
+    console.error(
+      `\x1b[31m[resux-halal-core] ${rejection}: the Halal report declares format ${reportFormat} and carries no authentication requirement, and a report this framework writes at that format always records one. This file was edited after the build. Rebuild and serve the report that build wrote.\x1b[0m`,
     );
     process.exit(1);
   }

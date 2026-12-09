@@ -35,9 +35,11 @@ export function generateHalalReport(
   const reportToSign: Omit<HalalCheckResult, "signature"> = {
     ...baseReport,
     createdDate,
-    // Written only when the build required authentication, so a report from a build that did not carry the field
-    // keeps the behaviour it had: absent is not the same value as false.
-    ...(recordRequirement ? { requireAuthenticated: true } : {}),
+    // Format 2 records the requirement either way. A file at this format with no requirement field was edited
+    // after the build, which a start refuses whatever RESUX_HALAL_ALLOW_UNVERIFIABLE_REPORT says: stripping the
+    // field must not make an artifact that required authentication look like one that never did.
+    reportFormat: 2,
+    requireAuthenticated: recordRequirement,
   };
 
   const signature = options.requireAuthenticated === true

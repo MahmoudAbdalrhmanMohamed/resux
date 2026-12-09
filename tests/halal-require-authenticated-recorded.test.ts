@@ -85,16 +85,38 @@ describe("the report records that its build required authentication", () => {
     expect(verifyReportSignature({ ...payload, requireAuthenticated: false } as HalalCheckResult, { secret: SECRET })).toBe(false);
   }, 30000);
 
-  it("records nothing for a build that did not require authentication", async () => {
+  it("records the requirement as false for a build that did not require authentication", async () => {
     generateHalalReport(scanProject(tempDir), { projectType: "website" }, outDir, {
       requireAuthenticated: false,
       recordAuthenticationRequirement: false,
     });
 
     const onDisk = JSON.parse(await readFile(reportPath(), "utf8")) as HalalCheckResult;
-    expect(onDisk.requireAuthenticated).toBeUndefined();
-    expect("requireAuthenticated" in onDisk).toBe(false);
+    // The current format records the requirement either way, so a missing field is an edited file rather than an
+    // artifact that did not require authentication.
+    expect(onDisk.reportFormat).toBe(2);
+    expect(onDisk.requireAuthenticated).toBe(false);
   }, 30000);
+
+  it("refuses a current-format report whose requirement field was stripped, whatever the flag says", async () => {
+    // The reviewer's case: the field is removed from an HMAC report this process cannot check, and the operator's
+    // escape hatch is set. The artifact declares the current format, so the missing field is the signal.
+    await writeReport(reportBody({ reportFormat: 2 }));
+    process.env[FLAG] = "true";
+
+    expect(() => enforcePreviewGuard(outDir)).toThrow(ExitCalled);
+    const errors = logged(vi.mocked(console.error));
+    expect(errors).toContain("declares format 2");
+    expect(errors).toContain("edited after the build");
+    expect(logged(vi.mocked(console.warn))).not.toContain("cannot be verified");
+  });
+
+  it("still refuses a stripped field when the flag is not set either", async () => {
+    await writeReport(reportBody({ reportFormat: 2 }));
+
+    expect(() => enforcePreviewGuard(outDir)).toThrow(ExitCalled);
+    expect(logged(vi.mocked(console.error))).toContain("declares format 2");
+  });
 
   it("refuses a report that records the requirement when start has no secret, even with the escape hatch set", async () => {
     await writeReport(reportBody({ requireAuthenticated: true }));
@@ -109,7 +131,9 @@ describe("the report records that its build required authentication", () => {
     expect(logged(vi.mocked(console.warn))).not.toContain("cannot be verified");
   });
 
-  it("serves an artifact that records nothing, as it did before the field existed", async () => {
+  it("serves a format-1 artifact that records nothing, as it did before the field existed", async () => {
+    // No reportFormat and no requirement: a report written before either field existed. Older artifacts keep the
+    // behaviour they had, which is the compatibility this change promises.
     await writeReport(reportBody());
     process.env[FLAG] = "true";
 

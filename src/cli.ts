@@ -235,6 +235,8 @@ interface LoadedManifest {
   layouts: Record<string, ComponentDefinition>;
   modules: Record<string, string>;
   vueIslands: Record<string, string>;
+  /** Stylesheet files each Vue island's own module imports, so the page head can link them. */
+  vueIslandCss?: Record<string, string[]>;
   resuxPlugins?: ResuxPlugin[];
   plugins?: ResuxPlugin[];
   clientPlugins?: ClientPluginManifestRecord[];
@@ -3711,6 +3713,7 @@ async function handleRequest(
       await renderDocumentAsync(normalizedRendered, "Resux App", {
         runtimeClientSrc: options.dev ? null : manifest.runtimeClientSrc,
         devReload: options.dev,
+        vueIslandCss: manifest.vueIslandCss,
         hooks: options.hooks ?? options.buildOptions?.hooks,
       }),
     );
@@ -3875,6 +3878,7 @@ async function serveErrorDocument(
           renderDocument(normalizedRendered, statusMessage, {
             devReload: options.dev,
             runtimeClientSrc: options.dev ? null : manifest.runtimeClientSrc,
+            vueIslandCss: manifest.vueIslandCss,
           }),
         ),
       );

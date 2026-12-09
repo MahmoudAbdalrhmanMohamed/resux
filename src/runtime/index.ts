@@ -781,6 +781,11 @@ export interface RenderHtmlContext {
 
 export interface RenderDocumentOptions {
   devReload?: boolean;
+  /**
+   * Stylesheet files each Vue island's own module imports, from the build manifest. A page that renders an island
+   * links them in the head, so the island is styled before its script runs.
+   */
+  vueIslandCss?: Record<string, string[]>;
   isStatic?: boolean;
   nonce?: string;
   csp?: string;
@@ -2568,6 +2573,25 @@ function collectEnhancementTriggers(html: string): ClientEnhancementTrigger[] {
   ));
 }
 
+// An island's scoped styles belong to the island's module, so nothing in the page's CSS covers them and the island's
+// client module never imports them. The build records each island's stylesheet files; a page that renders that island
+// links them in the head, once per file and in the order the islands appear, so the styles are there before the island
+// script runs.
+function renderVueIslandStyles(html: string, islandCss?: Record<string, string[]>): string[] {
+  if (!islandCss) {
+    return [];
+  }
+  const files: string[] = [];
+  for (const tag of collectHtmlTagsWithAttribute(html, "data-rx-vue-island")) {
+    const name = readHtmlAttribute(tag, "data-rx-vue-island");
+    if (!name) continue;
+    for (const file of islandCss[name] ?? []) {
+      if (!files.includes(file)) files.push(file);
+    }
+  }
+  return files.map((file) => `<link rel="stylesheet" href="${escapeAttribute(file)}">`);
+}
+
 function collectVueIslandTriggers(html: string): ClientEnhancementTrigger[] {
   return collectHtmlTagsWithAttribute(html, "data-rx-vue-island").map((tag) =>
     normalizeEnhancementTrigger(readHtmlAttribute(tag, "data-rx-vue-trigger"), "immediate")
@@ -3085,6 +3109,7 @@ function createDefaultHtmlContext(
     ...(hasExplicitViewport ? [] : ['<meta name="viewport" content="width=device-width, initial-scale=1">']),
     renderHead(mergedHead, { nonce, csp }),
     getBuiltinFrameworkStyles(nonce),
+    ...renderVueIslandStyles(renderedAppHtml, options.vueIslandCss),
   ];
 
   const bodyElements: string[] = [

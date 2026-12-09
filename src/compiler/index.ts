@@ -778,6 +778,7 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
 
     let runtimeClientSrc: string | undefined;
     let entrySrc: Record<string, string> | undefined;
+    let islandCss: Record<string, string[]> | undefined;
     if (buildOptions.vite === "dev") {
       await writeViteClientRuntime(absoluteOut, packageRegistry);
       await hooks.callHook("vite:compiled", { outDir: absoluteOut, dev: true });
@@ -795,6 +796,7 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
       );
       runtimeClientSrc = clientAssets.runtimeClientSrc;
       entrySrc = clientAssets.entrySrc;
+      islandCss = clientAssets.islandCss;
       await writeClientEnhancementManifests(absoluteOut, clientEnhancements, entrySrc, clientEnhancementPackages);
       await hooks.callHook("vite:compiled", { outDir: absoluteOut, dev: false });
     }
@@ -825,7 +827,7 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
     await hooks.callHook("build:manifest", { manifest: runtimeArtifacts.manifest as Record<string, unknown>, outDir: absoluteOut });
     await writeFile(
       path.join(absoluteOut, "server", "manifest.mjs"),
-      createServerManifestSource(routes, components, layouts, plugins, middleware, serverMiddleware, serverHandlers, vueIslands, app, error, runtimeConfig, buildOptions, absoluteRoot, runtimeClientSrc, entrySrc),
+      createServerManifestSource(routes, components, layouts, plugins, middleware, serverMiddleware, serverHandlers, vueIslands, app, error, runtimeConfig, buildOptions, absoluteRoot, runtimeClientSrc, entrySrc, islandCss),
       "utf8"
     );
     await writeGeneratedArtifacts(absoluteOut, runtimeArtifacts, buildOptions.vite === "dev", absoluteRoot);
@@ -1204,6 +1206,11 @@ async function buildClientAssets(
   // the page's CSS and its client module never imports them, so without this record the page cannot emit them and the
   // island renders unstyled until something else happens to load that file.
   const emittedIslandCss: Record<string, string[]> = {};
+  // Every stylesheet the client build writes, and every one some entry says it imports. A stylesheet in the first set
+  // and not the second is one nothing loads: it is on disk, it is in no page, and the island it belongs to renders
+  // unstyled with no error anywhere.
+  const emittedCssAssets = new Set<string>();
+  const referencedCssAssets = new Set<string>();
   // Chunks the bundler built only from installed packages, with the hash of their bytes. The Halal built-output
   // scan reads this to tell dependency code from code the project wrote. The origin comes from the bundler's own
   // module list for each chunk, not from a file path in the output.
@@ -1270,6 +1277,13 @@ async function buildClientAssets(
           name: "resux:record-hashed-entries",
           generateBundle(_options: unknown, bundle: Record<string, { type: string; isEntry?: boolean; name?: string; fileName: string; code?: string; moduleIds?: string[]; modules?: Record<string, unknown> }>) {
             for (const chunk of Object.values(bundle)) {
+              if (chunk.type === "asset" && typeof chunk.fileName === "string" && chunk.fileName.endsWith(".css")) {
+                emittedCssAssets.add(chunk.fileName);
+              }
+              if (chunk.type === "chunk") {
+                const imported = (chunk as { viteMetadata?: { importedCss?: Set<string> } }).viteMetadata?.importedCss;
+                for (const file of imported ?? []) referencedCssAssets.add(file);
+              }
               if (chunk.type === "chunk" && chunk.isEntry && chunk.name && chunk.name !== "runtime-client") {
                 emittedEntries[chunk.name] = `/__resux/${chunk.fileName}`;
                 if (chunk.name.startsWith("vue-islands/")) {
@@ -1324,6 +1338,13 @@ async function buildClientAssets(
       await hooks.callHook("vite:extendConfig", { config: viteConfig, dev: false });
     }
     await viteBuild(viteConfig as Parameters<typeof viteBuild>[0]);
+    const unreferencedCss = [...emittedCssAssets].filter((file) => !referencedCssAssets.has(file));
+    if (unreferencedCss.length > 0) {
+      throw new Error(
+        `[resux] these stylesheets were built but no entry references them, so nothing would load them: ` +
+        `${unreferencedCss.sort().join(", ")}. An island's styles must reach the page through its own module import.`
+      );
+    }
     await writeDependencyChunkManifest(outDir, dependencyChunks);
     // The fixed name stays as a thin re-import of the hashed file: pages cached by an earlier release
     // keep working, and old HTML plus fresh HTML share one runtime instance instead of evaluating two.
@@ -1345,6 +1366,9 @@ async function buildClientAssets(
     return { runtimeClientSrc, entrySrc: emittedEntries, islandCss: emittedIslandCss };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    if (message.startsWith("[resux]")) {
+      throw error;
+    }
     throw new Error(`Vite client build failed. Ensure vite is installed. ${message}`);
   } finally {
     await rm(inputRoot, { recursive: true, force: true });
@@ -4346,7 +4370,8 @@ function createServerManifestSource(
   buildOptions: BuildOptions = {},
   appRoot = process.cwd(),
   runtimeClientSrc?: string,
-  entrySrc?: Record<string, string>
+  entrySrc?: Record<string, string>,
+  islandCss?: Record<string, string[]>
 ): string {
   const entryUrl = (kind: "handlers" | "plugins" | "middleware" | "vue-islands", name: string): string =>
     entrySrc?.[`${kind}/${name}`] ?? `/__resux/${kind}/${name}.mjs`;
@@ -4367,6 +4392,12 @@ function createServerManifestSource(
     .join(",\n");
   const vueIslandEntries = vueIslands
     .map((island) => `${JSON.stringify(island.name)}: ${JSON.stringify(entryUrl("vue-islands", island.name))}`)
+    .join(",\n");
+  // The stylesheet files each island's own module imports, kept beside the entry URLs rather than inside them: the
+  // client payload carries the entry URL per island and has no use for a CSS path, while the document head needs the
+  // CSS and not the URL.
+  const vueIslandCssEntries = Object.entries(islandCss ?? {})
+    .map(([name, files]) => `${JSON.stringify(name)}: ${JSON.stringify(files)}`)
     .join(",\n");
   const pluginEntries = serverPlugins
     .map((plugin) => plugin.id)
@@ -4456,6 +4487,9 @@ ${moduleEntries}
 };
 export const vueIslands = {
 ${vueIslandEntries}
+};
+export const vueIslandCss = {
+${vueIslandCssEntries}
 };
 export const resuxPlugins = [
 ${pluginEntries}

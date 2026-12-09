@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   defineComponent,
   getBuiltinFrameworkStyleSource,
-  getClientRuntimeMediaSource,
+  getClientRuntimeSource,
   getVideoStyleSource,
   renderApp,
   renderDocument,
@@ -87,9 +87,20 @@ describe("the video stylesheet is emitted only on pages that render a video", ()
     expect(getVideoStyleCspHash()).not.toBe(getBuiltinStyleCspHash());
   });
 
-  it("the media runtime carries the video rules so a client-side navigation can inject them", () => {
-    const media = getClientRuntimeMediaSource();
-    expect(media).toContain(VIDEO_RULE);
-    expect(media).toContain("data-rx-video-css");
+  it("the route payload carries the video rules so a client-side navigation can inject them", async () => {
+    const videoResult = await renderApp({ page: videoPage(), route: { path: "/video", params: {}, query: {} } });
+    expect(String(videoResult.payload.videoCss)).toContain(VIDEO_RULE);
+    const plainResult = await renderApp({ page: plainPage(), route: { path: "/plain", params: {}, query: {} } });
+    expect(plainResult.payload.videoCss).toBeUndefined();
+    expect(getClientRuntimeSource()).toContain("ensureRouteVideoStyles");
+    expect(getClientRuntimeSource()).toContain("data-rx-video-css");
+  });
+
+  it("the document's own payload does not repeat the stylesheet it already carries inline", async () => {
+    const result = await renderApp({ page: videoPage(), route: { path: "/video", params: {}, query: {} } });
+    const html = renderDocument(result, "Video");
+    const payloadMatch = /<script type="application\/json" id="__rx_payload"[^>]*>([\s\S]*?)<\/script>/.exec(html);
+    expect(payloadMatch).not.toBeNull();
+    expect(payloadMatch?.[1] ?? "").not.toContain(VIDEO_RULE);
   });
 });

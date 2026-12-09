@@ -726,6 +726,7 @@ export interface ResuxPayload {
   vueIslands?: Record<string, string>;
   /** The stylesheet files of the islands this page renders, so a client navigation can link them before mounting. */
   vueIslandCss?: Record<string, string[]>;
+  videoCss?: string;
   config?: RuntimeConfig;
   plugins?: ClientPluginManifestRecord[];
   middleware?: ClientRouteMiddlewareManifestRecord[];
@@ -2861,7 +2862,8 @@ function createDefaultHtmlContext(
   const needsClientRuntime = bootPlan.mode !== "none";
   const renderedAppHtml = result.html;
   const pageIslandCss = islandCssForPage(renderedAppHtml, options.vueIslandCss);
-  const payloadObject = pageIslandCss ? { ...result.payload, vueIslandCss: pageIslandCss } : result.payload;
+  const { videoCss: _documentVideoCss, ...payloadWithoutVideoCss } = result.payload;
+  const payloadObject = pageIslandCss ? { ...payloadWithoutVideoCss, vueIslandCss: pageIslandCss } : payloadWithoutVideoCss;
   const payload = needsClientRuntime
     ? escapeJsonForHtml(JSON.stringify(payloadObject))
     : "";
@@ -8323,6 +8325,11 @@ export async function renderAppAsync(options: RenderAppOptions): Promise<RenderR
   if (renderedIslandCss) {
     payload.vueIslandCss = renderedIslandCss;
   }
+  // The media player's stylesheet travels with the route payload, so a client-side navigation to a page that renders
+  // a video carries the rules it needs without putting them in a chunk every media page downloads.
+  if (pageRendersVideo(html)) {
+    payload.videoCss = getVideoStyleSource();
+  }
   if (options.error) {
     payload.error = options.error;
   }
@@ -10087,7 +10094,6 @@ export function getClientRuntimeSource(options: ClientRuntimeSourceOptions = {})
 export function getClientRuntimeMediaSource(): string {
   return [
     'import { dispatchManagedEvent, escapeHtml, escapeAttribute, isManagedMediaDebugEnabled, logManagedMediaDebug, managedPageLoadReady, RESUX_LAZY_PLACEHOLDER_SRC, RESUX_DEFAULT_PLACEHOLDER_SRC } from "./runtime-client.mjs";\n\n',
-    `const __RESUX_VIDEO_CSS__ = ${JSON.stringify(getVideoStyleSource())};\n\n`,
     clientRuntimeMediaBody,
     clientRuntimeMediaInstall,
   ].join("");

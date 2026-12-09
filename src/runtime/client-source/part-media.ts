@@ -12,28 +12,6 @@ const initializedVideoControlShells = new WeakSet();
 const managedVideoControlSyncByShell = new WeakMap();
 const managedVideoControlCleanupByShell = new WeakMap();
 const managedVideoControlShells = new Set();
-const MANAGED_VIDEO_STYLE_SELECTOR = "style[data-rx-video-css='true']";
-
-// The player's stylesheet is not in the built-in style block, so a page reached by a client-side navigation has to
-// get it here. This chunk is the one that already ships for media, so the bytes ride along with the code that needs
-// them and pages without media never see either.
-function ensureManagedVideoStyles(root = document) {
-  if (!root || !root.querySelector || !root.querySelector('[data-rx-video-shell="true"]')) {
-    return;
-  }
-  if (document.querySelector(MANAGED_VIDEO_STYLE_SELECTOR)) {
-    return;
-  }
-  const style = document.createElement("style");
-  style.setAttribute("data-rx-video-css", "true");
-  const nonceHost = document.querySelector("style[nonce]");
-  const nonce = nonceHost ? nonceHost.getAttribute("nonce") : "";
-  if (nonce) {
-    style.setAttribute("nonce", nonce);
-  }
-  style.textContent = __RESUX_VIDEO_CSS__;
-  document.head.appendChild(style);
-}
 let managedVideoFullscreenListenersReady = false;
 
 function activateDeferredLazyMedia(root = document) {
@@ -695,7 +673,6 @@ function initializeManagedVideoControls(root = document) {
   if (!shells.length) {
     return;
   }
-  ensureManagedVideoStyles(root);
   shells.forEach((shell) => {
     if (initializedVideoControlShells.has(shell)) {
       const existingVideo = shell.querySelector ? shell.querySelector("video[data-resux-media='video']") : null;

@@ -1,5 +1,24 @@
+
 // Client runtime source, part 5 of 9. Concatenated by getClientRuntimeSource() in ../index.ts.
 export const clientRuntimePart05 = String.raw`
+
+// The player's stylesheet is not in the built-in style block. A page that renders a video carries it inline in the
+// head; a page reached by a client-side navigation gets it from the route payload, the same place the island
+// stylesheets come from. It is injected before the new content is swapped in, so no frame can paint the player
+// without its rules.
+function ensureRouteVideoStyles(css,html){
+  if(!css||typeof document==="undefined")return;
+  const incoming=typeof html==="string"&&html.indexOf('data-rx-video-shell="true"')!==-1;
+  if(!incoming&&!document.querySelector('[data-rx-video-shell="true"]'))return;
+  if(document.querySelector('style[data-rx-video-css="true"]'))return;
+  const style=document.createElement("style");
+  style.setAttribute("data-rx-video-css","true");
+  const nonceHost=document.querySelector("style[nonce]");
+  const nonce=nonceHost?nonceHost.getAttribute("nonce"):"";
+  if(nonce)style.setAttribute("nonce",nonce);
+  style.textContent=css;
+  document.head.appendChild(style);
+}
 function dispatchManagedEvent(target, name, detail = {}) {
   if (!target || typeof target.dispatchEvent !== "function") {
     return;
@@ -358,6 +377,7 @@ async function navigateTo(target,options={}){
     const serverGlobalState=Object.assign({},nextPayload?.globalState||{});
     const performSwap = () => {
       if(transitionToken!==routeTransitionToken)return;
+      ensureRouteVideoStyles(nextPayload&&nextPayload.videoCss,result.html);
       preserved=replaceRouteHtml(root,result.html,preserveLayout);
       globalThis.__RESUX__=mergeClientGlobalState(mergePersistentLayoutPayload(previousPayload,nextPayload,preserved.scopeIds));
     };

@@ -758,6 +758,9 @@ export interface RouteRecord {
   match(pathname: string): Record<string, string> | null;
 }
 
+/** Renders one Vue island to HTML on the server from its serialized props. */
+export type VueIslandRenderer = (props: Record<string, unknown>) => Promise<string>;
+
 export interface RenderAppOptions {
   app?: ComponentDefinition;
   page: ComponentDefinition;
@@ -768,6 +771,12 @@ export interface RenderAppOptions {
   layouts?: Record<string, ComponentDefinition>;
   modules?: Record<string, string>;
   vueIslands?: Record<string, string>;
+  /**
+   * Server renderers of the Vue islands, by island name, from the build manifest. An island with a renderer is
+   * rendered on the server and hydrated in the browser; an island without one, or marked client-only, is served as
+   * an empty container exactly as before.
+   */
+  vueIslandRenderers?: Record<string, VueIslandRenderer>;
   /** The stylesheet closure of each island, so the client can link a page's island CSS after a client navigation. */
   vueIslandCss?: Record<string, string[]>;
   runtimeConfig?: RuntimeConfig;
@@ -892,6 +901,7 @@ interface RenderTemplateContext {
   /** The source file of the component being rendered, for warnings that should name where to look. */
   componentFile?: string;
   styleScopeId?: string;
+  vueIslandRenderers?: Record<string, VueIslandRenderer>;
   route: RouteContext;
   runtimeConfig: RuntimeConfig;
   components: Record<string, ComponentDefinition>;
@@ -7845,6 +7855,7 @@ function renderVueIslandMarkup(
   context: RenderTemplateContext,
   locals: Record<string, unknown>,
   fallbackHtml: string,
+  renderedHtml?: string,
 ): string {
   const name = resolveVueIslandName(node, context, locals);
   const props = resolveVueIslandProps(node, context, locals);
@@ -7855,7 +7866,47 @@ function renderVueIslandMarkup(
     );
   }
   const scopeAttr = context.styleScopeId ? ` ${context.styleScopeId}=""` : "";
-  return `<div${scopeAttr} data-rx-vue-island="${escapeAttribute(name)}" data-rx-vue-trigger="${escapeAttribute(trigger)}" data-rx-vue-props="${escapeAttribute(JSON.stringify(props))}">${fallbackHtml}</div>`;
+  const open = `<div${scopeAttr} data-rx-vue-island="${escapeAttribute(name)}" data-rx-vue-trigger="${escapeAttribute(trigger)}" data-rx-vue-props="${escapeAttribute(JSON.stringify(props))}"`;
+  if (renderedHtml === undefined) {
+    return `${open}>${fallbackHtml}</div>`;
+  }
+  // The container holds the island's own server-rendered markup, which the browser hydrates. The children stay
+  // fallback-only, as documented: they are kept beside the container and never reach the island's slot, and the
+  // loader removes them once the island has hydrated. A template element is inert, so they paint nothing.
+  const fallback = fallbackHtml.trim().length > 0 ? `<template data-rx-vue-fallback>${fallbackHtml}</template>` : "";
+  return `${open} data-rx-vue-ssr>${renderedHtml}</div>${fallback}`;
+}
+
+function isVueIslandClientOnly(node: ElementTemplateNode): boolean {
+  const attr = node.attrs.find((candidate) => candidate.name === "client-only" || candidate.name === "clientOnly");
+  if (!attr) return false;
+  if (attr.kind === "static") return attr.value !== "false";
+  return true;
+}
+
+// Server-renders the island when the build produced a renderer for it. The island is served as today (container with
+// its children, no server markup) when it is marked client-only, when its trigger is "interaction" (the children are
+// the click target before the island exists, so they must stay visible), when this build has no renderer for it, and
+// when the render throws: a page must not fail because an island could not be rendered ahead of time.
+async function renderVueIslandOnServer(
+  node: ElementTemplateNode,
+  context: RenderTemplateContext,
+  locals: Record<string, unknown>,
+): Promise<string | undefined> {
+  if (isVueIslandClientOnly(node)) return undefined;
+  const name = resolveVueIslandName(node, context, locals);
+  const render = context.vueIslandRenderers?.[name];
+  if (!render) return undefined;
+  if (resolveVueIslandTrigger(node, context, locals) === "interaction") return undefined;
+  const props = resolveVueIslandProps(node, context, locals);
+  try {
+    return await render(props);
+  } catch (error) {
+    console.warn(
+      `[resux] <VueIsland name="${name}"> could not be rendered on the server and is served client-only: ${error instanceof Error ? error.message : String(error)}. Mark it client-only to silence this.`,
+    );
+    return undefined;
+  }
 }
 
 function renderVueIsland(
@@ -7883,7 +7934,7 @@ async function renderVueIslandAsync(
     renderComponent,
     locals,
   );
-  return renderVueIslandMarkup(node, context, locals, fallbackHtml);
+  return renderVueIslandMarkup(node, context, locals, fallbackHtml, await renderVueIslandOnServer(node, context, locals));
 }
 
 function appendStyleScopeAttribute(attrs: string[], styleScopeId?: string): void {
@@ -8090,7 +8141,8 @@ export class AsyncResuxRenderer {
     private readonly pageMeta: PageMeta = {},
     private readonly runtimeConfig: RuntimeConfig = { public: {} },
     private readonly dev = false,
-    private readonly requestHeaders: Record<string, string> = {}
+    private readonly requestHeaders: Record<string, string> = {},
+    private readonly vueIslandRenderers: Record<string, VueIslandRenderer> = {}
   ) {
     this.resuxApp = createResuxApp(route, modules, runtimeConfig);
   }
@@ -8157,6 +8209,7 @@ export class AsyncResuxRenderer {
         moduleId: definition.id,
         componentFile: definition.file,
         styleScopeId: definition.styleScopeId,
+        vueIslandRenderers: this.vueIslandRenderers,
         route: this.route,
         runtimeConfig: this.runtimeConfig,
         components: this.components,
@@ -8305,7 +8358,8 @@ export async function renderAppAsync(options: RenderAppOptions): Promise<RenderR
     pageMeta,
     runtimeConfig,
     options.dev === true,
-    normalizeRequestHeaders(options.requestHeaders)
+    normalizeRequestHeaders(options.requestHeaders),
+    options.vueIslandRenderers ?? {}
   );
 
   // An error page reads the error it is rendered for through useError(). The error belongs to this render, so it is

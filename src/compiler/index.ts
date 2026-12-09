@@ -8,6 +8,7 @@ import { NodeTypes, parse as parseTemplate, type AttributeNode, type DirectiveNo
 import { compileStyle, parse as parseSfc, type SFCStyleBlock } from "@vue/compiler-sfc";
 import vuePlugin from "@vitejs/plugin-vue";
 import ts from "typescript";
+import { describeIslandBrowserGlobalReads } from "./islandBrowserGlobals.js";
 import { collectH3ExportNames, warnUnsupportedHelperGlobals } from "./serverHelperDiagnostics.js";
 import { build as viteBuild, type Plugin } from "vite";
 import { collectEmittedAssetNames, findUnhashedClientAssets } from "./hashed-assets.js";
@@ -728,6 +729,19 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
       await writeFile(path.join(islandEntryDir, `${island.name}.mjs`), createVueIslandClientSource(island, islandEntryDir), "utf8");
     }
 
+    // The server half of each island exists only in a bundled server build: the manifest of any other build is
+    // imported by Node as it is, and Node cannot import a .vue file.
+    const serverRendersIslands = buildOptions.server === "bundle" && buildOptions.vite !== "dev";
+    if (serverRendersIslands && vueIslands.length > 0) {
+      const islandServerDir = path.join(absoluteOut, "server", "vue-islands");
+      await mkdir(islandServerDir, { recursive: true });
+      for (const island of vueIslands) {
+        await writeFile(path.join(islandServerDir, `${island.name}.mjs`), createVueIslandServerSource(island, islandServerDir), "utf8");
+        const globalsWarning = describeIslandBrowserGlobalReads(island.name, island.file, await readFile(island.file, "utf8"));
+        if (globalsWarning) console.warn(globalsWarning);
+      }
+    }
+
     const importDirs = unique([
       path.join(absoluteRoot, "composables"),
       path.join(absoluteRoot, "utils"),
@@ -833,11 +847,12 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
     });
 
     await hooks.callHook("build:manifest", { manifest: runtimeArtifacts.manifest as Record<string, unknown>, outDir: absoluteOut });
-    await writeFile(
+    const writeServerManifest = (serverIslands: VueIslandRecord[]) => writeFile(
       path.join(absoluteOut, "server", "manifest.mjs"),
-      createServerManifestSource(routes, components, layouts, plugins, middleware, serverMiddleware, serverHandlers, vueIslands, app, error, runtimeConfig, buildOptions, absoluteRoot, runtimeClientSrc, entrySrc, islandCss),
+      createServerManifestSource(routes, components, layouts, plugins, middleware, serverMiddleware, serverHandlers, serverIslands, vueIslands, app, error, runtimeConfig, buildOptions, absoluteRoot, runtimeClientSrc, entrySrc, islandCss),
       "utf8"
     );
+    await writeServerManifest(serverRendersIslands ? vueIslands : []);
     await writeGeneratedArtifacts(absoluteOut, runtimeArtifacts, buildOptions.vite === "dev", absoluteRoot);
     await hooks.callHook("prepare:types", {
       outDir: absoluteOut,
@@ -850,7 +865,21 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
     });
 
     if (buildOptions.server === "bundle") {
-      await buildServerBundle(absoluteRoot, absoluteOut);
+      try {
+        await buildServerBundle(absoluteRoot, absoluteOut, vueIslands.length > 0);
+      } catch (error) {
+        // Islands are a progressive enhancement, so an app whose islands cannot be compiled for the server still
+        // builds and serves every island client-only, exactly as it did before server rendering existed.
+        if (!serverRendersIslands) throw error;
+        if ((error as { resuxUnsupportedAssetQuery?: boolean } | null)?.resuxUnsupportedAssetQuery) throw error;
+        if (!isIslandServerBuildFailure(error, vueIslands, absoluteOut)) throw error;
+        const names = vueIslands.map((island) => island.name).join(", ");
+        console.warn(
+          `[resux] Warning: the Vue islands could not be compiled for the server, so every island (${names}) is served client-only and nothing is server rendered. ${error instanceof Error ? error.message : String(error)}`,
+        );
+        await writeServerManifest([]);
+        await buildServerBundle(absoluteRoot, absoluteOut, false);
+      }
     }
 
     await hooks.callHook("build:done", { appRoot: absoluteRoot, outDir: absoluteOut, mode });
@@ -1109,14 +1138,44 @@ function serverAssetQueryGuard(): Plugin {
   };
 }
 
-async function buildServerBundle(root: string, outDir: string): Promise<void> {
+/**
+ * Whether a failed server bundle build is the islands' doing. Only a failure the bundler reports at an island's own
+ * file, or at the entry generated for it, degrades to client-only; anything else (a broken handler, a bad asset query,
+ * a module an island imports) is still a failed build, because silently serving a page without server rendering is
+ * better than not building, but silently dropping an API route is not.
+ */
+function isIslandServerBuildFailure(error: unknown, islands: VueIslandRecord[], outDir: string): boolean {
+  const candidate = error as { id?: unknown; loc?: { file?: unknown }; message?: unknown } | null;
+  const places = [candidate?.id, candidate?.loc?.file, candidate?.message]
+    .filter((value): value is string => typeof value === "string")
+    .map((value) => normalizePath(value));
+  // The bundler reports a path either absolute or relative to the working directory, so both forms count.
+  const forms = (value: string): string[] => {
+    const relative = path.relative(process.cwd(), value);
+    return relative ? [normalizePath(value), normalizePath(relative)] : [normalizePath(value)];
+  };
+  const needles = [
+    ...forms(path.join(outDir, "server", "vue-islands")),
+    ...islands.flatMap((island) => forms(island.file))
+  ];
+  return places.some((place) => needles.some((needle) => place.includes(needle)));
+}
+
+async function buildServerBundle(root: string, outDir: string, compilesVueIslands = false): Promise<void> {
   try {
     await viteBuild({
       root,
       configFile: false,
       publicDir: false,
       appType: "custom",
-      plugins: [serverAssetQueryGuard()],
+      // An app with islands compiles their .vue files for the server too; an app without any builds exactly as before.
+      plugins: compilesVueIslands ? [serverAssetQueryGuard(), vuePlugin()] : [serverAssetQueryGuard()],
+      // An island compiles for the server through the same resolvers the browser build uses, or its markup differs
+      // between the two: the browser build serves assets under /__resux/ and resolves "vue", "@" and "~" itself, so the
+      // server build does the same. Left alone for an app without islands, whose output must not change.
+      ...(compilesVueIslands
+        ? { base: "/__resux/", resolve: { alias: { vue: require.resolve("vue"), "@": normalizePath(root), "~": normalizePath(root) } } }
+        : {}),
       clearScreen: false,
       logLevel: "warn",
       build: {
@@ -4572,14 +4631,31 @@ function createComponentModuleSource(options: {
 function createVueIslandClientSource(island: VueIslandRecord, entryDir: string): string {
   const componentImport = relativeImportPath(entryDir, island.file);
   return [
-    `import { createApp } from "vue";`,
+    `import { createApp, createSSRApp } from "vue";`,
     `import Component from ${JSON.stringify(componentImport)};`,
     `export function mount(el, props = {}) {`,
-    `  const app = createApp(Component, props);`,
+    `  // A container the server rendered the island into is hydrated: the markup is adopted, not rebuilt. Any other`,
+    `  // container is client-only (marked so, or served by a build without a server renderer) and is mounted into.`,
+    `  const hydrate = el.hasAttribute("data-rx-vue-ssr");`,
+    `  const app = (hydrate ? createSSRApp : createApp)(Component, props);`,
     `  app.mount(el);`,
     `  return app;`,
     `}`,
     `export default { mount };`
+  ].join("\n");
+}
+
+// The server half of an island: renders the same component to HTML from the same serialized props the browser
+// hydrates with. Built into the server bundle only, so a build without one serves the island client-only.
+function createVueIslandServerSource(island: VueIslandRecord, entryDir: string): string {
+  const componentImport = relativeImportPath(entryDir, island.file);
+  return [
+    `import { createSSRApp } from "vue";`,
+    `import { renderToString } from "vue/server-renderer";`,
+    `import Component from ${JSON.stringify(componentImport)};`,
+    `export default function render(props = {}) {`,
+    `  return renderToString(createSSRApp(Component, props));`,
+    `}`
   ].join("\n");
 }
 
@@ -4596,6 +4672,7 @@ function createServerManifestSource(
   middleware: CompiledMiddleware[],
   serverMiddleware: CompiledServerMiddleware[],
   serverHandlers: ServerHandlerRecord[],
+  serverRenderedIslands: VueIslandRecord[],
   vueIslands: VueIslandRecord[],
   app?: CompiledComponent,
   error?: CompiledComponent,
@@ -4617,6 +4694,11 @@ function createServerManifestSource(
   const pluginImports = serverPlugins.map((plugin) => `import ${plugin.id} from "./resux-plugins/${plugin.id}.mjs${importSuffix}";`).join("\n");
   const middlewareImports = serverRouteMiddleware.map((entry) => `import ${entry.id} from "./resux-middleware/${entry.id}.mjs${importSuffix}";`).join("\n");
   const serverMiddlewareImports = serverMiddleware.map((entry) => `import ${entry.id} from "./request-middleware/${entry.id}.mjs${importSuffix}";`).join("\n");
+  // Each island's renderer is imported when that island is first rendered. A static import would make this manifest
+  // un-importable on its own, because it would name the island's .vue source and only a bundler can compile that.
+  const islandRendererEntries = serverRenderedIslands
+    .map((island) => `${JSON.stringify(island.name)}: async (props) => (await import("./vue-islands/${island.name}.mjs${importSuffix}")).default(props)`)
+    .join(",\n");
   const handlerImports = serverHandlers.map((handler) => `import ${handler.id} from "./handlers/${handler.id}.mjs${importSuffix}";`).join("\n");
   const componentEntries = components.map((component) => `${JSON.stringify(component.name)}: ${component.id}`).join(",\n");
   const layoutEntries = layouts.map((layout) => `${JSON.stringify(layoutNameFromFile(layout.file))}: ${layout.id}`).join(",\n");
@@ -4724,6 +4806,7 @@ ${vueIslandEntries}
 export const vueIslandCss = {
 ${vueIslandCssEntries}
 };
+${serverRenderedIslands.length > 0 ? `export const vueIslandRenderers = {\n${islandRendererEntries}\n};\n` : ""}
 export const resuxPlugins = [
 ${pluginEntries}
 ];

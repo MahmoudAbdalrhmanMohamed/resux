@@ -4,6 +4,19 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [Unreleased]
+
+### Added
+
+- runtime, compiler: a bundled server build renders Vue islands to HTML during the request from the same props the browser mounts them with, and the browser hydrates that markup instead of rebuilding it. On the island fixture this moves 12 of the 14 baseline island checks from FAIL to ok and leaves the "slot receives the children after hydration" check failing by design, because children stay fallback-only. An island marked `client-only`, an `interaction` island, a build with no server renderer, and an island whose render throws are all served exactly as before, byte for byte.
+- compiler: the build warns when an island reads a browser global while it sets up, at the top level of its script or in a `computed` getter, naming the island, the file and the line.
+
+### Note
+
+- The island's markup is 4-10% of the page on the fixture (raw 5,254 -> 5,586 bytes on `/props`, 5,318 -> 5,695 on `/children`, 5,357 -> 6,022 on `/two`; gzip -9 2,029 -> 2,160, 2,060 -> 2,194, 2,029 -> 2,164). Pages without an island are byte-identical after hash normalisation.
+- `vue/server-renderer` is already a dependency of `vue`, so server rendering adds nothing to install. The built runtime adds 81 bytes raw to the client runtime (the loader removing the fallback template) and 10,288 bytes to the packed tarball (1,416,664 -> 1,426,952).
+- Children of a server-rendered island are fallback-only: they are kept beside the container in an inert `template` and never reach the island's slot. Real slot content is a separate decision and is not implemented.
+
 ## [1.8.8] - 2026-12-09
 
 Patch release. A page can now opt into resuming its scopes at load, through a typed page-meta key, and a page that does not ask for it is unchanged.

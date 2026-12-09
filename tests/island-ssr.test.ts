@@ -1,0 +1,193 @@
+import { describe, expect, it, vi } from "vitest";
+import { buildProject } from "resuxjs/compiler";
+import { defineComponent, renderAppAsync, type TemplateNode, type VueIslandRenderer } from "resuxjs/runtime";
+import { findIslandBrowserGlobalReads, describeIslandBrowserGlobalReads } from "../src/compiler/islandBrowserGlobals.js";
+import { mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+// A Vue island is rendered on the server and hydrated in the browser. The children of <VueIsland> stay fallback-only:
+// they are kept beside the container, inert, and never reach the island's slot. An island marked client-only, with the
+// interaction trigger, without a renderer, or whose render throws is served exactly as it was before server rendering.
+
+function islandPage(attrs: Array<{ name: string; value: string; kind?: "static" | "dynamic" }>, children: TemplateNode[] = []) {
+  return defineComponent({
+    id: "p1", name: "Page", file: "Page.vue", handlers: [],
+    template: [{
+      type: "element", tag: "VueIsland", events: [], children,
+      attrs: [{ name: "name", kind: "static", value: "Widget" }, ...attrs.map((a) => ({ kind: "static" as const, ...a }))],
+    }] as TemplateNode[],
+    async script() { return {}; },
+  });
+}
+
+const fallbackChild: TemplateNode[] = [{
+  type: "element", tag: "p", attrs: [{ name: "class", kind: "static", value: "fallback" }], events: [],
+  children: [{ type: "text", value: "fallback text" }],
+}] as TemplateNode[];
+
+async function render(page: ReturnType<typeof islandPage>, renderers?: Record<string, VueIslandRenderer>) {
+  const result = await renderAppAsync({
+    page,
+    modules: { p1: "/p1.mjs" },
+    vueIslands: { Widget: "/__resux/vue-islands/Widget.mjs" },
+    ...(renderers ? { vueIslandRenderers: renderers } : {}),
+    route: { path: "/", params: {}, query: {}, fullPath: "/" } as never,
+  });
+  return result.html;
+}
+
+const widget: VueIslandRenderer = async (props) => `<div class="widget">${String(props.label ?? "")}</div>`;
+
+describe("island server rendering", () => {
+  it("puts the island's own markup in the container and marks it for hydration", async () => {
+    const html = await render(islandPage([{ name: "props", kind: "dynamic", value: "{ label: 'Hello' }" }]), { Widget: widget });
+    expect(html).toMatch(/<div[^>]*data-rx-vue-island="Widget"[^>]* data-rx-vue-ssr><div class="widget">Hello<\/div><\/div>/);
+  });
+
+  it("keeps the children fallback-only, inert and beside the container, never inside it", async () => {
+    const html = await render(islandPage([], fallbackChild), { Widget: widget });
+    const container = /<div[^>]*data-rx-vue-island[^>]*>([\s\S]*?)<\/div>/.exec(html)?.[1] ?? "";
+    expect(container).not.toContain("fallback");
+    expect(html).toMatch(/<\/div><template data-rx-vue-fallback><p class="fallback">fallback text<\/p><\/template>/);
+  });
+
+  it("serves a client-only island byte for byte as an island without a renderer", async () => {
+    const without = await render(islandPage([], fallbackChild));
+    const clientOnly = await render(islandPage([{ name: "client-only", value: "" }], fallbackChild), { Widget: widget });
+    expect(clientOnly).toBe(without);
+    expect(clientOnly).not.toContain("data-rx-vue-ssr");
+    expect(clientOnly).toContain('<p class="fallback">fallback text</p>');
+  });
+
+  it("does not treat client-only=\"false\" as client-only", async () => {
+    const html = await render(islandPage([{ name: "client-only", value: "false" }]), { Widget: widget });
+    expect(html).toContain("data-rx-vue-ssr");
+  });
+
+  it("leaves an interaction island alone: its children are the visible target before the island exists", async () => {
+    const without = await render(islandPage([{ name: "trigger", value: "interaction" }], fallbackChild));
+    const withRenderer = await render(islandPage([{ name: "trigger", value: "interaction" }], fallbackChild), { Widget: widget });
+    expect(withRenderer).toBe(without);
+  });
+
+  it("serves the island client-only and warns when its server render throws", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const without = await render(islandPage([], fallbackChild));
+      const html = await render(islandPage([], fallbackChild), { Widget: async () => { throw new Error("boom"); } });
+      expect(html).toBe(without);
+      expect(warn.mock.calls.map((c) => String(c[0])).join("\n")).toMatch(/Widget.*could not be rendered on the server.*boom.*client-only/);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
+describe("island browser global guard", () => {
+  const reads = (script: string) => findIslandBrowserGlobalReads(script).map((r) => r.name);
+
+  it("flags a global read at the top of setup and in a computed getter", () => {
+    expect(reads(`const w = window.innerWidth`)).toEqual(["window"]);
+    expect(reads(`const saved = localStorage.getItem("a")`)).toEqual(["localStorage"]);
+    expect(reads(`const wide = computed(() => window.innerWidth > 800)`)).toEqual(["window"]);
+    expect(reads(`const dark = typeof document !== "undefined" && document.body.dataset.dark`)).toEqual(["document", "document"]);
+  });
+
+  it("does not flag a read that only runs in the browser", () => {
+    expect(reads(`onMounted(() => { width.value = window.innerWidth })`)).toEqual([]);
+    expect(reads(`function save() { localStorage.setItem("a", "b") }`)).toEqual([]);
+    expect(reads(`const onClick = () => { document.title = "x" }`)).toEqual([]);
+    expect(reads(`watch(open, () => { document.body.classList.toggle("x") })`)).toEqual([]);
+  });
+
+  it("does not flag a property or a binding that merely shares the name", () => {
+    expect(reads(`const o = { window: 1 }; o.window; const { document: d } = o`)).toEqual([]);
+    expect(reads(`const location = "home"`)).toEqual([]);
+  });
+
+  it("names the island, the file and line, and the client-only flag", () => {
+    const source = `<script setup lang="ts">\nimport { ref } from "vue"\nconst w = window.innerWidth\n</script>\n<template><p>{{ w }}</p></template>\n`;
+    const message = describeIslandBrowserGlobalReads("Sizer", "/app/islands/vue/Sizer.vue", source);
+    expect(message).toContain('island "Sizer"');
+    expect(message).toContain("window (/app/islands/vue/Sizer.vue:3)");
+    expect(message).toContain('client-only');
+    expect(describeIslandBrowserGlobalReads("Calm", "/app/Calm.vue", `<script setup>\nconst n = 1\n</script>\n<template><p /></template>`)).toBeNull();
+  });
+});
+
+describe("island server build", () => {
+  async function buildApp(server: "bundle" | "modules") {
+    const root = path.join(os.tmpdir(), `resux-island-ssr-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+    await mkdir(path.join(root, "pages"), { recursive: true });
+    await mkdir(path.join(root, "islands", "vue"), { recursive: true });
+    // The server bundle imports vue at run time, so the app resolves it the way an installed app does.
+    await symlink(path.join(process.cwd(), "node_modules"), path.join(root, "node_modules"), "dir");
+    await writeFile(
+      path.join(root, "islands", "vue", "Counter.vue"),
+      `<script setup lang="ts">\nimport { ref } from "vue"\ndefineProps<{ label: string }>()\nconst n = ref(0)\n</script>\n<template>\n  <button class="counter" @click="n++">{{ label }} {{ n }}</button>\n</template>\n`,
+    );
+    await writeFile(path.join(root, "pages", "index.vue"), `<template><main><VueIsland name="Counter" :props="{ label: 'Taps' }" /></main></template>`);
+    await writeFile(path.join(root, "resux.config.ts"), `export default defineResuxConfig({})`);
+    await buildProject(root, path.join(root, ".resux"), { server } as never);
+    return root;
+  }
+
+  it("a bundled build gives the manifest a renderer that renders the island with its props", async () => {
+    const root = await buildApp("bundle");
+    const bundle = path.join(root, ".resux", "server-bundle", "index.mjs");
+    const manifest = await import(`${pathToFileURL(bundle).href}?t=${Date.now()}`);
+    expect(typeof manifest.vueIslandRenderers?.Counter).toBe("function");
+    const html: string = await manifest.vueIslandRenderers.Counter({ label: "Taps" });
+    expect(html).toContain('<button class="counter">Taps 0</button>');
+  }, 180_000);
+
+  it("the built client entry tells a server-rendered container from any other", async () => {
+    const root = await buildApp("bundle");
+    const dir = path.join(root, ".resux", "client", "vue-islands");
+    const files = (await readdir(dir)).filter((file) => file.startsWith("Counter"));
+    expect(files.length).toBe(1);
+    // The entry under its hashed name only re-exports the module that holds the code.
+    const stub = await readFile(path.join(dir, files[0]!), "utf8");
+    const target = /from "(\.\.\/runtime\/vue-islands\/[^"]+)"/.exec(stub)?.[1];
+    expect(target).toBeTruthy();
+    const entry = await readFile(path.join(dir, target!), "utf8");
+    expect(entry).toContain("data-rx-vue-ssr");
+  }, 180_000);
+
+  it("serves every island client-only, and says which, when the server build cannot compile them", async () => {
+    // The island imports the client runtime by its fixed name: the browser build resolves it, the server build cannot,
+    // so the islands cannot be compiled for the server. The app still builds and the page still works.
+    const root = path.join(os.tmpdir(), `resux-island-ssr-fail-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+    await mkdir(path.join(root, "pages"), { recursive: true });
+    await mkdir(path.join(root, "islands", "vue"), { recursive: true });
+    await symlink(path.join(process.cwd(), "node_modules"), path.join(root, "node_modules"), "dir");
+    await writeFile(
+      path.join(root, "islands", "vue", "Counter.vue"),
+      `<script setup lang="ts">\nimport "/__resux/runtime-client.mjs"\n</script>\n<template>\n  <button class="counter">Taps</button>\n</template>\n`,
+    );
+    await writeFile(path.join(root, "pages", "index.vue"), `<template><main><VueIsland name="Counter" /></main></template>`);
+    await writeFile(path.join(root, "resux.config.ts"), `export default defineResuxConfig({})`);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      await buildProject(root, path.join(root, ".resux"), { server: "bundle" } as never);
+      const said = warn.mock.calls.map((call) => String(call[0])).join("\n");
+      expect(said).toMatch(/could not be compiled for the server/);
+      expect(said).toMatch(/every island \(Counter\) is served client-only/);
+      const manifest = await readFile(path.join(root, ".resux", "server", "manifest.mjs"), "utf8");
+      expect(manifest).not.toContain("vueIslandRenderers");
+      const bundle = await readFile(path.join(root, ".resux", "server-bundle", "index.mjs"), "utf8");
+      expect(bundle).toContain("export");
+    } finally {
+      warn.mockRestore();
+    }
+  }, 180_000);
+
+  it("an unbundled build writes no server island entry and no renderer export", async () => {
+    const root = await buildApp("modules");
+    const manifest = await readFile(path.join(root, ".resux", "server", "manifest.mjs"), "utf8");
+    expect(manifest).not.toContain("vueIslandRenderers");
+    await expect(readFile(path.join(root, ".resux", "server", "vue-islands", "Counter.mjs"), "utf8")).rejects.toThrow();
+  }, 180_000);
+});

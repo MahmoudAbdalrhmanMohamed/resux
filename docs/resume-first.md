@@ -108,6 +108,50 @@ A `manual` enhancement or island stays dormant until application browser code ex
 
 Once the full runtime is present, Resux still honors scheduled triggers instead of mounting every deferred island indiscriminately. In-flight island imports are cancellation-aware, so route replacement cannot mount an island into a detached subtree.
 
+### Server rendering an island
+
+A bundled server build (`resux build`, `server: "bundle"`) renders each Vue island to HTML during the request, from the
+same serialized props the browser mounts it with, and the browser hydrates that markup instead of building it again.
+The island's markup is in the first response: it paints before any island JavaScript runs, and its text is in the
+document for a crawler that runs no JavaScript.
+
+The container of a server-rendered island carries `data-rx-vue-ssr`. That attribute is the only difference the client
+entry looks for: with it the island is hydrated, without it the island is mounted into an empty container as before.
+No page or component code changes, and an app with no islands builds byte for byte as it did.
+
+Children stay fallback-only. The children of a server-rendered `<VueIsland>` are kept beside the container, wrapped in
+an inert `<template data-rx-vue-fallback>`, and are removed once the island has hydrated. They are in the HTML and
+never reach the island's slot, so `<slot>` inside the island still renders empty, exactly as it does without server
+rendering:
+
+```vue
+<VueIsland name="RichEditor" :props="{ documentId }">
+  <p>Loading the editor…</p>
+</VueIsland>
+```
+
+An island is served exactly as it was before server rendering, with its children inside the container, when:
+
+- it is marked `client-only`;
+- its trigger is `interaction`, because its children are the click target before the island exists;
+- the build has no server renderer for it (a dev build, or `server: "modules"`);
+- rendering it throws. The page still renders, and the build log carries a warning naming the island.
+
+```vue
+<VueIsland name="MapCanvas" client-only :props="{ center }" />
+```
+
+`client-only="false"` is not client-only. Use the flag for an island that cannot render on the server: one that reads a
+browser global, or one whose setup needs the DOM.
+
+The build warns when an island reads a browser global while it sets up, at the top level of its script or in a
+`computed` getter. That read is `undefined` on the server, so the island's first render can differ from the browser's,
+and Vue does not repair a class or attribute mismatch in production. Read the global in `onMounted` instead, or mark the
+island `client-only`.
+
+Server rendering adds the island's own render work to the request. `vue/server-renderer` is already a dependency of
+`vue`, so it adds nothing to install.
+
 ## Server-first and streaming rules
 
 The server should do work that does not require browser capabilities. Client boundaries should stay as deep and narrow as practical.

@@ -1691,7 +1691,7 @@ async function checkProject(appRoot: string, outDir: string, options: ResuxCheck
     if (!deps.resuxjs) {
       errors.push("Dependency \"resuxjs\" is missing from package.json.");
     }
-    details.dependencies = Object.keys(deps).sort();
+    details.dependencies = Object.keys(deps).sort(((left, right) => left.localeCompare(right)));
   }
 
   const builtManifestFile = path.join(outDir, "manifest.json");
@@ -5006,7 +5006,7 @@ function createImageTransformSignature(
   }
 
   const extras = options.extraModifiers ?? {};
-  for (const key of Object.keys(extras).sort()) {
+  for (const key of Object.keys(extras).sort(((left, right) => left.localeCompare(right)))) {
     const value = extras[key];
     if (!value) {
       continue;

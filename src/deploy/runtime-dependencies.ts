@@ -127,7 +127,7 @@ export async function collectServerRuntimeDependencyNames(
     }
   }
 
-  return [...dependencyNames].sort();
+  return [...dependencyNames].sort(((left, right) => left.localeCompare(right)));
 }
 
 function collectStaticModuleSpecifiers(sourceFile: ts.SourceFile): string[] {

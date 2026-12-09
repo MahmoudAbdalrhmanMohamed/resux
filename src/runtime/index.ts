@@ -1266,7 +1266,7 @@ function normalizePackageCssInput(css?: string[] | string): string[] {
 }
 
 function packageCacheKey(name: string, options: ResuxLazyPackageOptions): string {
-  const css = normalizePackageCssInput(options.css).sort().join(",");
+  const css = normalizePackageCssInput(options.css).sort(((left, right) => left.localeCompare(right))).join(",");
   const exportName = options.exportName ?? "";
   const mode = normalizePackageMode(options.mode, options.clientOnly === true ? "clientOnly" : "ssr");
   const preferDefault = options.preferDefault === false ? "0" : "1";
@@ -4356,7 +4356,7 @@ function createImageTransformSignature(
   }
   const extraKeys = Object.keys(modifiers)
     .filter((key) => !["width", "height", "quality", "fit", "format", "cache"].includes(key))
-    .sort();
+    .sort(((left, right) => left.localeCompare(right)));
   for (const key of extraKeys) {
     const value = modifiers[key];
     if (value === undefined || value === null || value === false) {

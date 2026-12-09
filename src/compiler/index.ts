@@ -5939,7 +5939,7 @@ function collectNamedExportsFromSource(file: string, source: string): string[] {
       }
     }
   }
-  return [...names].sort();
+  return [...names].sort(((left, right) => left.localeCompare(right)));
 }
 
 function isStatementExported(statement: ts.Statement): boolean {
@@ -6065,7 +6065,7 @@ function buildRuntimeArtifacts(input: RuntimeArtifactsInput): RuntimeArtifacts {
       componentMap.set(basename, component);
     }
   }
-  const componentNames = unique([...componentMap.keys()].filter(Boolean)).sort();
+  const componentNames = unique([...componentMap.keys()].filter(Boolean)).sort(((left, right) => left.localeCompare(right)));
   const imports = dedupeImports([...BUILTIN_AUTO_IMPORTS, ...input.contributions.imports]);
   const importsSignatures = imports
     .map((entry) => `${entry.name}${entry.as ? ` as ${entry.as}` : ""} from ${entry.from}`)
@@ -6691,14 +6691,14 @@ async function analyzePackageUsage(
     }
     output.push({
       name,
-      specifiers: [...usage.specifiers].sort(),
-      files: [...usage.files].sort(),
-      modes: [...usage.modes].sort(),
+      specifiers: [...usage.specifiers].sort(((left, right) => left.localeCompare(right))),
+      files: [...usage.files].sort(((left, right) => left.localeCompare(right))),
+      modes: [...usage.modes].sort(((left, right) => left.localeCompare(right))),
       dynamic: usage.dynamic,
-      cssImports: [...usage.cssImports].sort(),
+      cssImports: [...usage.cssImports].sort(((left, right) => left.localeCompare(right))),
       missing,
       declaredMode: usage.declaredMode,
-      warnings: [...usage.warnings].sort(),
+      warnings: [...usage.warnings].sort(((left, right) => left.localeCompare(right))),
     });
   }
 

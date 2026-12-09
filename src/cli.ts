@@ -559,6 +559,7 @@ export async function runResuxCli(args: string[]): Promise<void> {
       }
       console.log(`Prepared Resux project at ${path.relative(process.cwd(), appRoot) || "."}.`);
     } else if (command === "dev") {
+      warnOnSymlinkedFramework(appRoot);
       await enforceDevGuard(appRoot, outDir);
       const policy = await loadProjectPolicy(appRoot);
       const scanned = scanProject(appRoot);
@@ -1992,6 +1993,7 @@ export function formatFrameworkSymlinkWarning(shape: FrameworkInstallShape): str
 }
 
 // A warning, not a failure: on a machine with room the inlined build may still finish, it is just much larger.
+// Every command that runs the Nitro build or serves its output calls this: dev, build, preview and start.
 function warnOnSymlinkedFramework(appRoot: string): void {
   const shape = resolveFrameworkInstallShape(appRoot);
   if (!shape?.outsideNodeModules) {

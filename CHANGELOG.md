@@ -4,6 +4,26 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [1.8.2] - 2026-12-09
+
+Patch release. The media player's stylesheet is no longer part of the style block every page carries, and a hash-only `style-src` policy needs one more hash.
+
+### Changed
+
+- runtime: the built-in `<style>` element no longer includes the media player's rules. A page that renders a `ResuxVideo` carries them in a second `<style data-rx-video-css="true">` element, and a client-side navigation to such a page gets them from the route payload, injected before the new content is swapped in. The built-in block drops from 9,269 to 2,766 bytes raw (2,322 to 1,021 gzip) on every page that renders no video; a page with a video carries the same total as before. (#445)
+
+### Action required for a hash-only Content-Security-Policy
+
+**If your policy is `style-src 'self' <the built-in hash>`, the player is now blocked until you add a second hash.** The page has a second style element and it needs its own source. Add `getVideoStyleCspHash()` from `resuxjs/runtime/resume-csp` beside `getBuiltinStyleCspHash()`:
+
+```ts
+import { getBuiltinStyleCspHash, getVideoStyleCspHash } from 'resuxjs/runtime/resume-csp'
+
+const styleSrc = `style-src 'self' ${getBuiltinStyleCspHash()} ${getVideoStyleCspHash()}`
+```
+
+A nonce-based policy needs no change: the second style element carries the page nonce, and so does the copy the runtime injects after a client-side navigation. Nothing registers the second hash automatically, so a policy built by hand has to list it. See the Content-Security-Policy section of the security guide.
+
 ## [1.8.1] - 2026-12-09
 
 Patch release. Scoped styles inside a Vue island are delivered again, on a full page load and on a client-side navigation.

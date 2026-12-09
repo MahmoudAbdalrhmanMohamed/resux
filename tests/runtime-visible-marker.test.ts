@@ -5,8 +5,15 @@ import { defineComponent, renderApp, type ComponentDefinition, type TemplateNode
 // A resume marker is a data attribute on an element, so it belongs in the page as markup and nowhere else. It used to
 // reach a plain page as visible text: a text binding inside a textarea, title, option or noscript rendered a wrapper
 // span, the element read that markup as its text, and the reader saw `<span data-rx-text="s0:b1">hello</span>` on the
-// page. The binding now sits on the element itself. Nothing guarded that, so this does.
+// page. The raw-text content is folded into one binding now, so the binding sits on the element itself. Nothing
+// guarded that, so this does.
+//
+// The reader-visible half of that property cannot be asserted here: happy-dom parses a span inside a textarea as an
+// element, so body.textContent reads "hello" while the page is broken, and a check that passes on the broken page is
+// no check at all. A textarea's content is RCDATA in a browser, so that assertion belongs in a browser-level test.
 const interpolation = (expression: string, bindingId: string): TemplateNode => ({ type: "interpolation", expression, bindingId });
+
+const RAW_TEXT_TAGS = ["textarea", "title", "option", "noscript", "xmp", "iframe", "noembed", "noframes", "plaintext"];
 
 const page = (): ComponentDefinition => defineComponent({
   id: "m-visible-marker",
@@ -54,26 +61,25 @@ describe("resume markers stay out of the visible text", () => {
   });
 
   // The element a reader sees as text must hold the value and nothing else. A wrapper span there is what put the
-  // marker name on the page in the first place.
-  it("keeps a raw-text element's content free of marker markup", async () => {
+  // marker name on the page in the first place. Each element is checked against its own content, so a marker further
+  // down the document cannot satisfy or break this.
+  it("keeps every raw-text element's content free of marker markup", async () => {
     const { html } = await render();
-    const textarea = documentOf(html).querySelector("textarea");
+    const document = documentOf(html);
+    const elements = RAW_TEXT_TAGS.flatMap((tag) => Array.from(document.querySelectorAll(tag)));
 
-    expect(textarea?.innerHTML).toBe("hello");
-    expect(html).not.toMatch(/<(textarea|title|option|noscript|xmp|iframe|noembed|noframes|plaintext)\b[^>]*>[\s\S]*?data-rx-text=/);
+    expect(elements).toHaveLength(1);
+    for (const element of elements) {
+      expect(element.innerHTML).toBe("hello");
+      expect(element.innerHTML).not.toContain("data-rx-text");
+    }
   });
 
+  // This one is not a check on the wrapper span: 1.8.0 emitted a real span element, not an escaped entity. It guards
+  // the neighbouring regression, a value that carries markup escaping into the page as visible text.
   it("never renders a marker span as escaped text", async () => {
     const { html } = await render();
 
     expect(html).not.toContain("&lt;span data-rx-text");
-  });
-
-  it("leaves no marker name in the text a reader sees", async () => {
-    const { html } = await render();
-    const body = documentOf(html).body;
-
-    expect(body.textContent).not.toContain("data-rx-text");
-    expect(body.textContent).toContain("hello");
   });
 });

@@ -1061,7 +1061,11 @@ function applyPatches(scopeId, patches, options = {}) {
           return;
         }
         const isViewTransitionAttr = patch.attr === "data-view-transition" || patch.attr === "view-transition";
-        const removeAttribute = patch.value === "" || (!isViewTransitionAttr && patch.value === "false") || patch.value == null;
+        // False is "absent" only for a boolean attribute; for everything else, aria-* included, it is the value "false".
+        const isBooleanAttr = BOOLEAN_ATTRIBUTES.has(String(patch.attr || "").toLowerCase());
+        // The compiler hands the runtime a boolean, so false has to mean the same thing here as the string "false" did.
+        const isFalseValue = patch.value === false || patch.value === "false";
+        const removeAttribute = patch.value == null || (!isViewTransitionAttr && isFalseValue && isBooleanAttr);
         if (patch.attr === "id") {
           const previousId = element.getAttribute("id");
           const nextId = removeAttribute ? null : String(patch.value);
@@ -1080,7 +1084,7 @@ function applyPatches(scopeId, patches, options = {}) {
             element.removeAttribute(patch.attr);
             if (patch.attr === "value" && "value" in element) element.value = "";
           } else {
-            element.setAttribute(patch.attr, patch.value);
+            element.setAttribute(patch.attr, String(patch.value));
             if (patch.attr === "value" && "value" in element) element.value = patch.value;
           }
           if (patch.attr === "checked" && "checked" in element) element.checked = !removeAttribute;

@@ -135,7 +135,8 @@ function renderElement(node, scope, locals, styleScopeId, scopeId, moduleId) {
       }
       if (attr.bindingId) attrs.push('data-rx-attr-' + attr.bindingId + '="' + scopeId + ':' + attr.bindingId + '"');
       const value = evaluateExpression(attr.value, scope, locals);
-      if (value !== null && value !== undefined && value !== false) {
+      // False is absent only for a boolean attribute, exactly as the server render and the patch stream treat it.
+      if (value !== null && value !== undefined && !(value === false && BOOLEAN_ATTRIBUTES.has(String(attr.name).toLowerCase()))) {
         attrs.push(attr.name + '="' + escapeAttribute(stringifyAttributeValue(attr.name, value)) + '"');
       }
     }
@@ -195,7 +196,7 @@ function renderElement(node, scope, locals, styleScopeId, scopeId, moduleId) {
         resolvedRef = value.trim();
       }
       const isViewTransitionAttr = attrName === "data-view-transition" || attrName === "view-transition";
-      if (value !== null && value !== undefined && (value !== false || isViewTransitionAttr)) {
+      if (value !== null && value !== undefined && (value !== false || isViewTransitionAttr || !BOOLEAN_ATTRIBUTES.has(String(attrName).toLowerCase()))) {
         attrs.push(attrName + '="' + escapeAttribute(stringifyAttributeValue(attrName, value)) + '"');
       }
     }

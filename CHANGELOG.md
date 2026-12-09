@@ -4,6 +4,23 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [1.10.1] - 2026-12-09
+
+### Fixed
+
+- runtime: a declared snapshot on a target the runtime patches through a text binding now keeps the marked node in the document. The program wrote the value with `textContent` on the declared target, which removed the marked node inside it, and since `applyPatches` re-queries the DOM for a text patch, every later patch stopped matching: the store's cart badge showed the stored count at first paint and then stayed there while storage moved from 1 to 2 to 3. The value is now written into the marked node itself, whichever marker names it, and the state the page resumes with is seeded at the declared path.
+- runtime: a target that wraps a raw-text host is fixed by the same change. The program looks for `[data-rx-text],[data-rx-text-host]` and reads the marker from either, so a target wrapping a `<textarea data-rx-text-host>` no longer loses the host and its marker when the stored value is written.
+
+### Changed
+
+- runtime: the warning for a declared target the runtime also owns now fires only where the declaration still loses its value: a target inside a server-rendered island container, a selector that cannot be checked, a text-binding target with more than one binding, and a text-bound target whose declared path a non-empty resumed state does not carry. A text-bound target whose path the state carries is seeded and is no longer reported. A binding node that holds markup is still reported, but the message now says what is lost: the markup inside the binding, not the update, because the runtime re-queries the node. The check is given the payload the document assembly holds, because the payload element is written into the body after the check runs, and an empty scope state is treated as nothing to judge rather than a missing path.
+
+### Notes
+
+- runtime: on a page whose values live in a store that hydrates itself, the resumed scope state is empty, so the snapshot is a first-paint hint rather than a seeded value: the stored value is written before paint and the store's own hydration decides what the next patch shows. Seeding a value that lives in a global store key is not supported yet.
+- runtime: the snapshot program grows to 1,553 bytes raw and 789 gzipped (was 699 / 433 in 1.10.0), and a page with one declaration costs 1,690 raw / 867 gzipped in total (was 836 / 510; two declarations 1,732 / 882). Only a page that declares a snapshot pays it. The program text is still identical on every page, so one CSP hash still covers it: `getSnapshotCspHash()`.
+- runtime: two known limits, both documented rather than fixed: two declarations naming the same path with different storage keys collide and the last seed wins, and a binding whose expression is not the declared path is reverted by the next patch with nothing able to detect it.
+
 ## [1.10.0] - 2026-12-09
 
 ### Fixed

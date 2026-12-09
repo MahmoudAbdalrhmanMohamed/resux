@@ -46,6 +46,27 @@ describe("island server rendering", () => {
     expect(html).toMatch(/<div[^>]*data-rx-vue-island="Widget"[^>]* data-rx-vue-ssr><div class="widget">Hello<\/div><\/div>/);
   });
 
+  it("renders from the same props the browser parses out of the attribute", async () => {
+    // The browser hydrates from JSON.parse of data-rx-vue-props, so a Date, Infinity, NaN or undefined must reach the
+    // server's render as the value the browser will get, or the served markup and the hydrated markup differ.
+    let received: Record<string, unknown> | undefined;
+    const renderer: VueIslandRenderer = async (props) => {
+      received = props;
+      return `<div class="widget">${JSON.stringify(props)}</div>`;
+    };
+    const html = await render(
+      islandPage([{ name: "props", kind: "dynamic", value: "{ when: new Date('2020-01-02T03:04:05Z'), big: Infinity, nan: NaN, missing: undefined, keep: 'x' }" }]),
+      { Widget: renderer },
+    );
+    const attr = /data-rx-vue-props="([^"]*)"/.exec(html)?.[1] ?? "";
+    const browser = JSON.parse(attr.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&"));
+    expect(received).toEqual(browser);
+    expect(received?.when).toBe("2020-01-02T03:04:05.000Z");
+    expect(received?.big).toBeNull();
+    expect(received?.nan).toBeNull();
+    expect(Object.keys(received ?? {})).toEqual(["when", "big", "nan", "keep"]);
+  });
+
   it("keeps the children fallback-only, inert and beside the container, never inside it", async () => {
     const html = await render(islandPage([], fallbackChild), { Widget: widget });
     const container = /<div[^>]*data-rx-vue-island[^>]*>([\s\S]*?)<\/div>/.exec(html)?.[1] ?? "";
@@ -100,6 +121,21 @@ describe("island browser global guard", () => {
     expect(reads(`function save() { localStorage.setItem("a", "b") }`)).toEqual([]);
     expect(reads(`const onClick = () => { document.title = "x" }`)).toEqual([]);
     expect(reads(`watch(open, () => { document.body.classList.toggle("x") })`)).toEqual([]);
+  });
+
+  it("reads the plain script block as well as script setup", () => {
+    const source = `<script>\nconst w = window.innerWidth\n</script>\n<script setup>\nconst d = document.title\n</script>\n<template><p /></template>`;
+    const message = describeIslandBrowserGlobalReads("Both", "/app/Both.vue", source);
+    expect(message).toContain("window (/app/Both.vue:2)");
+    expect(message).toContain("document (/app/Both.vue:5)");
+  });
+
+  it("does not flag a local, a prop or a type that shares a browser global's name", () => {
+    expect(reads(`const location = "home"; const history = []; const screen = 1`)).toEqual([]);
+    expect(reads(`const props = defineProps<{ location: string; window: number }>()`)).toEqual([]);
+    expect(reads(`const { location, history } = props`)).toEqual([]);
+    expect(reads(`function go(window: number) { return window }`)).toEqual([]);
+    expect(reads(`const d: Document = document; const w = d.defaultView`)).toEqual(["document"]);
   });
 
   it("does not flag a property or a binding that merely shares the name", () => {

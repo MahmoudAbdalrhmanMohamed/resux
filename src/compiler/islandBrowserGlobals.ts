@@ -1,4 +1,4 @@
-import { parse as parseSfc } from "@vue/compiler-sfc";
+import { parse as parseSfc, type SFCScriptBlock } from "@vue/compiler-sfc";
 import ts from "typescript";
 
 /**
@@ -41,19 +41,71 @@ function isGlobalReference(node: ts.Identifier): boolean {
   return true;
 }
 
+/** A name in a type position is a type, not a read: `defineProps<{ location: string }>()` reads nothing. */
+function isInTypePosition(node: ts.Node): boolean {
+  let current: ts.Node | undefined = node.parent;
+  while (current) {
+    if (ts.isTypeNode(current)) return true;
+    if (ts.isStatement(current) || ts.isSourceFile(current)) return false;
+    current = current.parent;
+  }
+  return false;
+}
+
+/**
+ * Names the script declares anywhere: a local, a prop, a parameter, an import. A local called `location` or a prop
+ * called `window` is not the browser's, and flagging it would teach people to ignore the warning. The cost is that one
+ * declaration silences that name for the whole script, which the docs state as a limit.
+ */
+function collectDeclaredNames(source: ts.SourceFile): Set<string> {
+  const names = new Set<string>();
+  const add = (name: ts.Node | undefined): void => {
+    if (!name) return;
+    if (ts.isIdentifier(name)) {
+      names.add(name.text);
+      return;
+    }
+    ts.forEachChild(name, add);
+  };
+  const visit = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isBindingElement(node)) add(node.name);
+    if (
+      ts.isFunctionDeclaration(node)
+      || ts.isClassDeclaration(node)
+      || ts.isInterfaceDeclaration(node)
+      || ts.isTypeAliasDeclaration(node)
+      || ts.isEnumDeclaration(node)
+    ) {
+      add(node.name);
+    }
+    if (ts.isImportSpecifier(node) || ts.isImportClause(node) || ts.isNamespaceImport(node)) add(node.name);
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return names;
+}
+
 /**
  * Finds the reads that run during the island's first render: the top level of its script, and a computed getter. A read
  * inside any other function is not flagged, because that function runs on an event or a lifecycle hook, which the
- * server never runs. This is a heuristic and says so in the warning.
+ * server never runs. This is a heuristic, and the docs list what it misses.
  */
-export function findIslandBrowserGlobalReads(scriptSource: string): IslandBrowserGlobalRead[] {
+export function findIslandBrowserGlobalReads(scriptSource: string, lineOffset = 0): IslandBrowserGlobalRead[] {
   const file = ts.createSourceFile("island.ts", scriptSource, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TS);
+  const declared = collectDeclaredNames(file);
   const reads: IslandBrowserGlobalRead[] = [];
 
   const visit = (node: ts.Node, runsAtFirstRender: boolean): void => {
-    if (ts.isIdentifier(node) && runsAtFirstRender && BROWSER_GLOBALS.has(node.text) && isGlobalReference(node)) {
+    if (
+      ts.isIdentifier(node)
+      && runsAtFirstRender
+      && BROWSER_GLOBALS.has(node.text)
+      && !declared.has(node.text)
+      && !isInTypePosition(node)
+      && isGlobalReference(node)
+    ) {
       const line = file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1;
-      reads.push({ name: node.text, line });
+      reads.push({ name: node.text, line: line + lineOffset });
     }
     if (ts.isFunctionLike(node)) {
       const parent = node.parent;
@@ -72,11 +124,10 @@ export function findIslandBrowserGlobalReads(scriptSource: string): IslandBrowse
   return reads;
 }
 
-/** The script of an island's .vue source, setup and plain blocks together, or an empty string when it has none. */
-export function readIslandScript(source: string, filename: string): { content: string; lineOffset: number } {
+/** Both script blocks of an island: a read in the plain `<script>` runs at setup exactly like one in `<script setup>`. */
+export function readIslandScripts(source: string, filename: string): SFCScriptBlock[] {
   const { descriptor } = parseSfc(source, { filename });
-  const block = descriptor.scriptSetup ?? descriptor.script;
-  return block ? { content: block.content, lineOffset: block.loc.start.line - 1 } : { content: "", lineOffset: 0 };
+  return [descriptor.script, descriptor.scriptSetup].filter((block): block is SFCScriptBlock => block !== null);
 }
 
 export function describeIslandBrowserGlobalReads(
@@ -84,11 +135,11 @@ export function describeIslandBrowserGlobalReads(
   file: string,
   source: string,
 ): string | null {
-  const script = readIslandScript(source, file);
-  const reads = findIslandBrowserGlobalReads(script.content);
+  const reads = readIslandScripts(source, file)
+    .flatMap((block) => findIslandBrowserGlobalReads(block.content, block.loc.start.line - 1));
   if (reads.length === 0) return null;
   const places = [...new Map(reads.map((read) => [`${read.name}:${read.line}`, read])).values()]
-    .map((read) => `${read.name} (${file}:${read.line + script.lineOffset})`)
+    .map((read) => `${read.name} (${file}:${read.line})`)
     .join(", ");
   return (
     `[resux] Warning: the island "${islandName}" reads a browser global while it sets up: ${places}. The island is rendered on the server, where `

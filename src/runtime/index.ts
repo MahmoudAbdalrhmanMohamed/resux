@@ -7898,7 +7898,9 @@ async function renderVueIslandOnServer(
   const render = context.vueIslandRenderers?.[name];
   if (!render) return undefined;
   if (resolveVueIslandTrigger(node, context, locals) === "interaction") return undefined;
-  const props = resolveVueIslandProps(node, context, locals);
+  // The browser hydrates from JSON.parse of the serialized attribute, so the server renders from exactly that value.
+  // Without this a Date, Infinity or NaN reaches the two renders as different values and the markup silently differs.
+  const props = JSON.parse(JSON.stringify(resolveVueIslandProps(node, context, locals))) as Record<string, unknown>;
   try {
     return await render(props);
   } catch (error) {

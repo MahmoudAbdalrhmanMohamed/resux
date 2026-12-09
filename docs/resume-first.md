@@ -149,6 +149,22 @@ The build warns when an island reads a browser global while it sets up, at the t
 and Vue does not repair a class or attribute mismatch in production. Read the global in `onMounted` instead, or mark the
 island `client-only`.
 
+The props an island is rendered with on the server are the props the browser hydrates with: the serialized
+`data-rx-vue-props` attribute is parsed and handed to the server renderer, so a `Date` arrives as the same ISO string on
+both sides, `Infinity` and `NaN` arrive as `null`, and a key whose value is `undefined` is absent. Rendering from the
+live object instead would serve one value and hydrate another.
+
+If the server build cannot compile the islands, the build still succeeds: it warns, naming every island, then serves
+every island client-only, which is what happened before server rendering existed. The warning is the only signal that
+server rendering went away, so a build log that is not read is a page that silently lost its first paint. The fallback
+is narrow on purpose: it covers a failure the bundler reports at an island's own file or at the entry generated for it,
+while an unsupported server asset query or any other failure still fails the build.
+
+The browser-global warning is a heuristic. It reads both script blocks, and it ignores a name the script declares
+anywhere, so a local or a prop called `location` is not mistaken for the browser's. It does not see a read inside an
+arrow function called during setup or from the template, a read through `globalThis`, or a getter passed to `computed`
+without being written inline; and one local declaration of a name silences that name for the whole script.
+
 Server rendering adds the island's own render work to the request. `vue/server-renderer` is already a dependency of
 `vue`, so it adds nothing to install.
 

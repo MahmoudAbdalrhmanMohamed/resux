@@ -41,7 +41,8 @@ function normalizeClientTransitionTag(value) {
 
 // Content these elements read as text, where a span is not an element at all. The binding goes on the element and a
 // patch rewrites its text. Mirrors the server renderer, including the whitespace-only padding around one binding.
-const RAW_TEXT_CONTENT_TAGS = ["textarea", "title", "option", "noscript"];
+// Script and style are absent on purpose: their content is one text node to the parser, so it never holds a binding.
+const RAW_TEXT_CONTENT_TAGS = ["textarea", "title", "option", "noscript", "xmp", "iframe", "noembed", "noframes", "plaintext"];
 
 function renderRawTextContent(nodes, scope, locals) {
   const significant = nodes.filter((node) => !(node.type === "text" && node.value.trim() === ""));

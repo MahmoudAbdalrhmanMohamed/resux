@@ -5194,10 +5194,13 @@ function applyActiveLinkAttributes(
 
 // Content these elements read as text, where a span is not an element at all: a textarea submits the wrapper markup
 // as its value, a title shows it in the tab, and an option inside a select drops the tag and keeps its text, which
-// leaves a patch with nothing to find. The binding goes on the element instead and the patch rewrites its text.
-// script and style are not here: they need a closing-sequence escaper of their own, so binding into them is
-// unsupported until the compiler folds the content into one binding.
-const RAW_TEXT_CONTENT_TAGS = new Set(["textarea", "title", "option", "noscript"]);
+// leaves a patch with nothing to find. The binding goes on the element instead and the patch rewrites its text. The
+// compiler folds the element's content into that one binding, so every mix of static text and bindings reaches here
+// as a single value.
+const RAW_TEXT_CONTENT_TAGS = new Set([
+  "textarea", "title", "option", "noscript",
+  "xmp", "iframe", "noembed", "noframes", "plaintext",
+]);
 
 interface RawTextContent {
   html: string;
@@ -5245,7 +5248,10 @@ function renderNativeElement(node: ElementTemplateNode, context: RenderTemplateC
     attrs.push(`data-rx-text-host="${context.scopeId}:${content.rawText.bindingId}"`);
   }
   const attrText = attrs.length > 0 ? ` ${attrs.join(" ")}` : "";
-  const children = content.children as string;
+  if (typeof content.children !== "string") {
+    throw new Error("[resux] the async child renderer reached the synchronous native element path.");
+  }
+  const children = content.children;
   return `<${tag}${attrText}>${tag === "select" ? markSelectedOption(children, attrText) : children}${closingTag(tag)}`;
 }
 

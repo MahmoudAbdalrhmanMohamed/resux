@@ -2011,6 +2011,54 @@ function expressionContent(node: unknown): string {
   return "";
 }
 
+// Content of these elements is text to the HTML parser, so a span cannot carry a text binding inside them: a textarea
+// submits the wrapper markup as its value and an option loses the tag. The whole content is folded into one
+// interpolation here, so the runtime writes a single value into the element and a single patch updates it, whatever
+// mix of static text and bindings the template had. Whitespace-only text is template formatting, not content, so it
+// is not part of the value. Script and style are absent on purpose: the parser hands their content over as one text
+// node, so an interpolation inside them never becomes a binding to fold.
+const RAW_TEXT_CONTENT_TAGS = new Set([
+  "textarea", "title", "option", "noscript",
+  "xmp", "iframe", "noembed", "noframes", "plaintext",
+]);
+
+function foldRawTextChildren(tag: string, children: TemplateNode[], state: CompileTemplateState): TemplateNode[] {
+  if (!RAW_TEXT_CONTENT_TAGS.has(String(tag || "").toLowerCase())) {
+    return children;
+  }
+  if (!children.every((child) => child.type === "text" || child.type === "interpolation")) {
+    return children;
+  }
+  const content = children.filter((child) => child.type === "interpolation" || child.value.trim() !== "");
+  const bindingCount = content.filter((child) => child.type === "interpolation").length;
+  if (bindingCount === 0 || content.length === 1) {
+    return children;
+  }
+  const locals = new Set<string>();
+  const code: string[] = [];
+  const original: string[] = [];
+  for (const child of content) {
+    if (child.type === "text") {
+      code.push(JSON.stringify(child.value));
+      original.push(child.value);
+      continue;
+    }
+    const registered = state.expressions.find((entry) => entry.id === child.expression);
+    for (const name of registered?.locals ?? []) {
+      locals.add(name);
+    }
+    // The registered expression is a function, so the fold composes its source rather than its id: the new
+    // expression has to be self-contained for the same scope the parts read.
+    code.push(`(${registered?.transformed ?? "undefined"})`);
+    original.push(registered?.original ?? "");
+  }
+  return [{
+    type: "interpolation",
+    expression: registerRawTemplateExpression(code.join(" + "), original.join(" + "), [...locals], state),
+    bindingId: nextBindingId(state),
+  }];
+}
+
 function compileTemplateNode(
   node: TemplateChildNode,
   state: CompileTemplateState,
@@ -2069,12 +2117,14 @@ function compileTemplateNode(
 
   const attrs: TemplateAttribute[] = [];
   const events: TemplateEvent[] = [];
+  const hasHtmlDirective = node.props.some((prop) => prop.type === NodeTypes.DIRECTIVE && prop.name === "html");
+  const children = compileTemplateChildren(node.children, state);
   const element: ElementTemplateNode = {
     type: "element",
     tag: node.tag,
     attrs,
     events,
-    children: compileTemplateChildren(node.children, state)
+    children: hasHtmlDirective ? children : foldRawTextChildren(node.tag, children, state)
   };
 
   // A native element with a static class and a :class gets one class attribute, like Vue. The static classes

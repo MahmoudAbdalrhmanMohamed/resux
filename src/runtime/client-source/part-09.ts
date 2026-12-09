@@ -1060,12 +1060,11 @@ function applyPatches(scopeId, patches, options = {}) {
           patchFallthroughAttribute(element, patch.attr, parentMarker, patch.value);
           return;
         }
-        const isViewTransitionAttr = patch.attr === "data-view-transition" || patch.attr === "view-transition";
         // False is "absent" only for a boolean attribute; for everything else, aria-* included, it is the value "false".
         const isBooleanAttr = BOOLEAN_ATTRIBUTES.has(String(patch.attr || "").toLowerCase());
         // The compiler hands the runtime a boolean, so false has to mean the same thing here as the string "false" did.
         const isFalseValue = patch.value === false || patch.value === "false";
-        const removeAttribute = patch.value == null || (!isViewTransitionAttr && isFalseValue && isBooleanAttr);
+        const removeAttribute = patch.value == null || (isFalseValue && isBooleanAttr);
         if (patch.attr === "id") {
           const previousId = element.getAttribute("id");
           const nextId = removeAttribute ? null : String(patch.value);

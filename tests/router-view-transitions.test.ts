@@ -174,14 +174,14 @@ describe("View Transitions Types & Detection", () => {
         });
         expect(rendered.html).toContain('data-view-transition="false"');
 
-        // Behaviour, not source text: a view-transition attribute is the one place where false is a value rather than
-        // an absence, so the client renderer and the patch stream both have to write "false" for it. Asserting the
-        // text of that condition only ever said the line still existed.
+        // Behaviour, not source text: `false` is a value for every non-boolean attribute, which is the rule itself, and
+        // a view-transition attribute is not a boolean attribute, so the client renderer and the patch stream both have
+        // to write "false" for it. Asserting the text of that condition only ever said the line still existed.
         const out = await runClientEngineProbe(`
           const node = { type: "element", tag: "a", events: [], children: [], attrs: [
             { kind: "dynamic", name: "data-view-transition", value: "vt.value", bindingId: "b0" },
           ] };
-          t("markup", true, renderElement(node, {}, { vt: { value: false } }, "s", "s0", "m"));
+          t("markup", true, renderElement(node, {}, { vt: { value: false } }, "", "s0", "m"));
           document.body.innerHTML = '<a id="a" data-rx-attr-b0="s0:b0" data-view-transition="true"></a>';
           applyPatches("s0", [{ type: "attr", id: "b0", attr: "data-view-transition", value: "false" }]);
           t("patched", true, document.getElementById("a").getAttribute("data-view-transition"));`);

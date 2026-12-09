@@ -530,7 +530,12 @@ function guardReportAtStart(outDir: string, rejection: string): void {
   // artifact carries it and a start enforces it. That is the difference between the operator's escape hatch and a
   // requirement the project set: RESUX_HALAL_ALLOW_UNVERIFIABLE_REPORT excuses an artifact that never recorded a
   // requirement, and cannot excuse one that did. A report written before the field existed records nothing.
-  const reportFormat = typeof report?.reportFormat === "number" ? report.reportFormat : undefined;
+  const rawReportFormat = report?.reportFormat;
+  // A format this framework does not write is refused rather than read as format 1: a quoted "2" would otherwise
+  // step around the check below by looking like a report that never carried a format.
+  const reportFormatInvalid = rawReportFormat !== undefined
+    && (typeof rawReportFormat !== "number" || !Number.isInteger(rawReportFormat) || rawReportFormat < 1);
+  const reportFormat = typeof rawReportFormat === "number" ? rawReportFormat : undefined;
   const declaresCurrentFormat = reportFormat !== undefined && reportFormat >= 2;
   const requirementRecorded = report?.requireAuthenticated === true;
   // A file at the current format always records the requirement, true or false. A missing field there is not an
@@ -554,6 +559,13 @@ function guardReportAtStart(outDir: string, rejection: string): void {
     const reasons = Array.isArray(report?.reasons) ? (report?.reasons as unknown[]).map(String).join(", ") : "";
     console.error(
       `\x1b[31m[resux-halal-core] ${rejection}: the Halal report records a blocked build${reasons ? ` (${reasons})` : ""}. A blocked build cannot be served: remove what the policy blocks and rebuild, or restore the artifact the last allowed build wrote.\x1b[0m`,
+    );
+    process.exit(1);
+  }
+
+  if (reportFormatInvalid) {
+    console.error(
+      `\x1b[31m[resux-halal-core] ${rejection}: the Halal report declares a format this framework does not write (${JSON.stringify(rawReportFormat)}). Rebuild and serve the report that build wrote.\x1b[0m`,
     );
     process.exit(1);
   }

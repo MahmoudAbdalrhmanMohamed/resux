@@ -111,6 +111,29 @@ describe("the report records that its build required authentication", () => {
     expect(logged(vi.mocked(console.warn))).not.toContain("cannot be verified");
   });
 
+  it("refuses a report whose format is present but not a format this framework writes", async () => {
+    // A quoted "2" would otherwise look like a report that never carried a format, and step around the check above.
+    await writeReport(reportBody({ reportFormat: "2" }));
+    process.env[FLAG] = "true";
+
+    expect(() => enforcePreviewGuard(outDir)).toThrow(ExitCalled);
+    const errors = logged(vi.mocked(console.error));
+    expect(errors).toContain("declares a format this framework does not write");
+    expect(errors).toContain('"2"');
+  });
+
+  it("documents the residual: a rewritten report whose requirement was flipped to false still serves under the flag", async () => {
+    // Nothing in this process can verify the file, so a rewrite that keeps the format and sets the field to false is
+    // indistinguishable from a build that did not require authentication. This test records the residual rather than
+    // pretending it is closed. It is confined to a process with no secret, and a production build now always carries
+    // one, so the case is a preview or local context.
+    await writeReport(reportBody({ reportFormat: 2, requireAuthenticated: false }));
+    process.env[FLAG] = "true";
+
+    expect(() => enforcePreviewGuard(outDir)).not.toThrow();
+    expect(logged(vi.mocked(console.warn))).toContain("cannot be verified");
+  });
+
   it("still refuses a stripped field when the flag is not set either", async () => {
     await writeReport(reportBody({ reportFormat: 2 }));
 

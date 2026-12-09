@@ -8,7 +8,7 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ### Fixed
 
-- halal: a build that requires an authenticated report records that requirement inside the signed report, and `resux start`, `resux preview`, the production server guard and the build's own post-build check enforce it from the artifact. Before this the requirement lived only in the build's environment, so an artifact built with it could still be served by a process with no signing secret that set `RESUX_HALAL_ALLOW_UNVERIFIABLE_REPORT=true`. That flag still excuses an artifact that records nothing, which is what an artifact written before the field existed does, so older reports behave exactly as they did.
+- halal: a build that requires an authenticated report records that requirement inside the signed report, and `resux start`, `resux preview`, the production server guard and the build's own post-build check enforce it from the artifact. Before this the requirement lived only in the build's environment, so an artifact built with it could still be served by a process with no signing secret that set `RESUX_HALAL_ALLOW_UNVERIFIABLE_REPORT=true`. Reports now declare their format: format 2 records the requirement either way, so a file at that format with no requirement field is refused as edited and the flag cannot excuse it, while a report with no format is format 1, written before either field existed, and keeps the behaviour it had.
 
 ### Changed
 

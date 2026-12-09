@@ -68,11 +68,17 @@ describe("View Transitions Types & Detection", () => {
 
       it("provides useViewTransition() on SetupContext created by createServerSetupContext", async () => {
         const { createServerSetupContext } = await import("../src/runtime/index.js");
-        const ctx = createServerSetupContext({
-          route: { path: "/", params: {}, query: {} },
-          runtimeConfig: {},
-          resuxApp: { route: { path: "/", params: {}, query: {} }, $config: {} } as any,
-        });
+        // Positional, in the order the function takes them. The object this used to pass was read as the route
+        // argument and left every later argument undefined, so the context under test was a degenerate one.
+        const ctx = createServerSetupContext(
+          { path: "/", params: {}, query: {} },
+          {},
+          {},
+          {},
+          [],
+          { route: { path: "/", params: {}, query: {} }, $config: {} } as any,
+          { public: {} },
+        );
 
         expect(typeof ctx.useViewTransition).toBe("function");
         const vt = ctx.useViewTransition();

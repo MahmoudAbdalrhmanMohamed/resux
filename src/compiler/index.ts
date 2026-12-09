@@ -1376,6 +1376,9 @@ async function buildClientAssets(
         // "does not provide an export named ..." on load, so the build stops with the name instead.
         {
           name: "resux:client-runtime-imports",
+          // Known gap, left open on purpose: "export * from" and a namespace import are not checked, because
+          // telling which names a star export really reaches needs the resolved module, and a guard that fires
+          // on legitimate code is worse than the gap.
           transform(code: string, id: string) {
             const missing = findMissingClientRuntimeImports(code, id, clientRuntimeExports);
             if (missing.length > 0) {

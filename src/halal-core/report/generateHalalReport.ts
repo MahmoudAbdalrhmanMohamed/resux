@@ -6,6 +6,7 @@ import {
   generateReportSignature,
 } from "./signReport.js";
 import { applySecondOpinion, type SecondOpinionOutcome } from "../ai/secondOpinion.js";
+import { clearUnscannedMarker } from "./unscannedMarker.js";
 import type { HalalCheckResult } from "../status.js";
 import type { ResuxHalalPolicy } from "../config.js";
 
@@ -43,6 +44,9 @@ export function generateHalalReport(
 
   const reportPath = path.join(outDir, "halal-report.json");
   writeFileSync(reportPath, JSON.stringify(finalReport, null, 2), "utf8");
+  // This build scanned the project, so the artifact is no longer one that was never scanned: a marker left by an
+  // earlier compiler-API build in the same output directory would outlive the fact it records.
+  clearUnscannedMarker(outDir);
 
   const mdPath = path.join(outDir, "halal-report.md");
   const mdContent = `

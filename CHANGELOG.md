@@ -4,6 +4,13 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [Unreleased]
+
+### Note
+
+- The trade in one sentence: with no signing secret a report is now verifiable but forgeable, where 1.8.4 made it unforgeable but unverifiable and unstartable; the remedy is the secret, and every configuration with a secret is now stricter than 1.8.4 because a blocked verdict, an expired report, a checksum mismatch and a missing report are all fatal on both start paths, where the programmatic handler used to serve them with a warning.
+- What the Halal report guard does at start is a contract, not an implementation detail. A blocked report and an expired report are refused, always. A report that does not match its checksum is refused, always: that is evidence it was modified after the build. A missing report is refused unless the artifact carries `halal-report.unscanned.json`, the record a build writes when it ran without the report pass (the compiler-API `buildProject` path); that record is honored only while `RESUX_HALAL_REPORT_SIGNING_SECRET` and `RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED` are both unset, so a process that authenticates reports refuses an artifact that was never scanned. An HMAC report this process has no secret for cannot be checked by anything here, so it is refused too, unless the operator sets `RESUX_HALAL_ALLOW_UNVERIFIABLE_REPORT=true` (the word, in any case) to serve it anyway, knowing nothing verifies it. The only thing that may make this guard tolerant is a named configuration decision by the operator, never a property of the artifact under inspection. `RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED` fails closed: only `false`, `0` or empty turns authentication off, so `1`, `TRUE`, `yes` and a typo all keep it on. A build without the secret signs the report with an unauthenticated checksum, which any later process can verify, instead of an ephemeral HMAC secret that nothing could verify.
+
 ## [1.8.4] - 2026-12-09
 
 Patch release. In the browser build, `resuxjs/runtime` now resolves to the same shared client runtime as the bare `resuxjs` entry, and that runtime exports the reactivity, routing, config, error, device and i18n helpers a browser module imports.
@@ -660,7 +667,7 @@ First stable release of the 0.4 line. It includes everything from the 0.4.0 beta
 - **HTML transformation hook (Bug 3)**: Added the `render:html` hook (`{ htmlAttrs, head, bodyPrepend, body, bodyAppend, bodyAttrs }`) so modules and server integrations can transform SSR document HTML safely.
 - **Critical meta tag ordering (Bug 4)**: Ensured critical document-level `<meta>` tags (`charset`, `http-equiv`, `viewport`) are consistently emitted before links, stylesheets, and scripts in `<head>`.
 - **Browser globals and capture DX (Bug 5)**: Allowlisted `window`, `document`, `navigator`, `localStorage`, `sessionStorage`, `location`, `history`, and `alert` in resumable handlers via exported `RESUMABLE_HANDLER_ALLOWED_GLOBALS`, with proof they are never serialized into state payloads. Improved capture validation errors with actionable suggestions and docs links.
-- **Halal Core build signing (Bug 6)**: Generated ephemeral signing secrets with clear warnings during local builds when `RESUX_HALAL_REPORT_SIGNING_SECRET` is unset, only requiring configured secrets when authentication is explicitly enabled. Added `RESUX_HALAL_REPORT_SIGNING_SECRET` to `.env.example`.
+- **Halal Core build signing (Bug 6)**: Generated ephemeral signing secrets with clear warnings during local builds when `RESUX_HALAL_REPORT_SIGNING_SECRET` is unset, only requiring configured secrets when authentication is explicitly enabled. Added `RESUX_HALAL_REPORT_SIGNING_SECRET` to `.env.example`. *Superseded in 1.8.5: a build without the secret now signs the report with an unauthenticated checksum instead. An ephemeral secret signed a report that no later process could ever verify, and `resux start` refused those builds at cold start.*
 - **Minimal starter template cleanup (Bug 7)**: Streamlined the `minimal` scaffold template (`--template minimal`) to only include essential files (`app.vue`, `pages/index.vue`, `resux.config.ts`, `nitro.config.ts`) without demo plugins, middleware, islands, or example APIs.
 - **Documentation and version alignment (Bug 8)**: Aligned version statements and updated documentation guides for head scripts, critical meta ordering, Nitro server plugins, resumable handler globals, and build signing secrets.
 

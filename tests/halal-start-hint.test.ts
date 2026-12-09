@@ -4,8 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { enforceBuildGuard, enforcePreviewGuard } from "../src/halal-core/enforce.js";
 
-// A build without RESUX_HALAL_REPORT_SIGNING_SECRET signs with a temporary secret, so a later start or preview
-// cannot verify it. The messages must say how to fix that. Behaviour (the rejection) is unchanged.
+// A build without RESUX_HALAL_REPORT_SIGNING_SECRET used to sign the report with a temporary HMAC secret and
+// then have `resux start` refuse that build at cold start, so a deployed site returned 500 on every route while
+// the programmatic handler served the same artifact. Now such a build writes an unauthenticated checksum that
+// any process can verify, start serves it and says so, and a modified report is still rejected everywhere.
 describe("Halal report signing secret hints", () => {
   let tempDir: string;
   const originalEnv = { ...process.env };
@@ -22,41 +24,49 @@ describe("Halal report signing secret hints", () => {
     await rm(tempDir, { recursive: true, force: true });
   });
 
-  it("the build warning says start and preview will reject the build and how to fix it", async () => {
+  it("the build warning names the unauthenticated checksum and the variable that authenticates it", async () => {
     const outDir = path.join(tempDir, ".resux");
     await mkdir(outDir, { recursive: true });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     await enforceBuildGuard(tempDir, outDir);
     const text = warn.mock.calls.map((c) => String(c[0])).join("\n");
     expect(text).toContain("RESUX_HALAL_REPORT_SIGNING_SECRET is not configured");
-    expect(text).toContain("will reject this build");
+    expect(text).toContain("unauthenticated checksum");
+    expect(text).toContain("still reject a modified report");
     expect(text).toContain(".env.example");
+    expect(text).not.toContain("will reject this build");
   });
 
-  it("start and preview still reject, and the error names the missing secret and the way out", async () => {
+  it("start serves the build and warns, instead of rejecting it at cold start", async () => {
     const outDir = path.join(tempDir, ".resux");
     await mkdir(outDir, { recursive: true });
     vi.spyOn(console, "warn").mockImplementation(() => {});
     await enforceBuildGuard(tempDir, outDir);
     delete process.env.RESUX_HALAL_REPORT_SIGNING_SECRET; // a later command is a new process without it
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    const exit = vi.spyOn(process, "exit").mockImplementation((() => { throw new Error("exit"); }) as never);
-    expect(() => enforcePreviewGuard(outDir)).toThrow("exit");
-    expect(exit).toHaveBeenCalledWith(1);
-    const text = error.mock.calls.map((c) => String(c[0])).join("\n");
-    expect(text).toContain("Preview rejected: Report integrity check is invalid");
-    expect(text).toContain("RESUX_HALAL_REPORT_SIGNING_SECRET is not set");
-    expect(text).toContain("node .output/server/index.mjs");
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => {
+      throw new Error("exit");
+    }) as never);
+
+    expect(() => enforcePreviewGuard(outDir)).not.toThrow();
+    expect(exit).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
+    const text = vi.mocked(console.warn).mock.calls.map((c) => String(c[0])).join("\n");
+    expect(text).toContain("unauthenticated checksum");
+    expect(text).toContain("RESUX_HALAL_REPORT_SIGNING_SECRET");
   });
 
-  it("adds no hint when a secret is set and the report is simply missing", () => {
+  it("still rejects a missing report when a secret is set, and does not call it unauthenticated", () => {
     process.env.RESUX_HALAL_REPORT_SIGNING_SECRET = "x".repeat(40);
     const outDir = path.join(tempDir, ".resux");
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    vi.spyOn(process, "exit").mockImplementation((() => { throw new Error("exit"); }) as never);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(process, "exit").mockImplementation((() => {
+      throw new Error("exit");
+    }) as never);
     expect(() => enforcePreviewGuard(outDir)).toThrow("exit");
     const text = error.mock.calls.map((c) => String(c[0])).join("\n");
     expect(text).toContain("report file is missing");
-    expect(text).not.toContain("is not set");
+    expect(text).not.toContain("unauthenticated");
   });
 });

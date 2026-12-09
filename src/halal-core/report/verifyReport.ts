@@ -8,6 +8,32 @@ const REPORT_SIGNING_ENV = "RESUX_HALAL_REPORT_SIGNING_SECRET";
 const REPORT_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
+const REPORT_STATUSES = ["allowed", "warning", "review_required", "blocked"] as const;
+
+/**
+ * A report's verdict, normalised, or undefined when it is not one of the statuses this framework writes. An
+ * editor can spell a verdict "Blocked" or " blocked " and recompute the checksum, so a guard that reads the
+ * verdict must not compare the raw string: it has to normalise it, and refuse a verdict it does not know rather
+ * than treating an unknown one as allowed.
+ */
+export function normalizeReportStatus(raw: unknown): string | undefined {
+  if (typeof raw !== "string") {
+    return undefined;
+  }
+  const status = raw.trim().toLowerCase();
+  return (REPORT_STATUSES as readonly string[]).includes(status) ? status : undefined;
+}
+
+function describeRawStatus(raw: unknown): string {
+  if (Array.isArray(raw)) {
+    return "an array";
+  }
+  if (raw === null) {
+    return "null";
+  }
+  return `${typeof raw} ${JSON.stringify(raw)}`;
+}
+
 export interface ReportVerificationOptions {
   secret?: string;
   requireAuthenticated?: boolean;
@@ -46,8 +72,17 @@ export function isReportValid(
     return { valid: false, reason: "Report requires an authenticated HMAC signature." };
   }
 
-  if (report.status === "blocked") {
-    return { valid: false, reason: `Project is blocked: ${report.reasons.join(", ")}` };
+  const status = normalizeReportStatus(report.status);
+  if (!status) {
+    return {
+      valid: false,
+      reason: `Report status is unrecognised: ${describeRawStatus(report.status)}. A report this framework writes carries one of ${REPORT_STATUSES.join(", ")}.`,
+    };
+  }
+
+  if (status === "blocked") {
+    const reasons = Array.isArray(report.reasons) ? report.reasons.map(String).join(", ") : "";
+    return { valid: false, reason: `Project is blocked${reasons ? `: ${reasons}` : ""}` };
   }
 
   if (typeof report.createdDate !== "string" || !report.createdDate.trim()) {

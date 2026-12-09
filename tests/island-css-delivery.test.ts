@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildProject } from "resuxjs/compiler";
+import { buildProject, findUnreferencedCssAssets } from "resuxjs/compiler";
 import { renderDocument, type RenderResult } from "resuxjs/runtime";
 import { mkdir, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -84,4 +84,40 @@ describe("island stylesheet in the page head", () => {
     expect(html).not.toContain("Styled-a1.css");
     expect(html).not.toContain("Other-b2.css");
   });
+});
+
+describe("the orphan-stylesheet guard", () => {
+  it("counts a stylesheet named by a chunk's own code as referenced", () => {
+    // `import printUrl from "./print.css?url"` emits the asset on purpose and never lists it in importedCss.
+    expect(findUnreferencedCssAssets(["assets/print-BMh5Hx-.css"], [], "const u = './print-BMh5Hx-.css';")).toEqual([]);
+  });
+
+  it("still reports a stylesheet nothing names", () => {
+    expect(
+      findUnreferencedCssAssets(["assets/orphan-a1.css", "assets/ok-b2.css"], ["assets/ok-b2.css"], "const x = 1;"),
+    ).toEqual(["assets/orphan-a1.css"]);
+  });
+
+  it("builds an app whose island imports a stylesheet as a URL", async () => {
+    const root = path.join(os.tmpdir(), `resux-island-url-css-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+    await mkdir(path.join(root, "pages"), { recursive: true });
+    await mkdir(path.join(root, "islands", "vue"), { recursive: true });
+    await mkdir(path.join(root, "assets"), { recursive: true });
+    await writeFile(path.join(root, "assets", "print.css"), ".print { color: rgb(9, 9, 9); }\n");
+    await writeFile(
+      path.join(root, "islands", "vue", "PrintIsland.vue"),
+      `<script setup lang="ts">
+import printUrl from "../../assets/print.css?url"
+</script>
+
+<template>
+  <a class="print" :href="printUrl">print</a>
+</template>
+`,
+    );
+    await writeFile(path.join(root, "pages", "index.vue"), `<template><main><VueIsland name="PrintIsland" /></main></template>`);
+    await writeFile(path.join(root, "resux.config.ts"), `export default defineResuxConfig({})`);
+
+    await expect(buildProject(root)).resolves.toBeTruthy();
+  }, 180_000);
 });

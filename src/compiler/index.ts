@@ -1146,6 +1146,26 @@ async function buildServerBundle(root: string, outDir: string): Promise<void> {
   }
 }
 
+/**
+ * Stylesheets the client build wrote that nothing references: not imported by an entry chunk, and not named by any
+ * chunk's module list or emitted code. A `?url` CSS import is the case that makes the second half necessary: it emits
+ * the asset on purpose and never appears in `importedCss`, so treating that as an orphan would fail a legal build.
+ */
+export function findUnreferencedCssAssets(
+  emitted: Iterable<string>,
+  imported: Iterable<string>,
+  chunkText: string,
+): string[] {
+  const importedFiles = new Set(imported);
+  return [...emitted]
+    .filter((file) => {
+      if (importedFiles.has(file)) return false;
+      const base = file.split("/").pop() ?? file;
+      return !chunkText.includes(file) && !chunkText.includes(base);
+    })
+    .sort();
+}
+
 async function buildClientAssets(
   root: string,
   outDir: string,
@@ -1211,6 +1231,9 @@ async function buildClientAssets(
   // unstyled with no error anywhere.
   const emittedCssAssets = new Set<string>();
   const referencedCssAssets = new Set<string>();
+  // Module ids and emitted code of every chunk, for the stylesheet reference check: a `?url` CSS import emits an asset
+  // and never appears in importedCss, so the asset is referenced by name in the chunk that imports it.
+  const chunkReferenceText: string[] = [];
   // Chunks the bundler built only from installed packages, with the hash of their bytes. The Halal built-output
   // scan reads this to tell dependency code from code the project wrote. The origin comes from the bundler's own
   // module list for each chunk, not from a file path in the output.
@@ -1283,6 +1306,8 @@ async function buildClientAssets(
               if (chunk.type === "chunk") {
                 const imported = (chunk as { viteMetadata?: { importedCss?: Set<string> } }).viteMetadata?.importedCss;
                 for (const file of imported ?? []) referencedCssAssets.add(file);
+                for (const id of chunk.moduleIds ?? Object.keys(chunk.modules ?? {})) chunkReferenceText.push(id);
+                if (typeof chunk.code === "string") chunkReferenceText.push(chunk.code);
               }
               if (chunk.type === "chunk" && chunk.isEntry && chunk.name && chunk.name !== "runtime-client") {
                 emittedEntries[chunk.name] = `/__resux/${chunk.fileName}`;
@@ -1338,11 +1363,11 @@ async function buildClientAssets(
       await hooks.callHook("vite:extendConfig", { config: viteConfig, dev: false });
     }
     await viteBuild(viteConfig as Parameters<typeof viteBuild>[0]);
-    const unreferencedCss = [...emittedCssAssets].filter((file) => !referencedCssAssets.has(file));
+    const unreferencedCss = findUnreferencedCssAssets(emittedCssAssets, referencedCssAssets, chunkReferenceText.join("\n"));
     if (unreferencedCss.length > 0) {
       throw new Error(
         `[resux] these stylesheets were built but no entry references them, so nothing would load them: ` +
-        `${unreferencedCss.sort().join(", ")}. An island's styles must reach the page through its own module import.`
+        `${unreferencedCss.join(", ")}. An island's styles must reach the page through its own module import.`
       );
     }
     await writeDependencyChunkManifest(outDir, dependencyChunks);

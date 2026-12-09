@@ -66,7 +66,7 @@ export interface CompiledComponent {
   styles: ComponentStyle[];
   styleScopeId?: string;
   meta?: PageMeta;
-  expressions?: { id: string; original: string; transformed: string; locals: string[] }[];
+  expressions?: { id: string; original: string; transformed: string; locals: string[]; foldedRawText?: boolean }[];
 }
 
 export interface RouteManifestRecord {
@@ -216,7 +216,7 @@ interface CompileTemplateState {
   inlineHandlerIndex: number;
   handlers: TemplateEvent[];
   inlineHandlers: GeneratedHandler[];
-  expressions: { id: string; original: string; transformed: string; locals: string[] }[];
+  expressions: { id: string; original: string; transformed: string; locals: string[]; foldedRawText?: boolean }[];
   activeLocals: string[];
   allLocals: Set<string>;
 }
@@ -1798,7 +1798,7 @@ function compileTemplate(
   nodes: TemplateNode[];
   handlers: TemplateEvent[];
   inlineHandlers: GeneratedHandler[];
-  expressions: { id: string; original: string; transformed: string; locals: string[] }[];
+  expressions: { id: string; original: string; transformed: string; locals: string[]; foldedRawText?: boolean }[];
   allLocals: string[];
   templateRefs: string[];
   templateForRefs: string[];
@@ -2077,7 +2077,7 @@ function foldRawTextChildren(tag: string, children: TemplateNode[], state: Compi
   }
   return [{
     type: "interpolation",
-    expression: registerRawTemplateExpression(code.join(" + "), original.join(" + "), [...locals], state),
+    expression: registerRawTemplateExpression(code.join(" + "), original.join(" + "), [...locals], state, true),
     bindingId: nextBindingId(state),
   }];
 }
@@ -2981,14 +2981,16 @@ function registerRawTemplateExpression(
   transformed: string,
   original: string,
   identifiers: string[],
-  state: CompileTemplateState
+  state: CompileTemplateState,
+  foldedRawText = false
 ): string {
   const id = `__rx_expr_${state.expressions.length}`;
   state.expressions.push({
     id,
     original,
     transformed,
-    locals: identifiers // repurposing locals to store the free identifiers needed for the closure
+    locals: identifiers, // repurposing locals to store the free identifiers needed for the closure
+    ...(foldedRawText ? { foldedRawText } : {})
   });
   return id;
 }
@@ -4201,7 +4203,7 @@ function createComponentModuleSource(options: {
   styles: ComponentStyle[];
   styleScopeId?: string;
   client: boolean;
-  expressions?: { id: string; original: string; transformed: string; locals: string[] }[];
+  expressions?: { id: string; original: string; transformed: string; locals: string[]; foldedRawText?: boolean }[];
   outDir?: string;
 }): string {
   const importPath = options.client ? "/__resux/runtime-client.mjs" : "resuxjs/runtime";
@@ -4245,8 +4247,9 @@ function createComponentModuleSource(options: {
     },`;
   }).join("\n");
 
-  // A folded raw-text value calls the renderer's stringifyValue, so the module imports it under a private name.
-  const usesRawTextStringify = (options.expressions ?? []).some((expr) => expr.transformed.includes("__rx_text("));
+  // A folded raw-text value calls the renderer's stringifyValue, so the module imports it under a private name. The
+  // flag comes from the fold that registered the expression, not from searching the generated source.
+  const usesRawTextStringify = (options.expressions ?? []).some((expr) => expr.foldedRawText === true);
   const importsText = (options.analysis.importDeclarations ?? []).map((decl) => {
     return processImportDeclaration(
       decl,

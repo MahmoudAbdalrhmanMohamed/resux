@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { compileVueSource } from "resuxjs/compiler";
+import { defineComponent, renderApp, stringifyValue } from "resuxjs/runtime";
 import type { ElementTemplateNode, TemplateNode } from "resuxjs/runtime";
 
 // Content of a raw-text element is text to the HTML parser, so a span cannot carry a text binding inside it. The
@@ -153,5 +154,56 @@ describe("script and style bindings warn at build time", () => {
   it("stays quiet for a static script and for the raw-text tags that do bind", () => {
     expect(warnings('<script type="application/ld+json">{"a":1}</script>')).toEqual([]);
     expect(warnings("<textarea>{{ note }}</textarea>")).toEqual([]);
+  });
+});
+
+// The fold calls the renderer's stringifyValue, and the client bundle carries its own copy of that function, so the
+// two paths and the two copies have to render a value the same way, byte for byte. If this stops passing, one of the
+// copies moved, and the failure nobody would notice is a form submitting the wrong string.
+describe("the fold and the single-binding path render the same text", () => {
+  const values: Array<[string, unknown]> = [
+    ["undefined", undefined],
+    ["null", null],
+    ["an empty string", ""],
+    ["markup", 'a & <b> "q"'],
+    ["zero", 0],
+    ["false", false],
+    ["an array", [1, 2]],
+    ["an object", { a: 1 }],
+  ];
+
+  const singleBindingText = async (value: unknown): Promise<string> => {
+    const page = defineComponent({
+      id: "m-eq-single",
+      name: "EqSingle",
+      file: "EqSingle.vue",
+      handlers: [],
+      async script() {
+        return { v: value };
+      },
+      template: [{
+        type: "element",
+        tag: "textarea",
+        attrs: [],
+        events: [],
+        children: [{ type: "interpolation", expression: "v", bindingId: "b0" }],
+      }],
+    });
+    const result = await renderApp({ page, route: { path: "/", params: {}, query: {} } as never });
+    // The renderer escapes the host text on the way out; compare the text the two paths produce, not the escaping.
+    return result.html
+      .replace(/^<textarea[^>]*>/, "")
+      .replace(/<\/textarea>$/, "")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&amp;/g, "&");
+  };
+
+  it.each(values)("renders %s the same in both shapes", async (_label, value) => {
+    const folded = compile("<textarea>a{{ v }}</textarea>").expressions?.find((entry) => entry.foldedRawText)?.transformed ?? "";
+    const foldedText = new Function("__rx_text", "v", `return (${folded});`)(stringifyValue, value) as string;
+
+    expect(foldedText).toBe(`a${await singleBindingText(value)}`);
   });
 });

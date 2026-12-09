@@ -9,6 +9,7 @@ const suffix = ref('!')
 const opts = ['a', 'b']
 const missing = undefined
 const empty = null
+const record = { a: 1, b: [2, 3] }
 function change() { note.value = 'changed' }
 function closing() { note.value = '</textarea>X & <b>' }
 </script>
@@ -23,6 +24,8 @@ function closing() { note.value = '</textarea>X & <b>' }
       <textarea id="two" name="two">{{ note }}{{ suffix }}</textarea>
       <textarea id="maybe" name="maybe">Notes: {{ missing }}</textarea>
       <textarea id="nullish" name="nullish">Notes: {{ empty }}</textarea>
+      <textarea id="obj" name="obj">{{ record }}</textarea>
+      <textarea id="obj-prefixed" name="obj-prefixed">a{{ record }}</textarea>
       <select id="sel" name="sel">
         <option v-for="o in opts" :key="o" :value="o">{{ o }}</option>
         <option id="opt2" v-for="o in opts" :key="'m-' + o" :value="'m-' + o">{{ o }}-{{ suffix }}</option>
@@ -63,6 +66,8 @@ try {
   check("no JS: folded option text", await staticPage.textContent("#opt2"), "a-!");
   check("no JS: an absent value folds to empty text", await staticPage.inputValue("#maybe"), "Notes: ");
   check("no JS: a null value folds to empty text", await staticPage.inputValue("#nullish"), "Notes: ");
+  // The client bundle carries its own copy of the stringify rule; this is what fails if the two copies drift.
+  check("no JS: the client fold matches the single-binding text", await staticPage.inputValue("#obj-prefixed"), `a${await staticPage.inputValue("#obj")}`);
   await noJs.close();
 
   const page = await app.browser.newPage();

@@ -10383,6 +10383,10 @@ function assertJsonSerializable(value: unknown, label: string, rejectCollections
   }
 }
 
+// How a template value becomes text. The client runtime carries its own copy of this function (client-source/part-09)
+// because that bundle is generated rather than imported; the two must stay identical, and
+// tests/raw-text-fold.test.ts ("the fold and the single-binding path render the same text") is what fails when one
+// of them moves. Objects render as indented JSON here, which is a rendering detail, not a promised API shape.
 export function stringifyValue(value: unknown): string {
   if (value === null || value === undefined) {
     return "";

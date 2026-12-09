@@ -9656,7 +9656,7 @@ export function evaluateExpression(
 
 type ClientPatch =
   | { type: "text"; id: string; value: string }
-  | { type: "attr"; id: string; attr: string; value: string }
+  | { type: "attr"; id: string; attr: string; value: string | null }
   | { type: "html"; id: string; value: string }
   | { type: "block"; id: string; value: string };
 
@@ -9755,7 +9755,8 @@ function collectPatches(
             type: "attr",
             id: attr.bindingId,
             attr: attr.name === "disabled" ? "data-rx-teleport-disabled" : "data-rx-teleport-defer",
-            value: enabled ? "true" : ""
+            // null, not "": an empty string is a value now, so the marker has to say "absent" explicitly.
+            value: enabled ? "true" : null
           });
         }
       }

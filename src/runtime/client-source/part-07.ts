@@ -787,7 +787,8 @@ function collectPatches(nodes, scope, locals, patches, styleScopeId, scopeId, mo
           attr: "data-rx-teleport-" + attr.name,
           value: attr.name === "to"
             ? normalizeClientTeleportPatchTarget(value)
-            : (isClientTeleportBooleanEnabled(value) ? "true" : "")
+            // null, not "": an empty string is a value now, so the marker has to say "absent" explicitly.
+            : (isClientTeleportBooleanEnabled(value) ? "true" : null)
         });
       }
     } else if (normalizeTransitionBoundaryTagName(node.tag) === "transition" || normalizeTransitionBoundaryTagName(node.tag) === "transition-group") {

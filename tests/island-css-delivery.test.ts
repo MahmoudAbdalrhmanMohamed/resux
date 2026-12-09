@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildProject, findUnreferencedCssAssets } from "resuxjs/compiler";
+import { buildProject, collectIslandCssClosure, findUnreferencedCssAssets } from "resuxjs/compiler";
 import { renderDocument, type RenderResult } from "resuxjs/runtime";
 import { mkdir, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -97,6 +97,97 @@ describe("the orphan-stylesheet guard", () => {
     expect(
       findUnreferencedCssAssets(["assets/orphan-a1.css", "assets/ok-b2.css"], ["assets/ok-b2.css"], "const x = 1;"),
     ).toEqual(["assets/orphan-a1.css"]);
+  });
+
+  it("records the CSS of a component two islands share for both of them", async () => {
+    // Vite splits the style of a component two islands share into one chunk, and only that shared chunk lists the CSS.
+    // An island entry that records just its own chunk's imported CSS therefore misses it, the page links nothing, and
+    // the component hydrates with its scope attribute and none of its rules. The entry has to be the CSS closure.
+    const root = path.join(os.tmpdir(), `resux-island-closure-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+    await mkdir(path.join(root, "pages"), { recursive: true });
+    await mkdir(path.join(root, "islands", "vue"), { recursive: true });
+    await mkdir(path.join(root, "components"), { recursive: true });
+    await writeFile(
+      path.join(root, "components", "SharedBadge.vue"),
+      `<template><span class="badge">badge</span></template>
+
+<style scoped>
+.badge { padding: 4px 10px; border-radius: 999px; background: rgb(0, 170, 119); color: rgb(255, 255, 255); }
+</style>
+`,
+    );
+    await writeFile(
+      path.join(root, "islands", "vue", "First.vue"),
+      `<script setup lang="ts">
+import SharedBadge from "../../components/SharedBadge.vue"
+</script>
+
+<template><SharedBadge /></template>
+
+<style scoped>
+.first { letter-spacing: 1px; }
+</style>
+`,
+    );
+    await writeFile(
+      path.join(root, "islands", "vue", "Second.vue"),
+      `<script setup lang="ts">
+import SharedBadge from "../../components/SharedBadge.vue"
+</script>
+
+<template><SharedBadge /></template>
+`,
+    );
+    await writeFile(path.join(root, "pages", "index.vue"), `<template><main><VueIsland name="First" /></main></template>`);
+    await writeFile(path.join(root, "pages", "second.vue"), `<template><main><VueIsland name="Second" /></main></template>`);
+    await writeFile(path.join(root, "resux.config.ts"), `export default defineResuxConfig({})`);
+    await buildProject(root);
+    const manifest = await import(
+      `${pathToFileURL(path.join(root, ".resux", "server", "manifest.mjs")).href}?t=${Date.now()}`
+    );
+    const islandCss = manifest.vueIslandCss as Record<string, string[]>;
+    const first = islandCss.First ?? [];
+    const second = islandCss.Second ?? [];
+    const shared = second.filter((file: string) => first.includes(file));
+
+    expect(second.length).toBeGreaterThan(0);
+    expect(shared.length).toBeGreaterThan(0);
+    // The island's own style block is recorded too, so First carries its own file plus the shared one.
+    expect(first.length).toBeGreaterThan(shared.length);
+    // The page that renders that island links the shared stylesheet, which is what the badge needed and did not get.
+    const html = renderDocument(
+      {
+        html: '<main><div data-rx-vue-island="Second"></div></main>',
+        payload: { route: { path: "/second", params: {}, query: {} }, scopes: {}, modules: {} },
+        head: {},
+      } as unknown as RenderResult,
+      "island",
+      { vueIslandCss: islandCss },
+    );
+    expect(html).toContain(`<link rel="stylesheet" href="${shared[0]}">`);
+  }, 180_000);
+
+  it("includes the CSS of a chunk the island imports, not just its own chunk's", () => {
+    // Tonight's failure, at the level it happened: the badge's scoped style landed in a chunk the island imports rather
+    // than in the island's own chunk, so an island entry built from its own chunk alone named no stylesheet for it.
+    const chunkCss = new Map<string, string[]>([
+      ["vue-islands/Second-abc.js", []],
+      ["shared/SharedBadge-def.js", ["SharedBadge-DCpBAGQN.css"]],
+      ["vue-islands/First-xyz.js", ["First-111.css"]],
+    ]);
+    const chunkImports = new Map<string, string[]>([
+      ["vue-islands/Second-abc.js", ["shared/SharedBadge-def.js"]],
+      ["vue-islands/First-xyz.js", ["shared/SharedBadge-def.js"]],
+      ["shared/SharedBadge-def.js", []],
+    ]);
+
+    expect(collectIslandCssClosure("vue-islands/Second-abc.js", chunkCss, chunkImports)).toEqual([
+      "SharedBadge-DCpBAGQN.css",
+    ]);
+    expect(collectIslandCssClosure("vue-islands/First-xyz.js", chunkCss, chunkImports)).toEqual([
+      "First-111.css",
+      "SharedBadge-DCpBAGQN.css",
+    ]);
   });
 
   it("builds an app whose island imports a stylesheet as a URL", async () => {

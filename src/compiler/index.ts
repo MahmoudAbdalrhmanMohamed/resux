@@ -1151,6 +1151,34 @@ async function buildServerBundle(root: string, outDir: string): Promise<void> {
  * chunk's module list or emitted code. A `?url` CSS import is the case that makes the second half necessary: it emits
  * the asset on purpose and never appears in `importedCss`, so treating that as an orphan would fail a legal build.
  */
+/**
+ * The stylesheets an island needs: the CSS its own chunk lists plus the CSS of every chunk that chunk imports.
+ *
+ * Vite splits the style of a component two islands share into a chunk of its own, and only that shared chunk lists the
+ * stylesheet. Reading an island's own chunk alone therefore drops the CSS of every shared component it renders: the
+ * build passes, the page links nothing, and the component hydrates with its scope attribute and none of its rules.
+ */
+export function collectIslandCssClosure(
+  islandChunkFile: string,
+  chunkCss: Map<string, string[]>,
+  chunkImports: Map<string, string[]>,
+): string[] {
+  const seen = new Set<string>([islandChunkFile]);
+  const queue = [islandChunkFile];
+  const cssFiles = new Set<string>();
+  while (queue.length > 0) {
+    const current = queue.shift() as string;
+    for (const css of chunkCss.get(current) ?? []) cssFiles.add(css);
+    for (const dependency of chunkImports.get(current) ?? []) {
+      if (!seen.has(dependency)) {
+        seen.add(dependency);
+        queue.push(dependency);
+      }
+    }
+  }
+  return Array.from(cssFiles).sort();
+}
+
 export function findUnreferencedCssAssets(
   emitted: Iterable<string>,
   imported: Iterable<string>,
@@ -1372,21 +1400,9 @@ async function buildClientAssets(
     // style of a component two islands share into one chunk, and that stylesheet belongs to both islands even though
     // only the shared chunk lists it. Linking the island's own importedCss alone leaves those islands unstyled.
     for (const [name, file] of Object.entries(islandEntryFiles)) {
-      const seen = new Set<string>([file]);
-      const queue = [file];
-      const cssFiles = new Set<string>();
-      while (queue.length > 0) {
-        const current = queue.shift() as string;
-        for (const css of chunkCssByFile.get(current) ?? []) cssFiles.add(css);
-        for (const dependency of chunkImportsByFile.get(current) ?? []) {
-          if (!seen.has(dependency)) {
-            seen.add(dependency);
-            queue.push(dependency);
-          }
-        }
-      }
-      if (cssFiles.size > 0) {
-        emittedIslandCss[name] = Array.from(cssFiles).sort().map((cssFile) => `/__resux/${cssFile}`);
+      const cssFiles = collectIslandCssClosure(file, chunkCssByFile, chunkImportsByFile);
+      if (cssFiles.length > 0) {
+        emittedIslandCss[name] = cssFiles.map((cssFile) => `/__resux/${cssFile}`);
       }
     }
 

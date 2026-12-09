@@ -1176,7 +1176,28 @@ export function collectIslandCssClosure(
       }
     }
   }
-  return Array.from(cssFiles).sort();
+  return Array.from(cssFiles).sort((a, b) => a.localeCompare(b));
+}
+
+function isReferencedCssAsset(file: string, importedFiles: Set<string>, chunkText: string): boolean {
+  if (importedFiles.has(file)) return true;
+  const base = file.split("/").pop() ?? file;
+  return chunkText.includes(file) || chunkText.includes(base);
+}
+
+function recordIslandCssClosures(
+  islandEntryFiles: Record<string, string>,
+  chunkCssByFile: Map<string, string[]>,
+  chunkImportsByFile: Map<string, string[]>,
+): Record<string, string[]> {
+  const islandCss: Record<string, string[]> = {};
+  for (const [name, file] of Object.entries(islandEntryFiles)) {
+    const cssFiles = collectIslandCssClosure(file, chunkCssByFile, chunkImportsByFile);
+    if (cssFiles.length > 0) {
+      islandCss[name] = cssFiles.map((cssFile) => `/__resux/${cssFile}`);
+    }
+  }
+  return islandCss;
 }
 
 export function findUnreferencedCssAssets(
@@ -1186,12 +1207,8 @@ export function findUnreferencedCssAssets(
 ): string[] {
   const importedFiles = new Set(imported);
   return [...emitted]
-    .filter((file) => {
-      if (importedFiles.has(file)) return false;
-      const base = file.split("/").pop() ?? file;
-      return !chunkText.includes(file) && !chunkText.includes(base);
-    })
-    .sort();
+    .filter((file) => !isReferencedCssAsset(file, importedFiles, chunkText))
+    .sort((a, b) => a.localeCompare(b));
 }
 
 async function buildClientAssets(
@@ -1332,33 +1349,36 @@ async function buildClientAssets(
         {
           name: "resux:record-hashed-entries",
           generateBundle(_options: unknown, bundle: Record<string, { type: string; isEntry?: boolean; name?: string; fileName: string; code?: string; moduleIds?: string[]; modules?: Record<string, unknown> }>) {
-            for (const chunk of Object.values(bundle)) {
-              if (chunk.type === "asset" && typeof chunk.fileName === "string" && chunk.fileName.endsWith(".css")) {
-                emittedCssAssets.add(chunk.fileName);
-              }
-              if (chunk.type === "chunk") {
-                const chunkCss = (chunk as { viteMetadata?: { importedCss?: Set<string> } }).viteMetadata?.importedCss;
-                chunkCssByFile.set(chunk.fileName, Array.from(chunkCss ?? []));
-                const chunkImports = (chunk as { imports?: string[] }).imports;
-                chunkImportsByFile.set(chunk.fileName, Array.from(chunkImports ?? []));
-                const imported = (chunk as { viteMetadata?: { importedCss?: Set<string> } }).viteMetadata?.importedCss;
-                for (const file of imported ?? []) referencedCssAssets.add(file);
-                for (const id of chunk.moduleIds ?? Object.keys(chunk.modules ?? {})) chunkReferenceText.push(id);
-                if (typeof chunk.code === "string") chunkReferenceText.push(chunk.code);
-              }
-              if (chunk.type === "chunk" && chunk.isEntry && chunk.name && chunk.name !== "runtime-client") {
-                emittedEntries[chunk.name] = `/__resux/${chunk.fileName}`;
-                if (chunk.name.startsWith("vue-islands/")) {
-                  islandEntryFiles[chunk.name.slice("vue-islands/".length)] = chunk.fileName;
+            const recordBundleOutput = (bundle: Record<string, { type: string; isEntry?: boolean; name?: string; fileName: string; code?: string; moduleIds?: string[]; modules?: Record<string, unknown>; imports?: string[] }>) => {
+              for (const chunk of Object.values(bundle)) {
+                if (chunk.type === "asset" && typeof chunk.fileName === "string" && chunk.fileName.endsWith(".css")) {
+                  emittedCssAssets.add(chunk.fileName);
+                }
+                if (chunk.type === "chunk") {
+                  const chunkCss = (chunk as { viteMetadata?: { importedCss?: Set<string> } }).viteMetadata?.importedCss;
+                  chunkCssByFile.set(chunk.fileName, Array.from(chunkCss ?? []));
+                  const chunkImports = (chunk as { imports?: string[] }).imports;
+                  chunkImportsByFile.set(chunk.fileName, Array.from(chunkImports ?? []));
+                  const imported = (chunk as { viteMetadata?: { importedCss?: Set<string> } }).viteMetadata?.importedCss;
+                  for (const file of imported ?? []) referencedCssAssets.add(file);
+                  for (const id of chunk.moduleIds ?? Object.keys(chunk.modules ?? {})) chunkReferenceText.push(id);
+                  if (typeof chunk.code === "string") chunkReferenceText.push(chunk.code);
+                }
+                if (chunk.type === "chunk" && chunk.isEntry && chunk.name && chunk.name !== "runtime-client") {
+                  emittedEntries[chunk.name] = `/__resux/${chunk.fileName}`;
+                  if (chunk.name.startsWith("vue-islands/")) {
+                    islandEntryFiles[chunk.name.slice("vue-islands/".length)] = chunk.fileName;
+                  }
+                }
+                if (chunk.type === "chunk" && typeof chunk.code === "string") {
+                  const moduleIds = chunk.moduleIds ?? Object.keys(chunk.modules ?? {});
+                  if (isDependencyOnlyChunk(moduleIds)) {
+                    dependencyChunks[chunk.fileName] = { sha256: createHash("sha256").update(chunk.code).digest("hex") };
+                  }
                 }
               }
-              if (chunk.type === "chunk" && typeof chunk.code === "string") {
-                const moduleIds = chunk.moduleIds ?? Object.keys(chunk.modules ?? {});
-                if (isDependencyOnlyChunk(moduleIds)) {
-                  dependencyChunks[chunk.fileName] = { sha256: createHash("sha256").update(chunk.code).digest("hex") };
-                }
-              }
-            }
+            };
+            recordBundleOutput(bundle);
           }
         },
         ...(contributions?.vitePlugins ?? [])
@@ -1399,12 +1419,7 @@ async function buildClientAssets(
     // An island's CSS is its own chunk's importedCss plus the importedCss of every chunk it imports: Vite splits the
     // style of a component two islands share into one chunk, and that stylesheet belongs to both islands even though
     // only the shared chunk lists it. Linking the island's own importedCss alone leaves those islands unstyled.
-    for (const [name, file] of Object.entries(islandEntryFiles)) {
-      const cssFiles = collectIslandCssClosure(file, chunkCssByFile, chunkImportsByFile);
-      if (cssFiles.length > 0) {
-        emittedIslandCss[name] = cssFiles.map((cssFile) => `/__resux/${cssFile}`);
-      }
-    }
+    Object.assign(emittedIslandCss, recordIslandCssClosures(islandEntryFiles, chunkCssByFile, chunkImportsByFile));
 
     const unreferencedCss = findUnreferencedCssAssets(emittedCssAssets, referencedCssAssets, chunkReferenceText.join("\n"));
     if (unreferencedCss.length > 0) {

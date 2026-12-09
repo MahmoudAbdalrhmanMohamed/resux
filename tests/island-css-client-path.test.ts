@@ -35,6 +35,15 @@ describe("Vue island stylesheet on the client path", () => {
       await mountVueIslandElement(second_host, globalThis.__RESUX__.vueIslands).catch(() => null);
       t("a full load keeps one link, not two", links().length === 1, String(links().length));
 
+      // The head link may carry an absolute URL while the payload carries a root-relative one: match on the resolved
+      // URL, not the raw href string.
+      document.head.innerHTML = '<link rel="stylesheet" href="http://localhost/__resux/assets/Styled-abc.css">';
+      const absolute_host = document.createElement("div");
+      absolute_host.setAttribute("data-rx-vue-island", "Styled");
+      document.body.appendChild(absolute_host);
+      await mountVueIslandElement(absolute_host, globalThis.__RESUX__.vueIslands).catch(() => null);
+      t("an absolute head link is reused, not duplicated", links().length === 0 && document.head.querySelectorAll('link[rel="stylesheet"]').length === 1, String(document.head.querySelectorAll('link[rel="stylesheet"]').length));
+
       // A stylesheet that never settles must still let the island mount.
       document.head.innerHTML = "";
       const failing = document.createElement("div");

@@ -10051,13 +10051,15 @@ function normalizePropName(name: string): string {
 function normalizeClientRuntimePackageRegistry(
   input?: ResuxClientPackageImportRegistry,
 ): { importers: string[]; css: Record<string, string[]>; declared: string[]; modes: Record<string, string> } {
+  const importersSource = Array.isArray(input?.importers) ? input.importers : [];
   const importers = [...new Set(
-    (Array.isArray(input?.importers) ? input?.importers : [])
+    importersSource
       .map((entry) => String(entry || "").trim())
       .filter((entry) => entry.length > 0),
   )].sort((left, right) => left.localeCompare(right));
+  const declaredSource = Array.isArray(input?.declared) ? input.declared : [];
   const declared = [...new Set(
-    (Array.isArray(input?.declared) ? input?.declared : [])
+    declaredSource
       .map((entry) => String(entry || "").trim())
       .filter((entry) => entry.length > 0),
   )].sort((left, right) => left.localeCompare(right));

@@ -4,6 +4,12 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [Unreleased]
+
+### Note
+
+- What the Halal report guard does at start is a contract, not an implementation detail. A report whose signature does not match is evidence of tampering and is refused, always. A blocked report and an expired report are refused, always. A missing report, or an HMAC report this process has no secret to check, is refused the moment `RESUX_HALAL_REPORT_SIGNING_SECRET` or `RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED` is configured, and served with a warning naming what could not be checked only when neither is set. `RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED` fails closed: only `false`, `0` or empty turns authentication off, so `1`, `TRUE`, `yes` and a typo all keep it on. A build without the secret signs the report with an unauthenticated checksum, which any later process can verify, instead of an ephemeral HMAC secret that nothing could verify.
+
 ## [1.8.4] - 2026-12-09
 
 Patch release. In the browser build, `resuxjs/runtime` now resolves to the same shared client runtime as the bare `resuxjs` entry, and that runtime exports the reactivity, routing, config, error, device and i18n helpers a browser module imports.

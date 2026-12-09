@@ -4,9 +4,9 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
-## [1.7.1] - 2026-12-09
+## [1.8.0] - 2026-12-09
 
-Patch release. A page's server-side data can read the request headers, state written outside a handler patches itself on a task, and the loading indicator covers client data requests instead of only route transitions.
+Minor release. A page's server-side data can read the request headers, state written outside a handler patches itself on a task, and the loading indicator covers client data requests instead of only route transitions.
 
 ### Added
 
@@ -15,7 +15,7 @@ Patch release. A page's server-side data can read the request headers, state wri
 
 ### Changed
 
-- runtime: the default loading indicator creates no element and runs no interval. It is an attribute on the route container plus built-in CSS, with a 120ms start delay and a 300ms minimum visible time, so a navigation that finishes in under 120ms shows no bar at all. The built-in style block grows by 417 bytes gzip on every HTML response, inline and therefore not separately cacheable, and the generated client runtime grows by about 1.9k characters (401.6 KiB raw, 91.8 KiB gzip, inside the 500 KB and 100 KB budgets). (#438)
+- runtime: the default loading indicator creates no element and runs no interval. It is an attribute on the route container plus built-in CSS, with a 120ms start delay and a 300ms minimum visible time, so a navigation that finishes in under 120ms shows no bar at all. The built-in style block grows by 417 bytes gzip on every HTML response, inline and therefore not separately cacheable, and the generated client runtime grows by 3,877 characters for this work, 8,944 characters for the release as a whole (392.9 to 401.6 KiB raw, 89.2 to 91.8 KiB gzip, inside the 500 KB and 100 KB budgets). (#438)
 - runtime: client data requests now emit `resux:route-transition` with `fetching` and `idle`. A listener that treated that event as navigation-only should check `state` before acting on it. (#438)
 
 ### Removed

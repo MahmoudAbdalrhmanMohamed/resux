@@ -58,6 +58,7 @@ describe("fixed-name module caching", () => {
     }
     expect(config).toContain('"/__resux/runtime/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } }');
     expect(config).toContain('"/__resux/chunks/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } }');
+    expect(config).toContain('"/__resux/assets/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } }');
   }, 60000);
 
   it("keeps the default template in sync", async () => {
@@ -67,6 +68,7 @@ describe("fixed-name module caching", () => {
     }
     expect(template).toContain('"/__resux/runtime/**": immutableAsset');
     expect(template).toContain('"/__resux/chunks/**": immutableAsset');
+    expect(template).toContain('"/__resux/assets/**": immutableAsset');
   });
 
   it("rewrites an existing config's immutable module rules to no-store and leaves hashed rules alone", async () => {
@@ -88,6 +90,7 @@ describe("fixed-name module caching", () => {
     }
     expect(config).toContain('"/__resux/runtime/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } }');
     expect(config).toContain('"/__resux/chunks/**"');
+    expect(config).toContain('"/__resux/assets/**"');
     await runResuxCli(["prepare", root]);
     expect(await readFile(path.join(root, "nitro.config.ts"), "utf8")).toBe(config);
   }, 60000);
@@ -103,6 +106,7 @@ describe("fixed-name module caching", () => {
     const config = await readFile(path.join(configured, "nitro.config.ts"), "utf8");
     expect(config).toContain('"/__resux/runtime/**": { headers: { "cache-control": "public, max-age=60, immutable" } }');
     expect(config).toContain('"/__resux/chunks/**": { headers: { "cache-control": "public, max-age=60, immutable" } }');
+    expect(config).toContain('"/__resux/assets/**": { headers: { "cache-control": "public, max-age=60, immutable" } }');
     expect(blockFor(config, "/__resux/image")).toContain('"cache-control": "public, max-age=60, immutable"');
     expect(blockFor(config, "/__resux/video")).toContain('"cache-control": "public, max-age=60, immutable"');
     // routePayloadNoStore: false means no rule at all for the payload endpoint, which is what the module documents.

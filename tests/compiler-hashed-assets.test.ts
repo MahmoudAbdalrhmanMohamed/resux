@@ -1,0 +1,41 @@
+import { describe, expect, it } from "vitest";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { collectEmittedAssetNames, findUnhashedClientAssets } from "../src/compiler/hashed-assets.js";
+
+async function assetsDir(files: string[]): Promise<string> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "resux-hashed-assets-"));
+  for (const file of files) {
+    await mkdir(path.dirname(path.join(dir, file)), { recursive: true });
+    await writeFile(path.join(dir, file), "x");
+  }
+  return dir;
+}
+
+describe("hashed client assets", () => {
+  it("accepts bundler-emitted files whose names carry an 8-character hash, including - and _ in the hash", async () => {
+    const dir = await assetsDir(["StyledIsland-gah1-khz.css", "logo-Ab_3dEf9.svg", "fonts/inter-Zx81QwEr.woff2"]);
+    const emitted = ["assets/StyledIsland-gah1-khz.css", "assets/logo-Ab_3dEf9.svg", "assets/fonts/inter-Zx81QwEr.woff2"];
+    expect(await findUnhashedClientAssets(dir, emitted)).toEqual([]);
+  });
+
+  it("reports a file with no hash in its name", async () => {
+    const dir = await assetsDir(["StyledIsland-gah1-khz.css", "main.css"]);
+    const bad = await findUnhashedClientAssets(dir, ["assets/StyledIsland-gah1-khz.css", "assets/main.css"]);
+    expect(bad).toEqual(["main.css"]);
+  });
+
+  it("reports a file that only looks hashed because it was not emitted by the bundler", async () => {
+    const dir = await assetsDir(["StyledIsland-gah1-khz.css", "bg-gradient.css"]);
+    const bad = await findUnhashedClientAssets(dir, ["assets/StyledIsland-gah1-khz.css"]);
+    expect(bad).toEqual(["bg-gradient.css"]);
+  });
+
+  it("reads asset names out of one or several bundler results", () => {
+    const result = [{ output: [{ type: "asset", fileName: "assets/a-12345678.css" }, { type: "chunk", fileName: "chunks/c-12345678.mjs" }] }];
+    expect(collectEmittedAssetNames(result)).toEqual(["assets/a-12345678.css"]);
+    expect(collectEmittedAssetNames({ output: [{ type: "asset", fileName: "assets/b-87654321.css" }] })).toEqual(["assets/b-87654321.css"]);
+    expect(collectEmittedAssetNames(undefined)).toEqual([]);
+  });
+});

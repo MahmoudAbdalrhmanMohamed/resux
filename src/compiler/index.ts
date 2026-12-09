@@ -10,6 +10,7 @@ import vuePlugin from "@vitejs/plugin-vue";
 import ts from "typescript";
 import { collectH3ExportNames, warnUnsupportedHelperGlobals } from "./serverHelperDiagnostics.js";
 import { build as viteBuild, type Plugin } from "vite";
+import { collectEmittedAssetNames, findUnhashedClientAssets } from "./hashed-assets.js";
 import { createResux } from "../core/resux.js";
 import { warnOnUnknownConfigKeys } from "../core/config.js";
 import { cspDirectiveSources } from "../head/utils.js";
@@ -1488,7 +1489,18 @@ async function buildClientAssets(
     if (hooks) {
       await hooks.callHook("vite:extendConfig", { config: viteConfig, dev: false });
     }
-    await viteBuild(viteConfig as Parameters<typeof viteBuild>[0]);
+    const clientBuildResult = await viteBuild(viteConfig as Parameters<typeof viteBuild>[0]);
+    // `/__resux/assets/**` is served immutable, which is only safe while every file there has a content hash in its name.
+    const unhashedAssets = await findUnhashedClientAssets(
+      path.join(outDir, "client", "assets"),
+      collectEmittedAssetNames(clientBuildResult),
+    );
+    if (unhashedAssets.length > 0) {
+      throw new Error(
+        `[resux] these files under /__resux/assets are not content-hashed, but that folder is served with an immutable cache, ` +
+        `so a returning visitor would keep a previous deploy's copy: ${unhashedAssets.join(", ")}.`
+      );
+    }
     // An island's CSS is its own chunk's importedCss plus the importedCss of every chunk it imports: Vite splits the
     // style of a component two islands share into one chunk, and that stylesheet belongs to both islands even though
     // only the shared chunk lists it. Linking the island's own importedCss alone leaves those islands unstyled.

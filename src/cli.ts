@@ -2269,6 +2269,7 @@ async function upgradeNitroConfigForResux(configFile: string): Promise<void> {
 
   updated = withImmutableAssetRule(updated, "/__resux/runtime/**");
   updated = withImmutableAssetRule(updated, "/__resux/chunks/**");
+  updated = withImmutableAssetRule(updated, "/__resux/assets/**");
   for (const route of FIXED_NAME_MODULE_ROUTES) {
     updated = withNoStoreModuleRule(updated, route);
   }
@@ -2785,6 +2786,7 @@ ${routePayloadRule}    "/__resux/dev-events": {
     },
     "/__resux/runtime/**": { headers: { "cache-control": "${assetCacheControl}" } },
     "/__resux/chunks/**": { headers: { "cache-control": "${assetCacheControl}" } },
+    "/__resux/assets/**": { headers: { "cache-control": "${assetCacheControl}" } },
     "/__resux/client-enhancements.mjs": {
       headers: {
         "cache-control": "no-store"
@@ -6854,7 +6856,7 @@ async function serveResuxAsset(
   const fileContents = await readFile(resolved);
   // Content-hashed runtime and chunk modules can be cached for as long as the performance module says; every other
   // /__resux/ path keeps a fixed file name across builds and must not be cached as immutable.
-  const isHashedAsset = /^\/__resux\/(?:runtime|chunks)\//.test(pathname);
+  const isHashedAsset = /^\/__resux\/(?:runtime|chunks|assets)\//.test(pathname);
   let cacheControl = "no-store";
   if (isHashedAsset) {
     let assetMaxAge = 31536000;

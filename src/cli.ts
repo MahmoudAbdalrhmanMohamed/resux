@@ -2,7 +2,7 @@ import { robotsBypassAgents } from "./geo/crawlers.js";
 import { contentTypeFromImageBytes } from "./media/imageContentType.js";
 import { formatAiDeliveryReport, scanAiDelivery } from "./geo/delivery.js";
 import { spawn, type ChildProcess } from "node:child_process";
-import { readdirSync, statSync, watch } from "node:fs";
+import { readdirSync, realpathSync, statSync, watch } from "node:fs";
 import {
   createServer as createHttpServer,
   type IncomingMessage,
@@ -437,6 +437,7 @@ export async function runResuxCli(args: string[]): Promise<void> {
     }
 
     if (command === "build") {
+      warnOnSymlinkedFramework(appRoot);
       await enforceBuildGuard(appRoot, outDir);
       // Module-emitted public files are rebuilt from scratch, so a file whose module was removed does not survive the build.
       await rm(path.join(path.resolve(outDir), "public"), { recursive: true, force: true });
@@ -558,6 +559,7 @@ export async function runResuxCli(args: string[]): Promise<void> {
       }
       console.log(`Prepared Resux project at ${path.relative(process.cwd(), appRoot) || "."}.`);
     } else if (command === "dev") {
+      warnOnSymlinkedFramework(appRoot);
       await enforceDevGuard(appRoot, outDir);
       const policy = await loadProjectPolicy(appRoot);
       const scanned = scanProject(appRoot);
@@ -586,6 +588,7 @@ export async function runResuxCli(args: string[]): Promise<void> {
         securityHeaders,
       });
     } else if (command === "preview" || command === "start") {
+      warnOnSymlinkedFramework(appRoot);
       enforcePreviewGuard(outDir);
       if (await previewNeedsBuild(outDir, buildOptions)) {
         await runTailwindBuild(appRoot, tailwind, true);
@@ -1946,6 +1949,59 @@ async function ensureEnvDtsTypeReferences(appRoot: string, outDir: string): Prom
     ? `${content.trimEnd()}\n${missing.join("\n")}\n`
     : `${missing.join("\n")}\n`;
   await writeFile(envPath, next, "utf8");
+}
+
+const RESUX_NODE_MODULES_SEGMENT = /(?:^|[\\/])node_modules(?:[\\/]|$)/;
+
+export type FrameworkInstallShape = {
+  /** Real path of the framework package this app resolves. */
+  packageRoot: string;
+  /**
+   * True when that path sits outside a node_modules directory. Nitro's node-externals plugin externalizes a bare
+   * import only when the resolved path parses to a package inside node_modules, so anything else gets bundled into
+   * the server output.
+   */
+  outsideNodeModules: boolean;
+};
+
+/**
+ * A symlinked or npm-linked framework resolves to its own checkout, which is not inside node_modules. Nitro then
+ * bundles the framework runtime into the server build instead of importing it: the build gets slow and memory-hungry,
+ * and on a small machine it is killed outright. Resolving is the only way to tell, because package.json looks the
+ * same in both shapes.
+ */
+export function resolveFrameworkInstallShape(appRoot: string): FrameworkInstallShape | null {
+  let resolved: string;
+  try {
+    resolved = createRequire(path.join(appRoot, "package.json")).resolve("resuxjs/package.json");
+  } catch {
+    // Not resolvable from the app root at all: the app does not depend on resuxjs, or a linker this resolver cannot
+    // follow from here. There is no path to report, so say nothing. A framework checkout building its own app
+    // resolves through package self-reference to the checkout root, which is outside node_modules, and warns.
+    return null;
+  }
+  let real: string;
+  try {
+    real = realpathSync(resolved);
+  } catch {
+    return null;
+  }
+  const packageRoot = path.dirname(real);
+  return { packageRoot, outsideNodeModules: !RESUX_NODE_MODULES_SEGMENT.test(packageRoot) };
+}
+
+export function formatFrameworkSymlinkWarning(shape: FrameworkInstallShape): string {
+  return `[resux] Warning: resuxjs resolves to ${shape.packageRoot}, which is outside a node_modules directory. Nitro bundles the framework runtime into the server build instead of importing it; that is slow and can run out of memory. Install a local checkout with "npm install --install-links <path>" or "npm pack" plus a tarball install; npm link and hand-made symlinks are not supported.`;
+}
+
+// A warning, not a failure: on a machine with room the inlined build may still finish, it is just much larger.
+// Every command that runs the Nitro build or serves its output calls this: dev, build, preview and start.
+function warnOnSymlinkedFramework(appRoot: string): void {
+  const shape = resolveFrameworkInstallShape(appRoot);
+  if (!shape?.outsideNodeModules) {
+    return;
+  }
+  console.warn(formatFrameworkSymlinkWarning(shape));
 }
 
 // `updatePrerender` rewrites the prerender block of nitro.config.ts for the static target. That needs the deploy target

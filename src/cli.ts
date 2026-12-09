@@ -91,10 +91,10 @@ function getResuxVersion(): string {
       : undefined;
     if (fileUrl) {
       const req = createRequire(fileUrl);
-      return (req("../package.json") as { version?: string }).version ?? "1.8.4";
+      return (req("../package.json") as { version?: string }).version ?? "1.8.5";
     }
   } catch {}
-  return "1.8.4";
+  return "1.8.5";
 }
 const version = getResuxVersion();
 let activeDevBuild: Promise<void> | null = null;

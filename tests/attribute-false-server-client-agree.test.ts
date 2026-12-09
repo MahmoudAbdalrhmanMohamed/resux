@@ -143,4 +143,20 @@ describe("the server render and the client patch agree on a false value", () => 
     const empty = renderClientPatches(template, { href: { value: "" }, alt: { value: "" }, label: { value: "" } }, "s0");
     expect(empty.map((patch) => (patch as { value: unknown }).value)).toEqual(["", "", ""]);
   }, 60000);
+
+  it("treats false the same way when the client renders new markup", async () => {
+    const out = await runClientEngineProbe(`
+      const node = { type: "element", tag: "a", events: [], children: [], attrs: [
+        { kind: "dynamic", name: "data-open", value: "open", bindingId: "b1" },
+        { kind: "dynamic", name: "disabled", value: "disabled", bindingId: "b4" },
+        { kind: "dynamic", name: "href", value: "href", bindingId: "b7" },
+        { kind: "dynamic", name: "alt", value: "alt", bindingId: "b5" },
+      ] };
+      t("markup", true, renderElement(node, {}, { open: false, disabled: false, href: null, alt: "" }, "s", "s0", "m"));`);
+    const markup = outerHtml(out);
+    expect(markup).toContain('data-open="false"');
+    expect(markup).not.toContain("disabled=");
+    expect(markup).not.toContain("href=");
+    expect(markup).toContain('alt=""');
+  }, 60000);
 });

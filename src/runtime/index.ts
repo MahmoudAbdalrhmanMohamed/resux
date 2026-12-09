@@ -2742,11 +2742,12 @@ function hasEagerClientRuntimeWork(
 }
 
 /**
- * A page root that opted into resume-at-load: a `<span>` carrying both `data-rx-page` and the marker, in that order.
- * Matched as a shape rather than one exact serialisation, because the root tag reaches this code from more than one
- * writer and coupling detection to one spelling is how the marker went unseen before.
+ * A page root that opted into resume-at-load: a `<span>` carrying both `data-rx-page` and the marker. Matched as a
+ * shape over the tag rather than one exact serialisation, and with a lookahead per attribute so the order they appear
+ * in cannot decide whether the opt-in is seen: coupling detection to one spelling is how the marker went unseen once.
  */
-const PAGE_ROOT_RESUME_AT_LOAD = /<span\b[^>]*\bdata-rx-page\b[^>]*\bdata-rx-resume-at-load="true"/;
+const PAGE_ROOT_RESUME_AT_LOAD =
+  /<span\b(?=[^>]*\bdata-rx-page\b)(?=[^>]*\bdata-rx-resume-at-load="true")[^>]*>/;
 const RESUME_AT_LOAD_ATTRIBUTE = ' data-rx-resume-at-load="true"';
 
 /** Removes the opt-in attribute from the page root, and only from there: page content is never a target. */

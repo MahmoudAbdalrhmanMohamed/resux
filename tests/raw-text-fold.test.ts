@@ -55,6 +55,14 @@ describe("raw-text content folding", () => {
     expect(registered.locals).toEqual(expect.arrayContaining(["note"]));
   });
 
+  it("stringifies each part the way the runtime does, so an absent value is empty in both paths", () => {
+    const registered = folded("<textarea>Notes: {{ maybe }}</textarea>", "textarea");
+
+    expect(registered.transformed).toContain("__rx_text(");
+    const single = compile("<textarea>{{ maybe }}</textarea>").expressions?.[0];
+    expect(single?.transformed ?? "").not.toContain("__rx_text(");
+  });
+
   it("keeps the parts in template order", () => {
     const registered = folded("<textarea>a{{ note }}b{{ suffix }}c</textarea>", "textarea");
 

@@ -2069,8 +2069,10 @@ function foldRawTextChildren(tag: string, children: TemplateNode[], state: Compi
       locals.add(name);
     }
     // The registered expression is a function, so the fold composes its source rather than its id: the new
-    // expression has to be self-contained for the same scope the parts read.
-    code.push(`(${registered?.transformed ?? "undefined"})`);
+    // expression has to be self-contained for the same scope the parts read. Each part goes through the renderer's
+    // own stringifyValue, so a value renders the same whether it took the folded path or the single-binding path:
+    // an absent field is "" in both, not "undefined" here and "" there.
+    code.push(`__rx_text((${registered?.transformed ?? "undefined"}))`);
     original.push(registered?.original ?? "");
   }
   return [{
@@ -4243,6 +4245,8 @@ function createComponentModuleSource(options: {
     },`;
   }).join("\n");
 
+  // A folded raw-text value calls the renderer's stringifyValue, so the module imports it under a private name.
+  const usesRawTextStringify = (options.expressions ?? []).some((expr) => expr.transformed.includes("__rx_text("));
   const importsText = (options.analysis.importDeclarations ?? []).map((decl) => {
     return processImportDeclaration(
       decl,
@@ -4254,7 +4258,7 @@ function createComponentModuleSource(options: {
   }).filter(Boolean).join("\n");
 
   const source = [
-    `import { ${factory} } from ${JSON.stringify(importPath)};`,
+    `import { ${factory}${usesRawTextStringify ? ", stringifyValue as __rx_text" : ""} } from ${JSON.stringify(importPath)};`,
     importsText,
     `const __template = ${JSON.stringify(options.template, null, 2)};`,
     `async function __rx_setup(__ctx) {`,

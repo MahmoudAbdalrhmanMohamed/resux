@@ -1035,6 +1035,7 @@ export {
   scanClientEnhancements,
   disposeClientEnhancements,
   useViewTransition,
+  stringifyValue,
 };
 
 async function disposeClientEnhancements() {

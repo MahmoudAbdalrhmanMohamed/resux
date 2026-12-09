@@ -7,6 +7,8 @@ const files = {
 const note = ref('hello')
 const suffix = ref('!')
 const opts = ['a', 'b']
+const missing = undefined
+const empty = null
 function change() { note.value = 'changed' }
 function closing() { note.value = '</textarea>X & <b>' }
 </script>
@@ -19,6 +21,8 @@ function closing() { note.value = '</textarea>X & <b>' }
       </textarea>
       <textarea id="mixed" name="mixed">Note: {{ note }} and {{ suffix }}</textarea>
       <textarea id="two" name="two">{{ note }}{{ suffix }}</textarea>
+      <textarea id="maybe" name="maybe">Notes: {{ missing }}</textarea>
+      <textarea id="nullish" name="nullish">Notes: {{ empty }}</textarea>
       <select id="sel" name="sel">
         <option v-for="o in opts" :key="o" :value="o">{{ o }}</option>
         <option id="opt2" v-for="o in opts" :key="'m-' + o" :value="'m-' + o">{{ o }}-{{ suffix }}</option>
@@ -57,6 +61,8 @@ try {
   check("no JS: a folded textarea holds no wrapper markup", (await staticPage.$eval("#mixed", (el) => el.innerHTML)).includes("data-rx-text"), false);
   check("no JS: a folded option holds no wrapper markup", (await staticPage.$eval("#opt2", (el) => el.innerHTML)).includes("data-rx-text"), false);
   check("no JS: folded option text", await staticPage.textContent("#opt2"), "a-!");
+  check("no JS: an absent value folds to empty text", await staticPage.inputValue("#maybe"), "Notes: ");
+  check("no JS: a null value folds to empty text", await staticPage.inputValue("#nullish"), "Notes: ");
   await noJs.close();
 
   const page = await app.browser.newPage();
@@ -88,6 +94,8 @@ try {
   check("folded text and bindings value", await page.inputValue("#mixed"), "Note: hello and !");
   check("two bindings value", await page.inputValue("#two"), "hello!");
   check("folded option text", await page.textContent("#opt2"), "a-!");
+  check("an absent value folds to empty text", await page.inputValue("#maybe"), "Notes: ");
+  check("a null value folds to empty text", await page.inputValue("#nullish"), "Notes: ");
   check("select value", await page.inputValue("#sel"), "a");
   const first = await submitted();
   check("submitted note", first.get("note"), "hello");

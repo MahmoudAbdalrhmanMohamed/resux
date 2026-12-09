@@ -10383,7 +10383,7 @@ function assertJsonSerializable(value: unknown, label: string, rejectCollections
   }
 }
 
-function stringifyValue(value: unknown): string {
+export function stringifyValue(value: unknown): string {
   if (value === null || value === undefined) {
     return "";
   }

@@ -28,28 +28,45 @@ try {
       await page.goto(`http://127.0.0.1:${app.port}/${scenario.route}`);
       await page.waitForSelector(scenario.ready, { timeout: 15_000 });
       const t = ctx(page);
+      // A step is where a scenario is allowed to fail, so the failure is caught per step and named. Anything else that
+      // goes wrong, a page that threw included, is a broken run and is never read as a known gap.
+      let failedStep;
       for (const step of scenario.steps) {
         const [kind, selector, expected, label] = typeof step === "string" ? step.split("|") : step;
-        if (kind === "click") await page.click(selector);
-        else if (kind === "wait") await page.waitForTimeout(Number(selector) || 400);
-        else if (kind === "text") await t.expectText(selector, expected, label);
-        else await t.expectCount(selector, expected, label);
+        try {
+          if (kind === "click") await page.click(selector);
+          else if (kind === "wait") await page.waitForTimeout(Number(selector) || 400);
+          else if (kind === "text") await t.expectText(selector, expected, label);
+          else await t.expectCount(selector, expected, label);
+        } catch (error) {
+          failedStep = { label, error };
+          break;
+        }
       }
       if (errors.length) throw new Error(`browser errors: ${errors.join(" | ")}`);
       if (scenario.knownGap) {
-        // The scenario is written as the behaviour should be, so passing means the gap closed and the marker has to go.
+        // A known gap names the one step that fails today and why. The scenario is written as the behaviour should be, so
+        // a step that stops failing means the gap closed and the marker has to go, and a different step failing means this
+        // is breakage wearing the gap's name.
+        const { step: expectedStep, reason } = scenario.knownGap;
+        if (!failedStep) {
+          failed = true;
+          console.error(`[browser:${scenario.route}] known gap closed: remove knownGap from this scenario (${reason})`);
+        } else if (failedStep.label !== expectedStep) {
+          failed = true;
+          console.error(`[browser:${scenario.route}] known gap is not the failure recorded here: "${failedStep.label}" failed and "${expectedStep}" was expected (${failedStep.error instanceof Error ? failedStep.error.message : String(failedStep.error)})`);
+        } else {
+          console.log(`[browser:${scenario.route}] known gap, still open at "${expectedStep}": ${reason}`);
+        }
+      } else if (failedStep) {
         failed = true;
-        console.error(`[browser:${scenario.route}] known gap closed: remove knownGap from this scenario (${scenario.knownGap})`);
+        console.error(`[browser:${scenario.route}] failed at "${failedStep.label}": ${failedStep.error instanceof Error ? failedStep.error.message : String(failedStep.error)}`);
       } else {
         console.log(`[browser:${scenario.route}] ok`);
       }
     } catch (error) {
-      if (scenario.knownGap) {
-        console.log(`[browser:${scenario.route}] known gap, still open: ${scenario.knownGap}`);
-      } else {
-        failed = true;
-        console.error(`[browser:${scenario.route}] failed: ${error instanceof Error ? error.message : String(error)}`);
-      }
+      failed = true;
+      console.error(`[browser:${scenario.route}] failed: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
       await page.close();
     }
@@ -109,23 +126,35 @@ function scenarios() {
       ],
     },
     {
-      // Known gap, owner: the seed-script work. The value lives in this page's own scope state, and a built page boots
-      // with every scope's state empty, so the program's seed finds no path to write and returns early. The stored 5 is
-      // on screen at first paint and the runtime's own state, the server's 1, patches over it at the next update. Nothing
-      // warns about this shape either: the path check treats an empty state as nothing to judge, so a page that shows the
-      // stored value and then jumps back is silent. That silence plus the jump is the worst combination, which is why it
-      // is recorded here as the behaviour we want rather than as the behaviour we have.
+      // The value is this page's own scope state, so the payload carries {"count":1}, the seed writes 5 into it, and the
+      // boot resumes from 5. The click is the proof: from a seeded state it reads 6, and from the server's 1 it reads 2,
+      // so a run that only checked the text at first paint would pass on a page whose state the seed never reached.
       route: "bt-snapshot",
       seed: [["bt-cart", '{"count":5}']],
       ready: "#badge",
-      knownGap: "a seeded value does not reach the resumed scope, so the first patch reverts it",
       steps: [
         ["text", "#badge", "5", "the stored value is on screen at first paint"],
         ["click", "#buy"],
-        // The runtime's own update lands asynchronously, and until it does the badge still shows the seeded value, so a
-        // read taken too early says 5 and proves nothing. Wait for it, then assert the value we want to keep.
-        ["wait", "600"],
-        ["text", "#badge", "5", "the resumed state continues from the seeded value"],
+        ["text", "#badge", "6", "the seeded value reached the runtime state, so the click starts from 5"],
+      ],
+    },
+    {
+      // Known gap, owner: the case-2 decision (a plain ref's value is not resumed state at all). A plain ref is not
+      // serialized into the payload, so its scope state carries nothing for the seed to write: the stored 5 shows at first
+      // paint, the runtime patches its own 1 over it, and the click reads 2. Nothing warns about this shape, because the
+      // ownership check treats an empty state as nothing to judge. Recorded as the behaviour we want until that call is
+      // made: if it becomes a documented limit instead, this scenario asserts 5 then 2 and the marker goes.
+      route: "bt-snapshot-ref",
+      seed: [["bt-cart", '{"count":5}']],
+      ready: "#badge",
+      knownGap: {
+        step: "the click starts from the seeded value",
+        reason: "a plain ref is not resumed state, so the seed has nothing to write and the click starts from the server's 1",
+      },
+      steps: [
+        ["text", "#badge", "5", "the stored value is on screen at first paint"],
+        ["click", "#buy"],
+        ["text", "#badge", "6", "the click starts from the seeded value"],
       ],
     },
     {

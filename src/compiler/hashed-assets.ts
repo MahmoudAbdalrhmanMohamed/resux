@@ -2,14 +2,27 @@ import { readdir } from "node:fs/promises";
 import path from "node:path";
 
 // Rollup's `assets/[name]-[hash][extname]`: the hash is 8 characters of base64url, so it can contain `-` and `_`.
+// This pattern on its own does not prove a name carries a hash, and it is deliberately not tightened to pretend
+// otherwise: a plain name like `bg-gradient.css` matches it. What makes a name trustworthy is that the bundler
+// emitted it, which `findUnhashedClientAssets` requires by membership in `emittedFileNames`. The pattern is here to
+// catch the other failure, a bundler whose `assetFileNames` dropped the hash, where the emitted name has none either.
 const HASHED_ASSET_NAME = /-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$/;
 
 async function listFiles(directory: string, base = directory): Promise<string[]> {
   let entries;
   try {
     entries = await readdir(directory, { withFileTypes: true });
-  } catch {
-    return [];
+  } catch (error) {
+    // A directory this check cannot read must not be skipped: everything under `/__resux/assets` is served
+    // immutable, so an uninspected subtree could hold a file that has no content hash. A directory that is not
+    // there is different: a project with no client assets emits none, and there is nothing to check.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return [];
+    }
+    const shown = path.relative(base, directory) || directory;
+    throw new Error(
+      `[resux] could not read ${shown} while checking that /__resux/assets is content-hashed: ${(error as Error).message}`,
+    );
   }
   const nested = await Promise.all(
     entries.map(async (entry) => {

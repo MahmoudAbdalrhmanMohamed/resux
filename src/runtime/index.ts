@@ -27,6 +27,7 @@ import {
   watchEffect
 } from "../reactivity/index.js";
 import type { ComputedRef, MaybeRefOrGetter, Ref, WatchCallback, WatchOptions, WatchSource, WatchStopHandle } from "../reactivity/index.js";
+import { mergeSnapshotEntries, normalizeSnapshotEntries, renderSnapshotBlock } from "./snapshot.js";
 import {
   getResumeBootstrapData,
   getStaticResumeBootstrapSource,
@@ -169,6 +170,14 @@ export interface PageMeta {
    * serially.
    */
   resumeAtLoad?: boolean;
+  /**
+   * Persisted display values this page wants correct before first paint. Each entry names the storage key, the dot
+   * path inside the stored JSON, and the element that shows it; the element's server-rendered text is the fallback.
+   * Off by default: a page that declares nothing carries no JSON block and no script, and pays zero bytes. This is
+   * for display only, so it boots no component and attaches no handler; a page that needs real resumption sets
+   * `resumeAtLoad` instead.
+   */
+  snapshot?: Array<{ key: string; path: string; target: string }>;
   [key: string]: unknown;
 }
 
@@ -788,6 +797,8 @@ export interface RenderAppOptions {
   dev?: boolean;
   /** The incoming request's headers, which useRequestHeaders() reads for this render. Absent in a client render. */
   requestHeaders?: Record<string, string>;
+  /** Snapshot entries the app declares for every page, in resux.config. Page entries win on the same target. */
+  appSnapshot?: Array<{ key: string; path: string; target: string }>;
 }
 
 export interface RenderResult {
@@ -795,6 +806,8 @@ export interface RenderResult {
   payload: ResuxPayload;
   head: HeadEntry;
   teleports?: Record<string, string>;
+  /** Persisted display values this page declared, in the order it declared them. */
+  snapshot?: Array<{ key: string; path: string; target: string }>;
 }
 
 export interface RenderHtmlContext {
@@ -2962,6 +2975,9 @@ function createDefaultHtmlContext(
   );
   const csp = options.csp ?? extractCspFromHead(mergedHead);
   const nonce = options.nonce ?? (result.payload?.config as any)?.resuxSecurity?.nonce;
+  // A page that declares snapshot entries carries them at the end of the body, where every target is already parsed.
+  // The program writes text only, so a stored value can never become markup.
+  const snapshotBlock = renderSnapshotBlock(result.snapshot ?? [], nonce);
   const htmlAttrs = {
     lang: "en",
     ...(mergedHead.htmlAttrs ?? {})
@@ -2997,6 +3013,7 @@ function createDefaultHtmlContext(
         ? `<script type="application/json" id="${RESUX_RESUME_BOOT_DATA_ID}">${resumeBootData}</script>`
           + `<script type="module"${nonce ? ` nonce="${escapeAttribute(nonce)}"` : ""}>${resumeBootstrap}</script>`
         : ""),
+    snapshotBlock,
   ];
 
   return {
@@ -8550,10 +8567,17 @@ export async function renderAppAsync(options: RenderAppOptions): Promise<RenderR
   if (options.error) {
     payload.error = options.error;
   }
+  // App-level entries apply to every page, because a badge that lives in a layout is declared once rather than on
+  // every page. A page entry wins over an app entry for the same target, so a page can override what it shows.
+  const snapshot = mergeSnapshotEntries(
+    normalizeSnapshotEntries(options.appSnapshot),
+    normalizeSnapshotEntries(pageMeta.snapshot),
+  );
   return {
     html,
     payload,
     head: mergeHead(renderer.headEntries),
+    ...(snapshot.length > 0 ? { snapshot } : {}),
     ...(Object.keys(teleports).length > 0 ? { teleports } : {})
   };
 }

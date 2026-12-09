@@ -9,6 +9,7 @@ import { compileStyle, parse as parseSfc, type SFCStyleBlock } from "@vue/compil
 import vuePlugin from "@vitejs/plugin-vue";
 import ts from "typescript";
 import { describeIslandBrowserGlobalReads } from "./islandBrowserGlobals.js";
+import { normalizeSnapshotEntries } from "../runtime/snapshot.js";
 import { collectH3ExportNames, warnUnsupportedHelperGlobals } from "./serverHelperDiagnostics.js";
 import { build as viteBuild, type Plugin } from "vite";
 import { collectEmittedAssetNames, findUnhashedClientAssets } from "./hashed-assets.js";
@@ -257,6 +258,11 @@ type ResuxConfig = Record<string, unknown> & {
     nitroPreset?: string;
   };
   routeRules?: Record<string, RouteRuleConfig>;
+  /**
+   * Persisted display values every page shows, such as a cart badge that lives in a layout. Each entry is the same
+   * shape a page declares, and a page entry wins over an app entry for the same target.
+   */
+  snapshot?: unknown;
   runtimeConfig?: Record<string, unknown>;
 };
 
@@ -4781,6 +4787,7 @@ function createServerManifestSource(
     })
     .join(",\n");
   const appHead = createAppHead(runtimeConfig, appRoot, buildOptions.vite !== "dev");
+  const appSnapshot = normalizeSnapshotEntries((runtimeConfig as ResuxConfig).snapshot);
   const appRuntimeConfig = createRuntimeConfig(runtimeConfig);
   const routeRules = createRouteRules(runtimeConfig);
 
@@ -4828,6 +4835,7 @@ ${serverHandlerEntries}
 export const runtimeConfig = ${JSON.stringify(appRuntimeConfig, null, 2)};
 export const runtimeClientSrc = ${JSON.stringify(runtimeClientSrc ?? null)};
 export const appHead = ${JSON.stringify(appHead, null, 2)};
+export const appSnapshot = ${JSON.stringify(appSnapshot)};
 export const routeRules = ${JSON.stringify(routeRules, null, 2)};
 export const routes = [
 ${routeEntries}

@@ -6,7 +6,8 @@ import { afterAll, describe, expect, it } from "vitest";
 import { buildProject } from "resuxjs/compiler";
 import { createResuxNodeHandler } from "resuxjs/node";
 
-// Pins current behaviour, not a promise: a page's useFetch("/api/...") during SSR does not carry the visitor's
+// This pins a known gap that awaits the user's decision. It is NOT intended behaviour and not a promise that the
+// framework will keep it. Current behaviour: a page's useFetch("/api/...") during SSR does not carry the visitor's
 // cookie to the API handler. The handler reads the cookie fine when the browser calls it directly, so a page that
 // wants a visitor-specific value in its first paint has to read it with useRequestHeaders(). If forwarding is ever
 // added on purpose, this test changes with it; until then it keeps the gap from moving silently.

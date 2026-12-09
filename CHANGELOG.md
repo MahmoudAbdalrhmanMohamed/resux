@@ -4,6 +4,14 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [1.8.6] - 2026-12-09
+
+Patch release. An app that uses `resuxjs/ui` no longer gets a `[resux-safety]` warning about the design-token map that module publishes.
+
+### Fixed
+
+- compiler: the build-time scan of public `runtimeConfig` reports a key whose name contains `TOKEN`, and the ui module always publishes `public.ui.tokens` (an empty object when no tokens are set), so every app that imported `resuxjs/ui` warned and a build under `halalAI.strict` threw on its own token map. `ui.tokens` now skips the key-name check while it holds a plain object, meaning a prototype of `Object.prototype` or null. Its children are still scanned by key name and by value, the same name anywhere else is still reported, and a string, `Map`, `Set`, `Date` or class instance at that path is still reported. (#462)
+
 ## [1.8.5] - 2026-12-09
 
 ### Note

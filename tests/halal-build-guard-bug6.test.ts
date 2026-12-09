@@ -22,7 +22,7 @@ describe("Bug 6: Halal report signing secret in local builds", () => {
     }
   });
 
-  it("generates an ephemeral signing secret and logs a warning when signing secret is unset in local build", async () => {
+  it("signs with an unauthenticated checksum and logs a warning when the signing secret is unset", async () => {
     const outDir = path.join(tempDir, ".resux");
     await mkdir(outDir, { recursive: true });
 
@@ -34,15 +34,15 @@ describe("Bug 6: Halal report signing secret in local builds", () => {
       expect.stringContaining("RESUX_HALAL_REPORT_SIGNING_SECRET is not configured")
     );
 
-    // Verify halal-report.json was generated and has a valid HMAC signature
-    const check = checkOnDiskReportSignature(outDir, {
-      secret: process.env.RESUX_HALAL_REPORT_SIGNING_SECRET,
-      requireAuthenticated: true
-    });
+    // The report has to be verifiable by a process that has no secret: a checksum, never a throwaway HMAC
+    // whose secret dies with the build. That HMAC is what made `resux start` refuse a correctly deployed site.
+    expect(process.env.RESUX_HALAL_REPORT_SIGNING_SECRET).toBeUndefined();
+    const check = checkOnDiskReportSignature(outDir);
     expect(check.valid).toBe(true);
+    expect(checkOnDiskReportSignature(outDir, { requireAuthenticated: true }).valid).toBe(false);
 
     const reportContent = JSON.parse(await readFile(path.join(outDir, "halal-report.json"), "utf8"));
-    expect(reportContent.signature).toMatch(/^hmac-sha256:[a-f0-9]{64}$/);
+    expect(reportContent.signature).toMatch(/^sha256:[a-f0-9]{64}$/);
 
     warnSpy.mockRestore();
   });

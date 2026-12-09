@@ -64,6 +64,7 @@ import {
   enforceDevGuard,
   enforceBuildGuard,
   enforceBuiltOutputGuard,
+  enforceBuildReportGuard,
   enforcePreviewGuard,
   enforceProductionServerGuard,
   enforceDeploymentGuard,
@@ -455,6 +456,8 @@ export async function runResuxCli(args: string[]): Promise<void> {
       // pages (llms-full.txt, an AI delivery report) cannot act earlier, because Nitro replaces .output/public.
       await buildOptions.hooks?.callHook("build:finished", { appRoot, outDir, mode: "build" });
       await enforceBuiltOutputGuard(appRoot, outDir);
+      // Last, after every pass that can rewrite the report: the artifact has to be one a start accepts.
+      enforceBuildReportGuard(outDir);
     } else if (command === "compile") {
       await enforceBuildGuard(appRoot, outDir);
       await runTailwindBuild(appRoot, tailwind, true);

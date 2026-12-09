@@ -12,7 +12,7 @@ import { resolveProjectName } from "./review/projectName.js";
 import { createReviewEvidenceHash } from "./review/signedReviewFile.js";
 import { verifyReviewApproval } from "./review/verifyReviewApproval.js";
 import { checkOnDiskReportSignature } from "./tamper/verifyReportSignature.js";
-import { randomBytes } from "node:crypto";
+import { isAuthenticatedIntegritySignature } from "./crypto/integrity.js";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { verifyCoreIntegrity } from "./tamper/verifyCoreIntegrity.js";
@@ -77,7 +77,7 @@ export async function enforceBuildGuard(
   // A configured secret means the deployment expects authenticated reports:
   // the production server guard requires a valid authenticated signature
   // whenever a signing secret is present, so the build must sign with it.
-  let requireAuth = requireAuthenticated || Boolean(signingSecret);
+  const requireAuth = requireAuthenticated || Boolean(signingSecret);
 
   if (!signingSecret) {
     if (requireAuthenticated) {
@@ -85,15 +85,14 @@ export async function enforceBuildGuard(
         "[resux-halal-core] Build failed: RESUX_HALAL_REPORT_SIGNING_SECRET must be configured with at least 32 characters when Halal report authentication is enabled (policy.halalAI.requireAuthenticated = true). Configure it in your .env or environment variables. See https://resux.dev/getting-started for details."
       );
       process.exit(1);
-    } else {
-      const ephemeralSecret = randomBytes(32).toString("hex");
-      signingSecret = ephemeralSecret;
-      process.env.RESUX_HALAL_REPORT_SIGNING_SECRET = ephemeralSecret;
-      console.warn(
-        "\x1b[33m[resux-halal-core] Warning: RESUX_HALAL_REPORT_SIGNING_SECRET is not configured. Generated an ephemeral signing secret for this build. That secret is gone when the build ends, so resux start and resux preview will reject this build. To run it, set RESUX_HALAL_REPORT_SIGNING_SECRET (at least 32 characters, in your environment or .env file; copy .env.example to .env) for the build and for start, then rebuild. For production deployments requiring authenticated Halal reports, always configure it.\x1b[0m"
-      );
-      requireAuth = true;
     }
+    // No secret and no authentication requirement: the report is written with a plain checksum.
+    // A checksum can be verified by any later process, so start and preview still reject a report that
+    // was modified after the build. An ephemeral HMAC secret cannot be verified by anything: it is gone
+    // when the build ends, and a build signed that way was refused at start, which took a site down.
+    console.warn(
+      "\x1b[33m[resux-halal-core] Warning: RESUX_HALAL_REPORT_SIGNING_SECRET is not configured, so the Halal report is signed with an unauthenticated checksum. resux start and resux preview will serve it and warn that the report is not authenticated; they still reject a modified report. To authenticate reports, set RESUX_HALAL_REPORT_SIGNING_SECRET (at least 32 characters, in your environment or .env file; copy .env.example to .env) for the build and for start, then rebuild.\x1b[0m"
+    );
   }
 
   let secondOpinion: Awaited<ReturnType<typeof runSecondOpinion>> = null;
@@ -365,31 +364,90 @@ function describeBuiltOutputReviewRemedy(located: BuiltOutputHitLocations): stri
   return "The hits are in .output, which bundles code the project did not write; approve them with a signed review-approval.json, or turn this pass off with halalAI.scanBuiltOutput: false.";
 }
 
-export function enforcePreviewGuard(outDir: string): void {
-  const check = checkOnDiskReportSignature(outDir);
-  if (!check.valid) {
-    console.error(`\x1b[31m[resux-halal-core] Preview rejected: ${check.reason}\x1b[0m`);
-    if (!process.env.RESUX_HALAL_REPORT_SIGNING_SECRET && /integrity check is invalid/.test(check.reason ?? "")) {
-      console.error(
-        "\x1b[33m[resux-halal-core] RESUX_HALAL_REPORT_SIGNING_SECRET is not set. A build without it signs the report with a temporary secret that is gone afterwards. Set the same secret (at least 32 characters, in your environment or .env file) for the build and for start, then rebuild. To run the build without it, use: node .output/server/index.mjs\x1b[0m",
-      );
-    }
-    process.exit(1);
+/**
+ * Why a report was refused, in terms of what to do about it. "Integrity check is invalid or the report has
+ * been modified" describes two very different problems as one: a report signed with a secret this process does
+ * not have, and a report someone edited. Only the second is a security event, and only the second is fixed by
+ * looking at the artifact. This says which one it is and names the variable.
+ */
+function describeReportRejection(
+  reason: string | undefined,
+  hasSecret: boolean,
+  authenticatedSignature = true,
+): string {
+  const detail = reason ?? "the Halal report could not be verified.";
+  const builtWithoutSecret =
+    `${detail} This build was made without RESUX_HALAL_REPORT_SIGNING_SECRET, so its report carries an unauthenticated checksum, while this process has a signing secret configured. Set the same RESUX_HALAL_REPORT_SIGNING_SECRET (at least 32 characters) for the build and for start, then rebuild.`;
+  if (/requires an authenticated HMAC signature/.test(detail)) {
+    return builtWithoutSecret;
+  }
+  if (/integrity check is invalid/.test(detail) && hasSecret && !authenticatedSignature) {
+    return builtWithoutSecret;
+  }
+  if (/integrity check is invalid/.test(detail)) {
+    return hasSecret
+      ? `${detail} Either the report was signed with a different RESUX_HALAL_REPORT_SIGNING_SECRET than the one this process has, or the report file was modified after the build. Rebuild with the same secret, or restore the report the build wrote.`
+      : `${detail} The report is signed with a secret this process does not have, or the report file was modified after the build. If the build ran with RESUX_HALAL_REPORT_SIGNING_SECRET set, set the same value for start; otherwise rebuild and serve the report that build wrote.`;
+  }
+  return detail;
+}
+
+// Which signature the report on disk carries. A checksum can be verified by any process; an HMAC can only be
+// verified by one that holds the secret, so "cannot verify" has two very different causes and fixes.
+function onDiskReportSignatureIsAuthenticated(outDir: string): boolean {
+  try {
+    const content = JSON.parse(readFileSync(path.join(outDir, "halal-report.json"), "utf8"));
+    return isAuthenticatedIntegritySignature(content?.signature);
+  } catch {
+    return false;
   }
 }
 
-export function enforceProductionServerGuard(outDir: string): void {
-  const requireAuthenticated = process.env.RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED === "true" || Boolean(process.env.RESUX_HALAL_REPORT_SIGNING_SECRET);
-  const check = checkOnDiskReportSignature(outDir, {
-    requireAuthenticated,
-    secret: process.env.RESUX_HALAL_REPORT_SIGNING_SECRET,
-  });
+function warnUnauthenticatedReport(prefix: string): void {
+  console.warn(
+    `\x1b[33m[resux-halal-core] Warning: ${prefix} a Halal report signed with an unauthenticated checksum. A modified report is still rejected. Set RESUX_HALAL_REPORT_SIGNING_SECRET (at least 32 characters) for the build and for start to authenticate it.\x1b[0m`,
+  );
+}
+
+// The CLI start path and the programmatic handler have to agree: the same artifact, the same secret, the same
+// answer. They did not, and a build made without the signing secret was refused by `resux start` at cold start
+// while the handler served it with a warning.
+function guardReportAtStart(outDir: string, rejection: string): void {
+  const secret = process.env.RESUX_HALAL_REPORT_SIGNING_SECRET;
+  const requireAuthenticated = process.env.RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED === "true" || Boolean(secret);
+  const check = checkOnDiskReportSignature(outDir, { requireAuthenticated, secret });
   if (!check.valid) {
-    if (!requireAuthenticated) {
-      console.warn("\x1b[33m[resux-halal-core] Warning: Starting server without authenticated Halal report signature.\x1b[0m");
-      return;
-    }
-    console.error(`\x1b[31m[resux-halal-core] Production server startup rejected: ${check.reason}\x1b[0m`);
+    console.error(
+      `\x1b[31m[resux-halal-core] ${rejection}: ${describeReportRejection(check.reason, Boolean(secret), onDiskReportSignatureIsAuthenticated(outDir))}\x1b[0m`,
+    );
+    process.exit(1);
+  }
+  if (!requireAuthenticated) {
+    warnUnauthenticatedReport("Serving");
+  }
+}
+
+export function enforcePreviewGuard(outDir: string): void {
+  guardReportAtStart(outDir, "Preview rejected");
+}
+
+export function enforceProductionServerGuard(outDir: string): void {
+  guardReportAtStart(outDir, "Production server startup rejected");
+}
+
+/**
+ * The last thing a build does: the artifact it just wrote has to be one a start or preview will accept.
+ * Failing here leaves the previous deployment serving; failing at cold start takes every route down with a
+ * platform error nobody can read.
+ */
+export function enforceBuildReportGuard(outDir: string): void {
+  const secret = process.env.RESUX_HALAL_REPORT_SIGNING_SECRET;
+  const requireAuthenticated = process.env.RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED === "true" || Boolean(secret);
+  const check = checkOnDiskReportSignature(outDir, { requireAuthenticated, secret });
+  if (!check.valid) {
+    console.error(
+      `\x1b[31m[resux-halal-core] Build failed: the Halal report this build wrote cannot be verified (${describeReportRejection(check.reason, Boolean(secret), onDiskReportSignatureIsAuthenticated(outDir))}). A start or preview would reject this artifact, so the build fails here instead of at process start.\x1b[0m`,
+    );
     process.exit(1);
   }
 }

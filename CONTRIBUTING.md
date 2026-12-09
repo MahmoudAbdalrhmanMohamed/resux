@@ -36,6 +36,14 @@ npm run verify:deploy-targets
 
 GitHub Actions runs the authoritative cross-platform, compatibility, template, deployment, and packaging matrices.
 
+### Which code a test actually imports
+
+`vitest.config.ts` aliases some package entry points to `src`, so a test importing them runs the code you just edited:
+
+- `resuxjs`, `resuxjs/create`, `resuxjs/halal`, `resuxjs/i18n`, `resuxjs/reactivity`, `resuxjs/runtime`, `resuxjs/compiler`
+
+Any other entry point, `resuxjs/node` among them, is not aliased and resolves through the package to `dist`. Those tests run the last build, not your edits. Run `npm run build` before you trust a result on that path, and before you prove a test fails against the old behaviour: a mutation proof against stale `dist` passes for the wrong reason.
+
 ## Mutation checks
 
 A mutation check asks whether the test suite would notice if a piece of code were wrong. Break the code on purpose, run the tests, and record what failed. Two different outcomes get confused when this is done carelessly, and only one of them is a finding:

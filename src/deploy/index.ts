@@ -78,13 +78,33 @@ function createResolution(
   module: DeployTargetModule,
   nitroPreset: string | null,
   reason: string,
+  isProductionDeployment: boolean,
 ): DeploymentResolution {
   return {
     target: module.target,
     nitroPreset,
     outputLabel: module.outputLabel,
     reason,
+    isProductionDeployment,
   };
+}
+
+/**
+ * Whether this build runs in a real deployment environment. The question is about the environment, not about which
+ * module the resolution landed on: a provider that sets VERCEL, NETLIFY, CF_PAGES, CLOUDFLARE_PAGES or WORKERS_CI
+ * is deploying, and a project that set deploy.target asked for a deployment. A committed netlify.toml on its own is
+ * a file in the repository, and a NITRO_PRESET for a local node-server or static build is a build choice; both stay
+ * local, so configuration nobody deployed does not turn a local build into a production one.
+ */
+function isProductionDeployment(env: NodeJS.ProcessEnv, configuredTarget: string | undefined): boolean {
+  const target = configuredTarget?.trim();
+  if (target && target !== "auto") {
+    return true;
+  }
+  if ((env.WORKERS_CI ?? "").trim()) {
+    return true;
+  }
+  return detectDeployProviderFromEnv(env) !== null;
 }
 
 export async function resolveDeployment(
@@ -93,6 +113,7 @@ export async function resolveDeployment(
   env: NodeJS.ProcessEnv,
 ): Promise<DeploymentResolution> {
   const deployConfig = await loadResuxDeployConfig(appRoot, outDir);
+  const productionDeployment = isProductionDeployment(env, deployConfig.target);
   const explicitNitroPreset = readExplicitNitroPreset(env, deployConfig.nitroPreset);
   const detectionContext = buildDetectionContext(
     appRoot,
@@ -109,6 +130,7 @@ export async function resolveDeployment(
         presetModule,
         explicitNitroPreset,
         "explicit Nitro preset",
+        productionDeployment,
       );
     }
   }
@@ -123,6 +145,7 @@ export async function resolveDeployment(
       configuredTargetModule,
       configuredPreset,
       "resux.config deploy.target",
+      productionDeployment,
     );
   }
 
@@ -139,6 +162,7 @@ export async function resolveDeployment(
         providerModule,
         providerPreset,
         `environment provider (${provider})`,
+        productionDeployment,
       );
       }
     }
@@ -152,11 +176,11 @@ export async function resolveDeployment(
       continue;
     }
     const inferredPreset = module.inferPreset?.(detectionContext) ?? null;
-    return createResolution(module, inferredPreset, `${module.target} project detection`);
+    return createResolution(module, inferredPreset, `${module.target} project detection`, productionDeployment);
   }
 
   const fallbackPreset = nodeDeployModule.inferPreset?.(detectionContext) ?? null;
-  return createResolution(nodeDeployModule, fallbackPreset, "default node target");
+  return createResolution(nodeDeployModule, fallbackPreset, "default node target", productionDeployment);
 }
 
 export async function applyDeploymentPostBuild(context: DeployBuildContext): Promise<void> {

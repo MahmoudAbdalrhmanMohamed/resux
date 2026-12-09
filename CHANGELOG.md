@@ -4,6 +4,12 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [Unreleased]
+
+### Changed
+
+- halal: a build that runs in a real deployment environment now fails when `RESUX_HALAL_REPORT_SIGNING_SECRET` is not set, instead of writing a report signed with an unkeyed `sha256` checksum and warning. Anyone who can write to the deployed output can edit that report and recompute the checksum, so a report served in production has to be signed with a secret. A deployment environment is a provider that set one of its own variables (`VERCEL`, `NETLIFY`, `CF_PAGES`, `CLOUDFLARE_PAGES`, `WORKERS_CI`, or the others the resolver already detects) or a project that set `deploy.target` in its config. A committed `netlify.toml` or `wrangler.toml` on its own, and a `NITRO_PRESET` chosen for a local `node-server` or `static` build, stay local: those builds keep the warning and still build. `resux compile` answers the same question as `resux build`. **This makes an existing CI build that targets a provider fail until it sets the secret.**
+
 ## [1.9.0] - 2026-12-09
 
 ### Fixed

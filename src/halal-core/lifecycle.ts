@@ -12,7 +12,7 @@ export function registerHalalCoreHooks(hooks: any, appRoot: string, outDir: stri
       await enforceBuildGuard(appRoot, outDir, {
         deployTarget: deployment.target,
         deployReason: deployment.reason,
-        deployTargetIsProduction: deployment.reason !== "default node target",
+        deployTargetIsProduction: deployment.isProductionDeployment,
       });
     });
     hooks.hook("dev:before", async () => {

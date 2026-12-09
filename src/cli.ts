@@ -1975,7 +1975,9 @@ export function resolveFrameworkInstallShape(appRoot: string): FrameworkInstallS
   try {
     resolved = createRequire(path.join(appRoot, "package.json")).resolve("resuxjs/package.json");
   } catch {
-    // Not resolvable from here (a framework checkout building itself, or a non-node_modules linker): say nothing.
+    // Not resolvable from the app root at all: the app does not depend on resuxjs, or a linker this resolver cannot
+    // follow from here. There is no path to report, so say nothing. A framework checkout building its own app
+    // resolves through package self-reference to the checkout root, which is outside node_modules, and warns.
     return null;
   }
   let real: string;
@@ -1989,7 +1991,7 @@ export function resolveFrameworkInstallShape(appRoot: string): FrameworkInstallS
 }
 
 export function formatFrameworkSymlinkWarning(shape: FrameworkInstallShape): string {
-  return `[resux] Warning: resuxjs resolves to ${shape.packageRoot}, which is outside a node_modules directory. Nitro bundles the framework runtime into the server build instead of importing it, so the build is slow and can run out of memory. Install a local checkout with "npm install --install-links <path>" or "npm pack" plus a tarball install; npm link and hand-made symlinks are not supported.`;
+  return `[resux] Warning: resuxjs resolves to ${shape.packageRoot}, which is outside a node_modules directory. Nitro bundles the framework runtime into the server build instead of importing it; that is slow and can run out of memory. Install a local checkout with "npm install --install-links <path>" or "npm pack" plus a tarball install; npm link and hand-made symlinks are not supported.`;
 }
 
 // A warning, not a failure: on a machine with room the inlined build may still finish, it is just much larger.

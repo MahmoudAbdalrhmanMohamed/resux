@@ -1507,5 +1507,28 @@ function escapeAttribute(value) {
   return escapeHtml(value).replaceAll('"', "&quot;");
 }
 
+// A page that opted into resume-at-load can boot two ways. With an inline resume bootstrap, that bootstrap owns the
+// resume and calls back into this module. Without one (an eager page with lazy media or teleports, or a page whose
+// only client work is its own scopes), this module is the only code that runs, so it resumes here instead of waiting
+// for the visitor's first interaction. The inline bootstrap's data block is the discriminator: exactly one path runs.
+function resumePageScopesAtLoadIfMarked() {
+  if (typeof document.getElementById !== "function" || document.getElementById("__rxb")) {
+    return;
+  }
+  const marked = typeof document.querySelector === "function"
+    ? document.querySelector('[data-rx-resume-at-load="true"]')
+    : null;
+  if (!marked || !marked.hasAttribute("data-rx-page")) {
+    return;
+  }
+  const boot = () => void resumePageScopesAtLoad();
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot, { once: true });
+  } else {
+    boot();
+  }
+}
+
 installResux();
+resumePageScopesAtLoadIfMarked();
 `;

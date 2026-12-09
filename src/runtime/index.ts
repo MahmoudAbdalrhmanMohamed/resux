@@ -3899,11 +3899,9 @@ function isSameOriginApiURL(url: string, pageOrigin?: string): boolean {
   }
 }
 
-function resolveServerOrigin(route: RouteContext, runtimeConfig: RuntimeConfig | undefined): string | undefined {
+function resolveServerOrigin(route: RouteContext, runtimeConfig: RuntimeConfig): string | undefined {
   try {
-    // A caller that builds a setup context by hand can pass no runtime config at all, and the page origin is only
-    // ever used to decide whether a fetch is this server's own; without one, nothing is same-origin by URL.
-    const origin = route.origin ?? (runtimeConfig ? runtimeOrigin(runtimeConfig) : undefined);
+    const origin = route.origin ?? runtimeOrigin(runtimeConfig);
     if (!origin) {
       return undefined;
     }

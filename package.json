@@ -62,6 +62,7 @@
     "./runtime/reactivity": { "types": "./dist/runtime/reactivity.d.ts", "import": "./dist/runtime/reactivity.js", "default": "./dist/runtime/reactivity.js" },
     "./runtime/resume": { "types": "./dist/runtime/resume.d.ts", "import": "./dist/runtime/resume.js", "default": "./dist/runtime/resume.js" },
     "./runtime/resume-csp": { "types": "./dist/runtime/resume-csp.d.ts", "import": "./dist/runtime/resume-csp.js", "default": "./dist/runtime/resume-csp.js" },
+    "./runtime/snapshot-csp": { "types": "./dist/runtime/snapshot-csp.d.ts", "import": "./dist/runtime/snapshot-csp.js", "default": "./dist/runtime/snapshot-csp.js" },
     "./runtime/streaming": { "types": "./dist/runtime/streaming.d.ts", "import": "./dist/runtime/streaming.js", "default": "./dist/runtime/streaming.js" },
     "./reactivity": { "types": "./dist/reactivity/index.d.ts", "import": "./dist/reactivity/index.js", "default": "./dist/reactivity/index.js" },
     "./compiler": { "types": "./dist/compiler/index.d.ts", "import": "./dist/compiler/index.js", "default": "./dist/compiler/index.js" },

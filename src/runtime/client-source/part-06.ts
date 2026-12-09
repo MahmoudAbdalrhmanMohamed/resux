@@ -1536,6 +1536,12 @@ async function mountVueIslandElement(el, islands) {
       return;
     }
     mountedVueIslands.set(el, app);
+    // A server-rendered island keeps its fallback children beside the container, inert, so they are in the HTML but
+    // never reach the island. Once the island has hydrated they have no purpose.
+    const fallback = el.nextElementSibling;
+    if (fallback && fallback.hasAttribute("data-rx-vue-fallback")) {
+      fallback.remove();
+    }
     el.setAttribute("data-rx-vue-status", "mounted");
     el.removeAttribute("data-rx-vue-error");
   } catch {

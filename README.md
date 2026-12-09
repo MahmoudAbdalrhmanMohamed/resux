@@ -28,7 +28,7 @@ Resux uses a **Resume-First** startup model:
 - server/static-only pages ship no Resux client JavaScript;
 - event-only pages ship serialized state plus a small resume bootstrap and load the full runtime on the first matching interaction;
 - client enhancements can defer runtime loading to visibility, interaction, idle time, page load, or manual activation;
-- Vue islands remain explicit client boundaries and can opt into the same trigger model while preserving immediate mounting by default; interaction islands keep server-rendered fallback content until activation;
+- Vue islands remain explicit client boundaries and can opt into the same trigger model while preserving immediate mounting by default; a bundled server build renders each island to HTML and the browser hydrates it, `client-only` opts one out, and interaction islands keep their fallback children until activation;
 - normal links keep native browser navigation before the application has a real reason to resume.
 
 ```vue

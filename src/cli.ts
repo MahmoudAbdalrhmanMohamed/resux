@@ -45,6 +45,7 @@ import {
   renderDocument,
   renderDocumentAsync,
   type ComponentDefinition,
+  type VueIslandRenderer,
   type EventHandler,
   type HeadEntry,
   type PageMeta,
@@ -236,6 +237,8 @@ interface LoadedManifest {
   layouts: Record<string, ComponentDefinition>;
   modules: Record<string, string>;
   vueIslands: Record<string, string>;
+  /** Server renderers of the Vue islands the build produced, by island name. Absent in a dev or unbundled build. */
+  vueIslandRenderers?: Record<string, VueIslandRenderer>;
   /** Stylesheet closure of each Vue island (its own imported CSS plus every chunk it imports), linked by the head and the loader. */
   vueIslandCss?: Record<string, string[]>;
   resuxPlugins?: ResuxPlugin[];
@@ -3928,6 +3931,7 @@ async function serveErrorDocument(
         layouts: manifest.layouts,
         modules: manifest.modules,
         vueIslands: manifest.vueIslands,
+        vueIslandRenderers: manifest.vueIslandRenderers,
         vueIslandCss: manifest.vueIslandCss,
         runtimeConfig: manifest.runtimeConfig,
         appHead: manifest.appHead,
@@ -5961,6 +5965,7 @@ async function renderRoute(
     layouts: manifest.layouts,
     modules: manifest.modules,
     vueIslands: manifest.vueIslands,
+    vueIslandRenderers: manifest.vueIslandRenderers,
     vueIslandCss: manifest.vueIslandCss,
     runtimeConfig: manifest.runtimeConfig,
     appHead: manifest.appHead,

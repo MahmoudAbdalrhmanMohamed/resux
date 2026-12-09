@@ -2774,6 +2774,7 @@ function stripResumeAtLoadMarker(html: string): string {
 }
 
 const warnedSnapshotTargetConflicts = new Set<string>();
+const warnedSnapshotTargetRoutes = new Map<string, string>();
 
 /**
  * The snapshot owns display values in static markup. A value the runtime patches, inside an island's container or in a
@@ -2785,7 +2786,17 @@ function warnSnapshotTargetsOwnedByRuntime(
   entries: SnapshotEntry[],
   routePath: string | undefined,
 ): void {
+  if (entries.length === 0) {
+    return;
+  }
   const route = routePath || "an unnamed route";
+  // The declarations a route carries are the same on every render, so remember what was already reported for this
+  // route and skip the scan rather than walk the whole document again for a page that renders often.
+  const signature = entries.map((entry) => `${entry.target}\u0000${entry.key}\u0000${entry.path}`).join("\u0001");
+  if (warnedSnapshotTargetRoutes.get(route) === signature) {
+    return;
+  }
+  warnedSnapshotTargetRoutes.set(route, signature);
   for (const conflict of findSnapshotTargetConflicts(html, entries)) {
     const seen = `${route}\u0000${conflict.target}\u0000${conflict.owner}`;
     if (warnedSnapshotTargetConflicts.has(seen)) {
@@ -2797,10 +2808,14 @@ function warnSnapshotTargetsOwnedByRuntime(
         + `the "${conflict.island}" island. The island hydrates that markup from the props it resumed with, so the `
         + "value the snapshot writes before first paint is put back to the server value at hydration. For a value "
         + "inside an island, use the island's own resumed state, or set resumeAtLoad on the page."
-      : `[resux] ${route} declares a snapshot for ${conflict.target}, which the runtime patches through a text binding. `
-        + "The runtime writes that node from the state it resumed with, so the value the snapshot writes before first "
-        + "paint is overwritten when the page resumes. For a value the runtime owns, keep it in the state the page "
-        + "resumes with, or set resumeAtLoad on the page.";
+      : conflict.owner === "text-binding"
+        ? `[resux] ${route} declares a snapshot for ${conflict.target}, which the runtime patches through a text binding. `
+          + "The runtime writes that node from the state it resumed with, so the value the snapshot writes before first "
+          + "paint is overwritten when the page resumes. For a value the runtime owns, keep it in the state the page "
+          + "resumes with, or set resumeAtLoad on the page."
+        : `[resux] ${route} declares a snapshot for ${conflict.target}, and that selector cannot be checked against the `
+          + "rendered output: only a plain #id target is resolved. A snapshot only works on static markup, so make sure "
+          + "this target is not inside an island and is not a node the runtime patches through a text binding.";
     if (typeof process !== "undefined" && process.env && process.env.NODE_ENV === "production") {
       console.warn(message);
       continue;

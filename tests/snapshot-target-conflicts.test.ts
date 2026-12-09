@@ -45,9 +45,33 @@ describe("snapshot target ownership", () => {
     ]);
   });
 
-  it("ignores a selector it cannot resolve against the output instead of guessing", () => {
-    const html = `<div id="__resux"><div data-rx-vue-island="CartBadge"><span class="badge">0</span></div></div>`;
-    expect(findSnapshotTargetConflicts(html, [entry(".badge")])).toEqual([]);
+  it("reports every target it cannot resolve, rather than saying nothing", () => {
+    const html = `<div id="__resux"><div data-rx-vue-island="CartBadge"><span class="badge" id="b">0</span></div></div>`;
+    for (const target of [".badge", "span#b", "#__resux #b", '[data-x="1"]']) {
+      expect(findSnapshotTargetConflicts(html, [entry(target)])).toEqual([
+        { target, owner: "unchecked" },
+      ]);
+    }
+  });
+
+  it("still reports the targets it can resolve when another cannot be checked", () => {
+    const html = `<div id="__resux"><span id="cart-badge" data-rx-text="s2:b0">0</span></div>`;
+    expect(findSnapshotTargetConflicts(html, [entry("#cart-badge"), entry(".badge")])).toEqual([
+      { target: "#cart-badge", owner: "text-binding" },
+      { target: ".badge", owner: "unchecked" },
+    ]);
+  });
+
+  it("reads the binding attribute whatever its case", () => {
+    const html = `<div id="__resux"><span id="cart-badge" DATA-RX-TEXT="s2:b0">0</span></div>`;
+    expect(findSnapshotTargetConflicts(html, [entry("#cart-badge")])).toEqual([
+      { target: "#cart-badge", owner: "text-binding" },
+    ]);
+  });
+
+  it("does not take a longer attribute name for the binding", () => {
+    const html = `<div id="__resux"><div id="cart-badge"><span data-rx-textual="yes">0</span></div></div>`;
+    expect(findSnapshotTargetConflicts(html, [entry("#cart-badge")])).toEqual([]);
   });
 
   it("does not read markup out of a script body", () => {

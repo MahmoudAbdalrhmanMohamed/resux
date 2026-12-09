@@ -127,7 +127,7 @@ export function getSnapshotCspHash(): string {
  * and a text binding is patched in place from the state it resumed with. Either way the stored value is reverted, so
  * the page has to know rather than find out in the console.
  */
-export type SnapshotTargetOwner = "island" | "text-binding";
+export type SnapshotTargetOwner = "island" | "text-binding" | "unchecked";
 
 export interface SnapshotTargetConflict {
   /** The selector the page declared. */
@@ -165,16 +165,31 @@ export function findSnapshotTargetConflicts(html: string, entries: SnapshotEntry
     return [];
   }
   const targets = new Map<string, SnapshotEntry>();
+  const conflicts = new Map<string, SnapshotTargetConflict>();
   for (const entry of entries) {
     const simple = SIMPLE_ID_SELECTOR.exec(entry.target.trim());
     if (simple) {
       targets.set(simple[1], entry);
+    } else {
+      // The program resolves any selector with `document.querySelector`, so these are legal declarations. Nothing here
+      // can resolve them against the output, and saying nothing would be the silence this check exists to end.
+      conflicts.set(entry.target, { target: entry.target, owner: "unchecked" });
     }
   }
+  // Declared order, so the report reads the way the page declared it.
+  const inDeclaredOrder = (): SnapshotTargetConflict[] => {
+    const reported: SnapshotTargetConflict[] = [];
+    for (const entry of entries) {
+      const conflict = conflicts.get(entry.target);
+      if (conflict && !reported.includes(conflict)) {
+        reported.push(conflict);
+      }
+    }
+    return reported;
+  };
   if (targets.size === 0) {
-    return [];
+    return inDeclaredOrder();
   }
-  const conflicts = new Map<string, SnapshotTargetConflict>();
   const open: { tag: string; island?: string }[] = [];
   const openTargets: { id: string; depth: number }[] = [];
   let rawTextDepth = -1;
@@ -209,7 +224,8 @@ export function findSnapshotTargetConflicts(html: string, entries: SnapshotEntry
     }
     const currentIsland = [...open].reverse().find((element) => element.island)?.island;
     const id = readHtmlAttribute(attributes, "id");
-    const isBinding = attributes.includes("data-rx-text");
+    const isBinding = readHtmlAttribute(attributes, "data-rx-text") !== undefined
+      || readHtmlAttribute(attributes, "data-rx-text-host") !== undefined;
     if (id && targets.has(id)) {
       const entry = targets.get(id)!;
       const island = currentIsland ?? readHtmlAttribute(attributes, "data-rx-vue-island");
@@ -239,5 +255,5 @@ export function findSnapshotTargetConflicts(html: string, entries: SnapshotEntry
       rawTextDepth = open.length - 1;
     }
   }
-  return [...conflicts.values()];
+  return inDeclaredOrder();
 }

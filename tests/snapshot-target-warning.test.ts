@@ -42,11 +42,11 @@ const staticBadge = {
 
 const pageMeta = { snapshot: [{ key: STORE_KEY, path: "count", target: "#cart-badge" }] };
 
-async function renderWith(children: unknown[], routePath: string): Promise<string> {
+async function renderWith(children: unknown[], routePath: string, meta: unknown = pageMeta): Promise<string> {
   const result = await renderApp({
     page: pageWith(children),
     route: { path: routePath, params: {}, query: {} },
-    pageMeta,
+    pageMeta: meta,
   });
   return renderDocument(result, "Cart");
 }
@@ -72,6 +72,25 @@ describe("a snapshot target the runtime owns is reported", () => {
     await renderWith([boundBadge], "/cart-once");
     const matching = error.mock.calls.filter((call) => String(call[0]).includes("/cart-once"));
     expect(matching).toHaveLength(1);
+  }, 30000);
+
+  it("says a selector it cannot check could not be checked", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    await renderWith([boundBadge], "/cart-unchecked", { snapshot: [{ key: STORE_KEY, path: "count", target: ".badge" }] });
+    const message = error.mock.calls.map((call) => String(call[0])).join("\n");
+    expect(message).toContain("/cart-unchecked");
+    expect(message).toContain(".badge");
+    expect(message).toContain("cannot be checked");
+  }, 30000);
+
+  it("reports again when a route changes the declarations it carries", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    await renderWith([boundBadge], "/cart-changing", { snapshot: [{ key: STORE_KEY, path: "count", target: ".badge" }] });
+    const before = error.mock.calls.filter((call) => String(call[0]).includes(".badge"));
+    expect(before).toHaveLength(1);
+    await renderWith([boundBadge], "/cart-changing");
+    const after = error.mock.calls.filter((call) => String(call[0]).includes("#cart-badge"));
+    expect(after).toHaveLength(1);
   }, 30000);
 
   it("says nothing about a target the runtime does not patch", async () => {

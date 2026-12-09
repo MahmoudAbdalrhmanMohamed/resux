@@ -122,6 +122,16 @@ describe("the report records that its build required authentication", () => {
     expect(errors).toContain('"2"');
   });
 
+  it("refuses a report that declares format 1, which this framework does not write", async () => {
+    await writeReport(reportBody({ reportFormat: 1 }));
+    process.env[FLAG] = "true";
+
+    expect(() => enforcePreviewGuard(outDir)).toThrow(ExitCalled);
+    const errors = logged(vi.mocked(console.error));
+    expect(errors).toContain("declares a format this framework does not write");
+    expect(errors).toContain("1");
+  });
+
   it("documents the residual: a rewritten report whose requirement was flipped to false still serves under the flag", async () => {
     // Nothing in this process can verify the file, so a rewrite that keeps the format and sets the field to false is
     // indistinguishable from a build that did not require authentication. This test records the residual rather than

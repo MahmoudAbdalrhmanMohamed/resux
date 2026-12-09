@@ -531,10 +531,10 @@ function guardReportAtStart(outDir: string, rejection: string): void {
   // requirement the project set: RESUX_HALAL_ALLOW_UNVERIFIABLE_REPORT excuses an artifact that never recorded a
   // requirement, and cannot excuse one that did. A report written before the field existed records nothing.
   const rawReportFormat = report?.reportFormat;
-  // A format this framework does not write is refused rather than read as format 1: a quoted "2" would otherwise
-  // step around the check below by looking like a report that never carried a format.
-  const reportFormatInvalid = rawReportFormat !== undefined
-    && (typeof rawReportFormat !== "number" || !Number.isInteger(rawReportFormat) || rawReportFormat < 1);
+  // This framework writes one format. Anything else that declares a format at all is refused rather than read as
+  // format 1: a quoted "2" or a declared 1 would otherwise step around the check below by looking like a report that
+  // never carried a format. A report with no format field at all is a genuine older artifact and keeps its behaviour.
+  const reportFormatInvalid = rawReportFormat !== undefined && rawReportFormat !== 2;
   const reportFormat = typeof rawReportFormat === "number" ? rawReportFormat : undefined;
   const declaresCurrentFormat = reportFormat !== undefined && reportFormat >= 2;
   const requirementRecorded = report?.requireAuthenticated === true;

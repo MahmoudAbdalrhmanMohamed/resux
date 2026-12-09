@@ -142,14 +142,17 @@ describe("a snapshot matches what the component itself computes", () => {
     expect(block.length).toBeLessThan(300);
   }, 30000);
 
-  it("reports a declared target the runtime patches, naming the text-binding case", async () => {
+  it("says nothing about a declared target the program can seed", async () => {
+    // A text-bound target whose path the resumed state carries is seeded: the declaration works, so it is not reported.
+    // This page has no client work and emits no payload, so the path check answers "unknown" and stays quiet; the
+    // missing-path case is asserted against findSnapshotTargetConflicts in snapshot-target-conflicts.test.ts.
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     items = [];
-    await renderPage(boundBadgeMeta, "/cart-bound-badge");
+    const html = await renderPage(boundBadgeMeta, "/cart-bound-badge");
     const message = error.mock.calls.map((call) => String(call[0])).join("\n");
     error.mockRestore();
-    expect(message).toContain("/cart-bound-badge");
-    expect(message).toContain("#cart-badge");
-    expect(message).toContain("text binding");
+    expect(html).toContain("data-rx-text=");
+    expect(message).not.toContain("#cart-badge");
   }, 30000);
+
 });

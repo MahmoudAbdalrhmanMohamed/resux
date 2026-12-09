@@ -1154,7 +1154,7 @@ async function buildClientAssets(
   packageRegistry: ClientRuntimePackageRegistry,
   hooks?: ResuxHooks,
   contributions?: ResuxModuleContributions
-): Promise<{ runtimeClientSrc: string; entrySrc: Record<string, string> }> {
+): Promise<{ runtimeClientSrc: string; entrySrc: Record<string, string>; islandCss: Record<string, string[]> }> {
   const inputRoot = path.join(outDir, "vite-client");
   // Vite canonicalizes module ids to real paths, so where the build root sits behind a symlink (/var -> /private/var on
   // macOS) the importer arrives in a different shape than inputRoot. Compare real paths on both sides.
@@ -1200,6 +1200,10 @@ async function buildClientAssets(
   // Entry modules (handlers, plugins, middleware, Vue islands) are emitted under content-hashed names in the
   // immutable `runtime/` folder; this records which hashed file each fixed entry name became.
   const emittedEntries: Record<string, string> = {};
+  // The stylesheet files each Vue island's own module imports, by island name. An island's scoped styles are not in
+  // the page's CSS and its client module never imports them, so without this record the page cannot emit them and the
+  // island renders unstyled until something else happens to load that file.
+  const emittedIslandCss: Record<string, string[]> = {};
   // Chunks the bundler built only from installed packages, with the hash of their bytes. The Halal built-output
   // scan reads this to tell dependency code from code the project wrote. The origin comes from the bundler's own
   // module list for each chunk, not from a file path in the output.
@@ -1268,6 +1272,13 @@ async function buildClientAssets(
             for (const chunk of Object.values(bundle)) {
               if (chunk.type === "chunk" && chunk.isEntry && chunk.name && chunk.name !== "runtime-client") {
                 emittedEntries[chunk.name] = `/__resux/${chunk.fileName}`;
+                if (chunk.name.startsWith("vue-islands/")) {
+                  const importedCss = (chunk as { viteMetadata?: { importedCss?: Set<string> } }).viteMetadata?.importedCss;
+                  const cssFiles = Array.from(importedCss ?? []).sort();
+                  if (cssFiles.length > 0) {
+                    emittedIslandCss[chunk.name.slice("vue-islands/".length)] = cssFiles.map((file) => `/__resux/${file}`);
+                  }
+                }
               }
               if (chunk.type === "chunk" && typeof chunk.code === "string") {
                 const moduleIds = chunk.moduleIds ?? Object.keys(chunk.modules ?? {});
@@ -1331,7 +1342,7 @@ async function buildClientAssets(
       await mkdir(path.dirname(stubFile), { recursive: true });
       await writeFile(stubFile, `export * from ${target};\nexport { default } from ${target};\n`, "utf8");
     }
-    return { runtimeClientSrc, entrySrc: emittedEntries };
+    return { runtimeClientSrc, entrySrc: emittedEntries, islandCss: emittedIslandCss };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`Vite client build failed. Ensure vite is installed. ${message}`);

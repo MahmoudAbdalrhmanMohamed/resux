@@ -1,8 +1,5 @@
 import type { HalalCheckResult } from "../status.js";
-import {
-  isAuthenticatedIntegritySignature,
-  verifyIntegritySignature,
-} from "../crypto/integrity.js";
+import { verifyIntegritySignature } from "../crypto/integrity.js";
 
 const REPORT_SIGNING_ENV = "RESUX_HALAL_REPORT_SIGNING_SECRET";
 const REPORT_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
@@ -66,10 +63,6 @@ export function isReportValid(
 
   if (!verifyReportSignature(report, options)) {
     return { valid: false, reason: "Report integrity check is invalid or the report has been modified." };
-  }
-
-  if (options.requireAuthenticated === true && !isAuthenticatedIntegritySignature(report.signature)) {
-    return { valid: false, reason: "Report requires an authenticated HMAC signature." };
   }
 
   const status = normalizeReportStatus(report.status);

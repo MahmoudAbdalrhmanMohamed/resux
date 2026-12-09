@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { evaluateRules } from "../src/halal-core/rules/defaultBlockedRules.js";
 import { validatePolicyConfig, loadProjectDotEnv, loadMainResuxConfig } from "../src/halal-core/config.js";
-import { generateReportSignature } from "../src/halal-core/report/signReport.js";
+import { generateReportSignature, generateReportChecksum } from "../src/halal-core/report/signReport.js";
 import { verifyReportSignature, isReportValid } from "../src/halal-core/report/verifyReport.js";
 import { verifyReviewApproval } from "../src/halal-core/review/verifyReviewApproval.js";
 import { generateReviewSignature, type SignedReviewApproval } from "../src/halal-core/review/signedReviewFile.js";
@@ -197,6 +197,35 @@ describe("resux-halal-core Unit & System Tests", () => {
       tamperedReport.status = "blocked" as any;
       expect(verifyReportSignature(tamperedReport, verificationOptions)).toBe(false);
       expect(isReportValid(tamperedReport, verificationOptions).valid).toBe(false);
+    });
+
+    it("should report an integrity failure, not a missing signature, for a plain checksum report when authentication is required", () => {
+      const report = {
+        status: "allowed" as const,
+        riskLevel: "low" as const,
+        categories: [],
+        confidence: 1.0,
+        reasons: [],
+        matchedFiles: [],
+        matchedSnippets: [],
+        recommendedAction: "None",
+        createdDate: new Date().toISOString()
+      };
+
+      const signature = generateReportChecksum(report);
+      expect(signature.startsWith("sha256:")).toBe(true);
+
+      // A build without the secret writes this report; a process that requires authentication
+      // cannot accept it. The reason must say the integrity check failed, which is the check that
+      // rejects it, and must not claim a signature is missing.
+      const check = isReportValid({ ...report, signature }, {
+        secret: REPORT_SECRET,
+        requireAuthenticated: true,
+      });
+
+      expect(check.valid).toBe(false);
+      expect(check.reason).toContain("integrity check is invalid");
+      expect(check.reason).not.toContain("requires an authenticated HMAC signature");
     });
 
     it("should mark reports that are more than 30 days old as expired", () => {

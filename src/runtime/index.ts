@@ -5097,7 +5097,7 @@ function collectNativeElementAttributes(
     if (value === null || value === undefined) continue;
     // A false value means "absent" only where the attribute's presence is the value. Everywhere else it is the string
     // "false", which is what the client patch writes, so both sides agree on what a page gets.
-    if (!isViewTransitionAttr && value === false && isBooleanAttribute(attrName)) continue;
+    if (!isViewTransitionAttr && isFalseBooleanAttributeValue(attrName, value)) continue;
 
     attrs.push(`${attrName}="${escapeAttribute(stringifyAttributeValue(attrName, value))}"`);
   }
@@ -7092,6 +7092,18 @@ function resolveResuxImageRenderInput(
   };
 }
 
+// A component tag's attribute name arrives camel-cased (aria-hidden -> ariaHidden), and a passthrough attribute has to
+// go back to the name the DOM knows, or aria-hidden lands on the image as an attribute no assistive technology reads.
+function attributeNameForProp(name: string): string {
+  if (/^(aria|data)[A-Z]/.test(name)) {
+    return name.replace(/[A-Z]/g, (char) => `-${char.toLowerCase()}`);
+  }
+  if (name === "className") return "class";
+  if (name === "referrerPolicy") return "referrerpolicy";
+  if (name === "crossOrigin") return "crossorigin";
+  return name;
+}
+
 function collectResuxImagePassthroughAttributes(
   props: ComponentProps,
 ): Record<string, string> {
@@ -7100,16 +7112,13 @@ function collectResuxImagePassthroughAttributes(
     if (resuxImageReservedProps.has(name)) {
       continue;
     }
-    if (rawValue === undefined || rawValue === null || rawValue === false) {
+    if (rawValue === undefined || rawValue === null) {
       continue;
     }
-    const attrName = name === "className"
-      ? "class"
-      : name === "referrerPolicy"
-        ? "referrerpolicy"
-        : name === "crossOrigin"
-          ? "crossorigin"
-          : name;
+    const attrName = attributeNameForProp(name);
+    if (isFalseBooleanAttributeValue(attrName, rawValue)) {
+      continue;
+    }
     attrs[attrName] = stringifyAttributeValue(attrName, rawValue);
   }
   return attrs;
@@ -9127,6 +9136,15 @@ function isBooleanAttribute(name: string): boolean {
   return BOOLEAN_ATTRIBUTES.has(name.toLowerCase());
 }
 
+// A boolean attribute name treats the strings that spell its state as the boolean, so a binding like
+// :disabled="cond ? 'true' : 'false'" means the same thing on the server as in the patch stream: a disabled control
+// that enables itself at hydration is worse than either answer on its own.
+function isFalseBooleanAttributeValue(name: string, value: unknown): boolean {
+  if (!isBooleanAttribute(name)) return false;
+  if (value === false) return true;
+  return typeof value === "string" && value.trim().toLowerCase() === "false";
+}
+
 const SCRIPT_BOOLEAN_ATTRIBUTES = new Set(["async", "defer", "nomodule"]);
 
 function renderScriptAttributes(attributes: Record<string, unknown>): string {
@@ -9912,10 +9930,13 @@ function collectFallthroughAttributes(
     }
     const value = evaluateExpression(attr.value, context.scope, locals);
     if (attr.bindingId) {
-      const applied = kind === "fa" || value === false || value === null || value === undefined ? "" : stringifyAttributeValue(name, value);
+      const applied = kind === "fa" || value === null || value === undefined || isFalseBooleanAttributeValue(name, value)
+        ? ""
+        : stringifyAttributeValue(name, value);
       attrs.push(`data-rx-${kind}-${context.scopeId}-${attr.bindingId}="${escapeAttribute(applied)}"`);
     }
-    if (value === false || value === null || value === undefined) continue;
+    if (value === null || value === undefined) continue;
+    if (isFalseBooleanAttributeValue(name, value)) continue;
     attrs.push(`${name}="${escapeAttribute(stringifyAttributeValue(name, value))}"`);
   }
   // The parent's scoped styles also apply to the child's root element (like Vue).

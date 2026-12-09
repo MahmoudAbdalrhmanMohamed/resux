@@ -1301,16 +1301,21 @@ function collectClientImageAttrs(props) {
     if (clientImageReservedProps.has(name)) {
       continue;
     }
-    if (rawValue === undefined || rawValue === null || rawValue === false) {
+    if (rawValue === undefined || rawValue === null) {
       continue;
     }
-    const attrName = name === "className"
-      ? "class"
-      : name === "referrerPolicy"
-        ? "referrerpolicy"
-        : name === "crossOrigin"
-          ? "crossorigin"
-          : name;
+    const attrName = /^(aria|data)[A-Z]/.test(name)
+      ? name.replace(/[A-Z]/g, (char) => "-" + char.toLowerCase())
+      : name === "className"
+        ? "class"
+        : name === "referrerPolicy"
+          ? "referrerpolicy"
+          : name === "crossOrigin"
+            ? "crossorigin"
+            : name;
+    if (rawValue === false && BOOLEAN_ATTRIBUTES.has(String(attrName).toLowerCase())) {
+      continue;
+    }
     attrs[attrName] = stringifyAttributeValue(attrName, rawValue);
   }
   return attrs;

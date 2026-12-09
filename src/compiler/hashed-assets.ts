@@ -11,16 +11,15 @@ async function listFiles(directory: string, base = directory): Promise<string[]>
   } catch {
     return [];
   }
-  const files: string[] = [];
-  for (const entry of entries) {
-    const full = path.join(directory, entry.name);
-    if (entry.isDirectory()) {
-      files.push(...(await listFiles(full, base)));
-    } else {
-      files.push(path.relative(base, full).split(path.sep).join("/"));
-    }
-  }
-  return files;
+  const nested = await Promise.all(
+    entries.map(async (entry) => {
+      const full = path.join(directory, entry.name);
+      return entry.isDirectory()
+        ? listFiles(full, base)
+        : [path.relative(base, full).split(path.sep).join("/")];
+    }),
+  );
+  return nested.flat();
 }
 
 /**
@@ -39,7 +38,7 @@ export async function findUnhashedClientAssets(assetsDir: string, emittedFileNam
       bad.push(file);
     }
   }
-  return bad.sort();
+  return bad.sort((a, b) => a.localeCompare(b));
 }
 
 export function collectEmittedAssetNames(result: unknown): string[] {

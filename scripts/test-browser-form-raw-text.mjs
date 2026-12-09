@@ -8,11 +8,15 @@ const note = ref('hello')
 const suffix = ref('!')
 const opts = ['a', 'b']
 function change() { note.value = 'changed' }
+function closing() { note.value = '</textarea>X & <b>' }
 </script>
 <template>
   <main>
     <form id="f" method="post" action="/rf-echo">
       <textarea id="note" name="note">{{ note }}</textarea>
+      <textarea id="pretty" name="pretty">
+        {{ note }}
+      </textarea>
       <select id="sel" name="sel">
         <option v-for="o in opts" :key="o" :value="o">{{ o }}</option>
       </select>
@@ -20,6 +24,7 @@ function change() { note.value = 'changed' }
     </form>
     <p id="echo">{{ note }}{{ suffix }}</p>
     <button id="change" @click="change">change</button>
+    <button id="closing" @click="closing">closing</button>
   </main>
 </template>
 `,
@@ -42,6 +47,7 @@ try {
   const staticPage = await noJs.newPage();
   await staticPage.goto(url);
   check("no JS: textarea shows its value", await staticPage.inputValue("#note"), "hello");
+  check("no JS: pretty-printed textarea carries no template padding", await staticPage.inputValue("#pretty"), "hello");
   check("no JS: textarea holds no wrapper markup", (await staticPage.$eval("#note", (el) => el.innerHTML)).includes("data-rx-text"), false);
   await noJs.close();
 
@@ -70,9 +76,11 @@ try {
   };
 
   check("textarea value", await page.inputValue("#note"), "hello");
+  check("pretty-printed textarea value", await page.inputValue("#pretty"), "hello");
   check("select value", await page.inputValue("#sel"), "a");
   const first = await submitted();
   check("submitted note", first.get("note"), "hello");
+  check("submitted pretty", first.get("pretty"), "hello");
   check("submitted select", first.get("sel"), "a");
 
   await page.click("#change");
@@ -81,6 +89,12 @@ try {
   check("text binding outside a raw-text element still updates", await page.textContent("#echo"), "changed!");
   const second = await submitted();
   check("resubmitted note", second.get("note"), "changed");
+
+  await page.click("#closing");
+  await page.waitForTimeout(300);
+  check("a closing tag in the value round-trips", await page.inputValue("#note"), "</textarea>X & <b>");
+  const third = await submitted();
+  check("submitted closing tag", third.get("note"), "</textarea>X & <b>");
 
   check("no page errors", errors, []);
 } catch (error) {

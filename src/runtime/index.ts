@@ -5192,11 +5192,12 @@ function applyActiveLinkAttributes(
   }
 }
 
-// A raw-text element reads its content literally, so a text binding cannot be wrapped in a span inside it: a
-// textarea submits that markup as its value and a title shows it in the tab. The binding goes on the element instead
-// and the patch rewrites the element's text. Only a single binding can be written back over the whole content, so
-// any other content there keeps the wrapper span.
-const RAW_TEXT_CONTENT_TAGS = new Set(["textarea", "title", "script", "style", "option"]);
+// Content these elements read as text, where a span is not an element at all: a textarea submits the wrapper markup
+// as its value, a title shows it in the tab, and an option inside a select drops the tag and keeps its text, which
+// leaves a patch with nothing to find. The binding goes on the element instead and the patch rewrites its text.
+// script and style are not here: they need a closing-sequence escaper of their own, so binding into them is
+// unsupported until the compiler folds the content into one binding.
+const RAW_TEXT_CONTENT_TAGS = new Set(["textarea", "title", "option", "noscript"]);
 
 interface RawTextContent {
   html: string;
@@ -5208,7 +5209,10 @@ function renderRawTextContent(
   context: RenderTemplateContext,
   locals: Record<string, unknown>,
 ): RawTextContent | undefined {
-  const binding = nodes.length === 1 ? nodes[0] : undefined;
+  // A formatter puts the binding on its own line, so whitespace-only text around a single binding is the padding
+  // the element's value must not carry. Only a single binding can be written back over the whole content anyway.
+  const significant = nodes.filter((node) => !(node.type === "text" && node.value.trim() === ""));
+  const binding = significant.length === 1 ? significant[0] : undefined;
   if (binding?.type !== "interpolation") {
     return undefined;
   }

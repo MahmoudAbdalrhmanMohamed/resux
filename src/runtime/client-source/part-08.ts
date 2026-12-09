@@ -39,13 +39,14 @@ function normalizeClientTransitionTag(value) {
   return candidate;
 }
 
-// A raw-text element reads its content literally, so a text binding cannot be wrapped in a span inside it. The
-// binding goes on the element and a patch rewrites its text. Mirrors the server renderer.
-const RAW_TEXT_CONTENT_TAGS = ["textarea", "title", "script", "style", "option"];
+// Content these elements read as text, where a span is not an element at all. The binding goes on the element and a
+// patch rewrites its text. Mirrors the server renderer, including the whitespace-only padding around one binding.
+const RAW_TEXT_CONTENT_TAGS = ["textarea", "title", "option", "noscript"];
 
 function renderRawTextContent(nodes, scope, locals) {
-  const binding = nodes.length === 1 ? nodes[0] : null;
-  if (!binding || binding.type !== "interpolation") return null;
+  const significant = nodes.filter((node) => !(node.type === "text" && node.value.trim() === ""));
+  const binding = significant.length === 1 ? significant[0] : null;
+  if (binding?.type !== "interpolation") return null;
   return { bindingId: binding.bindingId, html: escapeHtml(stringifyValue(evaluateExpression(binding.expression, scope, locals))) };
 }
 

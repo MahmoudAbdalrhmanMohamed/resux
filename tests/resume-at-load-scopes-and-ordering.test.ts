@@ -12,8 +12,10 @@ import { writeClientRuntimeModule } from "./helpers/runtime-fixtures.js";
 // generally, so these cases prove it resumes more than one, and that the resume is the window's load event
 // rather than something that happens during the bootstrap import or on a later navigation.
 
-// Each page gets its own array. A page from an earlier case can still fire its load listener while a later
-// case is running, so the sink is captured per module at import time instead of shared through the global.
+// Each page gets its own array, captured inside the generated component module at import time. A page from
+// an earlier case can still fire its load listener while a later case is running, so a single array shared
+// through the global makes the negative cases fail for a reason that has nothing to do with the page under
+// test. If a "mounts nothing" case starts reporting mounts, check this before checking the runtime.
 type Sink = string[];
 
 const labelTemplate = (bindingId: string, text: string) => [{
@@ -106,7 +108,10 @@ type Loaded = {
   label: (id: string) => string;
 };
 
-async function loadPage(pageMeta: Record<string, unknown> | undefined): Promise<Loaded> {
+async function loadPage(
+  pageMeta: Record<string, unknown> | undefined,
+  options: { readyState?: string; blockLoad?: boolean } = {},
+): Promise<Loaded> {
   const mounted: Sink = [];
   (globalThis as Record<string, unknown>).__RESUX_TEST_MOUNTED__ = mounted;
   const tempDir = path.join(os.tmpdir(), `resux-resume-scopes-${Date.now()}-${Math.random().toString(36).slice(2)}`);
@@ -181,6 +186,15 @@ export default createClientComponent({ id: "cart-page", name: "CartPage", file: 
 
   const window = new Window({ url: "http://localhost/cart" });
   window.document.body.innerHTML = `<div id="__resux">${rendered.html}</div>`;
+  if (options.readyState) {
+    // The shortcut reads this before it decides between booting now and waiting for the event.
+    Object.defineProperty(window.document, "readyState", { value: options.readyState, configurable: true });
+  }
+  if (options.blockLoad) {
+    // Swallow the event at capture so no load listener the bootstrap adds can ever run. Whatever mounts
+    // after this did not mount because of the event.
+    window.addEventListener("load", (event) => event.stopImmediatePropagation(), true);
+  }
   Object.assign(globalThis, {
     document: window.document,
     window,
@@ -221,6 +235,21 @@ describe("resumeAtLoad resumes every page scope, at the load event", () => {
     expect(page.mountedRightAfterBootstrap).toEqual([]);
     await waitFor(() => page.mounted.length === 2);
     expect([...page.mounted].sort()).toEqual(["cart-line", "cart-total"]);
+  }, 30000);
+
+  // The two cases below are a pair. Both swallow the load event, so the only difference is the document's
+  // readyState when the bootstrap runs. If the shortcut were dead code, the first case would mount nothing.
+  it("mounts without any load event when the document has already finished loading", async () => {
+    const page = await loadPage({ resumeAtLoad: true }, { readyState: "complete", blockLoad: true });
+    await waitFor(() => page.mounted.length === 2, 3000);
+    expect([...page.mounted].sort()).toEqual(["cart-line", "cart-total"]);
+  }, 30000);
+
+  it("mounts nothing without a load event while the document is still loading", async () => {
+    const page = await loadPage({ resumeAtLoad: true }, { readyState: "loading", blockLoad: true });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(page.mounted).toEqual([]);
+    expect(page.label("line")).toBe("server-line");
   }, 30000);
 
   it("mounts neither scope when the page did not opt in", async () => {

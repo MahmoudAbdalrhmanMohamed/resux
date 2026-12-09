@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+### Fixed
+
+- runtime: `definePageMeta({ resumeAtLoad: true })` now works on a page whose client boot plan is not `interaction`. The inline resume bootstrap is only emitted in that mode, so an eager page (lazy media, a teleport, a media attribute) or a page whose only client work is its own scopes shipped the marker with nothing behind it and stayed unpatched until the visitor interacted. The runtime client now resumes a marked page itself as soon as it runs when the inline bootstrap is absent, and leaves the bootstrap alone when it is present, so exactly one path resumes. A marked page with no client code at all no longer carries the marker, and is reported: an error naming the route in development, a warning naming it in a production build. That report becomes a hard build failure in 1.9. The generated client runtime source grows 1,170 bytes raw and 436 bytes gzip -9 (97,166 from 96,730, measured with `gzipSync` at level 9 on the source the build writes), and only a page that loads the runtime client pays it: the inline bootstrap text and the HTML of an unmarked page are unchanged.
+
 ### Added
 
 - runtime, compiler: a bundled server build renders Vue islands to HTML during the request from the same props the browser mounts them with, and the browser hydrates that markup instead of rebuilding it. On the island fixture this moves 12 of the 14 baseline island checks from FAIL to ok and leaves the "slot receives the children after hydration" check failing by design, because children stay fallback-only. An island marked `client-only`, an `interaction` island, a build with no server renderer, and an island whose render throws are all served exactly as before, byte for byte.

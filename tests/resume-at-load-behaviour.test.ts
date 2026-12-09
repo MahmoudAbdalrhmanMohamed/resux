@@ -81,7 +81,7 @@ type Loaded = {
 
 // Loads the page the way a browser does: server markup in the document, the payload on the global, the
 // runtime module imported, then the inline bootstrap the server emits. Nothing here clicks anything.
-async function loadPage(pageMeta: Record<string, unknown> | undefined, options: { stripMarker?: boolean } = {}): Promise<Loaded> {
+async function loadPage(pageMeta: Record<string, unknown> | undefined, options: { stripMarker?: boolean; inlineBootstrap?: boolean; bootDataBlock?: boolean } = {}): Promise<Loaded> {
   mounted.length = 0;
   const tempDir = path.join(os.tmpdir(), `resux-resume-at-load-${Date.now()}-${Math.random().toString(36).slice(2)}`);
   await mkdir(tempDir, { recursive: true });
@@ -142,11 +142,23 @@ export default createClientComponent({ id: "app", name: "App", file: "app.vue", 
     __RESUX_GLOBAL_STATE_REFS__: new Map(),
     __RESUX_GLOBAL_STATE_SNAPSHOTS__: new Map(),
   });
+  // The bootstrap's data block has to be in the document before the module runs: the module reads it at import.
+  if (options.bootDataBlock) {
+    const block = window.document.createElement("script");
+    block.type = "application/json";
+    block.id = "__rxb";
+    block.textContent = JSON.stringify({ e: ["click"], r: runtimeUrl, d: false, v: false });
+    window.document.body.appendChild(block);
+  }
   await import(runtimeUrl);
 
-  const bootstrapFile = path.join(tempDir, "bootstrap.mjs");
-  await writeFile(bootstrapFile, getResumeBootstrapSource({ eventNames: ["click"], runtimeSrc: runtimeUrl }), "utf8");
-  await import(`${pathToFileURL(bootstrapFile).href}?t=${Date.now()}`);
+  // A page that boots eagerly (lazy media, teleports) or that has no resumable event gets no inline bootstrap at
+  // all: the runtime module above is the only client code that runs. That is the shape the store's cart page has.
+  if (options.inlineBootstrap !== false) {
+    const bootstrapFile = path.join(tempDir, "bootstrap.mjs");
+    await writeFile(bootstrapFile, getResumeBootstrapSource({ eventNames: ["click"], runtimeSrc: runtimeUrl }), "utf8");
+    await import(`${pathToFileURL(bootstrapFile).href}?t=${Date.now()}`);
+  }
 
   const label = () => {
     const span = window.document.querySelector("[data-rx-text]");
@@ -205,6 +217,40 @@ describe("resumeAtLoad resumes the page's scopes at load", () => {
   it("stays unpatched when the page root loses the marker, so the positive case can fail", async () => {
     const page = await loadPage({ resumeAtLoad: true }, { stripMarker: true });
     await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mounted).toEqual([]);
+    expect(page.label()).toBe("server-value");
+  }, 30000);
+});
+
+describe("resumeAtLoad works when the page has no inline bootstrap", () => {
+  it("resumes the page's scopes from the runtime module alone, with no interaction", async () => {
+    const page = await loadPage({ resumeAtLoad: true }, { inlineBootstrap: false });
+    await waitFor(() => page.label() === "mounted-value");
+    expect(mounted).toEqual(["mounted"]);
+    expect(page.label()).toBe("mounted-value");
+  }, 30000);
+
+  it("does not resume a page that did not opt in", async () => {
+    const page = await loadPage(undefined, { inlineBootstrap: false });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mounted).toEqual([]);
+    expect(page.label()).toBe("server-value");
+  }, 30000);
+
+  it("does not resume twice when the inline bootstrap is present", async () => {
+    const page = await loadPage({ resumeAtLoad: true });
+    await waitFor(() => page.label() === "mounted-value");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mounted).toEqual(["mounted"]);
+  }, 30000);
+});
+
+describe("the inline bootstrap keeps ownership when it exists", () => {
+  it("does not resume from the module when the bootstrap data block is present", async () => {
+    // The discriminator is the presence of the __rxb block. Removing it would let both paths resume, and the
+    // in-flight dedupe can hide that, so this asserts the module stayed out of the way before the bootstrap ran.
+    const page = await loadPage({ resumeAtLoad: true }, { inlineBootstrap: false, bootDataBlock: true });
+    await new Promise((resolve) => setTimeout(resolve, 60));
     expect(mounted).toEqual([]);
     expect(page.label()).toBe("server-value");
   }, 30000);

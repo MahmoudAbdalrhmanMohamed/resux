@@ -5086,7 +5086,15 @@ function scanRuntimeConfigForSecrets(config: Record<string, unknown>, halalConfi
   // Scan nested objects and arrays at any depth: a secret under
   // `public.api.credentials` reaches the client exactly like a top-level one.
   const scan = (value: unknown, pathLabel: string, keyName: string | null): void => {
-    if (keyName !== null) {
+    // `ui.tokens` is the design-token map the resuxjs/ui module always publishes (an empty object when none are
+    // set). The name matches "TOKEN" but it holds theme values, so that one path, and only while it is an object,
+    // skips the key-name check. Its children are still scanned by name and by value, and the same name anywhere
+    // else, or holding a string, is still reported.
+    const isUiDesignTokens = pathLabel === "ui.tokens"
+      && value !== null
+      && typeof value === "object"
+      && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
+    if (keyName !== null && !isUiDesignTokens) {
       const upperKey = keyName.toUpperCase();
       if (unsafeKeys.some(unsafe => upperKey.includes(unsafe))) {
         report(`[resux-safety] Unsafe key name "${pathLabel}" found in public runtimeConfig. Do not expose secrets to the client.`);

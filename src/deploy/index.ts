@@ -96,7 +96,11 @@ function createResolution(
  * a file in the repository, and a NITRO_PRESET for a local node-server or static build is a build choice; both stay
  * local, so configuration nobody deployed does not turn a local build into a production one.
  */
-function isProductionDeployment(env: NodeJS.ProcessEnv, configuredTarget: string | undefined): boolean {
+function isProductionDeployment(
+  env: NodeJS.ProcessEnv,
+  configuredTarget: string | undefined,
+  explicitNitroPreset: string | null,
+): boolean {
   const target = configuredTarget?.trim();
   if (target && target !== "auto") {
     return true;
@@ -104,7 +108,14 @@ function isProductionDeployment(env: NodeJS.ProcessEnv, configuredTarget: string
   if ((env.WORKERS_CI ?? "").trim()) {
     return true;
   }
-  return detectDeployProviderFromEnv(env) !== null;
+  if (detectDeployProviderFromEnv(env) !== null) {
+    return true;
+  }
+  // A preset that names a provider is a deployment target even when the provider set no variable of its own: CI
+  // that sets only NITRO_PRESET=vercel is deploying to vercel. A preset for a local node-server or static build is
+  // a build choice, so it stays local.
+  const presetModule = explicitNitroPreset ? moduleFromPreset(explicitNitroPreset) : null;
+  return presetModule !== null && presetModule !== nodeDeployModule && presetModule !== staticDeployModule;
 }
 
 export async function resolveDeployment(
@@ -113,8 +124,8 @@ export async function resolveDeployment(
   env: NodeJS.ProcessEnv,
 ): Promise<DeploymentResolution> {
   const deployConfig = await loadResuxDeployConfig(appRoot, outDir);
-  const productionDeployment = isProductionDeployment(env, deployConfig.target);
   const explicitNitroPreset = readExplicitNitroPreset(env, deployConfig.nitroPreset);
+  const productionDeployment = isProductionDeployment(env, deployConfig.target, explicitNitroPreset);
   const detectionContext = buildDetectionContext(
     appRoot,
     outDir,

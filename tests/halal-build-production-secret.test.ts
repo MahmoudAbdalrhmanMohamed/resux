@@ -42,6 +42,8 @@ const shapes: Array<{
   { name: "a committed wrangler.toml", files: { "wrangler.toml": 'name = "app"\n' }, env: {}, production: false },
   { name: "NITRO_PRESET=node-server", files: {}, env: { NITRO_PRESET: "node-server" }, production: false },
   { name: "NITRO_PRESET=static", files: {}, env: { NITRO_PRESET: "static" }, production: false },
+  { name: "NITRO_PRESET=vercel", files: {}, env: { NITRO_PRESET: "vercel" }, production: true },
+  { name: "NITRO_PRESET=netlify", files: {}, env: { NITRO_PRESET: "netlify" }, production: true },
   { name: "VERCEL=1", files: {}, env: { VERCEL: "1" }, production: true },
   { name: "CF_PAGES=1", files: {}, env: { CF_PAGES: "1" }, production: true },
   { name: "CLOUDFLARE_PAGES=1", files: {}, env: { CLOUDFLARE_PAGES: "1" }, production: true },

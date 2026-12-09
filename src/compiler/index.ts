@@ -778,6 +778,7 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
 
     let runtimeClientSrc: string | undefined;
     let entrySrc: Record<string, string> | undefined;
+    let islandCss: Record<string, string[]> | undefined;
     if (buildOptions.vite === "dev") {
       await writeViteClientRuntime(absoluteOut, packageRegistry);
       await hooks.callHook("vite:compiled", { outDir: absoluteOut, dev: true });
@@ -795,6 +796,7 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
       );
       runtimeClientSrc = clientAssets.runtimeClientSrc;
       entrySrc = clientAssets.entrySrc;
+      islandCss = clientAssets.islandCss;
       await writeClientEnhancementManifests(absoluteOut, clientEnhancements, entrySrc, clientEnhancementPackages);
       await hooks.callHook("vite:compiled", { outDir: absoluteOut, dev: false });
     }
@@ -825,7 +827,7 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
     await hooks.callHook("build:manifest", { manifest: runtimeArtifacts.manifest as Record<string, unknown>, outDir: absoluteOut });
     await writeFile(
       path.join(absoluteOut, "server", "manifest.mjs"),
-      createServerManifestSource(routes, components, layouts, plugins, middleware, serverMiddleware, serverHandlers, vueIslands, app, error, runtimeConfig, buildOptions, absoluteRoot, runtimeClientSrc, entrySrc),
+      createServerManifestSource(routes, components, layouts, plugins, middleware, serverMiddleware, serverHandlers, vueIslands, app, error, runtimeConfig, buildOptions, absoluteRoot, runtimeClientSrc, entrySrc, islandCss),
       "utf8"
     );
     await writeGeneratedArtifacts(absoluteOut, runtimeArtifacts, buildOptions.vite === "dev", absoluteRoot);
@@ -1144,6 +1146,71 @@ async function buildServerBundle(root: string, outDir: string): Promise<void> {
   }
 }
 
+/**
+ * Stylesheets the client build wrote that nothing references: not imported by an entry chunk, and not named by any
+ * chunk's module list or emitted code. A `?url` CSS import is the case that makes the second half necessary: it emits
+ * the asset on purpose and never appears in `importedCss`, so treating that as an orphan would fail a legal build.
+ */
+/**
+ * The stylesheets an island needs: the CSS its own chunk lists plus the CSS of every chunk that chunk imports.
+ *
+ * Vite splits the style of a component two islands share into a chunk of its own, and only that shared chunk lists the
+ * stylesheet. Reading an island's own chunk alone therefore drops the CSS of every shared component it renders: the
+ * build passes, the page links nothing, and the component hydrates with its scope attribute and none of its rules.
+ */
+export function collectIslandCssClosure(
+  islandChunkFile: string,
+  chunkCss: Map<string, string[]>,
+  chunkImports: Map<string, string[]>,
+): string[] {
+  const seen = new Set<string>([islandChunkFile]);
+  const queue = [islandChunkFile];
+  const cssFiles = new Set<string>();
+  while (queue.length > 0) {
+    const current = queue.shift() as string;
+    for (const css of chunkCss.get(current) ?? []) cssFiles.add(css);
+    for (const dependency of chunkImports.get(current) ?? []) {
+      if (!seen.has(dependency)) {
+        seen.add(dependency);
+        queue.push(dependency);
+      }
+    }
+  }
+  return Array.from(cssFiles).sort((a, b) => a.localeCompare(b));
+}
+
+function isReferencedCssAsset(file: string, importedFiles: Set<string>, chunkText: string): boolean {
+  if (importedFiles.has(file)) return true;
+  const base = file.split("/").pop() ?? file;
+  return chunkText.includes(file) || chunkText.includes(base);
+}
+
+function recordIslandCssClosures(
+  islandEntryFiles: Record<string, string>,
+  chunkCssByFile: Map<string, string[]>,
+  chunkImportsByFile: Map<string, string[]>,
+): Record<string, string[]> {
+  const islandCss: Record<string, string[]> = {};
+  for (const [name, file] of Object.entries(islandEntryFiles)) {
+    const cssFiles = collectIslandCssClosure(file, chunkCssByFile, chunkImportsByFile);
+    if (cssFiles.length > 0) {
+      islandCss[name] = cssFiles.map((cssFile) => `/__resux/${cssFile}`);
+    }
+  }
+  return islandCss;
+}
+
+export function findUnreferencedCssAssets(
+  emitted: Iterable<string>,
+  imported: Iterable<string>,
+  chunkText: string,
+): string[] {
+  const importedFiles = new Set(imported);
+  return [...emitted]
+    .filter((file) => !isReferencedCssAsset(file, importedFiles, chunkText))
+    .sort((a, b) => a.localeCompare(b));
+}
+
 async function buildClientAssets(
   root: string,
   outDir: string,
@@ -1154,7 +1221,7 @@ async function buildClientAssets(
   packageRegistry: ClientRuntimePackageRegistry,
   hooks?: ResuxHooks,
   contributions?: ResuxModuleContributions
-): Promise<{ runtimeClientSrc: string; entrySrc: Record<string, string> }> {
+): Promise<{ runtimeClientSrc: string; entrySrc: Record<string, string>; islandCss: Record<string, string[]> }> {
   const inputRoot = path.join(outDir, "vite-client");
   // Vite canonicalizes module ids to real paths, so where the build root sits behind a symlink (/var -> /private/var on
   // macOS) the importer arrives in a different shape than inputRoot. Compare real paths on both sides.
@@ -1200,10 +1267,48 @@ async function buildClientAssets(
   // Entry modules (handlers, plugins, middleware, Vue islands) are emitted under content-hashed names in the
   // immutable `runtime/` folder; this records which hashed file each fixed entry name became.
   const emittedEntries: Record<string, string> = {};
+  // The stylesheet files each Vue island's own module imports, by island name. An island's scoped styles are not in
+  // the page's CSS and its client module never imports them, so without this record the page cannot emit them and the
+  // island renders unstyled until something else happens to load that file.
+  type BundleChunk = { type: string; isEntry?: boolean; name?: string; fileName: string; code?: string; moduleIds?: string[]; modules?: Record<string, unknown>; imports?: string[] };
+  type BundleState = {
+    emittedCssAssets: Set<string>;
+    referencedCssAssets: Set<string>;
+    chunkReferenceText: string[];
+    chunkCssByFile: Map<string, string[]>;
+    chunkImportsByFile: Map<string, string[]>;
+    emittedEntries: Record<string, string>;
+    islandEntryFiles: Record<string, string>;
+    dependencyChunks: Record<string, { sha256: string }>;
+  };
+  const emittedIslandCss: Record<string, string[]> = {};
+  // The island entry chunk file names and each chunk's own imported CSS plus its static imports, read in the bundle hook
+  // and used after it to record each island's CSS closure.
+  const islandEntryFiles: Record<string, string> = {};
+  const chunkCssByFile = new Map<string, string[]>();
+  const chunkImportsByFile = new Map<string, string[]>();
+  // Every stylesheet the client build writes, and every one some entry says it imports. A stylesheet in the first set
+  // and not the second is one nothing loads: it is on disk, it is in no page, and the island it belongs to renders
+  // unstyled with no error anywhere.
+  const emittedCssAssets = new Set<string>();
+  const referencedCssAssets = new Set<string>();
+  // Module ids and emitted code of every chunk, for the stylesheet reference check: a `?url` CSS import emits an asset
+  // and never appears in importedCss, so the asset is referenced by name in the chunk that imports it.
+  const chunkReferenceText: string[] = [];
   // Chunks the bundler built only from installed packages, with the hash of their bytes. The Halal built-output
   // scan reads this to tell dependency code from code the project wrote. The origin comes from the bundler's own
   // module list for each chunk, not from a file path in the output.
   const dependencyChunks: Record<string, { sha256: string }> = {};
+  const bundleState: BundleState = {
+    emittedCssAssets,
+    referencedCssAssets,
+    chunkReferenceText,
+    chunkCssByFile,
+    chunkImportsByFile,
+    emittedEntries,
+    islandEntryFiles,
+    dependencyChunks,
+  };
 
   for (const component of components) {
     input[`handlers/${component.id}`] = path.join(inputRoot, "handlers", `${component.id}.mjs`);
@@ -1265,17 +1370,43 @@ async function buildClientAssets(
         {
           name: "resux:record-hashed-entries",
           generateBundle(_options: unknown, bundle: Record<string, { type: string; isEntry?: boolean; name?: string; fileName: string; code?: string; moduleIds?: string[]; modules?: Record<string, unknown> }>) {
-            for (const chunk of Object.values(bundle)) {
-              if (chunk.type === "chunk" && chunk.isEntry && chunk.name && chunk.name !== "runtime-client") {
-                emittedEntries[chunk.name] = `/__resux/${chunk.fileName}`;
+            const recordCssAsset = (chunk: BundleChunk, state: BundleState) => {
+              if (chunk.type === "asset" && chunk.fileName.endsWith(".css")) {
+                state.emittedCssAssets.add(chunk.fileName);
               }
-              if (chunk.type === "chunk" && typeof chunk.code === "string") {
-                const moduleIds = chunk.moduleIds ?? Object.keys(chunk.modules ?? {});
-                if (isDependencyOnlyChunk(moduleIds)) {
-                  dependencyChunks[chunk.fileName] = { sha256: createHash("sha256").update(chunk.code).digest("hex") };
-                }
+            };
+            const recordChunkCss = (chunk: BundleChunk, state: BundleState) => {
+              const imported = (chunk as { viteMetadata?: { importedCss?: Set<string> } }).viteMetadata?.importedCss;
+              state.chunkCssByFile.set(chunk.fileName, Array.from(imported ?? []));
+              state.chunkImportsByFile.set(chunk.fileName, Array.from((chunk as { imports?: string[] }).imports ?? []));
+              for (const file of imported ?? []) state.referencedCssAssets.add(file);
+              for (const id of chunk.moduleIds ?? Object.keys(chunk.modules ?? {})) state.chunkReferenceText.push(id);
+              if (typeof chunk.code === "string") state.chunkReferenceText.push(chunk.code);
+            };
+            const recordEntry = (chunk: BundleChunk, state: BundleState) => {
+              if (!chunk.isEntry || !chunk.name || chunk.name === "runtime-client") return;
+              state.emittedEntries[chunk.name] = `/__resux/${chunk.fileName}`;
+              if (chunk.name.startsWith("vue-islands/")) {
+                state.islandEntryFiles[chunk.name.slice("vue-islands/".length)] = chunk.fileName;
               }
-            }
+            };
+            const recordDependencyChunk = (chunk: BundleChunk, state: BundleState) => {
+              if (typeof chunk.code !== "string") return;
+              const moduleIds = chunk.moduleIds ?? Object.keys(chunk.modules ?? {});
+              if (isDependencyOnlyChunk(moduleIds)) {
+                state.dependencyChunks[chunk.fileName] = { sha256: createHash("sha256").update(chunk.code).digest("hex") };
+              }
+            };
+            const recordBundleOutput = (bundle: Record<string, BundleChunk>, state: BundleState) => {
+              for (const chunk of Object.values(bundle)) {
+                recordCssAsset(chunk, state);
+                if (chunk.type !== "chunk") continue;
+                recordChunkCss(chunk, state);
+                recordEntry(chunk, state);
+                recordDependencyChunk(chunk, state);
+              }
+            };
+            recordBundleOutput(bundle, bundleState);
           }
         },
         ...(contributions?.vitePlugins ?? [])
@@ -1313,6 +1444,18 @@ async function buildClientAssets(
       await hooks.callHook("vite:extendConfig", { config: viteConfig, dev: false });
     }
     await viteBuild(viteConfig as Parameters<typeof viteBuild>[0]);
+    // An island's CSS is its own chunk's importedCss plus the importedCss of every chunk it imports: Vite splits the
+    // style of a component two islands share into one chunk, and that stylesheet belongs to both islands even though
+    // only the shared chunk lists it. Linking the island's own importedCss alone leaves those islands unstyled.
+    Object.assign(emittedIslandCss, recordIslandCssClosures(islandEntryFiles, chunkCssByFile, chunkImportsByFile));
+
+    const unreferencedCss = findUnreferencedCssAssets(emittedCssAssets, referencedCssAssets, chunkReferenceText.join("\n"));
+    if (unreferencedCss.length > 0) {
+      throw new Error(
+        `[resux] these stylesheets were built but no entry references them, so nothing would load them: ` +
+        `${unreferencedCss.join(", ")}. An island's styles must reach the page through its own module import.`
+      );
+    }
     await writeDependencyChunkManifest(outDir, dependencyChunks);
     // The fixed name stays as a thin re-import of the hashed file: pages cached by an earlier release
     // keep working, and old HTML plus fresh HTML share one runtime instance instead of evaluating two.
@@ -1331,9 +1474,12 @@ async function buildClientAssets(
       await mkdir(path.dirname(stubFile), { recursive: true });
       await writeFile(stubFile, `export * from ${target};\nexport { default } from ${target};\n`, "utf8");
     }
-    return { runtimeClientSrc, entrySrc: emittedEntries };
+    return { runtimeClientSrc, entrySrc: emittedEntries, islandCss: emittedIslandCss };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    if (message.startsWith("[resux]")) {
+      throw error;
+    }
     throw new Error(`Vite client build failed. Ensure vite is installed. ${message}`);
   } finally {
     await rm(inputRoot, { recursive: true, force: true });
@@ -4335,7 +4481,8 @@ function createServerManifestSource(
   buildOptions: BuildOptions = {},
   appRoot = process.cwd(),
   runtimeClientSrc?: string,
-  entrySrc?: Record<string, string>
+  entrySrc?: Record<string, string>,
+  islandCss?: Record<string, string[]>
 ): string {
   const entryUrl = (kind: "handlers" | "plugins" | "middleware" | "vue-islands", name: string): string =>
     entrySrc?.[`${kind}/${name}`] ?? `/__resux/${kind}/${name}.mjs`;
@@ -4356,6 +4503,12 @@ function createServerManifestSource(
     .join(",\n");
   const vueIslandEntries = vueIslands
     .map((island) => `${JSON.stringify(island.name)}: ${JSON.stringify(entryUrl("vue-islands", island.name))}`)
+    .join(",\n");
+  // The stylesheet files each island's own module imports, kept beside the entry URLs rather than inside them: the
+  // client payload carries the entry URL per island and has no use for a CSS path, while the document head needs the
+  // CSS and not the URL.
+  const vueIslandCssEntries = Object.entries(islandCss ?? {})
+    .map(([name, files]) => `${JSON.stringify(name)}: ${JSON.stringify(files)}`)
     .join(",\n");
   const pluginEntries = serverPlugins
     .map((plugin) => plugin.id)
@@ -4445,6 +4598,9 @@ ${moduleEntries}
 };
 export const vueIslands = {
 ${vueIslandEntries}
+};
+export const vueIslandCss = {
+${vueIslandCssEntries}
 };
 export const resuxPlugins = [
 ${pluginEntries}

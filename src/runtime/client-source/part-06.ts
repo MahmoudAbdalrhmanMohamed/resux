@@ -1513,12 +1513,18 @@ async function mountVueIslandElement(el, islands) {
     return;
   }
 
+  // A full page load already has the island's stylesheet linked in the head. A client navigation swaps only the body,
+  // so the stylesheet has to be linked here, before the island mounts, or the island paints unstyled and then shifts.
+  // The link and the chunk import start together and both are awaited before the mount: fetching the CSS first and the
+  // module after it would make every navigation to an island page pay the two in series and show the island later.
+  const styleLinksReady = ensureVueIslandStyleLinks(name);
+
   const token = { cancelled: false };
   mountingVueIslands.set(el, token);
   el.setAttribute("data-rx-vue-status", "loading");
   try {
     const props = JSON.parse(el.getAttribute("data-rx-vue-props") || "{}");
-    const island = await import(/* @vite-ignore */ modulePath);
+    const [island] = await Promise.all([import(/* @vite-ignore */ modulePath), styleLinksReady]);
     if (token.cancelled || !el.isConnected) {
       return;
     }
@@ -1542,6 +1548,87 @@ async function mountVueIslandElement(el, islands) {
       mountingVueIslands.delete(el);
     }
   }
+}
+
+// How long the loader waits for an island's stylesheet before mounting without it. A request that never settles must
+// cost an unstyled island, never a missing one: before this fix the island mounted and was unstyled, and waiting
+// forever would turn a styling bug into an availability bug.
+const VUE_ISLAND_STYLE_WAIT_MS = 1500;
+
+// One promise per island, so two instances mounting at once share a single wait instead of both reading the head
+// before either appends and appending twice.
+const vueIslandStyleWaiters = new Map();
+// An island whose wait gave up must retry the link on the next navigation, or it can mount unstyled on a second visit
+// and stay that way. Clearing the entry when the race settles by timeout is what lets it retry.
+const vueIslandStyleTimedOut = new Set();
+
+// A link the page head already emitted has no island attribute, so match it on the resolved URL: comparing the href
+// strings would break the first time anything normalises them, and adding a second link for the same file costs a
+// fetch on every full page load.
+function findIslandStylesheetLink(name, href) {
+  const absolute = new URL(href, document.baseURI).href;
+  const tagged = document.head.querySelector('link[data-rx-vue-island-css="' + name + '"]');
+  if (tagged && tagged.href === absolute) {
+    return tagged;
+  }
+  for (const link of Array.from(document.head.querySelectorAll('link[rel="stylesheet"]'))) {
+    if (link.href === absolute) {
+      return link;
+    }
+  }
+  return null;
+}
+
+function waitForIslandStylesheet(name, href) {
+  return new Promise((resolve) => {
+    const existing = findIslandStylesheetLink(name, href);
+    const settled = () => resolve();
+    if (existing && existing.sheet) {
+      settled();
+      return;
+    }
+    const timer = setTimeout(() => {
+      vueIslandStyleTimedOut.add(name);
+      settled();
+    }, VUE_ISLAND_STYLE_WAIT_MS);
+    const done = () => {
+      clearTimeout(timer);
+      settled();
+    };
+    const link = existing ?? document.createElement("link");
+    if (link === existing) {
+      // A link from the page head or an earlier mount: wait for it rather than adding a second one.
+      link.addEventListener("load", done, { once: true });
+      link.addEventListener("error", done, { once: true });
+      return;
+    }
+    link.rel = "stylesheet";
+    link.href = href;
+    link.setAttribute("data-rx-vue-island-css", name);
+    link.addEventListener("load", done, { once: true });
+    // A stylesheet that fails to load still lets the island mount: it is unstyled, which is the old behaviour.
+    link.addEventListener("error", done, { once: true });
+    document.head.appendChild(link);
+  });
+}
+
+function ensureVueIslandStyleLinks(name) {
+  const cached = vueIslandStyleWaiters.get(name);
+  if (cached) {
+    return cached;
+  }
+  const payload = globalThis.__RESUX__;
+  const files = payload && payload.vueIslandCss ? payload.vueIslandCss[name] : null;
+  const waiter = !files || files.length === 0
+    ? Promise.resolve()
+    : Promise.all(files.map((href) => waitForIslandStylesheet(name, href))).then((value) => {
+      if (vueIslandStyleTimedOut.delete(name)) {
+        vueIslandStyleWaiters.delete(name);
+      }
+      return value;
+    });
+  vueIslandStyleWaiters.set(name, waiter);
+  return waiter;
 }
 
 async function mountVueIslands(root = document) {

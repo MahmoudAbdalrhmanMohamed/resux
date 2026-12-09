@@ -14,3 +14,11 @@ const count = ref(0);
     <button type="button" @click="count++">Vue count: {{ count }}</button>
   </div>
 </template>
+
+<style scoped>
+.vue-island {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+</style>

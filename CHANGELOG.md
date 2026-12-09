@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+### Fixed
+
+- halal: a build that requires an authenticated report records that requirement inside the signed report, and `resux start`, `resux preview`, the production server guard and the build's own post-build check enforce it from the artifact. Before this the requirement lived only in the build's environment, so an artifact built with it could still be served by a process with no signing secret that set `RESUX_HALAL_ALLOW_UNVERIFIABLE_REPORT=true`. That flag still excuses an artifact that records nothing, which is what an artifact written before the field existed does, so older reports behave exactly as they did.
+
 ### Changed
 
 - halal: a build that runs in a real deployment environment now fails when `RESUX_HALAL_REPORT_SIGNING_SECRET` is not set, instead of writing a report signed with an unkeyed `sha256` checksum and warning. Anyone who can write to the deployed output can edit that report and recompute the checksum, so a report served in production has to be signed with a secret. A deployment environment is a provider that set one of its own variables (`VERCEL`, `NETLIFY`, `CF_PAGES`, `CLOUDFLARE_PAGES`, `WORKERS_CI`, or the others the resolver already detects) or a project that set `deploy.target` in its config. A committed `netlify.toml` or `wrangler.toml` on its own, and a `NITRO_PRESET` chosen for a local `node-server` or `static` build, stay local: those builds keep the warning and still build. `resux compile` answers the same question as `resux build`. **This makes an existing CI build that targets a provider fail until it sets the secret.**

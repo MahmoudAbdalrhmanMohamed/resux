@@ -1,9 +1,23 @@
-export interface Ref<T = unknown> {
+import type { Ref as VueRef } from "vue";
+
+// A ref's runtime shape is `value` plus `__v_isRef`. Vue's `Ref` type adds a unique symbol that no object carries at
+// runtime; it exists so tooling can tell a ref apart from any other object with a `value`. Expressing Resux's refs in
+// terms of Vue's own types is what lets vue-tsc unwrap them in a template, which it cannot do for a look-alike type of
+// our own: it unwraps only what is assignable to Vue's branded `Ref`.
+export type Ref<T = unknown> = VueRef<T> & { readonly __v_isRef: true };
+
+// Vue's own `ComputedRef` also carries a `ReactiveEffect`, which this implementation does not have, so claiming that
+// type would be a lie about the object. A computed here is a read-only ref, which is what this says.
+export type ComputedRef<T = unknown> = VueRef<T> & { readonly value: T; readonly __v_isReadonly: true };
+
+// The brand above is type-only, so an implementation cannot declare it. An implementation provides this shape, and the
+// one place that turns it into a public ref asserts the brand, exactly as Vue's own `ref()` does for the same reason.
+export interface RefShape<T = unknown> {
   value: T;
   readonly __v_isRef: true;
 }
 
-export interface ComputedRef<T = unknown> extends Ref<T> {
+export interface ComputedRefShape<T = unknown> extends RefShape<T> {
   readonly __v_isReadonly: true;
 }
 

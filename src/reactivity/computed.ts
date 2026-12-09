@@ -1,8 +1,8 @@
 import { effect, isTracking, trackEffects, triggerEffects, type Dep } from "./effect.js";
-import type { ComputedRef } from "./types.js";
+import type { ComputedRef, ComputedRefShape } from "./types.js";
 import { ReactiveFlags } from "./utils.js";
 
-class ComputedRefImpl<T> implements ComputedRef<T> {
+class ComputedRefImpl<T> implements ComputedRefShape<T> {
   readonly __v_isRef = true as const;
   readonly __v_isReadonly = true as const;
 
@@ -57,9 +57,9 @@ export function computed<T>(
   getterOrOptions: (() => T) | { get: () => T; set?: (value: T) => void }
 ): ComputedRef<T> {
   if (typeof getterOrOptions === "function") {
-    return new ComputedRefImpl(getterOrOptions);
+    return new ComputedRefImpl(getterOrOptions) as unknown as ComputedRef<T>;
   }
-  return new ComputedRefImpl(getterOrOptions.get, getterOrOptions.set);
+  return new ComputedRefImpl(getterOrOptions.get, getterOrOptions.set) as unknown as ComputedRef<T>;
 }
 
 export function isComputed(value: unknown): boolean {

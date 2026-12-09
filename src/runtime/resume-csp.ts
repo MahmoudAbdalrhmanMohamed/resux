@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { getBuiltinFrameworkStyleSource } from "./index.js";
+import { getVideoStyleSource } from "./video-css.js";
 import { getStaticResumeBootstrapSource } from "./resume.js";
 import { inlineScriptCspHash } from "../head/csp-hash.js";
 
@@ -22,8 +23,8 @@ export function getResumeBootstrapCspHashes(): string[] {
 
 /**
  * The `style-src` hash source of the built-in `<style>` element Resux puts in every page. It carries the layout
- * rules for `v-if`/`v-for` wrappers and the media player, and it is identical on every request, so one hash covers
- * it:
+ * rules for `v-if`/`v-for` wrappers and the default loading indicator, and it is identical on every request, so one
+ * hash covers it:
  *
  *   style-src 'self' ${getBuiltinStyleCspHash()}
  *
@@ -31,6 +32,17 @@ export function getResumeBootstrapCspHashes(): string[] {
  */
 export function getBuiltinStyleCspHash(): string {
   return `'sha256-${createHash("sha256").update(getBuiltinFrameworkStyleSource(), "utf8").digest("base64")}'`;
+}
+
+/**
+ * The `style-src` hash source of the media player's `<style>` element. Resux emits it only on a page that renders a
+ * video, and the media runtime injects the same text after a client-side navigation to such a page, so a page
+ * without a video never needs this hash and a page with one needs both:
+ *
+ *   style-src 'self' ${getBuiltinStyleCspHash()} ${getVideoStyleCspHash()}
+ */
+export function getVideoStyleCspHash(): string {
+  return `'sha256-${createHash("sha256").update(getVideoStyleSource(), "utf8").digest("base64")}'`;
 }
 
 /**

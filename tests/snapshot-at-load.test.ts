@@ -177,3 +177,161 @@ describe("the render path puts the block where the program needs it", () => {
     expect(html).not.toContain("localStorage.getItem");
   }, 30000);
 });
+
+describe("an app-level declaration covers every page", () => {
+  const layoutPage: ComponentDefinition = defineComponent({
+    id: "snapshot-layout-page",
+    handlers: [],
+    async script() {
+      return {};
+    },
+    template: [{
+      type: "element",
+      tag: "main",
+      attrs: [],
+      events: [],
+      children: [
+        {
+          type: "element",
+          tag: "span",
+          attrs: [{ kind: "static", name: "id", value: "badge" }],
+          events: [],
+          children: [{ type: "text", value: "0" }],
+        },
+        {
+          type: "element",
+          tag: "span",
+          attrs: [{ kind: "static", name: "id", value: "total" }],
+          events: [],
+          children: [{ type: "text", value: "none" }],
+        },
+      ],
+    }],
+  });
+
+  const renderWith = async (options: { appSnapshot?: Array<{ key: string; path: string; target: string }>; snapshot?: Array<{ key: string; path: string; target: string }> }) => {
+    const result = await renderApp({
+      page: layoutPage,
+      route: { path: "/cart", params: {}, query: {} },
+      appSnapshot: options.appSnapshot,
+      pageMeta: options.snapshot ? { snapshot: options.snapshot } : undefined,
+    });
+    return renderDocument(result, "Cart");
+  };
+
+  it("declares a badge once in the app, and the page pays nothing to repeat it", async () => {
+    const html = await renderWith({ appSnapshot: [{ key: "nun-cart", path: "count", target: "#badge" }] });
+    expect(html).toContain(SNAPSHOT_JSON_ID);
+
+    localStorage.setItem("nun-cart", JSON.stringify({ count: 5 }));
+    document.documentElement.innerHTML = html.replace(/^<!doctype html>/i, "");
+    const program = Array.from(document.querySelectorAll("script"))
+      .find((element) => !element.getAttribute("type") && element.textContent?.includes("localStorage"));
+    new Function(program!.textContent!)();
+    expect(document.getElementById("badge")?.textContent).toBe("5");
+  }, 30000);
+
+  it("lets a page entry win over an app entry for the same target, and keeps the others", async () => {
+    const html = await renderWith({
+      appSnapshot: [
+        { key: "nun-cart", path: "count", target: "#badge" },
+        { key: "nun-cart", path: "totalLabel", target: "#total" },
+      ],
+      snapshot: [{ key: "page-cart", path: "count", target: "#badge" }],
+    });
+
+    localStorage.setItem("nun-cart", JSON.stringify({ count: 5, totalLabel: "EGP 500" }));
+    localStorage.setItem("page-cart", JSON.stringify({ count: 9 }));
+    document.documentElement.innerHTML = html.replace(/^<!doctype html>/i, "");
+    const program = Array.from(document.querySelectorAll("script"))
+      .find((element) => !element.getAttribute("type") && element.textContent?.includes("localStorage"));
+    new Function(program!.textContent!)();
+
+    // The page's declaration for #badge replaced the app's, and the app's declaration for #total still applies.
+    expect(document.getElementById("badge")?.textContent).toBe("9");
+    expect(document.getElementById("total")?.textContent).toBe("EGP 500");
+  }, 30000);
+});
+
+describe("the block survives the two failure modes a review found", () => {
+  const page: ComponentDefinition = defineComponent({
+    id: "snapshot-hardening-page",
+    handlers: [],
+    async script() {
+      return {};
+    },
+    template: [{
+      type: "element",
+      tag: "main",
+      attrs: [],
+      events: [],
+      children: [
+        {
+          type: "element",
+          tag: "span",
+          attrs: [{ kind: "static", name: "id", value: "first" }],
+          events: [],
+          children: [{ type: "text", value: "server-1" }],
+        },
+        {
+          type: "element",
+          tag: "span",
+          attrs: [{ kind: "static", name: "id", value: "second" }],
+          events: [],
+          children: [{ type: "text", value: "server-2" }],
+        },
+      ],
+    }],
+  });
+
+  const render = async (options: { snapshot: Array<{ key: string; path: string; target: string }>; nonce?: string }) => {
+    const result = await renderApp({
+      page,
+      route: { path: "/cart", params: {}, query: {} },
+      pageMeta: { snapshot: options.snapshot },
+    });
+    return renderDocument(result, "Cart", { nonce: options.nonce });
+  };
+
+  const parse = (html: string) => {
+    document.documentElement.innerHTML = html.replace(/^<!doctype html>/i, "");
+    return Array.from(document.querySelectorAll("script"));
+  };
+
+  const runProgram = (html: string) => {
+    const program = parse(html).find((element) => !element.getAttribute("type") && element.textContent?.includes("localStorage"));
+    new Function(program!.textContent!)();
+  };
+
+  it("carries the same nonce the resume bootstrap gets, on both scripts", async () => {
+    const html = await render({ snapshot: [{ key: "nun-cart", path: "count", target: "#first" }], nonce: "abc123" });
+    const scripts = parse(html);
+
+    const json = scripts.find((element) => element.getAttribute("id") === SNAPSHOT_JSON_ID);
+    const program = scripts.find((element) => !element.getAttribute("type") && element.textContent?.includes("localStorage"));
+    // A nonce-based CSP blocks a bare script, which would leave the feature silently dead.
+    expect(json?.getAttribute("nonce")).toBe("abc123");
+    expect(program?.getAttribute("nonce")).toBe("abc123");
+  }, 30000);
+
+  it("costs only the entry whose selector the document cannot parse", async () => {
+    const html = await render({
+      snapshot: [
+        { key: "nun-cart", path: "count", target: "#[[[not-a-selector" },
+        { key: "nun-cart", path: "totalLabel", target: "#second" },
+      ],
+    });
+
+    localStorage.setItem("nun-cart", JSON.stringify({ count: 5, totalLabel: "EGP 500" }));
+    expect(() => runProgram(html)).not.toThrow();
+    expect(document.getElementById("second")?.textContent).toBe("EGP 500");
+  }, 30000);
+
+  it("does not walk into the prototype chain", async () => {
+    expect(normalizeSnapshotEntries([
+      { key: "nun-cart", path: "__proto__.polluted", target: "#first" },
+      { key: "nun-cart", path: "constructor.name", target: "#first" },
+      { key: "nun-cart", path: "count", target: "#first" },
+    ])).toEqual([{ key: "nun-cart", path: "count", target: "#first" }]);
+  });
+});

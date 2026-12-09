@@ -27,7 +27,7 @@ import {
   watchEffect
 } from "../reactivity/index.js";
 import type { ComputedRef, MaybeRefOrGetter, Ref, WatchCallback, WatchOptions, WatchSource, WatchStopHandle } from "../reactivity/index.js";
-import { normalizeSnapshotEntries, renderSnapshotBlock } from "./snapshot.js";
+import { mergeSnapshotEntries, normalizeSnapshotEntries, renderSnapshotBlock } from "./snapshot.js";
 import {
   getResumeBootstrapData,
   getStaticResumeBootstrapSource,
@@ -797,6 +797,8 @@ export interface RenderAppOptions {
   dev?: boolean;
   /** The incoming request's headers, which useRequestHeaders() reads for this render. Absent in a client render. */
   requestHeaders?: Record<string, string>;
+  /** Snapshot entries the app declares for every page, in resux.config. Page entries win on the same target. */
+  appSnapshot?: Array<{ key: string; path: string; target: string }>;
 }
 
 export interface RenderResult {
@@ -2963,9 +2965,6 @@ function createDefaultHtmlContext(
     renderedAppHtml = stripResumeAtLoadMarker(renderedAppHtml);
     warnResumeAtLoadWithoutClientWork(result.payload?.route?.path);
   }
-  // A page that declares snapshot entries carries them at the end of the body, where every target is already parsed.
-  // The program writes text only, so a stored value can never become markup.
-  const snapshotBlock = renderSnapshotBlock(result.snapshot ?? []);
   const resumeBootstrap = bootPlan.mode === "interaction"
     ? getStaticResumeBootstrapSource(bootPlan.deferEnhancements || bootPlan.deferVueIslands, pageResumesAtLoad)
     : "";
@@ -2976,6 +2975,9 @@ function createDefaultHtmlContext(
   );
   const csp = options.csp ?? extractCspFromHead(mergedHead);
   const nonce = options.nonce ?? (result.payload?.config as any)?.resuxSecurity?.nonce;
+  // A page that declares snapshot entries carries them at the end of the body, where every target is already parsed.
+  // The program writes text only, so a stored value can never become markup.
+  const snapshotBlock = renderSnapshotBlock(result.snapshot ?? [], nonce);
   const htmlAttrs = {
     lang: "en",
     ...(mergedHead.htmlAttrs ?? {})
@@ -8567,7 +8569,12 @@ export async function renderAppAsync(options: RenderAppOptions): Promise<RenderR
   if (options.error) {
     payload.error = options.error;
   }
-  const snapshot = normalizeSnapshotEntries(pageMeta.snapshot);
+  // App-level entries apply to every page, because a badge that lives in a layout is declared once rather than on
+  // every page. A page entry wins over an app entry for the same target, so a page can override what it shows.
+  const snapshot = mergeSnapshotEntries(
+    normalizeSnapshotEntries(options.appSnapshot),
+    normalizeSnapshotEntries(pageMeta.snapshot),
+  );
   return {
     html,
     payload,

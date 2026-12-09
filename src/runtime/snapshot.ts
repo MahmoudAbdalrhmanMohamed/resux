@@ -38,7 +38,11 @@ export function normalizeSnapshotEntries(raw: unknown): SnapshotEntry[] {
       continue;
     }
     const segments = path.split(".");
-    if (!segments.every((segment) => IDENTIFIER_SEGMENT.test(segment))) {
+    // A segment that names a prototype member walks the prototype chain rather than the stored object, so it is not
+    // a path into the app's own data.
+    if (!segments.every((segment) => IDENTIFIER_SEGMENT.test(segment))
+      || segments.includes("__proto__")
+      || segments.includes("constructor")) {
       continue;
     }
     if (typeof target !== "string" || !target.trim() || target.length > 200) {
@@ -47,6 +51,18 @@ export function normalizeSnapshotEntries(raw: unknown): SnapshotEntry[] {
     entries.push({ key, path, target });
   }
   return entries;
+}
+
+/** App entries first, then page entries, with a page entry replacing an app entry that targets the same element. */
+export function mergeSnapshotEntries(appEntries: SnapshotEntry[], pageEntries: SnapshotEntry[]): SnapshotEntry[] {
+  if (appEntries.length === 0) {
+    return pageEntries;
+  }
+  if (pageEntries.length === 0) {
+    return appEntries;
+  }
+  const pageTargets = new Set(pageEntries.map((entry) => entry.target));
+  return [...appEntries.filter((entry) => !pageTargets.has(entry.target)), ...pageEntries];
 }
 
 /** Escapes the characters that could end the script element or the JSON parse early. */
@@ -69,15 +85,22 @@ export function getStaticSnapshotSource(): string {
   return [
     '(function(){var e=document.getElementById("' + SNAPSHOT_JSON_ID + '");if(!e)return;var d;try{d=JSON.parse(e.textContent)}catch(_){return}',
     'if(!d||!d.e||d.v!==' + SNAPSHOT_FORMAT + ")return;",
-    "function r(){for(var i=0;i<d.e.length;i++){var s=d.e[i],v;try{v=localStorage.getItem(s.k);if(v===null)continue;v=JSON.parse(v)}catch(_){continue}",
+    "function r(){var c={};for(var i=0;i<d.e.length;i++){var s=d.e[i],v;if(!(s.k in c)){v=void 0;try{var w=localStorage.getItem(s.k);v=w===null?void 0:JSON.parse(w)}catch(_){}c[s.k]=v}v=c[s.k];",
     'var p=s.p.split("."),j;for(j=0;j<p.length;j++){if(v===null||typeof v!=="object"){v=void 0;break}v=v[p[j]]}',
-    'if(typeof v!=="string"&&typeof v!=="number"&&typeof v!=="boolean")continue;var t=document.querySelector(s.t);if(t)t.textContent=String(v)}}',
+    'if(typeof v!=="string"&&typeof v!=="number"&&typeof v!=="boolean")continue;',
+    // One entry with a selector this document cannot parse costs only itself: without this guard the throw would end
+    // the loop and leave every later entry on its server value.
+    'var t;try{t=document.querySelector(s.t)}catch(_){continue}if(t)t.textContent=String(v)}}',
     'r();addEventListener("pageshow",function(ev){if(ev.persisted)r()})})();',
   ].join("");
 }
 
+function escapeAttributeValue(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
 /** The script source a page emits, or "" when it declares nothing. */
-export function renderSnapshotBlock(entries: SnapshotEntry[]): string {
+export function renderSnapshotBlock(entries: SnapshotEntry[], nonce?: string): string {
   if (entries.length === 0) {
     return "";
   }
@@ -85,8 +108,11 @@ export function renderSnapshotBlock(entries: SnapshotEntry[]): string {
     v: SNAPSHOT_FORMAT,
     e: entries.map((entry) => ({ k: entry.key, p: entry.path, t: entry.target })),
   }));
-  return `<script type="application/json" id="${SNAPSHOT_JSON_ID}">${payload}</script>`
-    + `<script>${getStaticSnapshotSource()}</script>`;
+  // The program runs under the same nonce the resume bootstrap gets. Without it a nonce-based CSP blocks it and the
+  // feature is silently dead, which is the failure mode that costs the most to find.
+  const nonceAttribute = nonce ? ` nonce="${escapeAttributeValue(nonce)}"` : "";
+  return `<script type="application/json" id="${SNAPSHOT_JSON_ID}"${nonceAttribute}>${payload}</script>`
+    + `<script${nonceAttribute}>${getStaticSnapshotSource()}</script>`;
 }
 
 /** The `script-src` hash source for the snapshot program. An app that declares no snapshot entry never emits it. */

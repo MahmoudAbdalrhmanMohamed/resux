@@ -4,6 +4,18 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [1.8.3] - 2026-12-09
+
+Patch release. Resux's public `Ref` and `ComputedRef` types now carry Vue's own ref brand, so a project that type-checks its templates with `vue-tsc` reads a ref's value instead of the wrapper. No runtime change: the built JavaScript is byte-identical, and no bytes were added.
+
+### Fixed
+
+- types: `Ref<T>` is Vue's `Ref<T>` plus the `__v_isRef` flag Resux has always had, and `ComputedRef<T>` is a read-only `Ref<T>`. `vue-tsc` unwraps a template binding only when the binding's type is assignable to Vue's `Ref`, whose brand is a unique symbol that no value carries at runtime, and a look-alike type of our own was not assignable: every read of a ref's value in a template was reported as a missing member. On one real project this took a `vue-tsc` run from 213 errors to 7. (#448)
+
+### Note
+
+- `ComputedRef` is deliberately not Vue's `ComputedRef`. Vue's type also carries a `ReactiveEffect`, and this implementation has none, so claiming it would describe an object that does not exist. A Resux computed is a read-only ref, and the type now says exactly that. (#448)
+
 ## [1.8.2] - 2026-12-09
 
 Patch release. The media player's stylesheet is no longer part of the style block every page carries, and a hash-only `style-src` policy needs one more hash.

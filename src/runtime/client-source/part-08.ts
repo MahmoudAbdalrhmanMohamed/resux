@@ -195,8 +195,7 @@ function renderElement(node, scope, locals, styleScopeId, scopeId, moduleId) {
       if (attrName === "ref" && typeof value === "string" && value.trim()) {
         resolvedRef = value.trim();
       }
-      const isViewTransitionAttr = attrName === "data-view-transition" || attrName === "view-transition";
-      if (value !== null && value !== undefined && (!isFalseBooleanAttributeValue(attrName, value) || isViewTransitionAttr)) {
+      if (value !== null && value !== undefined && !isFalseBooleanAttributeValue(attrName, value)) {
         attrs.push(attrName + '="' + escapeAttribute(stringifyAttributeValue(attrName, value)) + '"');
       }
     }

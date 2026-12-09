@@ -5109,11 +5109,10 @@ function collectNativeElementAttributes(
     if (attrName === "ref" && typeof value === "string" && value.trim()) {
       resolvedRef = value.trim();
     }
-    const isViewTransitionAttr = attrName === "data-view-transition" || attrName === "view-transition";
     if (value === null || value === undefined) continue;
     // A false value means "absent" only where the attribute's presence is the value. Everywhere else it is the string
     // "false", which is what the client patch writes, so both sides agree on what a page gets.
-    if (!isViewTransitionAttr && isFalseBooleanAttributeValue(attrName, value)) continue;
+    if (isFalseBooleanAttributeValue(attrName, value)) continue;
 
     attrs.push(`${attrName}="${escapeAttribute(stringifyAttributeValue(attrName, value))}"`);
   }

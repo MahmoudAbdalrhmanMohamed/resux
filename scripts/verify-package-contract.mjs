@@ -115,18 +115,25 @@ if (createPkg.dependencies?.resuxjs !== `^${pkg.version}`) {
 }
 
 // JSON keeps the last of two identical keys, so a duplicated script silently replaces the other one: a gate can vanish
-// while the file still parses and still looks right. The parser cannot see that, so read the raw text.
+// while the file still parses and still looks right. The parser cannot see that, so read the raw text. This covers
+// duplicate script names and nothing else.
 const rawPackage = await readFile(resolve(root, "package.json"), "utf8");
 const packageLines = rawPackage.split("\n");
-const scriptsStart = packageLines.findIndex((line) => line.trimStart().startsWith('"scripts": {'));
+const scriptsStart = packageLines.findIndex((line) => /^\s*"scripts"\s*:\s*\{/.test(line));
 if (scriptsStart === -1) fail("package.json has no scripts object");
 const scriptNames = [];
+let scriptsClosed = false;
 for (let index = scriptsStart + 1; index < packageLines.length; index += 1) {
   const line = packageLines[index];
-  if (/^ {2}\}/.test(line)) break;
-  const declared = /^ {4}"([^"]+)":/.exec(line);
+  if (/^\s*\}/.test(line)) {
+    scriptsClosed = true;
+    break;
+  }
+  const declared = /^\s*"([^"]+)"\s*:/.exec(line);
   if (declared) scriptNames.push(declared[1]);
 }
+if (!scriptsClosed) fail("package.json scripts object is not closed");
+if (scriptNames.length === 0) fail("package.json scripts object declares no scripts");
 const duplicatedScripts = scriptNames.filter((name, index) => scriptNames.indexOf(name) !== index);
 if (duplicatedScripts.length > 0) {
   fail(`package.json declares ${[...new Set(duplicatedScripts)].join(", ")} more than once in scripts`);

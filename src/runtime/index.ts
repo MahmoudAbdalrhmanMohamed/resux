@@ -9780,7 +9780,8 @@ function collectPatches(
             type: "attr",
             id: attr.bindingId,
             attr: attrName,
-            value: stringifyAttributeValue(attrName, attrValue)
+            // nullish is absent; stringifyAttributeValue turns null into "", which is a value now.
+            value: attrValue == null ? null : stringifyAttributeValue(attrName, attrValue)
           });
           if (attrName === "ref") {
             const refText = typeof attrValue === "string" ? attrValue.trim() : "";
@@ -9788,7 +9789,7 @@ function collectPatches(
               type: "attr",
               id: attr.bindingId,
               attr: "data-rx-ref",
-              value: refText ? `${scopeId}:${refText}` : ""
+              value: refText ? `${scopeId}:${refText}` : null
             });
           }
         }

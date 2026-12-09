@@ -3453,9 +3453,16 @@ export function createServerSetupContext(
   requestHeaders: Record<string, string> = {}
 ): SetupContext {
   const apiURL = (url: string): string => resolveServerApiURL(url, route, runtimeConfig);
+  // The origin this render is being served from. A page that composes its API base from the request host calls an
+  // absolute URL, and that URL is the same-origin one whenever its origin is this one.
+  const pageOrigin = resolveServerOrigin(route, runtimeConfig);
   const fetchJson = async <T>(url: string, init?: ResuxFetchInit): Promise<T> => {
     const requestUrl = apiURL(url);
-    const response = await serverApiFetch(url, requestUrl, prepareFetchInit(init));
+    const response = await serverApiFetch(
+      url,
+      requestUrl,
+      withVisitorCookie(url, prepareFetchInit(init), requestHeaders, pageOrigin),
+    );
     if (!response.ok) {
       throw await createFetchError(requestUrl, response);
     }
@@ -3810,6 +3817,45 @@ function createServerRouter(): ResuxRouter {
 // when no server is listening. Without it (older handlers, plain Node) the request goes over HTTP as before.
 const LOCAL_FETCH_KEY = Symbol.for("resux.localFetch");
 
+/**
+ * A page rendered on the server is one request from the visitor, and the `/api` routes it calls on the same origin
+ * are that visitor's request too. They are reached in-process, so the browser attaches nothing on its own and the
+ * handler would see an anonymous visitor in exactly the place a session matters most: the first paint.
+ *
+ * Only a same-origin `/api` URL gets the cookie. A caller that set its own header keeps it, and nothing is forwarded
+ * to another origin, where the cookie would be a leak rather than a session.
+ */
+function withVisitorCookie(
+  url: string,
+  init: RequestInit | undefined,
+  requestHeaders: Record<string, string>,
+  pageOrigin?: string,
+): RequestInit | undefined {
+  if (!isSameOriginApiURL(url, pageOrigin)) {
+    return init;
+  }
+  const cookie = findRequestHeader(requestHeaders, "cookie");
+  if (!cookie) {
+    return init;
+  }
+  const headers = new Headers(init?.headers);
+  if (headers.has("cookie")) {
+    return init;
+  }
+  headers.set("cookie", cookie);
+  return { ...init, headers };
+}
+
+function findRequestHeader(requestHeaders: Record<string, string>, name: string): string | undefined {
+  const wanted = name.toLowerCase();
+  for (const [key, value] of Object.entries(requestHeaders)) {
+    if (key.toLowerCase() === wanted && typeof value === "string" && value) {
+      return value;
+    }
+  }
+  return undefined;
+}
+
 function serverApiFetch(url: string, requestUrl: string, init?: RequestInit): Promise<Response> {
   const local = (globalThis as Record<symbol, unknown>)[LOCAL_FETCH_KEY];
   if (typeof local === "function" && isInternalApiURL(url)) {
@@ -3831,6 +3877,38 @@ function resolveServerApiURL(url: string, route: RouteContext, runtimeConfig: Ru
 
 function isInternalApiURL(url: string): boolean {
   return url === "/api" || url.startsWith("/api/");
+}
+
+/**
+ * A relative `/api` path is this server's own route. An absolute URL is one too when it resolves to the origin this
+ * render is served from, which is what a page that builds its API base from the request host produces. Anything
+ * else is another origin, where forwarding the visitor's cookie would be a leak rather than a session.
+ */
+function isSameOriginApiURL(url: string, pageOrigin?: string): boolean {
+  if (isInternalApiURL(url)) {
+    return true;
+  }
+  if (!pageOrigin) {
+    return false;
+  }
+  try {
+    const resolved = new URL(url, pageOrigin);
+    return resolved.origin === pageOrigin && isInternalApiURL(resolved.pathname);
+  } catch {
+    return false;
+  }
+}
+
+function resolveServerOrigin(route: RouteContext, runtimeConfig: RuntimeConfig): string | undefined {
+  try {
+    const origin = route.origin ?? runtimeOrigin(runtimeConfig);
+    if (!origin) {
+      return undefined;
+    }
+    return new URL(origin).origin;
+  } catch {
+    return undefined;
+  }
 }
 
 let warnedEmptyImageSource = false;

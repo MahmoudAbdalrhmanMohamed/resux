@@ -21,6 +21,7 @@ const template = [{
   events: [],
   children: [
     { type: "interpolation", expression: "cart.value", bindingId: "b1" },
+    { type: "interpolation", expression: "marker.value", bindingId: "b2" },
     {
       type: "element",
       tag: "button",
@@ -71,7 +72,8 @@ function cartPage(kind: Holder = "ref"): ComponentDefinition {
         : kind === "useGlobalState"
           ? ctx.useGlobalState("cart", () => initial)
           : ctx.ref(initial);
-      return { cart, probe() {} };
+      const marker = ctx.ref("pending");
+      return { cart, marker, probe() { marker.value = "resumed"; } };
     },
     template: template as never,
   });
@@ -100,7 +102,8 @@ async function loadServedPage(cookie: string, kind: Holder) {
     `import { createClientComponent } from ${JSON.stringify(runtimeUrl)};
 const script = async function (ctx) {
   ${holder(kind, "ctx.useRequestHeaders")}
-  return { cart, probe() {} };
+  const marker = ctx.ref("pending");
+  return { cart, marker, probe() { marker.value = "resumed"; } };
 };
 const template = ${JSON.stringify(template)};
 export default createClientComponent({ id: "cart-page", name: "CartPage", file: "cart.vue", handlers: ["probe"], script, template });
@@ -145,21 +148,27 @@ export default createClientComponent({ id: "app", name: "App", file: "app.vue", 
   await writeFile(bootstrapFile, getResumeBootstrapSource({ eventNames: ["click"], runtimeSrc: runtimeUrl }), "utf8");
   await import(`${pathToFileURL(bootstrapFile).href}?t=${Date.now()}`);
 
-  const shown = () => {
-    const span = window.document.querySelector("[data-rx-text]");
+  const read = (binding: string) => {
+    const span = window.document.querySelector(`[data-rx-text$=":${binding}"]`);
     return span ? (span.textContent ?? "") : "";
   };
+  const shown = () => read("b1");
+  // Only true once the click has resumed the scope and its handler has run in the browser.
+  const resumed = () => read("b2") === "resumed";
   const click = () => {
     const target = window.document.querySelector("#probe");
     if (!target) throw new Error("no #probe to click");
     target.dispatchEvent(new window.MouseEvent("click", { bubbles: true, button: 0 }));
   };
-  return { html: rendered.html, shown, click };
+  return { html: rendered.html, shown, resumed, click };
 }
 
 // What survives. A resume reruns the setup in the browser, where useRequestHeaders() is {}. A plain ref is rebuilt
 // from that empty answer and flips; state the server seeded (useState, useGlobalState) is restored from the payload
 // and the browser's factory result is ignored. The "ref" case is the control that shows the harness can see a flip.
+// State is matched by key between the server's payload and the browser's setup, which is why seeding useState or
+// useGlobalState on the server works. The browser module below is a hand-written mirror of the setup, so this proves
+// the runtime's resume and state semantics, not what the compiler emits for a .vue file.
 // It documents a hazard that awaits the user's decision (a client-readable cookie composable versus seeded state);
 // it is not endorsed behaviour.
 describe("a value derived from useRequestHeaders() across a scope resume", () => {
@@ -173,8 +182,9 @@ describe("a value derived from useRequestHeaders() across a scope resume", () =>
       const page = await loadServedPage("nun-cart=abc123", kind);
       expect(page.html).toContain(">abc123<");
       expect(page.shown()).toBe("abc123");
+      expect(page.resumed()).toBe(false);
       page.click();
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await waitFor(() => page.resumed());
       expect(page.shown()).toBe(afterResume);
     }, 30000);
   }

@@ -1510,7 +1510,8 @@ function escapeAttribute(value) {
 // A page that opted into resume-at-load can boot two ways. With an inline resume bootstrap, that bootstrap owns the
 // resume and calls back into this module. Without one (an eager page with lazy media or teleports, or a page whose
 // only client work is its own scopes), this module is the only code that runs, so it resumes here instead of waiting
-// for the visitor's first interaction. The inline bootstrap's data block is the discriminator: exactly one path runs.
+// for the visitor's first interaction. This runs as soon as the module executes, which is already past DOMContentLoaded
+// on a deferred module. The inline bootstrap's data block is the discriminator: exactly one path runs.
 function resumePageScopesAtLoadIfMarked() {
   if (typeof document.getElementById !== "function" || document.getElementById("__rxb")) {
     return;

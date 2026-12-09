@@ -2741,6 +2741,10 @@ function hasEagerClientRuntimeWork(
   return false;
 }
 
+/** The page-root tag the renderer writes when a page opts into resume-at-load, and the same tag without it. */
+const PAGE_ROOT_RESUME_AT_LOAD_MARKER = '<span data-rx-page="" data-rx-resume-at-load="true"';
+const PAGE_ROOT_WITHOUT_RESUME_AT_LOAD = '<span data-rx-page=""';
+
 const warnedResumeAtLoadWithoutClientWork = new Set<string>();
 
 /** A page can ask to resume at load and have no client code to do it with. That used to be silent; it is not now. */
@@ -2925,11 +2929,13 @@ function createDefaultHtmlContext(
   // module either. The marker is left out of the HTML so a dead attribute never ships, and the opt-in is reported
   // instead of dropped in silence. The report is a warning rather than a failed build in 1.8.x, because a patch must
   // not break a page that built before it; it becomes a build failure in 1.9.
+  // The marker is matched with the page-root prefix the renderer writes, not as a bare attribute: a page that
+  // documents the flag serves that text as content, and it must reach the browser untouched.
   let renderedAppHtml = result.html;
-  let pageResumesAtLoad = renderedAppHtml.includes('data-rx-resume-at-load="true"');
+  let pageResumesAtLoad = renderedAppHtml.includes(PAGE_ROOT_RESUME_AT_LOAD_MARKER);
   if (pageResumesAtLoad && bootPlan.mode === "none") {
     pageResumesAtLoad = false;
-    renderedAppHtml = renderedAppHtml.replace(' data-rx-resume-at-load="true"', "");
+    renderedAppHtml = renderedAppHtml.replace(PAGE_ROOT_RESUME_AT_LOAD_MARKER, PAGE_ROOT_WITHOUT_RESUME_AT_LOAD);
     warnResumeAtLoadWithoutClientWork(result.payload?.route?.path);
   }
   const resumeBootstrap = bootPlan.mode === "interaction"

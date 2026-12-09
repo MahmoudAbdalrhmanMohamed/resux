@@ -91,3 +91,33 @@ describe("a marked page with no client code to resume with", () => {
     expect(error).not.toHaveBeenCalled();
   }, 30000);
 });
+
+describe("the marker is matched on the page root, not as bare text", () => {
+  it("serves a page that documents the flag without altering the text", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const documented = 'write <span data-rx-resume-at-load="true"> to opt in';
+    const page = defineComponent({
+      id: "docs-page",
+      name: "DocsPage",
+      file: "docs.vue",
+      handlers: [],
+      async script() {
+        return {};
+      },
+      template: [{
+        type: "element",
+        tag: "main",
+        attrs: [],
+        events: [],
+        children: [{ type: "element", tag: "p", attrs: [], events: [], children: [{ type: "text", value: documented }] }],
+      }] as never,
+    });
+
+    const html = await documentHtml(page, {});
+
+    expect(html).toContain('write &lt;span data-rx-resume-at-load="true"&gt; to opt in');
+    expect(error).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+  }, 30000);
+});

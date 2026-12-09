@@ -4,6 +4,18 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [1.8.8] - 2026-12-09
+
+Patch release. A page can now opt into resuming its scopes at load, through a typed page-meta key, and a page that does not ask for it is unchanged.
+
+### Added
+
+- resume: `definePageMeta({ resumeAtLoad: true })` is a typed `PageMeta` key. The page root carries `data-rx-resume-at-load="true"` and the browser resumes every scope the page server-rendered once the document is parsed (`DOMContentLoaded`), instead of waiting for the visitor's first interaction. Off by default: a page without the flag emits no marker, and its inline bootstrap is the same text as 1.8.7 byte for byte (4,832 B, asserted against the text captured from the published package). A page that opts in serves 4,856 B, 24 bytes more. Two costs are stated in the type: images and web fonts can still be pending at `DOMContentLoaded`, so an `onMounted` that measures layout can read a pre-layout value where it used to run after `load`; and a page's scopes mount one after another rather than together, so a page with many scopes pays the cost serially.
+
+### Note
+
+- An app with a page that sets `resumeAtLoad` must add the two new hashes from `getResumeBootstrapCspHashes()` to its `script-src`; the helper now returns four. An app that never opts in only ever emits the two it already had, so its policy does not change.
+
 ## [1.8.7] - 2026-12-09
 
 Patch release. Content-hashed island CSS under `/__resux/assets/` is now served immutable instead of `no-store`, so a repeat visit is served from the browser cache instead of refetching the stylesheet.

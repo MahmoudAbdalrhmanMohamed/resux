@@ -27,7 +27,8 @@ import {
   watchEffect
 } from "../reactivity/index.js";
 import type { ComputedRef, MaybeRefOrGetter, Ref, WatchCallback, WatchOptions, WatchSource, WatchStopHandle } from "../reactivity/index.js";
-import { mergeSnapshotEntries, normalizeSnapshotEntries, renderSnapshotBlock } from "./snapshot.js";
+import { findSnapshotTargetConflicts, mergeSnapshotEntries, normalizeSnapshotEntries, renderSnapshotBlock } from "./snapshot.js";
+import type { SnapshotEntry } from "./snapshot.js";
 import {
   getResumeBootstrapData,
   getStaticResumeBootstrapSource,
@@ -2772,6 +2773,53 @@ function stripResumeAtLoadMarker(html: string): string {
   return html.slice(0, start) + match[0].replace(RESUME_AT_LOAD_ATTRIBUTE, "") + html.slice(end);
 }
 
+const warnedSnapshotTargetConflicts = new Set<string>();
+
+/**
+ * The snapshot owns display values in static markup. A value the runtime patches, inside an island's container or in a
+ * text binding, comes from the state the runtime resumed with, so the stored value is reverted when the page resumes.
+ * Report it once per route and target: silence is what makes that dangerous.
+ */
+function warnSnapshotTargetsOwnedByRuntime(
+  html: string,
+  entries: SnapshotEntry[],
+  routePath: string | undefined,
+): void {
+  if (entries.length === 0) {
+    return;
+  }
+  const route = routePath || "an unnamed route";
+  // The same declarations on the same route can be clean on one render and owned on the next, because ownership lives
+  // in the document, not in the declaration: a badge rendered only when the cart is not empty, a flag-gated block. So
+  // there is no skip before the check. Detection is per target rather than per document, and the report is memoised on
+  // the owner that was found.
+  for (const conflict of findSnapshotTargetConflicts(html, entries)) {
+    const seen = `${route}\u0000${conflict.target}\u0000${conflict.owner}`;
+    if (warnedSnapshotTargetConflicts.has(seen)) {
+      continue;
+    }
+    warnedSnapshotTargetConflicts.add(seen);
+    const message = conflict.owner === "island"
+      ? `[resux] ${route} declares a snapshot for ${conflict.target}, which is inside the server-rendered container of `
+        + `the "${conflict.island}" island. The island hydrates that markup from the props it resumed with, so the `
+        + "value the snapshot writes before first paint is put back to the server value at hydration. For a value "
+        + "inside an island, use the island's own resumed state, or set resumeAtLoad on the page."
+      : conflict.owner === "text-binding"
+        ? `[resux] ${route} declares a snapshot for ${conflict.target}, which the runtime patches through a text binding. `
+          + "The runtime writes that node from the state it resumed with, so the value the snapshot writes before first "
+          + "paint is overwritten when the page resumes. For a value the runtime owns, keep it in the state the page "
+          + "resumes with, or set resumeAtLoad on the page."
+        : `[resux] ${route} declares a snapshot for ${conflict.target}, and that selector cannot be checked against the `
+          + "rendered output: only a plain #id target is resolved. A snapshot only works on static markup, so make sure "
+          + "this target is not inside an island and is not a node the runtime patches through a text binding.";
+    if (typeof process !== "undefined" && process.env && process.env.NODE_ENV === "production") {
+      console.warn(message);
+      continue;
+    }
+    console.error(message);
+  }
+}
+
 const warnedResumeAtLoadWithoutClientWork = new Set<string>();
 
 /** A page can ask to resume at load and have no client code to do it with. That used to be silent; it is not now. */
@@ -2977,6 +3025,9 @@ function createDefaultHtmlContext(
   const nonce = options.nonce ?? (result.payload?.config as any)?.resuxSecurity?.nonce;
   // A page that declares snapshot entries carries them at the end of the body, where every target is already parsed.
   // The program writes text only, so a stored value can never become markup.
+  // A declared target the runtime also owns would be written before first paint and reverted when the page resumes,
+  // so say which one it is rather than let the value flicker back with no explanation.
+  warnSnapshotTargetsOwnedByRuntime(renderedAppHtml, result.snapshot ?? [], result.payload?.route?.path);
   const snapshotBlock = renderSnapshotBlock(result.snapshot ?? [], nonce);
   const htmlAttrs = {
     lang: "en",

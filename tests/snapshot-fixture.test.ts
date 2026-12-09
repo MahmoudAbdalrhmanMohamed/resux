@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { defineComponent, renderApp, renderDocument, type ComponentDefinition } from "resuxjs/runtime";
 import { SNAPSHOT_JSON_ID } from "../src/runtime/snapshot.js";
 
@@ -49,19 +49,41 @@ const page: ComponentDefinition = defineComponent({
         events: [],
         children: [{ type: "interpolation", expression: "totalLabel", bindingId: "b1" }],
       },
+      // The snapshot's own case: plain server-rendered markup that nothing patches. The two nodes above are bound, and
+      // the runtime writes them from the state it resumed with, so a snapshot must not target them (see the last test).
+      {
+        type: "element",
+        tag: "span",
+        attrs: [{ kind: "static", name: "id", value: "cart-count-static" }],
+        events: [],
+        children: [{ type: "text", value: "0" }],
+      },
+      {
+        type: "element",
+        tag: "span",
+        attrs: [{ kind: "static", name: "id", value: "cart-total-static" }],
+        events: [],
+        children: [{ type: "text", value: "EGP 0" }],
+      },
     ],
   }],
 });
 
+// The good case targets static markup. The bound badge is declared separately, because it is the case the warning is
+// for: the runtime patches that node, so a snapshot there would be written and then put back.
 const pageMeta = {
   snapshot: [
-    { key: STORE_KEY, path: "count", target: "#cart-badge" },
-    { key: STORE_KEY, path: "totalLabel", target: "#cart-total" },
+    { key: STORE_KEY, path: "count", target: "#cart-count-static" },
+    { key: STORE_KEY, path: "totalLabel", target: "#cart-total-static" },
   ],
 };
 
-async function renderPage(): Promise<string> {
-  const result = await renderApp({ page, route: { path: "/cart", params: {}, query: {} }, pageMeta });
+const boundBadgeMeta = {
+  snapshot: [{ key: STORE_KEY, path: "count", target: "#cart-badge" }],
+};
+
+async function renderPage(meta: unknown = pageMeta, routePath = "/cart"): Promise<string> {
+  const result = await renderApp({ page, route: { path: routePath, params: {}, query: {} }, pageMeta: meta });
   return renderDocument(result, "Cart");
 }
 
@@ -94,8 +116,8 @@ describe("a snapshot matches what the component itself computes", () => {
     localStorage.setItem(STORE_KEY, JSON.stringify(deriveCart(cart)));
     runProgram(withSnapshot);
 
-    expect(text("cart-badge")).toBe(componentCount);
-    expect(text("cart-total")).toBe(componentTotal);
+    expect(text("cart-count-static")).toBe(componentCount);
+    expect(text("cart-total-static")).toBe(componentTotal);
   }, 30000);
 
   it("leaves the server value when the store holds a shape the declaration cannot walk", async () => {
@@ -105,8 +127,8 @@ describe("a snapshot matches what the component itself computes", () => {
     localStorage.setItem(STORE_KEY, JSON.stringify({ count: { value: 9 }, totalLabel: "EGP 999" }));
     runProgram(html);
 
-    expect(text("cart-badge")).toBe("0");
-    expect(text("cart-total")).toBe("EGP 999");
+    expect(text("cart-count-static")).toBe("0");
+    expect(text("cart-total-static")).toBe("EGP 999");
   }, 30000);
 
   it("keeps the payload out of the block, so the block carries only what it needs", async () => {
@@ -118,5 +140,16 @@ describe("a snapshot matches what the component itself computes", () => {
     expect(block).not.toContain("EGP 285");
     // Two entries of declarations only: no rendered values, no state, nothing from the payload.
     expect(block.length).toBeLessThan(300);
+  }, 30000);
+
+  it("reports a declared target the runtime patches, naming the text-binding case", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    items = [];
+    await renderPage(boundBadgeMeta, "/cart-bound-badge");
+    const message = error.mock.calls.map((call) => String(call[0])).join("\n");
+    error.mockRestore();
+    expect(message).toContain("/cart-bound-badge");
+    expect(message).toContain("#cart-badge");
+    expect(message).toContain("text binding");
   }, 30000);
 });

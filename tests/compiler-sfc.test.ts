@@ -518,6 +518,36 @@ const route = useRoute()
     expect(component.serverSource).not.toContain("definePageMeta({");
   });
 
+  it("refuses an exported definePageMeta instead of compiling a page with no meta", () => {
+    expect(() => compileVueSource(
+      `<script setup>
+export default definePageMeta({ title: "Post" })
+</script>
+<template><h1>Post</h1></template>`,
+      { file: "ExportedMeta.vue", id: "m1", name: "ExportedMeta" }
+    )).toThrow(/definePageMeta must be a bare statement, not exported/);
+  });
+
+  it("refuses a parenthesized or satisfies-wrapped exported definePageMeta", () => {
+    for (const body of ['export default (definePageMeta({ title: "Post" }))', 'export default definePageMeta({ title: "Post" }) satisfies unknown']) {
+      expect(() => compileVueSource(
+        `<script setup>\n${body}\n</script>\n<template><h1>Post</h1></template>`,
+        { file: "WrappedMeta.vue", id: "m3", name: "WrappedMeta" }
+      )).toThrow(/definePageMeta must be a bare statement, not exported/);
+    }
+  });
+
+  it("still reads a bare definePageMeta statement", () => {
+    const component = compileVueSource(
+      `<script setup>
+definePageMeta({ title: "Bare" })
+</script>
+<template><h1>Bare</h1></template>`,
+      { file: "BareMeta.vue", id: "m2", name: "BareMeta" }
+    );
+    expect(component.meta).toEqual({ title: "Bare" });
+  });
+
   it("exposes useSeoMeta to compiled setup code", () => {
     const component = compileVueSource(
       `<script setup>

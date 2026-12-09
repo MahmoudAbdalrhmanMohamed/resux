@@ -1118,7 +1118,7 @@ function flushDeferredManagedTeleports(force = false) {
 function managedTeleportPatchSelector(scopeId, patch) {
   const key = scopeId + ":" + patch.id;
   return patch.type === "text"
-    ? '[data-rx-text="' + key + '"]'
+    ? '[data-rx-text="' + key + '"],[data-rx-text-host="' + key + '"]'
     : patch.type === "attr"
       ? '[data-rx-attr-' + patch.id + '="' + key + '"]' + (/^[\w-]+$/.test(scopeId + "-" + patch.id) ? ',[data-rx-fa-' + scopeId + '-' + patch.id + '],[data-rx-fc-' + scopeId + '-' + patch.id + '],[data-rx-fs-' + scopeId + '-' + patch.id + ']' : "")
       : patch.type === "html"

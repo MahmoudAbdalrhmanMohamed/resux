@@ -5192,14 +5192,60 @@ function applyActiveLinkAttributes(
   }
 }
 
+// Content these elements read as text, where a span is not an element at all: a textarea submits the wrapper markup
+// as its value, a title shows it in the tab, and an option inside a select drops the tag and keeps its text, which
+// leaves a patch with nothing to find. The binding goes on the element instead and the patch rewrites its text.
+// script and style are not here: they need a closing-sequence escaper of their own, so binding into them is
+// unsupported until the compiler folds the content into one binding.
+const RAW_TEXT_CONTENT_TAGS = new Set(["textarea", "title", "option", "noscript"]);
+
+interface RawTextContent {
+  html: string;
+  bindingId: string;
+}
+
+function renderRawTextContent(
+  nodes: TemplateNode[],
+  context: RenderTemplateContext,
+  locals: Record<string, unknown>,
+): RawTextContent | undefined {
+  // A formatter puts the binding on its own line, so whitespace-only text around a single binding is the padding
+  // the element's value must not carry. Only a single binding can be written back over the whole content anyway.
+  const significant = nodes.filter((node) => !(node.type === "text" && node.value.trim() === ""));
+  const binding = significant.length === 1 ? significant[0] : undefined;
+  if (binding?.type !== "interpolation") {
+    return undefined;
+  }
+  const value = stringifyValue(evaluateExpression(binding.expression, context.scope, locals));
+  return { bindingId: binding.bindingId, html: escapeHtml(value) };
+}
+
+// The content of a native element: the html directive wins, then a raw-text element's bare text, then the normal
+// child renderer. The callback keeps the sync and the async renderer on one path.
+function nativeElementContent(
+  tag: string,
+  node: ElementTemplateNode,
+  context: RenderTemplateContext,
+  locals: Record<string, unknown>,
+  renderChildren: () => string | Promise<string>,
+): { children: string | Promise<string>; rawText?: RawTextContent } {
+  if (node.html) {
+    return { children: sanitizeHtml(evaluateExpression(node.html.expression, context.scope, locals)) };
+  }
+  const rawText = RAW_TEXT_CONTENT_TAGS.has(tag) ? renderRawTextContent(node.children, context, locals) : undefined;
+  return rawText ? { children: rawText.html, rawText } : { children: renderChildren() };
+}
+
 function renderNativeElement(node: ElementTemplateNode, context: RenderTemplateContext, locals: Record<string, unknown>): string {
   const attrs = collectNativeElementAttributes(node, context, locals);
   applyActiveLinkAttributes(node, context, locals, attrs);
   const tag = nativeElementTag(node);
+  const content = nativeElementContent(tag, node, context, locals, () => renderTemplateNodes(node.children, context, locals));
+  if (content.rawText) {
+    attrs.push(`data-rx-text-host="${context.scopeId}:${content.rawText.bindingId}"`);
+  }
   const attrText = attrs.length > 0 ? ` ${attrs.join(" ")}` : "";
-  const children = node.html
-    ? sanitizeHtml(evaluateExpression(node.html.expression, context.scope, locals))
-    : renderTemplateNodes(node.children, context, locals);
+  const children = content.children as string;
   return `<${tag}${attrText}>${tag === "select" ? markSelectedOption(children, attrText) : children}${closingTag(tag)}`;
 }
 
@@ -5475,10 +5521,18 @@ async function renderNativeElementAsync(
   const attrs = collectNativeElementAttributes(node, context, locals);
   applyActiveLinkAttributes(node, context, locals, attrs);
   const tag = nativeElementTag(node);
+  const content = nativeElementContent(
+    tag,
+    node,
+    context,
+    locals,
+    () => renderTemplateNodesAsync(node.children, context, renderComponent, locals),
+  );
+  if (content.rawText) {
+    attrs.push(`data-rx-text-host="${context.scopeId}:${content.rawText.bindingId}"`);
+  }
   const attrText = attrs.length > 0 ? ` ${attrs.join(" ")}` : "";
-  const children = node.html
-    ? sanitizeHtml(evaluateExpression(node.html.expression, context.scope, locals))
-    : await renderTemplateNodesAsync(node.children, context, renderComponent, locals);
+  const children = await content.children;
   return `<${tag}${attrText}>${tag === "select" ? markSelectedOption(children, attrText) : children}${closingTag(tag)}`;
 }
 

@@ -39,6 +39,17 @@ function normalizeClientTransitionTag(value) {
   return candidate;
 }
 
+// Content these elements read as text, where a span is not an element at all. The binding goes on the element and a
+// patch rewrites its text. Mirrors the server renderer, including the whitespace-only padding around one binding.
+const RAW_TEXT_CONTENT_TAGS = ["textarea", "title", "option", "noscript"];
+
+function renderRawTextContent(nodes, scope, locals) {
+  const significant = nodes.filter((node) => !(node.type === "text" && node.value.trim() === ""));
+  const binding = significant.length === 1 ? significant[0] : null;
+  if (binding?.type !== "interpolation") return null;
+  return { bindingId: binding.bindingId, html: escapeHtml(stringifyValue(evaluateExpression(binding.expression, scope, locals))) };
+}
+
 function renderElement(node, scope, locals, styleScopeId, scopeId, moduleId) {
   if (node.tag === "component") {
     const isAttr = node.attrs.find((attr) => attr.name === "is");
@@ -216,10 +227,17 @@ function renderElement(node, scope, locals, styleScopeId, scopeId, moduleId) {
   if (styleScopeId) {
     attrs.push(styleScopeId + '=""');
   }
+  const rawText = RAW_TEXT_CONTENT_TAGS.indexOf(tag) >= 0 ? renderRawTextContent(node.children, scope, locals) : null;
+  if (rawText) attrs.push('data-rx-text-host="' + scopeId + ":" + rawText.bindingId + '"');
   const attrText = attrs.length ? " " + attrs.join(" ") : "";
-  const children = node.html
-    ? sanitizeHtml(evaluateExpression(node.html.expression, scope, locals))
-    : node.children.map((child) => renderNode(child, scope, locals, styleScopeId, scopeId, moduleId)).join("");
+  let children;
+  if (node.html) {
+    children = sanitizeHtml(evaluateExpression(node.html.expression, scope, locals));
+  } else if (rawText) {
+    children = rawText.html;
+  } else {
+    children = node.children.map((child) => renderNode(child, scope, locals, styleScopeId, scopeId, moduleId)).join("");
+  }
   return "<" + tag + attrText + ">" + (tag === "select" ? markSelectedOption(children, attrText) : children) + "</" + tag + ">";
 }
 

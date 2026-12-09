@@ -1037,7 +1037,12 @@ function applyPatches(scopeId, patches, options = {}) {
     }
     const elements = document.querySelectorAll(managedTeleportPatchSelector(scopeId, patch));
     if (patch.type === "text") {
-      elements.forEach((element) => { element.textContent = patch.value; });
+      // A textarea's text content only sets its default value once the field has been typed in, so a raw-text host
+      // keeps its value in step too.
+      elements.forEach((element) => {
+        element.textContent = patch.value;
+        if (element.tagName === "TEXTAREA") element.value = patch.value;
+      });
       continue;
     }
     if (patch.type === "attr") {

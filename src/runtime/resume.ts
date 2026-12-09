@@ -553,7 +553,10 @@ function __rxResumeAtLoad(){
     const resume=globalThis.__RESUX_RESUME_PAGE_SCOPES__;
     if(typeof resume==="function")return resume();
   }).then(__rxCleanup).catch(()=>{});
-  document.readyState==="complete"?boot():window.addEventListener("load",boot,{once:true});
+  // The page root is in the parsed document, so DOMContentLoaded is the earliest point the scopes can mount.
+  // Waiting for the load event adds the image and subresource wait to the window where the page still shows
+  // server markup. Only pages that carry the marker reach this line.
+  if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",boot,{once:true});}else{boot();}
 }
 __rxResumeAtLoad();
 `;

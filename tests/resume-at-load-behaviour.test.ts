@@ -180,6 +180,16 @@ describe("resumeAtLoad resumes the page's scopes at load", () => {
   }, 30000);
 
   it("stays on the server value until an interaction when the page did not opt in", async () => {
+    // Default off in the markup itself, not only in the client: a page that never declares the flag must not
+    // carry the marker at all.
+    const rendered = await renderApp({
+      app: appShell(),
+      page: cartPage(),
+      route: { path: "/cart", params: {}, query: {} },
+      components: { CartPage: cartPage() },
+    });
+    expect(rendered.html).not.toContain("data-rx-resume-at-load");
+
     const page = await loadPage(undefined);
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(mounted).toEqual([]);

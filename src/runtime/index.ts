@@ -157,6 +157,13 @@ export interface PageMeta {
   title?: string | Record<string, string>;
   meta?: Array<Record<string, string>>;
   viewTransition?: boolean;
+  /**
+   * Resume this page's scopes as soon as the document is parsed, instead of waiting for the visitor's first
+   * interaction. Off by default. Every scope on the page mounts at load, so the page pays its full hydration
+   * up front: the server markup stays on screen until the scopes mount, then the page patches. Pages without
+   * this flag are untouched and keep resuming on interaction.
+   */
+  resumeAtLoad?: boolean;
   [key: string]: unknown;
 }
 

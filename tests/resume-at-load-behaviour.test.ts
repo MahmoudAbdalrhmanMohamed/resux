@@ -189,6 +189,8 @@ describe("resumeAtLoad resumes the page's scopes at load", () => {
       components: { CartPage: cartPage() },
     });
     expect(rendered.html).not.toContain("data-rx-resume-at-load");
+    // And the gated bootstrap text must not leak into a page that did not opt in: it keeps the 1.8.7 script.
+    expect(rendered.html).not.toContain("DOMContentLoaded");
 
     const page = await loadPage(undefined);
     await new Promise((resolve) => setTimeout(resolve, 50));

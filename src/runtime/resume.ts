@@ -205,6 +205,10 @@ function normalizeResumeBootstrapOptions(
   return { eventNames, runtimeSrc };
 }
 
+// The page root is in the parsed document, so a page that opted into resumeAtLoad can mount at DOMContentLoaded.
+// Waiting for the load event adds the image and web-font wait to the window where the page still shows server
+// markup. Only a page carrying the marker runs this block, and getStaticResumeBootstrapSource() swaps this line back
+// to the load event for every page that does not, so their bytes and script hash do not change.
 export function getResumeBootstrapSource(options: ResuxResumeBootstrapOptions): string {
   const { eventNames, runtimeSrc } = normalizeResumeBootstrapOptions(options);
   const source = `const __rxEvents=${JSON.stringify(eventNames)};
@@ -553,9 +557,6 @@ function __rxResumeAtLoad(){
     const resume=globalThis.__RESUX_RESUME_PAGE_SCOPES__;
     if(typeof resume==="function")return resume();
   }).then(__rxCleanup).catch(()=>{});
-  // The page root is in the parsed document, so DOMContentLoaded is the earliest point the scopes can mount.
-  // Waiting for the load event adds the image and subresource wait to the window where the page still shows
-  // server markup. Only pages that carry the marker reach this line.
   if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",boot,{once:true});}else{boot();}
 }
 __rxResumeAtLoad();
@@ -623,7 +624,7 @@ const STATIC_BOOTSTRAP_PREFIX =
  * for pages without), its sha256 can be listed once in `script-src`, so a strict Content-Security-Policy needs
  * neither `'unsafe-inline'` nor a per-request nonce. The body is the same code as getResumeBootstrapSource().
  */
-export function getStaticResumeBootstrapSource(deferred: boolean): string {
+export function getStaticResumeBootstrapSource(deferred: boolean, resumeAtLoad = false): string {
   const legacy = getResumeBootstrapSource({ eventNames: [], deferEnhancements: deferred, deferVueIslands: false });
   const swap = (text: string, from: string, to: string): string => {
     if (!text.includes(from)) throw new Error(`Resume bootstrap line ${from} not found.`);
@@ -635,5 +636,21 @@ export function getStaticResumeBootstrapSource(deferred: boolean): string {
     source = swap(source, "const __rxDeferEnhancements=true;", "const __rxDeferEnhancements=__rxBoot.d;");
     source = swap(source, "const __rxDeferVueIslands=false;", "const __rxDeferVueIslands=__rxBoot.v;");
   }
+  if (!resumeAtLoad) {
+    source = withLegacyResumeAtLoadLine(source);
+  }
   return STATIC_BOOTSTRAP_PREFIX + source;
+}
+
+/**
+ * A page that does not set `resumeAtLoad` keeps the bootstrap text it had before this release, byte for byte: the
+ * same block, still waiting for the `load` event. That matters twice, because a strict Content-Security-Policy pins
+ * the script by hash and "no cost unless you ask for it" has to be true of the bytes too. Only a page that carries
+ * the marker gets the `DOMContentLoaded` version.
+ */
+function withLegacyResumeAtLoadLine(source: string): string {
+  const gated = 'if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",boot,{once:true});}else{boot();}';
+  const legacy = 'document.readyState==="complete"?boot():window.addEventListener("load",boot,{once:true});';
+  if (!source.includes(gated)) throw new Error("Resume bootstrap line for DOMContentLoaded not found.");
+  return source.replace(gated, legacy);
 }

@@ -1226,6 +1226,11 @@ async function buildClientAssets(
   // the page's CSS and its client module never imports them, so without this record the page cannot emit them and the
   // island renders unstyled until something else happens to load that file.
   const emittedIslandCss: Record<string, string[]> = {};
+  // The island entry chunk file names and each chunk's own imported CSS plus its static imports, read in the bundle hook
+  // and used after it to record each island's CSS closure.
+  const islandEntryFiles: Record<string, string> = {};
+  const chunkCssByFile = new Map<string, string[]>();
+  const chunkImportsByFile = new Map<string, string[]>();
   // Every stylesheet the client build writes, and every one some entry says it imports. A stylesheet in the first set
   // and not the second is one nothing loads: it is on disk, it is in no page, and the island it belongs to renders
   // unstyled with no error anywhere.
@@ -1304,6 +1309,10 @@ async function buildClientAssets(
                 emittedCssAssets.add(chunk.fileName);
               }
               if (chunk.type === "chunk") {
+                const chunkCss = (chunk as { viteMetadata?: { importedCss?: Set<string> } }).viteMetadata?.importedCss;
+                chunkCssByFile.set(chunk.fileName, Array.from(chunkCss ?? []));
+                const chunkImports = (chunk as { imports?: string[] }).imports;
+                chunkImportsByFile.set(chunk.fileName, Array.from(chunkImports ?? []));
                 const imported = (chunk as { viteMetadata?: { importedCss?: Set<string> } }).viteMetadata?.importedCss;
                 for (const file of imported ?? []) referencedCssAssets.add(file);
                 for (const id of chunk.moduleIds ?? Object.keys(chunk.modules ?? {})) chunkReferenceText.push(id);
@@ -1312,11 +1321,7 @@ async function buildClientAssets(
               if (chunk.type === "chunk" && chunk.isEntry && chunk.name && chunk.name !== "runtime-client") {
                 emittedEntries[chunk.name] = `/__resux/${chunk.fileName}`;
                 if (chunk.name.startsWith("vue-islands/")) {
-                  const importedCss = (chunk as { viteMetadata?: { importedCss?: Set<string> } }).viteMetadata?.importedCss;
-                  const cssFiles = Array.from(importedCss ?? []).sort();
-                  if (cssFiles.length > 0) {
-                    emittedIslandCss[chunk.name.slice("vue-islands/".length)] = cssFiles.map((file) => `/__resux/${file}`);
-                  }
+                  islandEntryFiles[chunk.name.slice("vue-islands/".length)] = chunk.fileName;
                 }
               }
               if (chunk.type === "chunk" && typeof chunk.code === "string") {
@@ -1363,6 +1368,28 @@ async function buildClientAssets(
       await hooks.callHook("vite:extendConfig", { config: viteConfig, dev: false });
     }
     await viteBuild(viteConfig as Parameters<typeof viteBuild>[0]);
+    // An island's CSS is its own chunk's importedCss plus the importedCss of every chunk it imports: Vite splits the
+    // style of a component two islands share into one chunk, and that stylesheet belongs to both islands even though
+    // only the shared chunk lists it. Linking the island's own importedCss alone leaves those islands unstyled.
+    for (const [name, file] of Object.entries(islandEntryFiles)) {
+      const seen = new Set<string>([file]);
+      const queue = [file];
+      const cssFiles = new Set<string>();
+      while (queue.length > 0) {
+        const current = queue.shift() as string;
+        for (const css of chunkCssByFile.get(current) ?? []) cssFiles.add(css);
+        for (const dependency of chunkImportsByFile.get(current) ?? []) {
+          if (!seen.has(dependency)) {
+            seen.add(dependency);
+            queue.push(dependency);
+          }
+        }
+      }
+      if (cssFiles.size > 0) {
+        emittedIslandCss[name] = Array.from(cssFiles).sort().map((cssFile) => `/__resux/${cssFile}`);
+      }
+    }
+
     const unreferencedCss = findUnreferencedCssAssets(emittedCssAssets, referencedCssAssets, chunkReferenceText.join("\n"));
     if (unreferencedCss.length > 0) {
       throw new Error(

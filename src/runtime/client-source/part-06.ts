@@ -1513,6 +1513,10 @@ async function mountVueIslandElement(el, islands) {
     return;
   }
 
+  // A full page load already has the island's stylesheet linked in the head. A client navigation swaps only the body,
+  // so the stylesheet has to be linked here, before the island mounts, or the island paints unstyled and then shifts.
+  await ensureVueIslandStyleLinks(name);
+
   const token = { cancelled: false };
   mountingVueIslands.set(el, token);
   el.setAttribute("data-rx-vue-status", "loading");
@@ -1542,6 +1546,30 @@ async function mountVueIslandElement(el, islands) {
       mountingVueIslands.delete(el);
     }
   }
+}
+
+// Links an island's own stylesheets once. The head link from a full page load is the same href, so this finds it and
+// adds nothing; the browser fetches each stylesheet once whatever put the link there.
+async function ensureVueIslandStyleLinks(name) {
+  const payload = globalThis.__RESUX__;
+  const files = payload && payload.vueIslandCss ? payload.vueIslandCss[name] : null;
+  if (!files || files.length === 0) {
+    return;
+  }
+  const existing = Array.from(document.head.querySelectorAll('link[rel="stylesheet"]')).map((link) => link.getAttribute("href"));
+  await Promise.all(files.map((href) => new Promise((resolve) => {
+    if (existing.indexOf(href) >= 0) {
+      resolve();
+      return;
+    }
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = href;
+    link.setAttribute("data-rx-vue-island-css", name);
+    link.addEventListener("load", () => resolve(), { once: true });
+    link.addEventListener("error", () => resolve(), { once: true });
+    document.head.appendChild(link);
+  })));
 }
 
 async function mountVueIslands(root = document) {

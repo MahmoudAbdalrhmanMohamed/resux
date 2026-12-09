@@ -723,6 +723,8 @@ export interface ResuxPayload {
   /** Component tag -> module id for components that client-rendered blocks (v-if/v-for) may need to create. */
   componentIds?: Record<string, string>;
   vueIslands?: Record<string, string>;
+  /** The stylesheet files of the islands this page renders, so a client navigation can link them before mounting. */
+  vueIslandCss?: Record<string, string[]>;
   config?: RuntimeConfig;
   plugins?: ClientPluginManifestRecord[];
   middleware?: ClientRouteMiddlewareManifestRecord[];
@@ -752,6 +754,8 @@ export interface RenderAppOptions {
   layouts?: Record<string, ComponentDefinition>;
   modules?: Record<string, string>;
   vueIslands?: Record<string, string>;
+  /** The stylesheet closure of each island, so the client can link a page's island CSS after a client navigation. */
+  vueIslandCss?: Record<string, string[]>;
   runtimeConfig?: RuntimeConfig;
   appHead?: HeadEntry;
   plugins?: ResuxPlugin[];
@@ -2577,15 +2581,33 @@ function collectEnhancementTriggers(html: string): ClientEnhancementTrigger[] {
 // client module never imports them. The build records each island's stylesheet files; a page that renders that island
 // links them in the head, once per file and in the order the islands appear, so the styles are there before the island
 // script runs.
-function renderVueIslandStyles(html: string, islandCss?: Record<string, string[]>): string[] {
-  if (!islandCss) {
-    return [];
-  }
-  const files: string[] = [];
+function collectVueIslandNames(html: string): string[] {
+  const names: string[] = [];
   for (const tag of collectHtmlTagsWithAttribute(html, "data-rx-vue-island")) {
     const name = readHtmlAttribute(tag, "data-rx-vue-island");
-    if (!name) continue;
-    for (const file of islandCss[name] ?? []) {
+    if (name && !names.includes(name)) names.push(name);
+  }
+  return names;
+}
+
+// Only the islands this page renders, so a page without an island carries none of the map and a page with one carries
+// one entry. The client needs it to link the stylesheet before it mounts the island after a client-side navigation.
+function islandCssForPage(html: string, islandCss?: Record<string, string[]>): Record<string, string[]> | undefined {
+  if (!islandCss) return undefined;
+  const page: Record<string, string[]> = {};
+  for (const name of collectVueIslandNames(html)) {
+    const files = islandCss[name];
+    if (files && files.length > 0) page[name] = files;
+  }
+  return Object.keys(page).length > 0 ? page : undefined;
+}
+
+function renderVueIslandStyles(html: string, islandCss?: Record<string, string[]>): string[] {
+  const page = islandCssForPage(html, islandCss);
+  if (!page) return [];
+  const files: string[] = [];
+  for (const name of collectVueIslandNames(html)) {
+    for (const file of page[name] ?? []) {
       if (!files.includes(file)) files.push(file);
     }
   }
@@ -3069,8 +3091,11 @@ function createDefaultHtmlContext(
 ): RenderHtmlContext {
   const bootPlan = getClientRuntimeBootPlan(result);
   const needsClientRuntime = bootPlan.mode !== "none";
+  const renderedAppHtml = result.html;
+  const pageIslandCss = islandCssForPage(renderedAppHtml, options.vueIslandCss);
+  const payloadObject = pageIslandCss ? { ...result.payload, vueIslandCss: pageIslandCss } : result.payload;
   const payload = needsClientRuntime
-    ? escapeJsonForHtml(JSON.stringify(result.payload))
+    ? escapeJsonForHtml(JSON.stringify(payloadObject))
     : "";
   // The bootstrap script is the same text on every page (one text with deferred targets, one without), so a strict
   // Content-Security-Policy can allow it by hash. Everything that differs per page, the page payload and the
@@ -3100,7 +3125,6 @@ function createDefaultHtmlContext(
   const renderedHtmlAttrs = renderAttributes(htmlAttrs);
   const renderedBodyAttrs = renderAttributes(mergedHead.bodyAttrs ?? {});
   const defaultTeleportHtml = result.teleports?.["#teleports"] ?? "";
-  const renderedAppHtml = result.html;
   const defaultTeleportTarget =
     `<div id="teleports" data-rx-teleport-fallback="true">${defaultTeleportHtml}</div>`;
 
@@ -8526,6 +8550,11 @@ export async function renderAppAsync(options: RenderAppOptions): Promise<RenderR
 
   const teleports = renderer.createTeleports();
   const payload = renderer.createPayload();
+  // The payload also answers the client's route-payload request, so the island CSS a page needs travels with it.
+  const renderedIslandCss = islandCssForPage(html, options.vueIslandCss);
+  if (renderedIslandCss) {
+    payload.vueIslandCss = renderedIslandCss;
+  }
   if (options.error) {
     payload.error = options.error;
   }

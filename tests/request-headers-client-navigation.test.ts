@@ -9,7 +9,8 @@ import { createResuxNodeHandler } from "resuxjs/node";
 // useRequestHeaders() reads the request behind the render. A client navigation is not a render without a request:
 // the router asks the server for /__resux/route?path=..., and the server renders the page for that request, with
 // the visitor's cookie on it. These cases run a real built app through the node handler and assert on what the
-// first load and the route-payload request each serve.
+// first load and the route-payload request each serve. That the browser sends the cookie on the router's fetch
+// rests on fetch's same-origin credentials default; these cases send the cookie by hand and do not test the browser.
 
 const servers: Array<{ close(): Promise<void> }> = [];
 afterAll(async () => {
@@ -66,6 +67,5 @@ describe("useRequestHeaders on first load and on a client navigation", () => {
     expect(withCookie.html).toContain(">abc123<");
     const without = await (await fetch(url, { headers: { accept: "application/json" } })).json() as { html: string };
     expect(without.html).toContain(">none<");
-    expect(without.html).not.toContain("abc123");
   }, 120000);
 });

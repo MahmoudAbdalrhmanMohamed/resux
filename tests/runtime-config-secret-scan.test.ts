@@ -37,4 +37,17 @@ describe("public runtimeConfig secret scan", () => {
     const safe = await buildWithPublicConfig(`{ apiBase: "/api", site: { name: "Resux", links: ["/a", "/b"] } }`);
     expect(safe.filter((line) => line.includes("[resux-safety]"))).toEqual([]);
   }, 60000);
+  it("does not flag the design-token map resuxjs/ui publishes, and still flags real secrets by that name", async () => {
+    const quiet = await buildWithPublicConfig(`{ ui: { tokens: { colorBrand: "#112233" }, defaultStyles: true } }`);
+    expect(quiet.filter((line) => line.includes("[resux-safety]"))).toEqual([]);
+
+    const elsewhere = (await buildWithPublicConfig(`{ api: { tokens: { colorBrand: "#112233" } } }`)).join("\n");
+    expect(elsewhere).toContain('Unsafe key name "api.tokens"');
+
+    const asString = (await buildWithPublicConfig(`{ ui: { tokens: "hunter2" } }`)).join("\n");
+    expect(asString).toContain('Unsafe key name "ui.tokens"');
+
+    const secretChild = (await buildWithPublicConfig(`{ ui: { tokens: { apiKey: "hunter2" } } }`)).join("\n");
+    expect(secretChild).toContain('Unsafe key name "ui.tokens.apiKey"');
+  }, 60000);
 });

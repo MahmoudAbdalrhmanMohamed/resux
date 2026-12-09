@@ -37,6 +37,13 @@ describe("hashed client assets", () => {
     expect(await findUnhashedClientAssets(dir, [])).toEqual([]);
   });
 
+  it("fails when the assets path is a file rather than a directory", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "resux-hashed-assets-"));
+    const file = path.join(dir, "not-a-directory");
+    await writeFile(file, "x");
+    await expect(findUnhashedClientAssets(file, [])).rejects.toThrow(/could not read/);
+  });
+
   // Root ignores file modes, and Windows has none, so the mode-based case only means something as a normal user.
   const canMakeUnreadable = process.platform !== "win32" && (process.getuid?.() ?? 0) !== 0;
 

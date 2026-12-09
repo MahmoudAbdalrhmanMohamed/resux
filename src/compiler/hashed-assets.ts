@@ -3,9 +3,11 @@ import path from "node:path";
 
 // Rollup's `assets/[name]-[hash][extname]`: the hash is 8 characters of base64url, so it can contain `-` and `_`.
 // This pattern on its own does not prove a name carries a hash, and it is deliberately not tightened to pretend
-// otherwise: a plain name like `bg-gradient.css` matches it. What makes a name trustworthy is that the bundler
-// emitted it, which `findUnhashedClientAssets` requires by membership in `emittedFileNames`. The pattern is here to
-// catch the other failure, a bundler whose `assetFileNames` dropped the hash, where the emitted name has none either.
+// otherwise: a plain name like `bg-gradient.css` matches it. A name has to clear one more condition, membership in
+// the set of names the bundler emitted, which `findUnhashedClientAssets` requires. The pattern is here to catch the
+// other failure, a bundler whose `assetFileNames` dropped the hash, where the emitted name has none either. The one
+// shape this does not catch: a plugin that calls `emitFile` with a fixed name that happens to contain an
+// 8-character segment, which satisfies both conditions while the name is not a content hash.
 const HASHED_ASSET_NAME = /-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$/;
 
 async function listFiles(directory: string, base = directory): Promise<string[]> {

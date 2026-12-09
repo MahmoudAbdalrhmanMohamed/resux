@@ -5,9 +5,11 @@ import path from "node:path";
 import {
   enforceBuildGuard,
   enforceBuildReportGuard,
+  enforceDeploymentGuard,
   enforcePreviewGuard,
   enforceProductionServerGuard,
 } from "../src/halal-core/enforce.js";
+import { generateReportChecksum } from "../src/halal-core/report/signReport.js";
 
 // The CLI start path (`resux start`, `resux preview`) and the programmatic handler used to disagree: a build
 // made without RESUX_HALAL_REPORT_SIGNING_SECRET was refused at cold start by the CLI, which took every route
@@ -32,6 +34,22 @@ describe("the Halal report guard answers the same at start as at build", () => {
 
   const logged = (spy: { mock: { calls: unknown[][] } }) =>
     spy.mock.calls.map((call) => String(call[0])).join("\n");
+
+  const writeSignedReport = async (overrides: Record<string, unknown>) => {
+    const report = {
+      status: "allowed",
+      riskLevel: "low",
+      categories: [],
+      confidence: 1,
+      reasons: [],
+      matchedFiles: [],
+      matchedSnippets: [],
+      recommendedAction: "None",
+      createdDate: new Date().toISOString(),
+      ...overrides,
+    };
+    await writeFile(reportPath(), JSON.stringify({ ...report, signature: generateReportChecksum(report) }), "utf8");
+  };
 
   const editReport = async (mutate: (report: Record<string, unknown>) => void) => {
     const report = JSON.parse(await readFile(reportPath(), "utf8"));
@@ -118,6 +136,63 @@ describe("the Halal report guard answers the same at start as at build", () => {
     const errors = logged(vi.mocked(console.error));
     expect(errors).toContain("Build failed");
     expect(errors).toContain("instead of at process start");
+  });
+
+
+  it("reads the require-authenticated flag the same way everywhere and fails closed", async () => {
+    await enforceBuildGuard(tempDir, outDir); // checksum report: not authenticated
+    for (const value of ["1", "TRUE", "yes", "typo"]) {
+      process.env.RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED = value;
+      expect(() => enforcePreviewGuard(outDir), `flag=${value}`).toThrow(ExitCalled);
+      expect(() => enforceProductionServerGuard(outDir), `flag=${value}`).toThrow(ExitCalled);
+    }
+    for (const value of ["", "false", "0"]) {
+      process.env.RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED = value;
+      expect(() => enforcePreviewGuard(outDir), `flag=${JSON.stringify(value)}`).not.toThrow();
+    }
+  });
+
+  it("refuses a report edited after the build when start has the same secret", async () => {
+    process.env.RESUX_HALAL_REPORT_SIGNING_SECRET = SECRET;
+    await enforceBuildGuard(tempDir, outDir);
+    await editReport((report) => {
+      report.recommendedAction = "None, edited after the build";
+    });
+
+    expect(() => enforcePreviewGuard(outDir)).toThrow(ExitCalled);
+    expect(() => enforceProductionServerGuard(outDir)).toThrow(ExitCalled);
+    const errors = logged(vi.mocked(console.error));
+    expect(errors).toContain("modified after the build");
+  });
+
+  it("refuses a blocked report at start", async () => {
+    await writeSignedReport({ status: "blocked", reasons: ["policy"] });
+    expect(() => enforcePreviewGuard(outDir)).toThrow(ExitCalled);
+    expect(logged(vi.mocked(console.error))).toContain("blocked");
+  });
+
+  it("refuses an expired report at start", async () => {
+    const expired = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000).toISOString();
+    await writeSignedReport({ createdDate: expired });
+    expect(() => enforcePreviewGuard(outDir)).toThrow(ExitCalled);
+    expect(logged(vi.mocked(console.error))).toContain("expired");
+  });
+
+  it("refuses an unauthenticated report at deploy", async () => {
+    await enforceBuildGuard(tempDir, outDir); // checksum report
+    expect(() => enforceDeploymentGuard(outDir)).toThrow(ExitCalled);
+    expect(logged(vi.mocked(console.error))).toContain("Deployment rejected");
+    expect(logged(vi.mocked(console.error))).toContain("RESUX_HALAL_REPORT_SIGNING_SECRET");
+  });
+
+  it("keeps the build guard after every pass that can rewrite the report", async () => {
+    const cli = await readFile(path.join(process.cwd(), "src/cli.ts"), "utf8");
+    const hook = cli.indexOf('callHook("build:finished"');
+    const builtOutput = cli.indexOf("await enforceBuiltOutputGuard(appRoot, outDir);");
+    const reportGuard = cli.indexOf("enforceBuildReportGuard(outDir);");
+    expect(hook).toBeGreaterThan(-1);
+    expect(builtOutput).toBeGreaterThan(hook);
+    expect(reportGuard).toBeGreaterThan(builtOutput);
   });
 
   it("passes the build guard on the artifact the build just wrote", async () => {

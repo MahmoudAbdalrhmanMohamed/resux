@@ -70,7 +70,7 @@ export async function enforceBuildGuard(
   const signingSecretProblem = describeReportSigningSecretProblem(signingSecret);
   if (signingSecretProblem) {
     console.error(
-      `\x1b[31m[resux-halal-core] Build failed: the Halal report cannot be signed. ${signingSecretProblem} Set a longer value in your environment or .env file, or unset it to build with an ephemeral secret.\x1b[0m`,
+      `\x1b[31m[resux-halal-core] Build failed: the Halal report cannot be signed. ${signingSecretProblem} Set a longer value in your environment or .env file, or unset it to build with an unauthenticated checksum.\x1b[0m`,
     );
     process.exit(1);
   }
@@ -403,6 +403,16 @@ function onDiskReportSignatureIsAuthenticated(outDir: string): boolean {
   }
 }
 
+/**
+ * RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED is read the same way everywhere, and it fails closed: only an
+ * explicit false, 0 or empty value turns authentication off. "1", "TRUE", "yes" and a typo all keep it on,
+ * because the difference between refuse and serve must not depend on how someone spelled yes.
+ */
+function requireAuthenticatedFromEnv(): boolean {
+  const raw = (process.env.RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED ?? "").trim().toLowerCase();
+  return !(raw === "" || raw === "false" || raw === "0");
+}
+
 function warnUnauthenticatedReport(prefix: string): void {
   console.warn(
     `\x1b[33m[resux-halal-core] Warning: ${prefix} a Halal report signed with an unauthenticated checksum. A modified report is still rejected. Set RESUX_HALAL_REPORT_SIGNING_SECRET (at least 32 characters) for the build and for start to authenticate it.\x1b[0m`,
@@ -414,17 +424,39 @@ function warnUnauthenticatedReport(prefix: string): void {
 // while the handler served it with a warning.
 function guardReportAtStart(outDir: string, rejection: string): void {
   const secret = process.env.RESUX_HALAL_REPORT_SIGNING_SECRET;
-  const requireAuthenticated = process.env.RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED === "true" || Boolean(secret);
+  const requireAuthenticated = requireAuthenticatedFromEnv() || Boolean(secret);
   const check = checkOnDiskReportSignature(outDir, { requireAuthenticated, secret });
-  if (!check.valid) {
-    console.error(
-      `\x1b[31m[resux-halal-core] ${rejection}: ${describeReportRejection(check.reason, Boolean(secret), onDiskReportSignatureIsAuthenticated(outDir))}\x1b[0m`,
+  if (check.valid) {
+    if (!requireAuthenticated) {
+      warnUnauthenticatedReport("Serving");
+    }
+    return;
+  }
+  const reason = check.reason ?? "";
+  const authenticatedSignature = onDiskReportSignatureIsAuthenticated(outDir);
+  // With no secret configured, authenticity cannot be checked by anyone: an HMAC report is unverifiable here,
+  // and an artifact built through the compiler API carries no report at all. Neither is evidence of tampering,
+  // and refusing them is what took a site down. A checksum that does not match is evidence of tampering, and it
+  // is refused. A blocked or expired report is a policy failure, and it is refused. Configure a secret and every
+  // one of these becomes fatal.
+  if (!requireAuthenticated && isTolerableWithoutSecret(reason, authenticatedSignature)) {
+    console.warn(
+      `\x1b[33m[resux-halal-core] Warning: serving this build without a verifiable Halal report (${reason}) RESUX_HALAL_REPORT_SIGNING_SECRET is not configured, so authenticity cannot be checked. Set it (at least 32 characters) for the build and for start to authenticate the report.\x1b[0m`,
     );
-    process.exit(1);
+    return;
   }
-  if (!requireAuthenticated) {
-    warnUnauthenticatedReport("Serving");
+  console.error(
+    `\x1b[31m[resux-halal-core] ${rejection}: ${describeReportRejection(reason, Boolean(secret), authenticatedSignature)}\x1b[0m`,
+  );
+  process.exit(1);
+}
+
+function isTolerableWithoutSecret(reason: string, authenticatedSignature: boolean): boolean {
+  if (/report file is missing/i.test(reason)) {
+    return true;
   }
+  // An HMAC report with no secret available: nothing in this process can check it either way.
+  return /integrity check is invalid/i.test(reason) && authenticatedSignature;
 }
 
 export function enforcePreviewGuard(outDir: string): void {
@@ -442,7 +474,7 @@ export function enforceProductionServerGuard(outDir: string): void {
  */
 export function enforceBuildReportGuard(outDir: string): void {
   const secret = process.env.RESUX_HALAL_REPORT_SIGNING_SECRET;
-  const requireAuthenticated = process.env.RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED === "true" || Boolean(secret);
+  const requireAuthenticated = requireAuthenticatedFromEnv() || Boolean(secret);
   const check = checkOnDiskReportSignature(outDir, { requireAuthenticated, secret });
   if (!check.valid) {
     console.error(
@@ -455,7 +487,9 @@ export function enforceBuildReportGuard(outDir: string): void {
 export function enforceDeploymentGuard(outDir: string): void {
   const check = checkOnDiskReportSignature(outDir, { requireAuthenticated: true });
   if (!check.valid) {
-    console.error(`\x1b[31m[resux-halal-core] Deployment rejected: ${check.reason}\x1b[0m`);
+    console.error(
+      `\x1b[31m[resux-halal-core] Deployment rejected: ${describeReportRejection(check.reason, Boolean(process.env.RESUX_HALAL_REPORT_SIGNING_SECRET), onDiskReportSignatureIsAuthenticated(outDir))}\x1b[0m`,
+    );
     process.exit(1);
   }
 }

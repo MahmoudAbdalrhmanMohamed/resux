@@ -2022,6 +2022,27 @@ const RAW_TEXT_CONTENT_TAGS = new Set([
   "xmp", "iframe", "noembed", "noframes", "plaintext",
 ]);
 
+// The parser hands script and style content over as one text node, so `{{ note }}` inside them never becomes a
+// binding and the braces reach the page literally. Nothing can be folded or escaped there, so the only honest thing
+// to do is say it at build time and name the route that does work: the head config emits real script and style tags.
+const RAW_TEXT_BINDLESS_TAGS = new Set(["script", "style"]);
+
+function warnBindingInScriptOrStyle(tag: string, children: TemplateChildNode[], file: string): void {
+  const name = String(tag || "").toLowerCase();
+  if (!RAW_TEXT_BINDLESS_TAGS.has(name)) {
+    return;
+  }
+  const text = children.map((child) => (child.type === NodeTypes.TEXT ? child.content : "")).join("");
+  if (!text.includes("{{")) {
+    return;
+  }
+  console.warn(
+    `[resux] Warning: an interpolation inside <${name}> is not supported: the parser reads its content as raw text, ` +
+    `so "{{ }}" reaches the page literally. Use the head config, such as useHead({ ${name}: [...] }), to add ` +
+    `${name} content. (${file})`,
+  );
+}
+
 function foldRawTextChildren(tag: string, children: TemplateNode[], state: CompileTemplateState): TemplateNode[] {
   if (!RAW_TEXT_CONTENT_TAGS.has(String(tag || "").toLowerCase())) {
     return children;
@@ -2118,6 +2139,7 @@ function compileTemplateNode(
   const attrs: TemplateAttribute[] = [];
   const events: TemplateEvent[] = [];
   const hasHtmlDirective = node.props.some((prop) => prop.type === NodeTypes.DIRECTIVE && prop.name === "html");
+  warnBindingInScriptOrStyle(node.tag, node.children, state.file);
   const children = compileTemplateChildren(node.children, state);
   const element: ElementTemplateNode = {
     type: "element",

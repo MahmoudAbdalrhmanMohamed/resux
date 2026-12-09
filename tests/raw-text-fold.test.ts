@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { compileVueSource } from "resuxjs/compiler";
 import type { ElementTemplateNode, TemplateNode } from "resuxjs/runtime";
 
@@ -114,5 +114,35 @@ describe("raw-text content folding", () => {
 
       expect(children).toEqual([{ type: "text", value: "{{ note }}{{ suffix }}" }]);
     }
+  });
+});
+
+describe("script and style bindings warn at build time", () => {
+  const warnings = (template: string) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    compile(template);
+    const texts = warn.mock.calls.map((call) => String(call[0])).filter((text) => text.includes("is not supported"));
+    warn.mockRestore();
+    return texts;
+  };
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("warns for an interpolation inside script and names the route that works", () => {
+    const found = warnings("<script>{{ note }}</script>");
+
+    expect(found).toHaveLength(1);
+    expect(found[0]).toContain("<script>");
+    expect(found[0]).toContain("useHead");
+    expect(found[0]).toContain("Fold.vue");
+  });
+
+  it("warns for an interpolation inside style", () => {
+    expect(warnings("<style>.a{color:{{ note }}}</style>")[0]).toContain("<style>");
+  });
+
+  it("stays quiet for a static script and for the raw-text tags that do bind", () => {
+    expect(warnings('<script type="application/ld+json">{"a":1}</script>')).toEqual([]);
+    expect(warnings("<textarea>{{ note }}</textarea>")).toEqual([]);
   });
 });

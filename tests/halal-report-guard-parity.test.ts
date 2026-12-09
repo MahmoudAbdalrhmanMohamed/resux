@@ -293,6 +293,32 @@ describe("the Halal report guard answers the same at start as at build", () => {
     expect(logged(vi.mocked(console.error))).toContain("modified after the build");
   });
 
+  it("reads a blocked verdict however the status is spelled, with the checksum recomputed", async () => {
+    await writeSignedReport({ status: " Blocked ", reasons: ["policy"] });
+
+    expect(() => enforcePreviewGuard(outDir)).toThrow(ExitCalled);
+    expect(() => enforceProductionServerGuard(outDir)).toThrow(ExitCalled);
+    expect(logged(vi.mocked(console.error))).toContain("blocked");
+  });
+
+  it("refuses a status this framework does not write instead of reading it as allowed", async () => {
+    await writeSignedReport({ status: "allow" });
+    expect(() => enforcePreviewGuard(outDir)).toThrow(ExitCalled);
+    expect(logged(vi.mocked(console.error))).toContain("does not write");
+
+    await writeSignedReport({ status: ["blocked"] });
+    expect(() => enforcePreviewGuard(outDir)).toThrow(ExitCalled);
+    expect(logged(vi.mocked(console.error))).toContain("does not write");
+  });
+
+  it("refuses a blocked verdict at deploy however it is spelled", async () => {
+    process.env.RESUX_HALAL_REPORT_SIGNING_SECRET = SECRET;
+    await writeHmacReport({ status: "BLOCKED", reasons: ["policy"] });
+
+    expect(() => enforceDeploymentGuard(outDir)).toThrow(ExitCalled);
+    expect(logged(vi.mocked(console.error))).toContain("blocked");
+  });
+
   it("refuses a blocked report even when nothing here can check its signature, or the opt-in is set", async () => {
     await writeHmacReport({ status: "blocked", reasons: ["policy"] });
     process.env[OPT_IN] = "true";

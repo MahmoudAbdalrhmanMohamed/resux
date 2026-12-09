@@ -13,6 +13,7 @@ import { createReviewEvidenceHash } from "./review/signedReviewFile.js";
 import { verifyReviewApproval } from "./review/verifyReviewApproval.js";
 import { checkOnDiskReportSignature } from "./tamper/verifyReportSignature.js";
 import { isAuthenticatedIntegritySignature } from "./crypto/integrity.js";
+import { normalizeReportStatus } from "./report/verifyReport.js";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { verifyCoreIntegrity } from "./tamper/verifyCoreIntegrity.js";
@@ -475,7 +476,7 @@ function warnNeverScanned(marker: UnscannedMarker): void {
 
 function warnUnverifiableByChoice(reason: string): void {
   console.warn(
-    `\x1b[33m[resux-halal-core] Warning: serving a Halal report that cannot be verified (${reason}) because ${UNVERIFIABLE_REPORT_FLAG}=true is set and RESUX_HALAL_REPORT_SIGNING_SECRET is not available. Nothing in this process can check this artifact. Set the same signing secret the build used, and unset ${UNVERIFIABLE_REPORT_FLAG}, to verify it.\x1b[0m`,
+    `\x1b[33m[resux-halal-core] Warning: serving a Halal report that cannot be verified (${reason}) because ${UNVERIFIABLE_REPORT_FLAG}=true is set and RESUX_HALAL_REPORT_SIGNING_SECRET is not available. Nothing in this process can check this artifact, and that includes the verdict it records: a report whose status was edited from blocked to allowed also serves under this flag. Set the same signing secret the build used, and unset ${UNVERIFIABLE_REPORT_FLAG}, to verify it.\x1b[0m`,
   );
 }
 
@@ -496,8 +497,17 @@ function guardReportAtStart(outDir: string, rejection: string): void {
 
   // A blocked verdict is fatal whatever else is true about the file. It is read from the report itself, before
   // any signature question, so an artifact nothing here can verify is still refused for the verdict it records.
-  if (report?.status === "blocked") {
-    const reasons = Array.isArray(report.reasons) ? report.reasons.map(String).join(", ") : "";
+  // The verdict is normalised, and a verdict this framework does not write is refused rather than read as
+  // allowed: an editor can spell it "Blocked" or " blocked " and recompute the checksum.
+  const verdict = normalizeReportStatus(report?.status);
+  if (report && !verdict) {
+    console.error(
+      `\x1b[31m[resux-halal-core] ${rejection}: the Halal report carries a status this framework does not write (${Array.isArray(report.status) ? "an array" : JSON.stringify(report.status)}), so its verdict cannot be read. A report this framework writes carries allowed, warning, review_required or blocked. Rebuild and serve the report that build wrote.\x1b[0m`,
+    );
+    process.exit(1);
+  }
+  if (verdict === "blocked") {
+    const reasons = Array.isArray(report?.reasons) ? (report?.reasons as unknown[]).map(String).join(", ") : "";
     console.error(
       `\x1b[31m[resux-halal-core] ${rejection}: the Halal report records a blocked build${reasons ? ` (${reasons})` : ""}. A blocked build cannot be served: remove what the policy blocks and rebuild, or restore the artifact the last allowed build wrote.\x1b[0m`,
     );

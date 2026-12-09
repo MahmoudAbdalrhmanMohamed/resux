@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -60,6 +61,22 @@ describe("an artifact built without the Halal report pass", () => {
     expect(warnings).toContain("never scanned");
     expect(warnings).toContain(UNSCANNED_MARKER_FILE);
     expect(vi.mocked(console.error)).not.toHaveBeenCalled();
+  }, 120_000);
+
+  it("clears a report left by an earlier build in the same directory", async () => {
+    await buildProject(root);
+    // A report from an earlier build is verified against this artifact unless this build replaces it, and its
+    // markdown sibling would refuse a legitimately unscanned one.
+    await writeFile(path.join(outDir, "halal-report.json"), JSON.stringify({ status: "allowed" }), "utf8");
+    await writeFile(path.join(outDir, "halal-report.md"), "# earlier build\n", "utf8");
+
+    await buildProject(root);
+
+    expect(readUnscannedMarker(outDir)).toBeDefined();
+    expect(existsSync(path.join(outDir, "halal-report.json"))).toBe(false);
+    expect(existsSync(path.join(outDir, "halal-report.md"))).toBe(false);
+    expect(() => enforcePreviewGuard(outDir)).not.toThrow();
+    expect(logged(vi.mocked(console.warn))).toContain("never scanned");
   }, 120_000);
 
   it("stops being an unscanned artifact once a build writes a report", async () => {

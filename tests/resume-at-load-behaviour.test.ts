@@ -1,0 +1,199 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { Window } from "happy-dom";
+import { describe, expect, it } from "vitest";
+import { defineComponent, renderApp, type ComponentDefinition } from "resuxjs/runtime";
+import { getResumeBootstrapSource } from "../src/runtime/resume.js";
+import { writeClientRuntimeModule } from "./helpers/runtime-fixtures.js";
+
+// resumeAtLoad is the only switch that resumes a page's scopes at load instead of on first interaction.
+// The other resumeAtLoad test asserts the bootstrap source contains certain strings, which proves the code
+// says something, not that a page resumes. These tests load a page, do nothing, and read the DOM.
+//
+// The bootstrap has to run from a real module file: its load path is a dynamic import, and dynamic import
+// inside `new Function` fails in this environment with "A dynamic import callback was not specified",
+// which would make every case here fail for a reason that has nothing to do with the page.
+
+const mounted: string[] = [];
+(globalThis as Record<string, unknown>).__RESUX_TEST_MOUNTED__ = mounted;
+
+const template = [{
+  type: "element",
+  tag: "main",
+  attrs: [],
+  events: [],
+  children: [
+    { type: "interpolation", expression: "label.value", bindingId: "b1" },
+    {
+      type: "element",
+      tag: "button",
+      attrs: [{ kind: "static", name: "id", value: "probe" }],
+      events: [{ name: "click", handler: "probe", modifiers: [] }],
+      children: [{ type: "text", value: "Probe" }],
+    },
+  ],
+}];
+
+function appShell(): ComponentDefinition {
+  return defineComponent({
+    id: "app",
+    name: "App",
+    file: "app.vue",
+    handlers: [],
+    async script() {
+      return {};
+    },
+    template: [{ type: "element", tag: "ResuxPage", attrs: [], events: [], children: [] }] as never,
+  });
+}
+
+// The server knows only what it can render. The browser module below reads a browser-only value in
+// onMounted, which is the shape the store's cart page uses.
+function cartPage(): ComponentDefinition {
+  return defineComponent({
+    id: "cart-page",
+    name: "CartPage",
+    file: "cart.vue",
+    handlers: ["probe"],
+    async script(ctx) {
+      return { label: ctx.ref("server-value"), probe() {} };
+    },
+    template: template as never,
+  });
+}
+
+async function waitFor(predicate: () => boolean, timeoutMs = 5000) {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    if (predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error("Timed out waiting for the page to patch.");
+}
+
+type Loaded = {
+  window: Window;
+  click: (selector: string) => void;
+  label: () => string;
+};
+
+// Loads the page the way a browser does: server markup in the document, the payload on the global, the
+// runtime module imported, then the inline bootstrap the server emits. Nothing here clicks anything.
+async function loadPage(pageMeta: Record<string, unknown> | undefined, options: { stripMarker?: boolean } = {}): Promise<Loaded> {
+  mounted.length = 0;
+  const tempDir = path.join(os.tmpdir(), `resux-resume-at-load-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  await mkdir(tempDir, { recursive: true });
+  const runtimeFile = path.join(tempDir, "runtime-client.mjs");
+  const runtimeUrl = `${pathToFileURL(runtimeFile).href}?test=${Date.now()}`;
+  await writeClientRuntimeModule(runtimeFile);
+
+  const moduleFile = path.join(tempDir, "cart-page.mjs");
+  await writeFile(
+    moduleFile,
+    `import { createClientComponent } from ${JSON.stringify(runtimeUrl)};
+const script = async function (ctx) {
+  const label = ctx.ref("server-value");
+  ctx.onMounted(() => {
+    globalThis.__RESUX_TEST_MOUNTED__.push("mounted");
+    label.value = "mounted-value";
+  });
+  return { label, probe() {} };
+};
+const template = ${JSON.stringify(template)};
+export default createClientComponent({ id: "cart-page", name: "CartPage", file: "cart.vue", handlers: ["probe"], script, template });
+`,
+    "utf8",
+  );
+  const appFile = path.join(tempDir, "app.mjs");
+  await writeFile(
+    appFile,
+    `import { createClientComponent } from ${JSON.stringify(runtimeUrl)};
+const template = [{ type: "element", tag: "ResuxPage", attrs: [], events: [], children: [] }];
+export default createClientComponent({ id: "app", name: "App", file: "app.vue", handlers: [], script: async function () { return {}; }, template });
+`,
+    "utf8",
+  );
+  const modules = { app: pathToFileURL(appFile).href, "cart-page": pathToFileURL(moduleFile).href };
+
+  const rendered = await renderApp({
+    app: appShell(),
+    page: cartPage(),
+    pageMeta,
+    route: { path: "/cart", params: {}, query: {} },
+    components: { CartPage: cartPage() },
+    modules,
+  });
+  const html = options.stripMarker
+    ? rendered.html.replace(' data-rx-resume-at-load="true"', "")
+    : rendered.html;
+
+  const window = new Window({ url: "http://localhost/cart" });
+  window.document.body.innerHTML = `<div id="__resux">${html}</div>`;
+  Object.assign(globalThis, {
+    document: window.document,
+    window,
+    location: window.location,
+    history: window.history,
+    scrollTo: () => undefined,
+    __RESUX__: rendered.payload,
+    __RESUX_INSTALLED__: false,
+    __RESUX_GLOBAL_STATE_REFS__: new Map(),
+    __RESUX_GLOBAL_STATE_SNAPSHOTS__: new Map(),
+  });
+  await import(runtimeUrl);
+
+  const bootstrapFile = path.join(tempDir, "bootstrap.mjs");
+  await writeFile(bootstrapFile, getResumeBootstrapSource({ eventNames: ["click"], runtimeSrc: runtimeUrl }), "utf8");
+  await import(`${pathToFileURL(bootstrapFile).href}?t=${Date.now()}`);
+
+  const label = () => {
+    const span = window.document.querySelector("[data-rx-text]");
+    return span ? (span.textContent ?? "") : "";
+  };
+  const click = (selector: string) => {
+    const target = window.document.querySelector(selector);
+    if (!target) throw new Error(`no ${selector} to click`);
+    target.dispatchEvent(new window.MouseEvent("click", { bubbles: true, button: 0 }));
+  };
+  return { window, click, label };
+}
+
+describe("resumeAtLoad resumes the page's scopes at load", () => {
+  it("renders the browser-only value with no interaction when the page opted in", async () => {
+    const rendered = await renderApp({
+      app: appShell(),
+      page: cartPage(),
+      pageMeta: { resumeAtLoad: true },
+      route: { path: "/cart", params: {}, query: {} },
+      components: { CartPage: cartPage() },
+    });
+    // The switch has to reach the markup, or nothing downstream can find it.
+    expect(rendered.html).toContain('data-rx-resume-at-load="true"');
+    expect(rendered.html).toContain("data-rx-page");
+
+    const page = await loadPage({ resumeAtLoad: true });
+    await waitFor(() => page.label() === "mounted-value");
+    expect(mounted).toEqual(["mounted"]);
+    expect(page.label()).toBe("mounted-value");
+  }, 30000);
+
+  it("stays on the server value until an interaction when the page did not opt in", async () => {
+    const page = await loadPage(undefined);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mounted).toEqual([]);
+    expect(page.label()).toBe("server-value");
+
+    page.click("#probe");
+    await waitFor(() => page.label() === "mounted-value");
+    expect(mounted).toEqual(["mounted"]);
+  }, 30000);
+
+  it("stays unpatched when the page root loses the marker, so the positive case can fail", async () => {
+    const page = await loadPage({ resumeAtLoad: true }, { stripMarker: true });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mounted).toEqual([]);
+    expect(page.label()).toBe("server-value");
+  }, 30000);
+});

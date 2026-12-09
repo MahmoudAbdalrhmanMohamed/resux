@@ -164,6 +164,11 @@ export interface BuildOptions {
   hooks?: ResuxHooks;
   changedPath?: string;
   traceBuild?: boolean;
+  /**
+   * Set by `resux build` and `resux compile`, which run the Halal report pass and write the report before they
+   * compile. Without it, this build is one that scanned nothing, and it records that in the artifact.
+   */
+  halalReportHandled?: boolean;
 }
 
 interface ScriptAnalysis {
@@ -485,7 +490,8 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
     vite: options.vite ?? "build",
     server: options.server ?? (options.vite === "dev" ? "modules" : "bundle"),
     hooks: options.hooks,
-    traceBuild: options.traceBuild === true
+    traceBuild: options.traceBuild === true,
+    halalReportHandled: options.halalReportHandled === true
   };
   const mode = buildOptions.vite === "dev" ? "dev" : "build";
   const incrementalDevBuild = mode === "dev" && typeof options.changedPath === "string" && options.changedPath.length > 0;
@@ -850,7 +856,14 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
     // A production artifact this path built without a Halal report records that it was never scanned, so a start
     // or preview can tell that apart from an artifact whose report was removed. `resux build` writes the report
     // before it compiles, so it never gets here; a dev build is not an artifact anyone serves from.
-    if (buildOptions.vite !== "dev" && !existsSync(path.join(absoluteOut, "halal-report.json"))) {
+    if (buildOptions.vite !== "dev" && buildOptions.halalReportHandled !== true) {
+      // This build scanned nothing, so it owns the record of that fact. A report left by an earlier build in the
+      // same directory would be verified against this artifact, and a report's markdown sibling left behind would
+      // refuse a legitimately unscanned one, so both go before the record is written. `resux build` and
+      // `resux compile` write a fresh report before they compile and set halalReportHandled, so this never removes
+      // the report of the build that is running.
+      await rm(path.join(absoluteOut, "halal-report.json"), { force: true });
+      await rm(path.join(absoluteOut, "halal-report.md"), { force: true });
       writeUnscannedMarker(absoluteOut, `buildProject (${mode})`);
     }
     return {

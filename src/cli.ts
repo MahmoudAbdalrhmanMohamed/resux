@@ -444,6 +444,8 @@ export async function runResuxCli(args: string[]): Promise<void> {
       const result = await runCompilerBuild(appRoot, outDir, {
         ...buildOptions,
         vite: "build",
+        // enforceBuildGuard wrote this build's report a few lines up.
+        halalReportHandled: true,
       });
       await ensureGeneratedDirectories(appRoot, outDir, { debug: cliOptions.debug === true });
       await ensureGeneratedPlaceholders(appRoot, outDir);
@@ -464,6 +466,8 @@ export async function runResuxCli(args: string[]): Promise<void> {
       const result = await runCompilerBuild(appRoot, outDir, {
         ...buildOptions,
         vite: "build",
+        // enforceBuildGuard wrote this compile's report a few lines up.
+        halalReportHandled: true,
       });
       await ensureGeneratedDirectories(appRoot, outDir, { debug: cliOptions.debug === true });
       await ensureGeneratedPlaceholders(appRoot, outDir);

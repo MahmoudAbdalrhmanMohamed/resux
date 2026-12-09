@@ -10,8 +10,10 @@ export type Ref<T = unknown> = VueRef<T> & { readonly __v_isRef: true };
 // type would be a lie about the object. A computed here is a read-only ref, which is what this says.
 export type ComputedRef<T = unknown> = VueRef<T> & { readonly value: T; readonly __v_isReadonly: true };
 
-// The brand above is type-only, so an implementation cannot declare it. An implementation provides this shape, and the
-// one place that turns it into a public ref asserts the brand, exactly as Vue's own `ref()` does for the same reason.
+// The brand above is type-only, so an implementation cannot declare it: an implementation provides this shape, and the
+// three functions that hand a ref to a caller (ref, toRef, computed) assert the brand on their four return paths,
+// exactly as Vue's own `ref()` does for the same reason. Each of those casts carries a note; a bare assertion in
+// public type plumbing is where the next lie gets minted.
 export interface RefShape<T = unknown> {
   value: T;
   readonly __v_isRef: true;

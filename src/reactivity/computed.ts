@@ -57,8 +57,11 @@ export function computed<T>(
   getterOrOptions: (() => T) | { get: () => T; set?: (value: T) => void }
 ): ComputedRef<T> {
   if (typeof getterOrOptions === "function") {
+    // A computed is a read-only ref, not Vue's ComputedRef (which also carries a ReactiveEffect this
+    // implementation does not have), so the assertion adds the type-only ref brand and nothing else.
     return new ComputedRefImpl(getterOrOptions) as unknown as ComputedRef<T>;
   }
+  // Same type-only brand as the getter form above.
   return new ComputedRefImpl(getterOrOptions.get, getterOrOptions.set) as unknown as ComputedRef<T>;
 }
 

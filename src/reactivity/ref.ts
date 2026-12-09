@@ -64,6 +64,8 @@ export function ref<T>(value: T): Ref<T> {
   if (isRef(value)) {
     return value as Ref<T>;
   }
+  // The brand is a type-only symbol that no value carries, so the assertion is where the type and the object
+  // legitimately part company. Vue's own ref() asserts the same way for the same reason.
   return new RefImpl(value) as unknown as Ref<T>;
 }
 
@@ -77,6 +79,7 @@ export function unref<T>(value: T | Ref<T>): T {
 
 export function toRef<T extends object, K extends keyof T>(object: T, key: K, defaultValue?: T[K]): Ref<T[K]> {
   const value = object[key];
+  // Same type-only brand as ref(): an existing ref already carries it, the wrapper needs the assertion.
   return isRef(value) ? value as Ref<T[K]> : new ObjectRefImpl(object, key, defaultValue) as unknown as Ref<T[K]>;
 }
 

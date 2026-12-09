@@ -1,0 +1,233 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { Window } from "happy-dom";
+import { describe, expect, it } from "vitest";
+import { defineComponent, renderApp, type ComponentDefinition } from "resuxjs/runtime";
+import { getResumeBootstrapSource } from "../src/runtime/resume.js";
+import { writeClientRuntimeModule } from "./helpers/runtime-fixtures.js";
+
+// resume-at-load-behaviour.test.ts proves the switch resumes one page scope. The docs talk about scopes
+// generally, so these cases prove it resumes more than one, and that the resume is the window's load event
+// rather than something that happens during the bootstrap import or on a later navigation.
+
+// Each page gets its own array. A page from an earlier case can still fire its load listener while a later
+// case is running, so the sink is captured per module at import time instead of shared through the global.
+type Sink = string[];
+
+const labelTemplate = (bindingId: string, text: string) => [{
+  type: "element",
+  tag: "main",
+  attrs: [{ kind: "static", name: "id", value: `${text}-scope` }],
+  events: [],
+  children: [
+    { type: "interpolation", expression: `${text}.value`, bindingId },
+    {
+      type: "element",
+      tag: "button",
+      attrs: [{ kind: "static", name: "id", value: `${text}-probe` }],
+      events: [{ name: "click", handler: "probe", modifiers: [] }],
+      children: [{ type: "text", value: "Probe" }],
+    },
+  ],
+}];
+
+function appShell(): ComponentDefinition {
+  return defineComponent({
+    id: "app",
+    name: "App",
+    file: "app.vue",
+    handlers: [],
+    async script() {
+      return {};
+    },
+    template: [{ type: "element", tag: "ResuxPage", attrs: [], events: [], children: [] }] as never,
+  });
+}
+
+function lineComponent(): ComponentDefinition {
+  return defineComponent({
+    id: "cart-line",
+    name: "CartLine",
+    file: "line.vue",
+    handlers: ["probe"],
+    async script(ctx) {
+      return { line: ctx.ref("server-line"), probe() {} };
+    },
+    template: labelTemplate("b1", "line") as never,
+  });
+}
+
+function totalComponent(): ComponentDefinition {
+  return defineComponent({
+    id: "cart-total",
+    name: "CartTotal",
+    file: "total.vue",
+    handlers: ["probe"],
+    async script(ctx) {
+      return { total: ctx.ref("server-total"), probe() {} };
+    },
+    template: labelTemplate("b2", "total") as never,
+  });
+}
+
+// The page renders two child scopes, each with its own onMounted, which is the shape a cart with a line
+// list and a total has.
+function cartPage(): ComponentDefinition {
+  return defineComponent({
+    id: "cart-page",
+    name: "CartPage",
+    file: "cart.vue",
+    handlers: [],
+    async script() {
+      return {};
+    },
+    template: [
+      { type: "element", tag: "CartLine", attrs: [], events: [], children: [] },
+      { type: "element", tag: "CartTotal", attrs: [], events: [], children: [] },
+    ] as never,
+  });
+}
+
+async function waitFor(predicate: () => boolean, timeoutMs = 5000) {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    if (predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error("Timed out waiting for the page to patch.");
+}
+
+type Loaded = {
+  window: Window;
+  mounted: Sink;
+  mountedRightAfterBootstrap: Sink;
+  label: (id: string) => string;
+};
+
+async function loadPage(pageMeta: Record<string, unknown> | undefined): Promise<Loaded> {
+  const mounted: Sink = [];
+  (globalThis as Record<string, unknown>).__RESUX_TEST_MOUNTED__ = mounted;
+  const tempDir = path.join(os.tmpdir(), `resux-resume-scopes-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  await mkdir(tempDir, { recursive: true });
+  const runtimeFile = path.join(tempDir, "runtime-client.mjs");
+  const runtimeUrl = `${pathToFileURL(runtimeFile).href}?test=${Date.now()}`;
+  await writeClientRuntimeModule(runtimeFile);
+
+  const componentModule = async (id: string, name: string, file: string, text: string, bindingId: string) => {
+    const moduleFile = path.join(tempDir, `${id}.mjs`);
+    await writeFile(
+      moduleFile,
+      `import { createClientComponent } from ${JSON.stringify(runtimeUrl)};
+const sink = globalThis.__RESUX_TEST_MOUNTED__;
+const script = async function (ctx) {
+  const value = ctx.ref("server-${text}");
+  ctx.onMounted(() => {
+    sink.push(${JSON.stringify(id)});
+    value.value = "mounted-${text}";
+  });
+  return { ${text}: value, probe() {} };
+};
+const template = ${JSON.stringify(labelTemplate(bindingId, text))};
+export default createClientComponent({ id: ${JSON.stringify(id)}, name: ${JSON.stringify(name)}, file: ${JSON.stringify(file)}, handlers: ["probe"], script, template });
+`,
+      "utf8",
+    );
+    return pathToFileURL(moduleFile).href;
+  };
+
+  const modules = {
+    app: await (async () => {
+      const appFile = path.join(tempDir, "app.mjs");
+      await writeFile(
+        appFile,
+        `import { createClientComponent } from ${JSON.stringify(runtimeUrl)};
+const template = [{ type: "element", tag: "ResuxPage", attrs: [], events: [], children: [] }];
+export default createClientComponent({ id: "app", name: "App", file: "app.vue", handlers: [], script: async function () { return {}; }, template });
+`,
+        "utf8",
+      );
+      return pathToFileURL(appFile).href;
+    })(),
+    "cart-page": await (async () => {
+      const pageFile = path.join(tempDir, "cart-page.mjs");
+      await writeFile(
+        pageFile,
+        `import { createClientComponent } from ${JSON.stringify(runtimeUrl)};
+const template = [
+  { type: "element", tag: "CartLine", attrs: [], events: [], children: [] },
+  { type: "element", tag: "CartTotal", attrs: [], events: [], children: [] },
+];
+export default createClientComponent({ id: "cart-page", name: "CartPage", file: "cart.vue", handlers: [], script: async function () { return {}; }, template });
+`,
+        "utf8",
+      );
+      return pathToFileURL(pageFile).href;
+    })(),
+    "cart-line": await componentModule("cart-line", "CartLine", "line.vue", "line", "b1"),
+    "cart-total": await componentModule("cart-total", "CartTotal", "total.vue", "total", "b2"),
+  };
+
+  const components = { CartPage: cartPage(), CartLine: lineComponent(), CartTotal: totalComponent() };
+  const rendered = await renderApp({
+    app: appShell(),
+    page: cartPage(),
+    pageMeta,
+    route: { path: "/cart", params: {}, query: {} },
+    components,
+    modules,
+  });
+
+  const window = new Window({ url: "http://localhost/cart" });
+  window.document.body.innerHTML = `<div id="__resux">${rendered.html}</div>`;
+  Object.assign(globalThis, {
+    document: window.document,
+    window,
+    location: window.location,
+    history: window.history,
+    scrollTo: () => undefined,
+    __RESUX__: rendered.payload,
+    __RESUX_INSTALLED__: false,
+    __RESUX_GLOBAL_STATE_REFS__: new Map(),
+    __RESUX_GLOBAL_STATE_SNAPSHOTS__: new Map(),
+  });
+  await import(runtimeUrl);
+
+  const bootstrapFile = path.join(tempDir, "bootstrap.mjs");
+  await writeFile(bootstrapFile, getResumeBootstrapSource({ eventNames: ["click"], runtimeSrc: runtimeUrl }), "utf8");
+  await import(`${pathToFileURL(bootstrapFile).href}?t=${Date.now()}`);
+
+  // Read before yielding to the event loop: anything here happened during the bootstrap, not at load.
+  const mountedRightAfterBootstrap = [...mounted];
+  const label = (id: string) => {
+    const span = window.document.querySelector(`#${id}-scope [data-rx-text]`);
+    return span ? (span.textContent ?? "") : "";
+  };
+  return { window, mounted, mountedRightAfterBootstrap, label };
+}
+
+describe("resumeAtLoad resumes every page scope, at the load event", () => {
+  it("mounts two page scopes with no interaction when the page opted in", async () => {
+    const page = await loadPage({ resumeAtLoad: true });
+    await waitFor(() => page.mounted.length === 2);
+    expect([...page.mounted].sort()).toEqual(["cart-line", "cart-total"]);
+    await waitFor(() => page.label("line") === "mounted-line" && page.label("total") === "mounted-total");
+  }, 30000);
+
+  it("does not mount during the bootstrap import, only once the load event arrives", async () => {
+    const page = await loadPage({ resumeAtLoad: true });
+    // The bootstrap registers a load listener; it must not resume the page on the way in.
+    expect(page.mountedRightAfterBootstrap).toEqual([]);
+    await waitFor(() => page.mounted.length === 2);
+    expect([...page.mounted].sort()).toEqual(["cart-line", "cart-total"]);
+  }, 30000);
+
+  it("mounts neither scope when the page did not opt in", async () => {
+    const page = await loadPage(undefined);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(page.mounted).toEqual([]);
+    expect(page.label("line")).toBe("server-line");
+    expect(page.label("total")).toBe("server-total");
+  }, 30000);
+});

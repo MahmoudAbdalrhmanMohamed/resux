@@ -114,6 +114,24 @@ if (createPkg.dependencies?.resuxjs !== `^${pkg.version}`) {
   fail(`create-resuxjs must depend on resuxjs ^${pkg.version}`);
 }
 
+// JSON keeps the last of two identical keys, so a duplicated script silently replaces the other one: a gate can vanish
+// while the file still parses and still looks right. The parser cannot see that, so read the raw text.
+const rawPackage = await readFile(resolve(root, "package.json"), "utf8");
+const packageLines = rawPackage.split("\n");
+const scriptsStart = packageLines.findIndex((line) => line.trimStart().startsWith('"scripts": {'));
+if (scriptsStart === -1) fail("package.json has no scripts object");
+const scriptNames = [];
+for (let index = scriptsStart + 1; index < packageLines.length; index += 1) {
+  const line = packageLines[index];
+  if (/^ {2}\}/.test(line)) break;
+  const declared = /^ {4}"([^"]+)":/.exec(line);
+  if (declared) scriptNames.push(declared[1]);
+}
+const duplicatedScripts = scriptNames.filter((name, index) => scriptNames.indexOf(name) !== index);
+if (duplicatedScripts.length > 0) {
+  fail(`package.json declares ${[...new Set(duplicatedScripts)].join(", ")} more than once in scripts`);
+}
+
 const expectedFiles = ["dist", "templates", "README.md"];
 for (const entry of expectedFiles) {
   if (!pkg.files?.includes(entry)) fail(`package files[] must include ${entry}`);

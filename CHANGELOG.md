@@ -4,6 +4,13 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [Unreleased]
+
+### Fixed
+
+- runtime: `useFetch` during SSR sends the visitor's `cookie` header to a same-origin `/api` route, so a page that reads the session while it renders paints the visitor's own data instead of the anonymous state. The header is added only when the call is the same origin as the page being rendered: a relative `/api` path, or an absolute URL whose origin is this request's origin, which is what a page that composes its API base from the request host produces. A caller's own `cookie` header wins, and a call to another origin still gets nothing. Authorization headers are not forwarded.
+- halal: the build and start warnings no longer say a modified Halal report is rejected when the report carries an unkeyed `sha256` checksum. Anyone who can write to the artifact can recompute that checksum, so it catches an accidental edit and nothing else. The warning now says what the checksum does, and names `RESUX_HALAL_REPORT_SIGNING_SECRET` as what rejects a modified report.
+
 ## [1.9.0] - 2026-12-09
 
 ### Fixed

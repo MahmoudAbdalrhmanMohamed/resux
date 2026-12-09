@@ -80,6 +80,25 @@ const cart = res.data.value?.cart || "none"
     expect(page).not.toContain("abc123");
   }, 120000);
 
+  // A page that composes its API base from the request host calls an absolute URL, and that call is the same
+  // request as the relative one: same origin, same visitor, same session.
+  it("forwards the visitor's cookie to an absolute URL on this page's own origin", async () => {
+    const origin = await buildApp({
+      pageScript: `<script setup>
+const headers = useRequestHeaders(["host"])
+const base = "http://" + (headers.host || "localhost")
+const res = await useFetch(base + "/api/cart")
+const cart = res.data.value?.cart || "none"
+</script>
+<template><main><p id="cart">{{ cart }}</p></main></template>`,
+    });
+
+    const page = await (await fetch(`${origin}/page`, { headers: { cookie: "nun-cart=abc123" } })).text();
+
+    expect(page).toContain("abc123");
+    expect(page).not.toContain(">none<");
+  }, 120000);
+
   it("does not forward the cookie to another origin", async () => {
     const seen: string[] = [];
     const elsewhere = await start((request, response) => {

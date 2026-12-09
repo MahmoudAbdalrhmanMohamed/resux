@@ -3453,12 +3453,15 @@ export function createServerSetupContext(
   requestHeaders: Record<string, string> = {}
 ): SetupContext {
   const apiURL = (url: string): string => resolveServerApiURL(url, route, runtimeConfig);
+  // The origin this render is being served from. A page that composes its API base from the request host calls an
+  // absolute URL, and that URL is the same-origin one whenever its origin is this one.
+  const pageOrigin = resolveServerOrigin(route, runtimeConfig);
   const fetchJson = async <T>(url: string, init?: ResuxFetchInit): Promise<T> => {
     const requestUrl = apiURL(url);
     const response = await serverApiFetch(
       url,
       requestUrl,
-      withVisitorCookie(url, prepareFetchInit(init), requestHeaders),
+      withVisitorCookie(url, prepareFetchInit(init), requestHeaders, pageOrigin),
     );
     if (!response.ok) {
       throw await createFetchError(requestUrl, response);
@@ -3826,8 +3829,9 @@ function withVisitorCookie(
   url: string,
   init: RequestInit | undefined,
   requestHeaders: Record<string, string>,
+  pageOrigin?: string,
 ): RequestInit | undefined {
-  if (!isInternalApiURL(url)) {
+  if (!isSameOriginApiURL(url, pageOrigin)) {
     return init;
   }
   const cookie = findRequestHeader(requestHeaders, "cookie");
@@ -3873,6 +3877,38 @@ function resolveServerApiURL(url: string, route: RouteContext, runtimeConfig: Ru
 
 function isInternalApiURL(url: string): boolean {
   return url === "/api" || url.startsWith("/api/");
+}
+
+/**
+ * A relative `/api` path is this server's own route. An absolute URL is one too when it resolves to the origin this
+ * render is served from, which is what a page that builds its API base from the request host produces. Anything
+ * else is another origin, where forwarding the visitor's cookie would be a leak rather than a session.
+ */
+function isSameOriginApiURL(url: string, pageOrigin?: string): boolean {
+  if (isInternalApiURL(url)) {
+    return true;
+  }
+  if (!pageOrigin) {
+    return false;
+  }
+  try {
+    const resolved = new URL(url, pageOrigin);
+    return resolved.origin === pageOrigin && isInternalApiURL(resolved.pathname);
+  } catch {
+    return false;
+  }
+}
+
+function resolveServerOrigin(route: RouteContext, runtimeConfig: RuntimeConfig): string | undefined {
+  const origin = route.origin ?? runtimeOrigin(runtimeConfig);
+  if (!origin) {
+    return undefined;
+  }
+  try {
+    return new URL(origin).origin;
+  } catch {
+    return undefined;
+  }
 }
 
 let warnedEmptyImageSource = false;

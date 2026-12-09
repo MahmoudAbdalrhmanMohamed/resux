@@ -441,7 +441,14 @@ export async function runResuxCli(args: string[]): Promise<void> {
 
     if (command === "build") {
       warnOnSymlinkedFramework(appRoot);
-      await enforceBuildGuard(appRoot, outDir);
+      // The guard needs to know whether this build targets a real deployment: a report served in production must be
+      // signed with a secret. The local default target keeps the warning, so a local build is not broken by this.
+      const halalDeployment = await resolveDeployment(appRoot, outDir, process.env);
+      await enforceBuildGuard(appRoot, outDir, {
+        deployTarget: halalDeployment.target,
+        deployReason: halalDeployment.reason,
+        deployTargetIsProduction: halalDeployment.isProductionDeployment,
+      });
       // Module-emitted public files are rebuilt from scratch, so a file whose module was removed does not survive the build.
       await rm(path.join(path.resolve(outDir), "public"), { recursive: true, force: true });
       await runTailwindBuild(appRoot, tailwind, true);
@@ -465,7 +472,13 @@ export async function runResuxCli(args: string[]): Promise<void> {
       // Last, after every pass that can rewrite the report: the artifact has to be one a start accepts.
       enforceBuildReportGuard(outDir);
     } else if (command === "compile") {
-      await enforceBuildGuard(appRoot, outDir);
+      // A compile writes the report a start reads, so it answers the same question a build does: is this a deployment.
+      const halalCompileDeployment = await resolveDeployment(appRoot, outDir, process.env);
+      await enforceBuildGuard(appRoot, outDir, {
+        deployTarget: halalCompileDeployment.target,
+        deployReason: halalCompileDeployment.reason,
+        deployTargetIsProduction: halalCompileDeployment.isProductionDeployment,
+      });
       await runTailwindBuild(appRoot, tailwind, true);
       const result = await runCompilerBuild(appRoot, outDir, {
         ...buildOptions,

@@ -54,9 +54,23 @@ export async function enforceDevGuard(appRoot: string, outDir: string): Promise<
   }
 }
 
+export interface HalalBuildGuardOptions {
+  /** The deploy target the build resolved to, when the caller knows it. */
+  deployTarget?: string;
+  /** Why that target was chosen, so a failure can say what made this build a production one. */
+  deployReason?: string;
+  /**
+   * True when the build targets a real deployment (a configured or detected provider) rather than the local default.
+   * A report served in production has to be signed with a secret: without one the artifact carries an unkeyed
+   * checksum, which anyone who can write to the deployed output can recompute.
+   */
+  deployTargetIsProduction?: boolean;
+}
+
 export async function enforceBuildGuard(
   appRoot: string,
   outDir: string,
+  options: HalalBuildGuardOptions = {},
 ): Promise<void> {
   if (!verifyCoreIntegrity(appRoot)) {
     console.error("[resux-halal-core] Framework integrity compromised.");
@@ -88,7 +102,15 @@ export async function enforceBuildGuard(
       );
       process.exit(1);
     }
-    // No secret and no authentication requirement: the report is written with a plain checksum.
+    if (options.deployTargetIsProduction) {
+      const target = options.deployTarget ? ` (${options.deployTarget})` : "";
+      const reason = options.deployReason ? ` Detected by: ${options.deployReason}.` : "";
+      console.error(
+        `\x1b[31m[resux-halal-core] Build failed: this build targets a deployment${target} and RESUX_HALAL_REPORT_SIGNING_SECRET is not configured, so the Halal report would be signed with an unauthenticated checksum.${reason} Anyone who can write to the deployed output can edit that report and recompute the checksum, so a report served in production must be signed with a secret. Set RESUX_HALAL_REPORT_SIGNING_SECRET (at least 32 characters) in your environment or .env file for the build, or build for the local default target if this is not a production build.\x1b[0m`,
+      );
+      process.exit(1);
+    }
+    // No secret, no authentication requirement and no deployment target: the report is written with a plain checksum.
     // A checksum can be verified by any later process, so start and preview still reject a report that
     // was modified after the build. An ephemeral HMAC secret cannot be verified by anything: it is gone
     // when the build ends, and a build signed that way was refused at start, which took a site down.

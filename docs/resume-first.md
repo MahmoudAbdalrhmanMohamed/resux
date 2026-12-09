@@ -149,10 +149,11 @@ The build warns when an island reads a browser global while it sets up, at the t
 and Vue does not repair a class or attribute mismatch in production. Read the global in `onMounted` instead, or mark the
 island `client-only`.
 
-The props an island is rendered with on the server are the props the browser hydrates with: the serialized
-`data-rx-vue-props` attribute is parsed and handed to the server renderer, so a `Date` arrives as the same ISO string on
-both sides, `Infinity` and `NaN` arrive as `null`, and a key whose value is `undefined` is absent. Rendering from the
-live object instead would serve one value and hydrate another.
+An island's props expression is evaluated once per render. The value it returns is serialized into
+`data-rx-vue-props`, and the server renderer is handed `JSON.parse` of that same serialization, so the attribute and the
+server render cannot disagree even when the expression is not constant. A `Date` arrives as the same ISO string on both
+sides, `Infinity` and `NaN` arrive as `null`, and a key whose value is `undefined` is absent. Evaluating the expression
+twice, or rendering from the live object, would serve one value and hydrate another.
 
 If the server build cannot compile the islands, the build still succeeds: it warns, naming every island, then serves
 every island client-only, which is what happened before server rendering existed. The warning is the only signal that

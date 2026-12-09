@@ -7850,23 +7850,43 @@ function inferImageMimeTypeFromSource(src: string): string | undefined {
   return resuxImageMimeType(extension);
 }
 
-function renderVueIslandMarkup(
+interface ResolvedVueIsland {
+  name: string;
+  trigger: ClientEnhancementTrigger;
+  clientOnly: boolean;
+  /** The attribute value the browser parses out of data-rx-vue-props, and the value the server renders from. */
+  serializedProps: string;
+}
+
+// Everything an island needs is resolved once per render. Resolving the props expression twice would let a
+// non-deterministic expression give the attribute one value and the server renderer another, which is the mismatch
+// this path exists to prevent.
+function resolveVueIsland(
   node: ElementTemplateNode,
   context: RenderTemplateContext,
   locals: Record<string, unknown>,
+): ResolvedVueIsland {
+  return {
+    name: resolveVueIslandName(node, context, locals),
+    trigger: resolveVueIslandTrigger(node, context, locals),
+    clientOnly: isVueIslandClientOnly(node),
+    serializedProps: JSON.stringify(resolveVueIslandProps(node, context, locals)),
+  };
+}
+
+function renderVueIslandMarkup(
+  island: ResolvedVueIsland,
+  context: RenderTemplateContext,
   fallbackHtml: string,
   renderedHtml?: string,
 ): string {
-  const name = resolveVueIslandName(node, context, locals);
-  const props = resolveVueIslandProps(node, context, locals);
-  const trigger = resolveVueIslandTrigger(node, context, locals);
-  if (trigger === "interaction" && fallbackHtml.trim().length === 0) {
+  if (island.trigger === "interaction" && fallbackHtml.trim().length === 0) {
     throw new Error(
       '<VueIsland trigger="interaction"> requires server-rendered fallback children so the first interaction has a reachable target.',
     );
   }
   const scopeAttr = context.styleScopeId ? ` ${context.styleScopeId}=""` : "";
-  const open = `<div${scopeAttr} data-rx-vue-island="${escapeAttribute(name)}" data-rx-vue-trigger="${escapeAttribute(trigger)}" data-rx-vue-props="${escapeAttribute(JSON.stringify(props))}"`;
+  const open = `<div${scopeAttr} data-rx-vue-island="${escapeAttribute(island.name)}" data-rx-vue-trigger="${escapeAttribute(island.trigger)}" data-rx-vue-props="${escapeAttribute(island.serializedProps)}"`;
   if (renderedHtml === undefined) {
     return `${open}>${fallbackHtml}</div>`;
   }
@@ -7889,23 +7909,21 @@ function isVueIslandClientOnly(node: ElementTemplateNode): boolean {
 // the click target before the island exists, so they must stay visible), when this build has no renderer for it, and
 // when the render throws: a page must not fail because an island could not be rendered ahead of time.
 async function renderVueIslandOnServer(
-  node: ElementTemplateNode,
   context: RenderTemplateContext,
-  locals: Record<string, unknown>,
+  island: ResolvedVueIsland,
 ): Promise<string | undefined> {
-  if (isVueIslandClientOnly(node)) return undefined;
-  const name = resolveVueIslandName(node, context, locals);
-  const render = context.vueIslandRenderers?.[name];
+  if (island.clientOnly) return undefined;
+  const render = context.vueIslandRenderers?.[island.name];
   if (!render) return undefined;
-  if (resolveVueIslandTrigger(node, context, locals) === "interaction") return undefined;
-  // The browser hydrates from JSON.parse of the serialized attribute, so the server renders from exactly that value.
-  // Without this a Date, Infinity or NaN reaches the two renders as different values and the markup silently differs.
-  const props = JSON.parse(JSON.stringify(resolveVueIslandProps(node, context, locals))) as Record<string, unknown>;
+  if (island.trigger === "interaction") return undefined;
+  // The browser hydrates from JSON.parse of the serialized attribute, so the server renders from that same parse:
+  // a Date, Infinity, NaN or a key whose value is undefined reaches the two renders as the same value.
+  const props = JSON.parse(island.serializedProps) as Record<string, unknown>;
   try {
     return await render(props);
   } catch (error) {
     console.warn(
-      `[resux] <VueIsland name="${name}"> could not be rendered on the server and is served client-only: ${error instanceof Error ? error.message : String(error)}. Mark it client-only to silence this.`,
+      `[resux] <VueIsland name="${island.name}"> could not be rendered on the server and is served client-only: ${error instanceof Error ? error.message : String(error)}. Mark it client-only to silence this.`,
     );
     return undefined;
   }
@@ -7916,10 +7934,10 @@ function renderVueIsland(
   context: RenderTemplateContext,
   locals: Record<string, unknown>
 ): string {
+  const island = resolveVueIsland(node, context, locals);
   return renderVueIslandMarkup(
-    node,
+    island,
     context,
-    locals,
     renderTemplateNodes(node.children, context, locals),
   );
 }
@@ -7936,7 +7954,8 @@ async function renderVueIslandAsync(
     renderComponent,
     locals,
   );
-  return renderVueIslandMarkup(node, context, locals, fallbackHtml, await renderVueIslandOnServer(node, context, locals));
+  const island = resolveVueIsland(node, context, locals);
+  return renderVueIslandMarkup(island, context, fallbackHtml, await renderVueIslandOnServer(context, island));
 }
 
 function appendStyleScopeAttribute(attrs: string[], styleScopeId?: string): void {

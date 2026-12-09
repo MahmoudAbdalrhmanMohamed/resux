@@ -14,7 +14,7 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 ### Note
 
 - The island's markup is 4-10% of the page on the fixture (raw 5,254 -> 5,586 bytes on `/props`, 5,318 -> 5,695 on `/children`, 5,357 -> 6,022 on `/two`; gzip -9 2,029 -> 2,160, 2,060 -> 2,194, 2,029 -> 2,164). Pages without an island are byte-identical after hash normalisation.
-- `vue/server-renderer` is already a dependency of `vue`, so server rendering adds nothing to install. The built runtime adds 81 bytes raw to the client runtime (the loader removing the fallback template) and 10,288 bytes to the packed tarball (1,416,664 -> 1,426,952).
+- `vue/server-renderer` is already a dependency of `vue`, so server rendering adds nothing to install. The built runtime adds 81 bytes raw to the client runtime (the loader removing the fallback template) and 11,444 bytes to the packed tarball (1,420,481 -> 1,431,925).
 - Children of a server-rendered island are fallback-only: they are kept beside the container in an inert `template` and never reach the island's slot. Real slot content is a separate decision and is not implemented.
 
 ## [1.8.8] - 2026-12-09

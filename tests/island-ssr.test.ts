@@ -67,6 +67,31 @@ describe("island server rendering", () => {
     expect(Object.keys(received ?? {})).toEqual(["when", "big", "nan", "keep"]);
   });
 
+  it("evaluates the props expression once, so the attribute and the renderer cannot disagree", async () => {
+    // A props expression that is not a constant would otherwise give the attribute one value and the renderer another.
+    let received: Record<string, unknown> | undefined;
+    const page = defineComponent({
+      id: "p1", name: "Page", file: "Page.vue", handlers: [],
+      template: [{
+        type: "element", tag: "VueIsland", events: [], children: [],
+        attrs: [
+          { name: "name", kind: "static", value: "Widget" },
+          { name: "props", kind: "dynamic", value: "next()" },
+        ],
+      }] as TemplateNode[],
+      async script() {
+        let n = 0;
+        const next = () => ({ n: ++n });
+        return { next };
+      },
+    });
+    const html = await render(page, { Widget: async (props) => { received = props; return `<div class="widget"></div>`; } });
+    const attr = /data-rx-vue-props="([^"]*)"/.exec(html)?.[1] ?? "";
+    const browser = JSON.parse(attr.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&"));
+    expect(received).toEqual(browser);
+    expect(received).toEqual({ n: 1 });
+  });
+
   it("keeps the children fallback-only, inert and beside the container, never inside it", async () => {
     const html = await render(islandPage([], fallbackChild), { Widget: widget });
     const container = /<div[^>]*data-rx-vue-island[^>]*>([\s\S]*?)<\/div>/.exec(html)?.[1] ?? "";
@@ -136,6 +161,11 @@ describe("island browser global guard", () => {
     expect(reads(`const { location, history } = props`)).toEqual([]);
     expect(reads(`function go(window: number) { return window }`)).toEqual([]);
     expect(reads(`const d: Document = document; const w = d.defaultView`)).toEqual(["document"]);
+  });
+
+  it("does not flag a local that is read back, even when it is named after a global", () => {
+    expect(reads(`const location = useRoute().path\nconst here = location`)).toEqual([]);
+    expect(reads(`const window = { innerWidth: 1 }\nconst w = window`)).toEqual([]);
   });
 
   it("does not flag a property or a binding that merely shares the name", () => {

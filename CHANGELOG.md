@@ -4,6 +4,22 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [1.8.4] - 2026-12-09
+
+Patch release. In the browser build, `resuxjs/runtime` now resolves to the same shared client runtime as the bare `resuxjs` entry, and that runtime exports the reactivity, routing, config, error, device and i18n helpers a browser module imports.
+
+### Fixed
+
+- compiler: a browser module that imported a setup composable from `resuxjs/runtime` bundled a second copy of the server runtime into its page chunk, 3,810 bytes raw / 1,392 gzip larger than the same module importing the root entry, and then threw `useState() is only available while executing a Resux component setup` on the first click. Both specifiers now resolve to the content-hashed client runtime, and the two builds emit byte-identical page chunks. (#450)
+- compiler: a browser module that imports a name the client runtime does not export now fails the build with the file and the name, instead of leaving the browser to throw `does not provide an export named` on load. (#450)
+- runtime: the client runtime now also exports `useRoute`, `useRouter`, `useRuntimeConfig`, `useError`, `createError`, `showError`, `clearError`, `useDevice`, `navigateTo`, `useI18n`, `useLocalePath` and `useSwitchLocalePath`, so a browser module can import them from either specifier. In the browser they are setup-scoped: `useRoute()` outside a Resux component setup throws the same error `useState` throws, while the server's `useRoute()` works in server data. `navigateTo` keeps two meanings, because the compiler still rewrites a client middleware's `navigateTo` to `defineClientRouteRedirect`. `readBody`, `setHeader` and `abortNavigation` stay server-only and fail the build from either specifier. (#451)
+
+### Note
+
+- Both specifiers resolve to the shared client runtime in the browser build, so `resuxjs/runtime` no longer costs a page chunk the server runtime. `resuxjs/runtime` is still the import path for server modules, where it resolves to the full server runtime. (#450)
+- The client runtime now exports `ref`, `computed`, `reactive`, `readonly`, `watch`, `watchEffect`, `nextTick`, `unref`, `toRef`, `toRefs`, `isRef` and `isReactive`, so a browser module can import them from either specifier. The implementations were already in the chunk; the export statement adds 95 bytes raw / 59 gzip to the shared client runtime. (#450)
+- The routing, config, error, device and i18n exports add a further 499 bytes raw / 113 gzip. Both figures were measured on the shared `runtime-client-<hash>.mjs` chunk of the showcase app's client build, raw as emitted and gzip at level 9 (`node:zlib` `gzipSync(bytes, { level: 9 })`): 182,259 bytes raw / 57,096 gzip before #450, 182,354 / 57,155 after it, and 182,853 / 57,268 after #451. (#450, #451)
+
 ## [1.8.3] - 2026-12-09
 
 Patch release. Resux's public `Ref` and `ComputedRef` types now carry Vue's own ref brand, so a project that type-checks its templates with `vue-tsc` reads a ref's value instead of the wrapper. No runtime change: the built JavaScript is byte-identical, and no bytes were added.

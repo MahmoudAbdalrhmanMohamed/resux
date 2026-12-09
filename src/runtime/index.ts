@@ -8036,7 +8036,6 @@ function resolveResuxLoadingIndicatorOptions(
   height: number;
   duration: number;
   throttle: number;
-  estimatedProgress: "default" | "custom";
 } {
   const props = collectComponentProps(node, context.scope, locals);
   const color = normalizeLoadingColor(props.color, loadingIndicatorDefaults.color);
@@ -8051,8 +8050,6 @@ function resolveResuxLoadingIndicatorOptions(
     height: normalizeLoadingNumber(props.height, loadingIndicatorDefaults.height, 1),
     duration: normalizeLoadingNumber(props.duration, loadingIndicatorDefaults.duration, 1),
     throttle: normalizeLoadingNumber(props.throttle, loadingIndicatorDefaults.throttle, 0),
-    estimatedProgress:
-      typeof props.estimatedProgress === "function" ? "custom" : "default",
   };
 }
 
@@ -8093,7 +8090,6 @@ function renderResuxLoadingIndicatorMarkup(
     height: number;
     duration: number;
     throttle: number;
-    estimatedProgress: "default" | "custom";
   },
   slotHtml: string,
 ): string {
@@ -8113,7 +8109,6 @@ function renderResuxLoadingIndicatorMarkup(
     `aria-busy="false"`,
     `data-duration="${options.duration}"`,
     `data-throttle="${options.throttle}"`,
-    `data-estimated-progress="${options.estimatedProgress}"`,
     `style="${escapeAttribute(styleParts.join("; "))}"`,
   ];
 

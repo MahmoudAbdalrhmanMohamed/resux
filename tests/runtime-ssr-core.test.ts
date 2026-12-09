@@ -583,6 +583,9 @@ describe("runtime SSR", () => {
     expect(result.html).toContain("--resux-loader-color: #22c55e");
     expect(result.html).toContain("--resux-loader-error-color: #ef4444");
     expect(result.html).toContain("<strong>Please wait</strong>");
+    // estimatedProgress took a function, and a function cannot cross to the browser, so the attribute it emitted
+    // described a prop that never drove anything. The prop is gone rather than advertised.
+    expect(result.html).not.toContain("data-estimated-progress");
   });
 
   it("normalizes dynamic class and style values", async () => {

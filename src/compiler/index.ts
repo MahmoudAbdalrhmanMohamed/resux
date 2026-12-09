@@ -4252,10 +4252,7 @@ function isObjectTemplateRefBinding(factory: string, property: string): boolean 
  * instead of leaving a page that quietly ignores what it declared.
  */
 function assertPageMetaIsNotExported(statement: ts.Statement, sourceFile: ts.SourceFile, file: string): void {
-  const expression = ts.isExportAssignment(statement)
-    ? statement.expression
-    : undefined;
-  const call = expression && ts.isCallExpression(expression) ? expression : undefined;
+  const call = ts.isExportAssignment(statement) ? unwrapPageMetaCall(statement.expression) : undefined;
   const callee = call && ts.isIdentifier(call.expression) ? call.expression.text : undefined;
   if (callee !== "definePageMeta") {
     return;
@@ -4265,6 +4262,20 @@ function assertPageMetaIsNotExported(statement: ts.Statement, sourceFile: ts.Sou
       + "exported call is never read, so the page would compile with no page meta and no error.",
     locationFromTsNode(file, sourceFile, statement),
   );
+}
+
+/** `(definePageMeta({...}))` and `definePageMeta({...}) satisfies X` reach the same call. */
+function unwrapPageMetaCall(expression: ts.Expression): ts.CallExpression | undefined {
+  let current = expression;
+  while (
+    ts.isParenthesizedExpression(current)
+    || ts.isSatisfiesExpression(current)
+    || ts.isAsExpression(current)
+    || ts.isNonNullExpression(current)
+  ) {
+    current = current.expression;
+  }
+  return ts.isCallExpression(current) ? current : undefined;
 }
 
 function isDefinePageMetaStatement(statement: ts.Statement): boolean {

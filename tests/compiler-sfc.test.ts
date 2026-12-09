@@ -528,6 +528,15 @@ export default definePageMeta({ title: "Post" })
     )).toThrow(/definePageMeta must be a bare statement, not exported/);
   });
 
+  it("refuses a parenthesized or satisfies-wrapped exported definePageMeta", () => {
+    for (const body of ['export default (definePageMeta({ title: "Post" }))', 'export default definePageMeta({ title: "Post" }) satisfies unknown']) {
+      expect(() => compileVueSource(
+        `<script setup>\n${body}\n</script>\n<template><h1>Post</h1></template>`,
+        { file: "WrappedMeta.vue", id: "m3", name: "WrappedMeta" }
+      )).toThrow(/definePageMeta must be a bare statement, not exported/);
+    }
+  });
+
   it("still reads a bare definePageMeta statement", () => {
     const component = compileVueSource(
       `<script setup>

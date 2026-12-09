@@ -105,6 +105,8 @@ type Loaded = {
   window: Window;
   mounted: Sink;
   mountedRightAfterBootstrap: Sink;
+  // What the page looked like at the instant the load event reached the window, read at capture so the
+  // bootstrap's own listener has not run yet.
   label: (id: string) => string;
 };
 
@@ -229,9 +231,10 @@ describe("resumeAtLoad resumes every page scope, at the load event", () => {
     await waitFor(() => page.label("line") === "mounted-line" && page.label("total") === "mounted-total");
   }, 30000);
 
-  it("does not mount during the bootstrap import, only once the load event arrives", async () => {
+  it("does not mount during the bootstrap import", async () => {
     const page = await loadPage({ resumeAtLoad: true });
-    // The bootstrap registers a load listener; it must not resume the page on the way in.
+    // Whatever path runs later, the bootstrap itself must not resume the page on the way in. In happy-dom
+    // the document is already complete by this point, so the mount that follows comes from the shortcut.
     expect(page.mountedRightAfterBootstrap).toEqual([]);
     await waitFor(() => page.mounted.length === 2);
     expect([...page.mounted].sort()).toEqual(["cart-line", "cart-total"]);
@@ -250,6 +253,19 @@ describe("resumeAtLoad resumes every page scope, at the load event", () => {
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(page.mounted).toEqual([]);
     expect(page.label("line")).toBe("server-line");
+  }, 30000);
+
+  // The path a real browser takes: the bootstrap runs while the document is still loading, so it registers a
+  // listener and waits. happy-dom finishes its own document before the bootstrap is imported, so the event
+  // here is dispatched by the test; that proves the registration and that the resume happens on the event
+  // and not before it, not that a browser fires load.
+  it("waits for the load event when the document is still loading, then mounts both scopes", async () => {
+    const page = await loadPage({ resumeAtLoad: true }, { readyState: "loading" });
+    expect(page.mounted).toEqual([]);
+    page.window.dispatchEvent(new page.window.Event("load"));
+    await waitFor(() => page.mounted.length === 2);
+    expect([...page.mounted].sort()).toEqual(["cart-line", "cart-total"]);
+    await waitFor(() => page.label("line") === "mounted-line" && page.label("total") === "mounted-total");
   }, 30000);
 
   it("mounts neither scope when the page did not opt in", async () => {

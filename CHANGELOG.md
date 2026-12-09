@@ -4,6 +4,19 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [1.8.7] - 2026-12-09
+
+Patch release. Content-hashed island CSS under `/__resux/assets/` is now served immutable instead of `no-store`, so a repeat visitor stops refetching it on every navigation.
+
+### Fixed
+
+- cli: the preview and dev static server applied the immutable rule only to `/__resux/runtime/` and `/__resux/chunks/`, so hashed island CSS in `/__resux/assets/` was served `no-store` while the hashed JS chunks beside it were cached for a year. `/__resux/assets/` now takes the same `assetMaxAge` rule, in the generated nitro config, in `templates/default/nitro.config.ts`, and in the upgrade of an existing `nitro.config.ts`. Measured on a real server with headless Chrome, two rounds over two pages: the header goes from `200 no-store` to `public, max-age=31536000, immutable`, and the stylesheet's repeat-visit transfer size drops from 346 B per navigation to 0. `main.css` and `lab.css` are not in that folder and stay `no-store`. (#463)
+- compiler: an immutable header is only safe for a hashed name, so the client build now fails if any file under `client/assets` has no 8-character hash in its name, or was not written by the bundler. A real build with `assetFileNames` mutated to drop the hash exits 1 and names the unhashed file. (#463)
+
+### Note
+
+- An existing project picks up the new rule the next time the CLI runs `prepare` on it, which rewrites `nitro.config.ts`. Until then it keeps its current config and the old header. (#463)
+
 ## [1.8.6] - 2026-12-09
 
 Patch release. An app that uses `resuxjs/ui` no longer gets a `[resux-safety]` warning about the design-token map that module publishes.

@@ -224,7 +224,9 @@ async function importGeneratedRuntime(): Promise<{
   const runtimeFile = path.join(root, "runtime-client.mjs");
   await writeFile(
     runtimeFile,
-    `${getClientRuntimeSource()}\nexport { effect, reactive, ref, toRefs, watch, nextTick };\n`,
+    // The runtime exports ref, reactive, toRefs, watch and nextTick itself; only effect needs re-exporting
+    // here, and a second export of a name the runtime already exports is a module syntax error.
+    `${getClientRuntimeSource()}\nexport { effect };\n`,
     "utf8",
   );
 

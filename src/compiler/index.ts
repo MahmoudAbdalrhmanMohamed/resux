@@ -5090,7 +5090,10 @@ function scanRuntimeConfigForSecrets(config: Record<string, unknown>, halalConfi
     // set). The name matches "TOKEN" but it holds theme values, so that one path, and only while it is an object,
     // skips the key-name check. Its children are still scanned by name and by value, and the same name anywhere
     // else, or holding a string, is still reported.
-    const isUiDesignTokens = pathLabel === "ui.tokens" && isPlainObject(value);
+    const isUiDesignTokens = pathLabel === "ui.tokens"
+      && value !== null
+      && typeof value === "object"
+      && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
     if (keyName !== null && !isUiDesignTokens) {
       const upperKey = keyName.toUpperCase();
       if (unsafeKeys.some(unsafe => upperKey.includes(unsafe))) {

@@ -787,7 +787,8 @@ function collectPatches(nodes, scope, locals, patches, styleScopeId, scopeId, mo
           attr: "data-rx-teleport-" + attr.name,
           value: attr.name === "to"
             ? normalizeClientTeleportPatchTarget(value)
-            : (isClientTeleportBooleanEnabled(value) ? "true" : "")
+            // null, not "": an empty string is a value now, so the marker has to say "absent" explicitly.
+            : (isClientTeleportBooleanEnabled(value) ? "true" : null)
         });
       }
     } else if (normalizeTransitionBoundaryTagName(node.tag) === "transition" || normalizeTransitionBoundaryTagName(node.tag) === "transition-group") {
@@ -811,10 +812,10 @@ function collectPatches(nodes, scope, locals, patches, styleScopeId, scopeId, mo
         if (attr.kind === "dynamic" && attr.bindingId) {
           const attrName = nativeAttributeName(node, attr.name);
           const attrValue = evaluateExpression(attr.value, scope, locals);
-          patches.push({ type: "attr", id: attr.bindingId, attr: attrName, value: stringifyAttributeValue(attrName, attrValue) });
+          patches.push({ type: "attr", id: attr.bindingId, attr: attrName, value: attrValue == null ? null : stringifyAttributeValue(attrName, attrValue) });
           if (attrName === "ref") {
             const refText = typeof attrValue === "string" ? attrValue.trim() : "";
-            patches.push({ type: "attr", id: attr.bindingId, attr: "data-rx-ref", value: refText ? scopeId + ":" + refText : "" });
+            patches.push({ type: "attr", id: attr.bindingId, attr: "data-rx-ref", value: refText ? scopeId + ":" + refText : null });
           }
         }
       }

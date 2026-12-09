@@ -4043,6 +4043,8 @@ function analyzeScript(script: string, file: string, inlineHandlers: GeneratedHa
       continue;
     }
 
+    assertPageMetaIsNotExported(statement, sourceFile, file);
+
     body.push(text);
 
     if (ts.isFunctionDeclaration(statement) && statement.name) {
@@ -4242,6 +4244,38 @@ function isObjectTemplateRefBinding(factory: string, property: string): boolean 
     return property === "locale" || property === "dir";
   }
   return ["data", "pending", "error", "value"].includes(property);
+}
+
+/**
+ * `export default definePageMeta({...})` reads like a declaration and does nothing: the compiler only reads a bare
+ * `definePageMeta({...})` statement, so the page would compile with no meta at all and no complaint. Name the fix
+ * instead of leaving a page that quietly ignores what it declared.
+ */
+function assertPageMetaIsNotExported(statement: ts.Statement, sourceFile: ts.SourceFile, file: string): void {
+  const call = ts.isExportAssignment(statement) ? unwrapPageMetaCall(statement.expression) : undefined;
+  const callee = call && ts.isIdentifier(call.expression) ? call.expression.text : undefined;
+  if (callee !== "definePageMeta") {
+    return;
+  }
+  throw new ResuxCompileError(
+    "definePageMeta must be a bare statement, not exported: write `definePageMeta({...})` on its own line. An "
+      + "exported call is never read, so the page would compile with no page meta and no error.",
+    locationFromTsNode(file, sourceFile, statement),
+  );
+}
+
+/** `(definePageMeta({...}))` and `definePageMeta({...}) satisfies X` reach the same call. */
+function unwrapPageMetaCall(expression: ts.Expression): ts.CallExpression | undefined {
+  let current = expression;
+  while (
+    ts.isParenthesizedExpression(current)
+    || ts.isSatisfiesExpression(current)
+    || ts.isAsExpression(current)
+    || ts.isNonNullExpression(current)
+  ) {
+    current = current.expression;
+  }
+  return ts.isCallExpression(current) ? current : undefined;
 }
 
 function isDefinePageMetaStatement(statement: ts.Statement): boolean {

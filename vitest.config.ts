@@ -13,7 +13,9 @@ export default defineConfig({
       { find: "resuxjs/halal", replacement: path.resolve(rootDir, "src/halal-core/index.ts") },
       { find: "resuxjs/i18n", replacement: path.resolve(rootDir, "src/i18n/index.ts") },
       { find: "resuxjs/reactivity", replacement: path.resolve(rootDir, "src/reactivity/index.ts") },
-      { find: "resuxjs/runtime", replacement: path.resolve(rootDir, "src/runtime/index.ts") },
+      // Exact, so a runtime subpath (resuxjs/runtime/snapshot-csp) resolves through the package exports map the way a
+      // consumer resolves it, instead of being rewritten to a path under this file.
+      { find: /^resuxjs\/runtime$/, replacement: path.resolve(rootDir, "src/runtime/index.ts") },
       { find: "resuxjs/compiler", replacement: path.resolve(rootDir, "src/compiler/adapter.ts") }
     ]
   },

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { collectEmittedAssetNames, findUnhashedClientAssets } from "../src/compiler/hashed-assets.js";
@@ -30,6 +30,34 @@ describe("hashed client assets", () => {
     const dir = await assetsDir(["StyledIsland-gah1-khz.css", "bg-gradient.css"]);
     const bad = await findUnhashedClientAssets(dir, ["assets/StyledIsland-gah1-khz.css"]);
     expect(bad).toEqual(["bg-gradient.css"]);
+  });
+
+  it("treats a directory that does not exist as nothing to check", async () => {
+    const dir = path.join(await mkdtemp(path.join(os.tmpdir(), "resux-hashed-assets-")), "no-client-assets");
+    expect(await findUnhashedClientAssets(dir, [])).toEqual([]);
+  });
+
+  it("fails when the assets path is a file rather than a directory", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "resux-hashed-assets-"));
+    const file = path.join(dir, "not-a-directory");
+    await writeFile(file, "x");
+    await expect(findUnhashedClientAssets(file, [])).rejects.toThrow(/could not read/);
+  });
+
+  // Root ignores file modes, and Windows has none, so the mode-based case only means something as a normal user.
+  const canMakeUnreadable = process.platform !== "win32" && (process.getuid?.() ?? 0) !== 0;
+
+  it.skipIf(!canMakeUnreadable)("refuses to pass a subtree it cannot read instead of skipping it", async () => {
+    const dir = await assetsDir(["StyledIsland-gah1-khz.css", "nested/Inner-Zx81QwEr.css"]);
+    const locked = path.join(dir, "nested");
+    await chmod(locked, 0o000);
+    try {
+      await expect(
+        findUnhashedClientAssets(dir, ["assets/StyledIsland-gah1-khz.css", "assets/nested/Inner-Zx81QwEr.css"]),
+      ).rejects.toThrow(/could not read nested/);
+    } finally {
+      await chmod(locked, 0o755);
+    }
   });
 
   it("reads asset names out of one or several bundler results", () => {

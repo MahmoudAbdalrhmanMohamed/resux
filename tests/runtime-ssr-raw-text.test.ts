@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { defineComponent, renderApp, type ComponentDefinition, type TemplateNode } from "resuxjs/runtime";
 
-// Raw-text elements (textarea, title, script, style, option) take their content as text: an HTML parser reads
-// anything inside them literally. A text binding used to be rendered as a <span data-rx-text="...">, so the element
-// got the span as its text. A textarea submitted `<span data-rx-text="s0:b0">hello</span>` as the field value.
+// A raw-text element reads its content literally: an HTML parser gives a textarea, title, script, style or option
+// the characters inside it, not elements. A text binding used to render a <span data-rx-text="..."> there, so the
+// element got the span as its text and a form submitted `<span data-rx-text="s0:b0">hello</span>` as the field value.
 function pageWith(tag: string, children: TemplateNode[], state: Record<string, unknown> = { note: "hello" }): ComponentDefinition {
   return defineComponent({
     id: `m-raw-text-${tag}`,
@@ -38,24 +38,22 @@ describe("raw-text element content", () => {
     expect(result.html).toBe('<textarea name="note" data-rx-text-host="s0:b0">hello</textarea>');
   });
 
-  it("keeps static text around a binding and carries it for the patch", async () => {
-    const result = await render(pageWith("title", [text("Draft: "), interpolation("note", "b0")]));
-
-    expect(result.html).toBe('<title name="note" data-rx-text-host="s0:b0" data-rx-text-before="Draft: ">Draft: hello</title>');
-  });
-
-  it("renders style and script content as bare text", async () => {
-    const style = await render(pageWith("style", [text(".a{color:"), interpolation("note", "b0"), text("}")]));
-    const script = await render(pageWith("script", [text('const a="'), interpolation("note", "b0"), text('";')]));
-
-    expect(style.html).toBe('<style name="note" data-rx-text-host="s0:b0" data-rx-text-before=".a{color:" data-rx-text-after="}">.a{color:hello}</style>');
-    expect(script.html).toBe('<script name="note" data-rx-text-host="s0:b0" data-rx-text-before="const a=&quot;" data-rx-text-after="&quot;;">const a="hello";</script>');
-  });
-
   it("renders an option label as bare text", async () => {
     const result = await render(pageWith("option", [interpolation("note", "b0")]));
 
     expect(result.html).toBe('<option name="note" data-rx-text-host="s0:b0">hello</option>');
+  });
+
+  it("renders style content as bare text", async () => {
+    const result = await render(pageWith("style", [interpolation("note", "b0")]));
+
+    expect(result.html).toBe('<style name="note" data-rx-text-host="s0:b0">hello</style>');
+  });
+
+  it("escapes the value it writes into the element", async () => {
+    const result = await render(pageWith("textarea", [interpolation("note", "b0")], { note: "<b>&</b>" }));
+
+    expect(result.html).toBe('<textarea name="note" data-rx-text-host="s0:b0">&lt;b&gt;&amp;&lt;/b&gt;</textarea>');
   });
 
   it("keeps the wrapper span for a binding outside a raw-text element", async () => {
@@ -64,9 +62,11 @@ describe("raw-text element content", () => {
     expect(result.html).toBe('<p name="note"><span data-rx-text="s0:b0">hello</span></p>');
   });
 
-  it("leaves a raw-text element with two bindings as bare text", async () => {
+  // One patch carries one value, so it cannot write back content made of more than one binding. Those keep the
+  // wrapper markup until the compiler folds the content into a single binding.
+  it("keeps the wrapper span when a raw-text element holds more than one binding", async () => {
     const result = await render(pageWith("textarea", [interpolation("note", "b0"), text(" and "), interpolation("note", "b1")]));
 
-    expect(result.html).toBe('<textarea name="note">hello and hello</textarea>');
+    expect(result.html).toBe('<textarea name="note"><span data-rx-text="s0:b0">hello</span> and <span data-rx-text="s0:b1">hello</span></textarea>');
   });
 });

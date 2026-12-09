@@ -39,24 +39,14 @@ function normalizeClientTransitionTag(value) {
   return candidate;
 }
 
-// Elements the HTML parser reads as text: a text binding cannot be wrapped in a span inside them, so the element
-// carries the binding itself and a patch rewrites its text. Mirrors the server renderer.
+// A raw-text element reads its content literally, so a text binding cannot be wrapped in a span inside it. The
+// binding goes on the element and a patch rewrites its text. Mirrors the server renderer.
 const RAW_TEXT_CONTENT_TAGS = ["textarea", "title", "script", "style", "option"];
 
 function renderRawTextContent(nodes, scope, locals) {
-  let bindings = 0;
-  for (const node of nodes) {
-    if (node.type === "interpolation") bindings += 1;
-    else if (node.type !== "text") return null;
-  }
-  if (!bindings) return null;
-  const html = nodes.map((node) => node.type === "text"
-    ? escapeHtml(node.value)
-    : escapeHtml(stringifyValue(evaluateExpression(node.expression, scope, locals)))).join("");
-  if (bindings > 1) return { html };
-  const index = nodes.findIndex((node) => node.type === "interpolation");
-  const staticText = (slice) => slice.map((node) => node.value).join("");
-  return { html, bindingId: nodes[index].bindingId, before: staticText(nodes.slice(0, index)), after: staticText(nodes.slice(index + 1)) };
+  const binding = nodes.length === 1 ? nodes[0] : null;
+  if (!binding || binding.type !== "interpolation") return null;
+  return { bindingId: binding.bindingId, html: escapeHtml(stringifyValue(evaluateExpression(binding.expression, scope, locals))) };
 }
 
 function renderElement(node, scope, locals, styleScopeId, scopeId, moduleId) {
@@ -237,17 +227,16 @@ function renderElement(node, scope, locals, styleScopeId, scopeId, moduleId) {
     attrs.push(styleScopeId + '=""');
   }
   const rawText = RAW_TEXT_CONTENT_TAGS.indexOf(tag) >= 0 ? renderRawTextContent(node.children, scope, locals) : null;
-  if (rawText && rawText.bindingId) {
-    attrs.push('data-rx-text-host="' + scopeId + ":" + rawText.bindingId + '"');
-    if (rawText.before) attrs.push('data-rx-text-before="' + escapeAttribute(rawText.before) + '"');
-    if (rawText.after) attrs.push('data-rx-text-after="' + escapeAttribute(rawText.after) + '"');
-  }
+  if (rawText) attrs.push('data-rx-text-host="' + scopeId + ":" + rawText.bindingId + '"');
   const attrText = attrs.length ? " " + attrs.join(" ") : "";
-  const children = node.html
-    ? sanitizeHtml(evaluateExpression(node.html.expression, scope, locals))
-    : rawText
-      ? rawText.html
-      : node.children.map((child) => renderNode(child, scope, locals, styleScopeId, scopeId, moduleId)).join("");
+  let children;
+  if (node.html) {
+    children = sanitizeHtml(evaluateExpression(node.html.expression, scope, locals));
+  } else if (rawText) {
+    children = rawText.html;
+  } else {
+    children = node.children.map((child) => renderNode(child, scope, locals, styleScopeId, scopeId, moduleId)).join("");
+  }
   return "<" + tag + attrText + ">" + (tag === "select" ? markSelectedOption(children, attrText) : children) + "</" + tag + ">";
 }
 

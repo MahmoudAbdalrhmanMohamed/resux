@@ -5192,75 +5192,45 @@ function applyActiveLinkAttributes(
   }
 }
 
-// Elements whose content the HTML parser reads as text: whatever is written inside them stays literal, so a text
-// binding cannot be wrapped in a <span>. A textarea submits that wrapper markup as its value and a title shows it in
-// the tab. For these the binding is written on the element itself and a patch replaces the element's text.
+// A raw-text element reads its content literally, so a text binding cannot be wrapped in a span inside it: a
+// textarea submits that markup as its value and a title shows it in the tab. The binding goes on the element instead
+// and the patch rewrites the element's text. Only a single binding can be written back over the whole content, so
+// any other content there keeps the wrapper span.
 const RAW_TEXT_CONTENT_TAGS = new Set(["textarea", "title", "script", "style", "option"]);
 
 interface RawTextContent {
   html: string;
-  bindingId?: string;
-  before?: string;
-  after?: string;
+  bindingId: string;
 }
 
-// The content of a raw-text element, with the binding moved onto the element. Static text around a single binding
-// rides in two attributes the patch concatenates back on. Two or more bindings have no single value a patch could
-// write over the whole content, so the element keeps no binding and the patch updates nothing there.
 function renderRawTextContent(
   nodes: TemplateNode[],
   context: RenderTemplateContext,
   locals: Record<string, unknown>,
-): RawTextContent | null {
-  if (!nodes.every((node) => node.type === "text" || node.type === "interpolation")) {
-    return null;
+): RawTextContent | undefined {
+  const binding = nodes.length === 1 ? nodes[0] : undefined;
+  if (!binding || binding.type !== "interpolation") {
+    return undefined;
   }
-  const bindings = nodes.filter((node): node is InterpolationTemplateNode => node.type === "interpolation");
-  if (bindings.length === 0) {
-    return null;
-  }
-  const render = (node: TemplateNode) => node.type === "text"
-    ? escapeHtml(node.value)
-    : node.type === "interpolation"
-      ? escapeHtml(stringifyValue(evaluateExpression(node.expression, context.scope, locals)))
-      : "";
-  const html = nodes.map(render).join("");
-  if (bindings.length > 1) {
-    return { html };
-  }
-  const index = nodes.findIndex((node) => node.type === "interpolation");
-  const staticText = (slice: TemplateNode[]) => slice.map((node) => (node as TextTemplateNode).value).join("");
-  return { html, bindingId: bindings[0].bindingId, before: staticText(nodes.slice(0, index)), after: staticText(nodes.slice(index + 1)) };
-}
-
-function rawTextAttributes(rawText: RawTextContent, scopeId: string): string[] {
-  if (!rawText.bindingId) {
-    return [];
-  }
-  const attrs = [`data-rx-text-host="${scopeId}:${rawText.bindingId}"`];
-  if (rawText.before) {
-    attrs.push(`data-rx-text-before="${escapeAttribute(rawText.before)}"`);
-  }
-  if (rawText.after) {
-    attrs.push(`data-rx-text-after="${escapeAttribute(rawText.after)}"`);
-  }
-  return attrs;
+  const value = stringifyValue(evaluateExpression(binding.expression, context.scope, locals));
+  return { bindingId: binding.bindingId, html: escapeHtml(value) };
 }
 
 function renderNativeElement(node: ElementTemplateNode, context: RenderTemplateContext, locals: Record<string, unknown>): string {
   const attrs = collectNativeElementAttributes(node, context, locals);
   applyActiveLinkAttributes(node, context, locals, attrs);
   const tag = nativeElementTag(node);
-  const rawText = RAW_TEXT_CONTENT_TAGS.has(tag) ? renderRawTextContent(node.children, context, locals) : null;
-  if (rawText) {
-    attrs.push(...rawTextAttributes(rawText, context.scopeId));
+  const rawText = RAW_TEXT_CONTENT_TAGS.has(tag) ? renderRawTextContent(node.children, context, locals) : undefined;
+  let children: string;
+  if (node.html) {
+    children = sanitizeHtml(evaluateExpression(node.html.expression, context.scope, locals));
+  } else if (rawText) {
+    attrs.push(`data-rx-text-host="${context.scopeId}:${rawText.bindingId}"`);
+    children = rawText.html;
+  } else {
+    children = renderTemplateNodes(node.children, context, locals);
   }
   const attrText = attrs.length > 0 ? ` ${attrs.join(" ")}` : "";
-  const children = node.html
-    ? sanitizeHtml(evaluateExpression(node.html.expression, context.scope, locals))
-    : rawText
-      ? rawText.html
-      : renderTemplateNodes(node.children, context, locals);
   return `<${tag}${attrText}>${tag === "select" ? markSelectedOption(children, attrText) : children}${closingTag(tag)}`;
 }
 
@@ -5536,16 +5506,17 @@ async function renderNativeElementAsync(
   const attrs = collectNativeElementAttributes(node, context, locals);
   applyActiveLinkAttributes(node, context, locals, attrs);
   const tag = nativeElementTag(node);
-  const rawText = RAW_TEXT_CONTENT_TAGS.has(tag) ? renderRawTextContent(node.children, context, locals) : null;
-  if (rawText) {
-    attrs.push(...rawTextAttributes(rawText, context.scopeId));
+  const rawText = RAW_TEXT_CONTENT_TAGS.has(tag) ? renderRawTextContent(node.children, context, locals) : undefined;
+  let children: string;
+  if (node.html) {
+    children = sanitizeHtml(evaluateExpression(node.html.expression, context.scope, locals));
+  } else if (rawText) {
+    attrs.push(`data-rx-text-host="${context.scopeId}:${rawText.bindingId}"`);
+    children = rawText.html;
+  } else {
+    children = await renderTemplateNodesAsync(node.children, context, renderComponent, locals);
   }
   const attrText = attrs.length > 0 ? ` ${attrs.join(" ")}` : "";
-  const children = node.html
-    ? sanitizeHtml(evaluateExpression(node.html.expression, context.scope, locals))
-    : rawText
-      ? rawText.html
-      : await renderTemplateNodesAsync(node.children, context, renderComponent, locals);
   return `<${tag}${attrText}>${tag === "select" ? markSelectedOption(children, attrText) : children}${closingTag(tag)}`;
 }
 

@@ -1218,8 +1218,7 @@ function splitStyleDeclarations(text) {
 function patchFallthroughAttribute(element, attr, markerName, value) {
   const previous = element.getAttribute(markerName) || "";
   // "false" is absent only for a boolean attribute name; for everything else it is the value, as on the server.
-  const isFalse = value === false || value === "false";
-  const next = value == null || (isFalse && BOOLEAN_ATTRIBUTES.has(String(attr).toLowerCase())) ? "" : String(value);
+  const next = value == null || isFalseBooleanAttributeValue(attr, value) ? "" : String(value);
   // Work on the attribute text and take out the last occurrence only, so a parent value that repeats something the
   // child's root has of its own (class "c", color: red) leaves the child's own in place, like the server render.
   if (attr === "class") {

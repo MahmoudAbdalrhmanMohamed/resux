@@ -158,4 +158,42 @@ describe("a boolean attribute reads the strings that spell its state", () => {
     const values = out.find((entry) => entry.name === "values")?.detail ?? "";
     expect(values).toBe('[null,"",null,null]');
   }, 60000);
+
+  it("server and client read 'FALSE', ' false ' and 'False' as the same false", async () => {
+    const { html } = await renderPage(
+      [{
+        type: "element",
+        tag: "button",
+        events: [],
+        children: [{ type: "text", value: "x" }],
+        attrs: [
+          { kind: "dynamic", name: "disabled", value: "a.value", bindingId: "b1" },
+          { kind: "dynamic", name: "readonly", value: "b.value", bindingId: "b2" },
+          { kind: "dynamic", name: "required", value: "c.value", bindingId: "b3" },
+        ],
+      }] as unknown as TemplateNode[],
+      { a: "FALSE", b: " false ", c: "False" },
+    );
+    expect(attr(html, "disabled")).toBeNull();
+    expect(attr(html, "readonly")).toBeNull();
+    expect(attr(html, "required")).toBeNull();
+
+    const out = await runClientEngineProbe(`
+      const node = { type: "element", tag: "button", events: [], children: [], attrs: [
+        { kind: "dynamic", name: "disabled", value: "a.value", bindingId: "b1" },
+        { kind: "dynamic", name: "required", value: "c.value", bindingId: "b3" },
+      ] };
+      const patches = [];
+      collectPatches([node], {}, { a: { value: "FALSE" }, c: { value: "False" } }, patches, undefined, "s0", "m0");
+      t("values", true, JSON.stringify(patches.map((patch) => patch.value)));`);
+    const values = out.find((entry) => entry.name === "values")?.detail ?? "";
+    expect(values).toBe("[null,null]");
+  }, 60000);
+
+  it("client: the image passthrough drops a false boolean string and keeps a false aria", async () => {
+    const out = await runClientEngineProbe(`
+      t("attrs", true, JSON.stringify(collectClientImageAttrs({ ariaHidden: false, hidden: "false", dataOpen: false, srcset: "" })));`);
+    const attrs = out.find((entry) => entry.name === "attrs")?.detail ?? "";
+    expect(attrs).toBe('{"aria-hidden":"false","data-open":"false","srcset":""}');
+  }, 60000);
 });

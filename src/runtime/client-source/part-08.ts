@@ -136,7 +136,7 @@ function renderElement(node, scope, locals, styleScopeId, scopeId, moduleId) {
       if (attr.bindingId) attrs.push('data-rx-attr-' + attr.bindingId + '="' + scopeId + ':' + attr.bindingId + '"');
       const value = evaluateExpression(attr.value, scope, locals);
       // False is absent only for a boolean attribute, exactly as the server render and the patch stream treat it.
-      if (value !== null && value !== undefined && !(value === false && BOOLEAN_ATTRIBUTES.has(String(attr.name).toLowerCase()))) {
+      if (value !== null && value !== undefined && !isFalseBooleanAttributeValue(attr.name, value)) {
         attrs.push(attr.name + '="' + escapeAttribute(stringifyAttributeValue(attr.name, value)) + '"');
       }
     }
@@ -196,7 +196,7 @@ function renderElement(node, scope, locals, styleScopeId, scopeId, moduleId) {
         resolvedRef = value.trim();
       }
       const isViewTransitionAttr = attrName === "data-view-transition" || attrName === "view-transition";
-      if (value !== null && value !== undefined && (value !== false || isViewTransitionAttr || !BOOLEAN_ATTRIBUTES.has(String(attrName).toLowerCase()))) {
+      if (value !== null && value !== undefined && (!isFalseBooleanAttributeValue(attrName, value) || isViewTransitionAttr)) {
         attrs.push(attrName + '="' + escapeAttribute(stringifyAttributeValue(attrName, value)) + '"');
       }
     }
@@ -1304,16 +1304,8 @@ function collectClientImageAttrs(props) {
     if (rawValue === undefined || rawValue === null) {
       continue;
     }
-    const attrName = /^(aria|data)[A-Z]/.test(name)
-      ? name.replace(/[A-Z]/g, (char) => "-" + char.toLowerCase())
-      : name === "className"
-        ? "class"
-        : name === "referrerPolicy"
-          ? "referrerpolicy"
-          : name === "crossOrigin"
-            ? "crossorigin"
-            : name;
-    if (rawValue === false && BOOLEAN_ATTRIBUTES.has(String(attrName).toLowerCase())) {
+    const attrName = attributeNameForProp(name);
+    if (isFalseBooleanAttributeValue(attrName, rawValue)) {
       continue;
     }
     attrs[attrName] = stringifyAttributeValue(attrName, rawValue);

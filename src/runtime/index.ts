@@ -9798,8 +9798,11 @@ function collectPatches(
             type: "attr",
             id: attr.bindingId,
             attr: attrName,
-            // nullish is absent; stringifyAttributeValue turns null into "", which is a value now.
-            value: attrValue == null ? null : stringifyAttributeValue(attrName, attrValue)
+            // nullish is absent; stringifyAttributeValue turns null into "", which is a value now. A boolean name also
+            // reads the string that spells its state, so "false" is absent there and the client never has to compare.
+            value: attrValue == null || isFalseBooleanAttributeValue(attrName, attrValue)
+              ? null
+              : stringifyAttributeValue(attrName, attrValue)
           });
           if (attrName === "ref") {
             const refText = typeof attrValue === "string" ? attrValue.trim() : "";
@@ -10419,6 +10422,17 @@ export function getClientRuntimeSource(options: ClientRuntimeSourceOptions = {})
     JSON.stringify([...unsafeTransitionContainerTags]),
     clientRuntimePart08,
     `const BOOLEAN_ATTRIBUTES=new Set(${JSON.stringify([...BOOLEAN_ATTRIBUTES])});`,
+    `function isBooleanAttribute(name) { return BOOLEAN_ATTRIBUTES.has(String(name).toLowerCase()); }`,
+    `function isFalseBooleanAttributeValue(name, value) {`
+      + ` if (!isBooleanAttribute(name)) return false;`
+      + ` if (value === false) return true;`
+      + ` return typeof value === "string" && value.trim().toLowerCase() === "false"; }`,
+    `function attributeNameForProp(name) {`
+      + ` if (/^(aria|data)[A-Z]/.test(name)) return name.replace(/[A-Z]/g, (char) => "-" + char.toLowerCase());`
+      + ` if (name === "className") return "class";`
+      + ` if (name === "referrerPolicy") return "referrerpolicy";`
+      + ` if (name === "crossOrigin") return "crossorigin";`
+      + ` return name; }`,
     clientRuntimePart09,
     clientRuntimeMediaSharedExports,
   ].join("");

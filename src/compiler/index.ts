@@ -1270,6 +1270,17 @@ async function buildClientAssets(
   // The stylesheet files each Vue island's own module imports, by island name. An island's scoped styles are not in
   // the page's CSS and its client module never imports them, so without this record the page cannot emit them and the
   // island renders unstyled until something else happens to load that file.
+  type BundleChunk = { type: string; isEntry?: boolean; name?: string; fileName: string; code?: string; moduleIds?: string[]; modules?: Record<string, unknown>; imports?: string[] };
+  type BundleState = {
+    emittedCssAssets: Set<string>;
+    referencedCssAssets: Set<string>;
+    chunkReferenceText: string[];
+    chunkCssByFile: Map<string, string[]>;
+    chunkImportsByFile: Map<string, string[]>;
+    emittedEntries: Record<string, string>;
+    islandEntryFiles: Record<string, string>;
+    dependencyChunks: Record<string, { sha256: string }>;
+  };
   const emittedIslandCss: Record<string, string[]> = {};
   // The island entry chunk file names and each chunk's own imported CSS plus its static imports, read in the bundle hook
   // and used after it to record each island's CSS closure.
@@ -1288,6 +1299,16 @@ async function buildClientAssets(
   // scan reads this to tell dependency code from code the project wrote. The origin comes from the bundler's own
   // module list for each chunk, not from a file path in the output.
   const dependencyChunks: Record<string, { sha256: string }> = {};
+  const bundleState: BundleState = {
+    emittedCssAssets,
+    referencedCssAssets,
+    chunkReferenceText,
+    chunkCssByFile,
+    chunkImportsByFile,
+    emittedEntries,
+    islandEntryFiles,
+    dependencyChunks,
+  };
 
   for (const component of components) {
     input[`handlers/${component.id}`] = path.join(inputRoot, "handlers", `${component.id}.mjs`);
@@ -1349,36 +1370,43 @@ async function buildClientAssets(
         {
           name: "resux:record-hashed-entries",
           generateBundle(_options: unknown, bundle: Record<string, { type: string; isEntry?: boolean; name?: string; fileName: string; code?: string; moduleIds?: string[]; modules?: Record<string, unknown> }>) {
-            const recordBundleOutput = (bundle: Record<string, { type: string; isEntry?: boolean; name?: string; fileName: string; code?: string; moduleIds?: string[]; modules?: Record<string, unknown>; imports?: string[] }>) => {
-              for (const chunk of Object.values(bundle)) {
-                if (chunk.type === "asset" && typeof chunk.fileName === "string" && chunk.fileName.endsWith(".css")) {
-                  emittedCssAssets.add(chunk.fileName);
-                }
-                if (chunk.type === "chunk") {
-                  const chunkCss = (chunk as { viteMetadata?: { importedCss?: Set<string> } }).viteMetadata?.importedCss;
-                  chunkCssByFile.set(chunk.fileName, Array.from(chunkCss ?? []));
-                  const chunkImports = (chunk as { imports?: string[] }).imports;
-                  chunkImportsByFile.set(chunk.fileName, Array.from(chunkImports ?? []));
-                  const imported = (chunk as { viteMetadata?: { importedCss?: Set<string> } }).viteMetadata?.importedCss;
-                  for (const file of imported ?? []) referencedCssAssets.add(file);
-                  for (const id of chunk.moduleIds ?? Object.keys(chunk.modules ?? {})) chunkReferenceText.push(id);
-                  if (typeof chunk.code === "string") chunkReferenceText.push(chunk.code);
-                }
-                if (chunk.type === "chunk" && chunk.isEntry && chunk.name && chunk.name !== "runtime-client") {
-                  emittedEntries[chunk.name] = `/__resux/${chunk.fileName}`;
-                  if (chunk.name.startsWith("vue-islands/")) {
-                    islandEntryFiles[chunk.name.slice("vue-islands/".length)] = chunk.fileName;
-                  }
-                }
-                if (chunk.type === "chunk" && typeof chunk.code === "string") {
-                  const moduleIds = chunk.moduleIds ?? Object.keys(chunk.modules ?? {});
-                  if (isDependencyOnlyChunk(moduleIds)) {
-                    dependencyChunks[chunk.fileName] = { sha256: createHash("sha256").update(chunk.code).digest("hex") };
-                  }
-                }
+            const recordCssAsset = (chunk: BundleChunk, state: BundleState) => {
+              if (chunk.type === "asset" && chunk.fileName.endsWith(".css")) {
+                state.emittedCssAssets.add(chunk.fileName);
               }
             };
-            recordBundleOutput(bundle);
+            const recordChunkCss = (chunk: BundleChunk, state: BundleState) => {
+              const imported = (chunk as { viteMetadata?: { importedCss?: Set<string> } }).viteMetadata?.importedCss;
+              state.chunkCssByFile.set(chunk.fileName, Array.from(imported ?? []));
+              state.chunkImportsByFile.set(chunk.fileName, Array.from((chunk as { imports?: string[] }).imports ?? []));
+              for (const file of imported ?? []) state.referencedCssAssets.add(file);
+              for (const id of chunk.moduleIds ?? Object.keys(chunk.modules ?? {})) state.chunkReferenceText.push(id);
+              if (typeof chunk.code === "string") state.chunkReferenceText.push(chunk.code);
+            };
+            const recordEntry = (chunk: BundleChunk, state: BundleState) => {
+              if (!chunk.isEntry || !chunk.name || chunk.name === "runtime-client") return;
+              state.emittedEntries[chunk.name] = `/__resux/${chunk.fileName}`;
+              if (chunk.name.startsWith("vue-islands/")) {
+                state.islandEntryFiles[chunk.name.slice("vue-islands/".length)] = chunk.fileName;
+              }
+            };
+            const recordDependencyChunk = (chunk: BundleChunk, state: BundleState) => {
+              if (typeof chunk.code !== "string") return;
+              const moduleIds = chunk.moduleIds ?? Object.keys(chunk.modules ?? {});
+              if (isDependencyOnlyChunk(moduleIds)) {
+                state.dependencyChunks[chunk.fileName] = { sha256: createHash("sha256").update(chunk.code).digest("hex") };
+              }
+            };
+            const recordBundleOutput = (bundle: Record<string, BundleChunk>, state: BundleState) => {
+              for (const chunk of Object.values(bundle)) {
+                recordCssAsset(chunk, state);
+                if (chunk.type !== "chunk") continue;
+                recordChunkCss(chunk, state);
+                recordEntry(chunk, state);
+                recordDependencyChunk(chunk, state);
+              }
+            };
+            recordBundleOutput(bundle, bundleState);
           }
         },
         ...(contributions?.vitePlugins ?? [])

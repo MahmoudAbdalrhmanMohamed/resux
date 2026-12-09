@@ -9,13 +9,18 @@ import {
   enforcePreviewGuard,
   enforceProductionServerGuard,
 } from "../src/halal-core/enforce.js";
-import { generateReportChecksum } from "../src/halal-core/report/signReport.js";
+import { generateReportChecksum, generateReportSignature } from "../src/halal-core/report/signReport.js";
+import {
+  UNSCANNED_MARKER_FILE,
+  writeUnscannedMarker,
+} from "../src/halal-core/report/unscannedMarker.js";
 
 // The CLI start path (`resux start`, `resux preview`) and the programmatic handler used to disagree: a build
 // made without RESUX_HALAL_REPORT_SIGNING_SECRET was refused at cold start by the CLI, which took every route
 // down with a platform error, while the same artifact served fine through the handler. These tests pin the
-// answer for one artifact and one environment to be the same on both paths, and pin that the guard still
-// refuses a report that was modified after the build.
+// answer for one artifact and one environment to be the same on both paths, and pin the shape that makes the
+// guard safe to keep: the only thing that may make it tolerant is a named decision by the operator, never a
+// property of the artifact under inspection.
 
 class ExitCalled extends Error {
   constructor(public code: unknown) {
@@ -24,6 +29,7 @@ class ExitCalled extends Error {
 }
 
 const SECRET = "resux-parity-report-secret-at-least-32-characters";
+const OPT_IN = "RESUX_HALAL_ALLOW_UNVERIFIABLE_REPORT";
 
 describe("the Halal report guard answers the same at start as at build", () => {
   let tempDir: string;
@@ -35,20 +41,28 @@ describe("the Halal report guard answers the same at start as at build", () => {
   const logged = (spy: { mock: { calls: unknown[][] } }) =>
     spy.mock.calls.map((call) => String(call[0])).join("\n");
 
+  const reportBody = (overrides: Record<string, unknown>) => ({
+    status: "allowed",
+    riskLevel: "low",
+    categories: [],
+    confidence: 1,
+    reasons: [],
+    matchedFiles: [],
+    matchedSnippets: [],
+    recommendedAction: "None",
+    createdDate: new Date().toISOString(),
+    ...overrides,
+  });
+
   const writeSignedReport = async (overrides: Record<string, unknown>) => {
-    const report = {
-      status: "allowed",
-      riskLevel: "low",
-      categories: [],
-      confidence: 1,
-      reasons: [],
-      matchedFiles: [],
-      matchedSnippets: [],
-      recommendedAction: "None",
-      createdDate: new Date().toISOString(),
-      ...overrides,
-    };
+    const report = reportBody(overrides);
     await writeFile(reportPath(), JSON.stringify({ ...report, signature: generateReportChecksum(report) }), "utf8");
+  };
+
+  // A report the build made with a secret: nothing in a process without that secret can check it either way.
+  const writeHmacReport = async (overrides: Record<string, unknown>) => {
+    const report = reportBody(overrides);
+    await writeFile(reportPath(), JSON.stringify({ ...report, signature: generateReportSignature(report, SECRET) }), "utf8");
   };
 
   const editReport = async (mutate: (report: Record<string, unknown>) => void) => {
@@ -63,6 +77,7 @@ describe("the Halal report guard answers the same at start as at build", () => {
     await mkdir(outDir, { recursive: true });
     delete process.env.RESUX_HALAL_REPORT_SIGNING_SECRET;
     delete process.env.RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED;
+    delete process.env[OPT_IN];
     vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.spyOn(console, "error").mockImplementation(() => {});
     vi.spyOn(process, "exit").mockImplementation(((code: number) => {
@@ -103,16 +118,17 @@ describe("the Halal report guard answers the same at start as at build", () => {
     expect(errors).toContain("RESUX_HALAL_REPORT_SIGNING_SECRET");
   });
 
-  it("refuses an unauthenticated report when start has a secret, and names the variable to set", async () => {
+  it("refuses an unauthenticated report when start has a secret, and says the report is not authenticated", async () => {
     await enforceBuildGuard(tempDir, outDir);
     process.env.RESUX_HALAL_REPORT_SIGNING_SECRET = SECRET;
 
     expect(() => enforcePreviewGuard(outDir)).toThrow(ExitCalled);
     const errors = logged(vi.mocked(console.error));
-    expect(errors).toContain("made without RESUX_HALAL_REPORT_SIGNING_SECRET");
-    expect(errors).toContain("unauthenticated checksum");
+    expect(errors).toContain("The report is not authenticated");
+    expect(errors).toContain("plain sha256 checksum");
     expect(errors).toContain("RESUX_HALAL_REPORT_SIGNING_SECRET");
-    expect(errors).toContain("for the build and for start");
+    // A checksum report is not a report "signed with a different secret": nothing was signed at all.
+    expect(errors).not.toContain("signed with a different");
   });
 
   it("serves an authenticated report signed with the same secret, without the unauthenticated warning", async () => {
@@ -137,7 +153,6 @@ describe("the Halal report guard answers the same at start as at build", () => {
     expect(errors).toContain("Build failed");
     expect(errors).toContain("instead of at process start");
   });
-
 
   it("reads the require-authenticated flag the same way everywhere and fails closed", async () => {
     await enforceBuildGuard(tempDir, outDir); // checksum report: not authenticated
@@ -198,5 +213,92 @@ describe("the Halal report guard answers the same at start as at build", () => {
   it("passes the build guard on the artifact the build just wrote", async () => {
     await enforceBuildGuard(tempDir, outDir);
     expect(() => enforceBuildReportGuard(outDir)).not.toThrow();
+  });
+
+  // Deleting the report is the cheapest way past a verdict, so a missing report is never tolerated silently.
+  it("refuses a missing report that no build recorded as never scanned", () => {
+    expect(() => enforcePreviewGuard(outDir)).toThrow(ExitCalled);
+    expect(() => enforceProductionServerGuard(outDir)).toThrow(ExitCalled);
+    const errors = logged(vi.mocked(console.error));
+    expect(errors).toContain("report file is missing");
+    expect(errors).toContain("removed after the build");
+  });
+
+  it("serves an artifact that records it was never scanned, and says no policy check was made", async () => {
+    await writeUnscannedMarker(outDir, "buildProject (build)");
+
+    expect(() => enforcePreviewGuard(outDir)).not.toThrow();
+    expect(() => enforceProductionServerGuard(outDir)).not.toThrow();
+
+    const warnings = logged(vi.mocked(console.warn));
+    expect(warnings).toContain("never scanned");
+    expect(warnings).toContain(UNSCANNED_MARKER_FILE);
+    expect(vi.mocked(console.error)).not.toHaveBeenCalled();
+  });
+
+  it("refuses a never-scanned artifact when this process authenticates reports", async () => {
+    await writeUnscannedMarker(outDir, "buildProject (build)");
+    process.env.RESUX_HALAL_REPORT_SIGNING_SECRET = SECRET;
+
+    expect(() => enforcePreviewGuard(outDir)).toThrow(ExitCalled);
+    const errors = logged(vi.mocked(console.error));
+    expect(errors).toContain(UNSCANNED_MARKER_FILE);
+    expect(errors).toContain("never ran the Halal report pass");
+  });
+
+  it("refuses a missing report when the build's markdown sibling is still there", async () => {
+    await writeUnscannedMarker(outDir, "buildProject (build)");
+    await writeFile(path.join(outDir, "halal-report.md"), "# ResuxJS Halal Core Security Report\n", "utf8");
+
+    expect(() => enforcePreviewGuard(outDir)).toThrow(ExitCalled);
+    expect(logged(vi.mocked(console.error))).toContain("removed after the build");
+  });
+
+  // An HMAC report with no secret available is unverifiable, not tampered with. That is the outage case, and
+  // the escape hatch is a person deciding to serve something nothing can check, by name.
+  it("refuses an HMAC report this process has no secret for, and names the opt-in", async () => {
+    await writeHmacReport({ status: "allowed" });
+
+    expect(() => enforcePreviewGuard(outDir)).toThrow(ExitCalled);
+    const errors = logged(vi.mocked(console.error));
+    expect(errors).toContain("signed with an HMAC");
+    expect(errors).toContain(`${OPT_IN}=true`);
+    expect(errors).not.toContain("modified after the build");
+  });
+
+  it("serves an unverifiable HMAC report only when the operator opts in with the word true", async () => {
+    await writeHmacReport({ status: "allowed" });
+
+    for (const value of ["1", "yes", "typo", ""]) {
+      process.env[OPT_IN] = value;
+      expect(() => enforcePreviewGuard(outDir), `opt-in=${JSON.stringify(value)}`).toThrow(ExitCalled);
+    }
+
+    process.env[OPT_IN] = "TRUE";
+    expect(() => enforcePreviewGuard(outDir)).not.toThrow();
+    expect(() => enforceProductionServerGuard(outDir)).not.toThrow();
+    const warnings = logged(vi.mocked(console.warn));
+    expect(warnings).toContain("cannot be verified");
+    expect(warnings).toContain(OPT_IN);
+  });
+
+  it("does not let the opt-in excuse a checksum report that was modified", async () => {
+    await enforceBuildGuard(tempDir, outDir);
+    await editReport((report) => {
+      report.recommendedAction = "None, edited after the build";
+    });
+    process.env[OPT_IN] = "true";
+
+    expect(() => enforcePreviewGuard(outDir)).toThrow(ExitCalled);
+    expect(logged(vi.mocked(console.error))).toContain("modified after the build");
+  });
+
+  it("refuses a blocked report even when nothing here can check its signature, or the opt-in is set", async () => {
+    await writeHmacReport({ status: "blocked", reasons: ["policy"] });
+    process.env[OPT_IN] = "true";
+
+    expect(() => enforcePreviewGuard(outDir)).toThrow(ExitCalled);
+    expect(() => enforceProductionServerGuard(outDir)).toThrow(ExitCalled);
+    expect(logged(vi.mocked(console.error))).toContain("blocked");
   });
 });

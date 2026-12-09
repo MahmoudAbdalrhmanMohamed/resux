@@ -17,6 +17,7 @@ import type { ResuxHooks } from "../core/hooks.js";
 import { ResuxModuleContainer, type ResuxModuleContext as CoreResuxModuleContext, type ResuxModuleContributions } from "../core/module-container.js";
 import { buildLocalePath, normalizeI18nRuntimeConfig, type ResuxI18nRuntimeConfig } from "../i18n/shared.js";
 import { withResuxKitContext } from "../kit/index.js";
+import { writeUnscannedMarker } from "../halal-core/report/unscannedMarker.js";
 import { DEFAULT_CUSTOM_COLLECTIONS_DIR } from "../icons/constants.js";
 import { resolveIconSync } from "../icons/resolver.js";
 import type { ResuxIconsConfig } from "../icons/types.js";
@@ -846,6 +847,12 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
     }
 
     await hooks.callHook("build:done", { appRoot: absoluteRoot, outDir: absoluteOut, mode });
+    // A production artifact this path built without a Halal report records that it was never scanned, so a start
+    // or preview can tell that apart from an artifact whose report was removed. `resux build` writes the report
+    // before it compiles, so it never gets here; a dev build is not an artifact anyone serves from.
+    if (buildOptions.vite !== "dev" && !existsSync(path.join(absoluteOut, "halal-report.json"))) {
+      writeUnscannedMarker(absoluteOut, `buildProject (${mode})`);
+    }
     return {
       appRoot: absoluteRoot,
       outDir: absoluteOut,

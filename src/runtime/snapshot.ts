@@ -81,16 +81,35 @@ function escapeJsonForScript(json: string): string {
  * after the document is parsed but a module can run after paint, and this has to finish before paint to be worth
  * anything. Nothing is attached to any element, and the only listener is for a bfcache return.
  */
+/**
+ * The id of the payload element the boot script parses (`RESUX_PAYLOAD_DATA_ID` in resume.ts), written here because the
+ * program below is emitted as text and the reader works on the same document.
+ */
+const PAYLOAD_ELEMENT_ID = "__rx_payload";
+
 export function getStaticSnapshotSource(): string {
   return [
     '(function(){var e=document.getElementById("' + SNAPSHOT_JSON_ID + '");if(!e)return;var d;try{d=JSON.parse(e.textContent)}catch(_){return}',
     'if(!d||!d.e||d.v!==' + SNAPSHOT_FORMAT + ")return;",
+    // Seeds the state the runtime resumes with, and only a path that state already carries: this never invents state the
+    // component did not declare. A primitive state is left alone rather than walked into. The payload element is the copy
+    // the boot script parses, so writing it there is enough.
+    "function seed(sc,p,v){var pl=document.getElementById(\"" + PAYLOAD_ELEMENT_ID + "\"),o,st,k,i;if(!pl||!pl.textContent)return;",
+    "try{o=JSON.parse(pl.textContent)}catch(_){return}st=o&&o.scopes&&o.scopes[sc];if(!st||!st.state||typeof st.state!==\"object\")return;",
+    "p=p.split(\".\");k=st.state;for(i=0;i<p.length-1;i++){k=k[p[i]];if(!k||typeof k!=\"object\")return}",
+    "i=p[p.length-1];if(Array.isArray(k)||!Object.prototype.hasOwnProperty.call(k,i))return;var cur=k[i];if(cur&&typeof cur===\"object\")return;k[i]=v;try{pl.textContent=JSON.stringify(o)}catch(_){}}",
     "function r(){var c=Object.create(null);for(var i=0;i<d.e.length;i++){var s=d.e[i],v;if(!(s.k in c)){v=void 0;try{var w=localStorage.getItem(s.k);v=w===null?void 0:JSON.parse(w)}catch(_){}c[s.k]=v}v=c[s.k];",
     'var p=s.p.split("."),j;for(j=0;j<p.length;j++){if(v===null||typeof v!=="object"){v=void 0;break}v=v[p[j]]}',
-    'if(typeof v!=="string"&&typeof v!=="number"&&typeof v!=="boolean")continue;',
+    'if(v==null)continue;',
+    'if(typeof v!=="string"&&typeof v!=="number"&&typeof v!=="boolean"){console.warn("[resux] snapshot "+s.t+": "+s.k+" does not hold a string, number or boolean, so the server value stays");continue}',
     // One entry with a selector this document cannot parse costs only itself: without this guard the throw would end
     // the loop and leave every later entry on its server value.
-    'var t;try{t=document.querySelector(s.t)}catch(_){continue}if(t)t.textContent=String(v)}}',
+    'var t;try{t=document.querySelector(s.t)}catch(_){continue}if(!t)continue;',
+    // The value is written into the node the runtime patches, not into the target: a target that wraps a marked node
+    // would otherwise lose that node, and the runtime's re-query for the next patch would stop matching it. Both markers
+    // name a patchable node, so one lookup covers a text binding and a raw-text host alike.
+    'var h=t.querySelector("[data-rx-text],[data-rx-text-host]")||t,mk=h.getAttribute("data-rx-text")||h.getAttribute("data-rx-text-host"),str=String(v);',
+    'if(mk)seed(mk.split(":")[0],s.p,v);h.textContent=str}}',
     'r();addEventListener("pageshow",function(ev){if(ev.persisted)r()})})();',
   ].join("");
 }
@@ -129,12 +148,21 @@ export function getSnapshotCspHash(): string {
  */
 export type SnapshotTargetOwner = "island" | "text-binding" | "unchecked";
 
+/**
+ * The text-binding shapes the snapshot program cannot seed. A target that is, or contains, a single text binding whose
+ * content is text alone is seeded, so it is not reported at all: the program writes the existing text node and the
+ * state the page resumes with. These three are the shapes left over, and each is reported for its own reason.
+ */
+export type SnapshotTextBindingShape = "multiple-bindings" | "mixed-content";
+
 export interface SnapshotTargetConflict {
   /** The selector the page declared. */
   target: string;
   owner: SnapshotTargetOwner;
   /** The island's name, when the owner is an island. */
   island?: string;
+  /** Why the program cannot seed it, when the owner is a text binding. */
+  shape?: SnapshotTextBindingShape;
 }
 
 const TRAILING_ID = /(?:^|[\s>+~])(?:[A-Za-z][A-Za-z0-9-]*)?#([A-Za-z][A-Za-z0-9_-]*)$/;
@@ -245,17 +273,27 @@ function hasBindingAttribute(attributes: string): boolean {
     || readHtmlAttribute(attributes, "data-rx-text-host") !== undefined;
 }
 
-/** A binding inside the element's own subtree: writing textContent over it would drop the node the runtime patches. */
-function subtreeHasBinding(html: string, element: { name: string; end: number }): boolean {
+interface SnapshotHtmlElement {
+  name: string;
+  attributes: string;
+  end: number;
+}
+
+/** Every element in the target's own subtree that the runtime patches through a text binding, the target included. */
+function bindingElementsIn(html: string, element: SnapshotHtmlElement): SnapshotHtmlElement[] {
+  const found: SnapshotHtmlElement[] = [];
+  if (hasBindingAttribute(element.attributes)) {
+    found.push(element);
+  }
   if (VOID_ELEMENTS.has(element.name)) {
-    return false;
+    return found;
   }
   let depth = 1;
   let cursor = element.end;
   while (cursor < html.length) {
     const next = html.indexOf("<", cursor);
     if (next < 0) {
-      return false;
+      break;
     }
     TAG_AT.lastIndex = next;
     const match = TAG_AT.exec(html);
@@ -268,32 +306,154 @@ function subtreeHasBinding(html: string, element: { name: string; end: number })
       if (name === element.name) {
         depth -= 1;
         if (depth === 0) {
-          return false;
+          break;
         }
       }
       cursor = next + match[0].length;
       continue;
     }
-    if (hasBindingAttribute(match[3] ?? "")) {
-      return true;
+    const attributes = match[3] ?? "";
+    if (hasBindingAttribute(attributes)) {
+      found.push({ name, attributes, end: next + match[0].length });
     }
     if (!VOID_ELEMENTS.has(name) && !RAW_TEXT_ELEMENTS.has(name)) {
       depth += 1;
     }
     cursor = next + match[0].length;
   }
-  return false;
+  return found;
 }
 
 /**
- * Finds the declared targets that the runtime also owns: one inside a server-rendered island container, and one that
- * is, or contains, a `data-rx-text` binding node. The snapshot is for display values in static markup; a value the
- * runtime patches has to come from the state the runtime resumed with.
+ * Reads the JSON the page boots from: the payload element the boot script parses. The document assembly knows the
+ * payload before it is written into the body, so a caller that has it passes it in; otherwise the rendered HTML is
+ * searched, which is all a caller holding only the app markup can do.
+ */
+function readPayloadJson(html: string, payloadJson?: string): unknown {
+  if (payloadJson !== undefined) {
+    if (!payloadJson) {
+      return undefined;
+    }
+    try {
+      return JSON.parse(payloadJson);
+    } catch {
+      return undefined;
+    }
+  }
+  const marker = html.indexOf(`id="${PAYLOAD_ELEMENT_ID}"`);
+  if (marker < 0) {
+    return undefined;
+  }
+  const open = html.indexOf(">", marker);
+  const close = open < 0 ? -1 : html.indexOf("</script", open);
+  if (open < 0 || close < 0) {
+    return undefined;
+  }
+  try {
+    return JSON.parse(html.slice(open + 1, close));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether the state the page resumes with already carries the declared path in the scope its target belongs to. This is
+ * the difference between a snapshot that keeps updating and one that jumps back: the program seeds only a path that is
+ * already there, so a declaration naming a path the state does not have writes the value and then loses it at resume.
+ * `unknown` when the document carries no payload or the target carries no marker, which is not evidence of a problem.
+ */
+export function snapshotPathInResumedState(
+  html: string,
+  entry: SnapshotEntry,
+  element: SnapshotHtmlElement,
+  payloadJson?: string,
+): "present" | "absent" | "unknown" {
+  const marker = hasBindingAttribute(element.attributes)
+    ? readHtmlAttribute(element.attributes, "data-rx-text") ?? readHtmlAttribute(element.attributes, "data-rx-text-host")
+    : bindingElementsIn(html, element)
+      .map((binding) => readHtmlAttribute(binding.attributes, "data-rx-text") ?? readHtmlAttribute(binding.attributes, "data-rx-text-host"))
+      .find((value) => value !== undefined);
+  if (!marker) {
+    return "unknown";
+  }
+  const payload = readPayloadJson(html, payloadJson) as { scopes?: Record<string, { state?: unknown }> } | undefined;
+  const state = payload?.scopes?.[marker.split(":")[0]]?.state;
+  if (!state || typeof state !== "object") {
+    return "unknown";
+  }
+  // An empty state is not evidence that the path is wrong: it is a page whose values are hydrated elsewhere, which is
+  // the ordinary case on a rendered page, and the store's own cart is exactly that.
+  if (Object.keys(state as Record<string, unknown>).length === 0) {
+    return "unknown";
+  }
+  let cursor: unknown = state;
+  const parts = entry.path.split(".");
+  for (const part of parts.slice(0, -1)) {
+    if (cursor === null || typeof cursor !== "object") {
+      return "absent";
+    }
+    cursor = (cursor as Record<string, unknown>)[part];
+  }
+  const last = parts[parts.length - 1];
+  if (cursor === null || typeof cursor !== "object" || !Object.prototype.hasOwnProperty.call(cursor, last)) {
+    return "absent";
+  }
+  return "present";
+}
+
+/**
+ * Whether the program can seed this target. It seeds one binding node, so a target with a single binding whose content
+ * is text alone is seeded and needs no report; anything else is reported with the shape that stops it.
+ */
+function textBindingShape(html: string, element: SnapshotHtmlElement): SnapshotTextBindingShape | "seedable" | undefined {
+  const bindings = bindingElementsIn(html, element);
+  if (bindings.length === 0) {
+    return undefined;
+  }
+  if (bindings.length > 1) {
+    return "multiple-bindings";
+  }
+  const [binding] = bindings;
+  if (VOID_ELEMENTS.has(binding.name)) {
+    return "mixed-content";
+  }
+  const rest = html.slice(binding.end);
+  let cursor = 0;
+  while (cursor < rest.length) {
+    const tag = rest.indexOf("<", cursor);
+    if (tag < 0) {
+      return "seedable";
+    }
+    if (rest.startsWith("</", tag)) {
+      return "seedable";
+    }
+    // A comment holds no element, so a write does not lose anything a patch would need.
+    if (rest.startsWith("<!--", tag)) {
+      const end = rest.indexOf("-->", tag);
+      if (end < 0) {
+        return "seedable";
+      }
+      cursor = end + 3;
+      continue;
+    }
+    return "mixed-content";
+  }
+  return "seedable";
+}
+
+/**
+ * Finds the declared targets the runtime also owns and the program cannot seed: one inside a server-rendered island
+ * container, and a text-binding target whose shape stops the seed (see `SnapshotTextBindingShape`). A target with a
+ * single text binding whose content is text alone is seeded by the program and is not reported.
  *
  * The work is per target, not per document: locate each declared target, then inspect that element and its ancestors.
  * A target the selector cannot resolve is reported as unchecked rather than passed over in silence.
  */
-export function findSnapshotTargetConflicts(html: string, entries: SnapshotEntry[]): SnapshotTargetConflict[] {
+export function findSnapshotTargetConflicts(
+  html: string,
+  entries: SnapshotEntry[],
+  payloadJson?: string,
+): SnapshotTargetConflict[] {
   if (!html || entries.length === 0) {
     return [];
   }
@@ -313,8 +473,9 @@ export function findSnapshotTargetConflicts(html: string, entries: SnapshotEntry
       if (!element || readHtmlAttribute(element.attributes, "id") !== id) {
         continue;
       }
-      if (hasBindingAttribute(element.attributes) || subtreeHasBinding(html, element)) {
-        conflicts.set(entry.target, { target: entry.target, owner: "text-binding" });
+      const shape = textBindingShape(html, element);
+      if (shape && shape !== "seedable") {
+        conflicts.set(entry.target, { target: entry.target, owner: "text-binding", shape });
         break;
       }
       const island = readHtmlAttribute(element.attributes, "data-rx-vue-island")
@@ -323,6 +484,10 @@ export function findSnapshotTargetConflicts(html: string, entries: SnapshotEntry
           .find((value) => value !== undefined);
       if (island !== undefined) {
         conflicts.set(entry.target, { target: entry.target, owner: "island", island });
+        break;
+      }
+      if (shape === "seedable" && snapshotPathInResumedState(html, entry, element, payloadJson) === "absent") {
+        conflicts.set(entry.target, { target: entry.target, owner: "text-binding" });
         break;
       }
     }

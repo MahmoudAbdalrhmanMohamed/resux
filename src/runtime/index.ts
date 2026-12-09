@@ -2784,6 +2784,7 @@ function warnSnapshotTargetsOwnedByRuntime(
   html: string,
   entries: SnapshotEntry[],
   routePath: string | undefined,
+  payloadJson?: string,
 ): void {
   if (entries.length === 0) {
     return;
@@ -2793,7 +2794,7 @@ function warnSnapshotTargetsOwnedByRuntime(
   // in the document, not in the declaration: a badge rendered only when the cart is not empty, a flag-gated block. So
   // there is no skip before the check. Detection is per target rather than per document, and the report is memoised on
   // the owner that was found.
-  for (const conflict of findSnapshotTargetConflicts(html, entries)) {
+  for (const conflict of findSnapshotTargetConflicts(html, entries, payloadJson)) {
     const seen = `${route}\u0000${conflict.target}\u0000${conflict.owner}`;
     if (warnedSnapshotTargetConflicts.has(seen)) {
       continue;
@@ -2805,10 +2806,18 @@ function warnSnapshotTargetsOwnedByRuntime(
         + "value the snapshot writes before first paint is put back to the server value at hydration. For a value "
         + "inside an island, use the island's own resumed state, or set resumeAtLoad on the page."
       : conflict.owner === "text-binding"
-        ? `[resux] ${route} declares a snapshot for ${conflict.target}, which the runtime patches through a text binding. `
-          + "The runtime writes that node from the state it resumed with, so the value the snapshot writes before first "
-          + "paint is overwritten when the page resumes. For a value the runtime owns, keep it in the state the page "
-          + "resumes with, or set resumeAtLoad on the page."
+        ? `[resux] ${route} declares a snapshot for ${conflict.target}, and the program cannot seed it: `
+          + (conflict.shape === "multiple-bindings"
+            ? "the target contains more than one text binding and the program seeds only the first, so the others keep "
+              + "the server value."
+            : conflict.shape === "mixed-content"
+              ? "the binding node holds markup as well as text, so the value the snapshot writes replaces that markup. The "
+                + "runtime's own update still reaches the screen, because it re-queries the node, but the markup inside the "
+                + "binding does not survive the write."
+              : "the state the page resumes with does not carry the declared path, so the stored value is written before "
+                + "first paint and the runtime's next update starts from the server value instead of the stored one.")
+          + " A text-bound target whose path the resumed state carries is seeded and not reported. For a value the runtime "
+          + "owns, keep it in the state the page resumes with, or set resumeAtLoad on the page."
         : `[resux] ${route} declares a snapshot for ${conflict.target}, and that selector cannot be checked against the `
           + "rendered output: only a plain #id target is resolved. A snapshot only works on static markup, so make sure "
           + "this target is not inside an island and is not a node the runtime patches through a text binding.";
@@ -3027,7 +3036,14 @@ function createDefaultHtmlContext(
   // The program writes text only, so a stored value can never become markup.
   // A declared target the runtime also owns would be written before first paint and reverted when the page resumes,
   // so say which one it is rather than let the value flicker back with no explanation.
-  warnSnapshotTargetsOwnedByRuntime(renderedAppHtml, result.snapshot ?? [], result.payload?.route?.path);
+  // The payload is passed rather than searched for: it is written into the body after this check runs, so a check that
+  // read it out of the markup would find nothing on every rendered page and answer "unknown" for every target.
+  warnSnapshotTargetsOwnedByRuntime(
+    renderedAppHtml,
+    result.snapshot ?? [],
+    result.payload?.route?.path,
+    needsClientRuntime ? payload : "",
+  );
   const snapshotBlock = renderSnapshotBlock(result.snapshot ?? [], nonce);
   const htmlAttrs = {
     lang: "en",

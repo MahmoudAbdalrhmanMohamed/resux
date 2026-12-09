@@ -116,9 +116,11 @@ describe("the block itself", () => {
   it("stays inside the byte budget", () => {
     const program = getStaticSnapshotSource();
     const block = renderSnapshotBlock([{ key: "nun-cart", path: "count", target: "#cart-badge" }]);
-    // The program is the fixed cost every declared page pays; the block adds the JSON for its entries.
-    expect(Buffer.byteLength(program, "utf8")).toBeLessThan(900);
-    expect(Buffer.byteLength(block, "utf8")).toBeLessThan(1100);
+    // The program is the fixed cost every declared page pays; the block adds the JSON for its entries. Seeding the
+    // state a text-bound target resumes with, rather than taking its text node over, is what keeps that target live
+    // after first paint, and it is +784 bytes over the 699 the program was before the seeding work: 1483 measured after the first pass and 1556 after the guards.
+    expect(Buffer.byteLength(program, "utf8")).toBeLessThan(1650);
+    expect(Buffer.byteLength(block, "utf8")).toBeLessThan(1800);
     expect(block).toContain(SNAPSHOT_JSON_ID);
   });
 });

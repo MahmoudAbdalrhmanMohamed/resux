@@ -804,6 +804,8 @@ export interface RenderResult {
   payload: ResuxPayload;
   head: HeadEntry;
   teleports?: Record<string, string>;
+  /** Persisted display values this page declared, in the order it declared them. */
+  snapshot?: Array<{ key: string; path: string; target: string }>;
 }
 
 export interface RenderHtmlContext {
@@ -2963,7 +2965,7 @@ function createDefaultHtmlContext(
   }
   // A page that declares snapshot entries carries them at the end of the body, where every target is already parsed.
   // The program writes text only, so a stored value can never become markup.
-  const snapshotBlock = renderSnapshotBlock(normalizeSnapshotEntries(result.payload?.pageMeta?.snapshot));
+  const snapshotBlock = renderSnapshotBlock(result.snapshot ?? []);
   const resumeBootstrap = bootPlan.mode === "interaction"
     ? getStaticResumeBootstrapSource(bootPlan.deferEnhancements || bootPlan.deferVueIslands, pageResumesAtLoad)
     : "";
@@ -8565,10 +8567,12 @@ export async function renderAppAsync(options: RenderAppOptions): Promise<RenderR
   if (options.error) {
     payload.error = options.error;
   }
+  const snapshot = normalizeSnapshotEntries(pageMeta.snapshot);
   return {
     html,
     payload,
     head: mergeHead(renderer.headEntries),
+    ...(snapshot.length > 0 ? { snapshot } : {}),
     ...(Object.keys(teleports).length > 0 ? { teleports } : {})
   };
 }

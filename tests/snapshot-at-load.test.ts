@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
+import { defineComponent, renderApp, renderDocument, type ComponentDefinition } from "resuxjs/runtime";
 import {
   getSnapshotCspHash,
   getStaticSnapshotSource,
@@ -120,4 +121,59 @@ describe("the block itself", () => {
     expect(Buffer.byteLength(block, "utf8")).toBeLessThan(1100);
     expect(block).toContain(SNAPSHOT_JSON_ID);
   });
+});
+
+describe("the render path puts the block where the program needs it", () => {
+  const page: ComponentDefinition = defineComponent({
+    id: "snapshot-badge-page",
+    handlers: [],
+    async script() {
+      return {};
+    },
+    template: [{
+      type: "element",
+      tag: "main",
+      attrs: [],
+      events: [],
+      children: [{
+        type: "element",
+        tag: "span",
+        attrs: [{ kind: "static", name: "id", value: "cart-badge" }],
+        events: [],
+        children: [{ type: "text", value: "0" }],
+      }],
+    }],
+  });
+
+  it("emits the block after the app markup, and the program corrects the value", async () => {
+    const result = await renderApp({
+      page,
+      route: { path: "/cart", params: {}, query: {} },
+      pageMeta: { snapshot: [{ key: "nun-cart", path: "count", target: "#cart-badge" }] },
+    });
+    const html = renderDocument(result, "Cart");
+
+    expect(html.indexOf('id="cart-badge"')).toBeGreaterThan(-1);
+    expect(html.indexOf(`id="${SNAPSHOT_JSON_ID}"`)).toBeGreaterThan(html.indexOf('id="cart-badge"'));
+    expect(html.indexOf("</body>")).toBeGreaterThan(html.indexOf(`id="${SNAPSHOT_JSON_ID}"`));
+
+    localStorage.setItem("nun-cart", JSON.stringify({ count: 7 }));
+    document.documentElement.innerHTML = html.replace(/^<!doctype html>/i, "");
+    const inline = Array.from(document.querySelectorAll("script"))
+      .find((element) => !element.getAttribute("type") && element.textContent?.includes("localStorage"));
+    expect(inline?.textContent).toBeTruthy();
+    new Function(inline!.textContent!)();
+    expect(document.getElementById("cart-badge")?.textContent).toBe("7");
+  }, 30000);
+
+  it("emits nothing for a page that declares no snapshot", async () => {
+    const result = await renderApp({
+      page,
+      route: { path: "/cart", params: {}, query: {} },
+    });
+    const html = renderDocument(result, "Cart");
+
+    expect(html).not.toContain(SNAPSHOT_JSON_ID);
+    expect(html).not.toContain("localStorage.getItem");
+  }, 30000);
 });

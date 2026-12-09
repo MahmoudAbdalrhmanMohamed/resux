@@ -120,3 +120,124 @@ export function getSnapshotCspHash(): string {
   const digest = createHash("sha256").update(getStaticSnapshotSource(), "utf8").digest("base64");
   return `'sha256-${digest}'`;
 }
+
+/**
+ * Who else owns a declared target's text. The snapshot program writes the stored value before first paint, and then
+ * the runtime can put the server's value back: an island hydrates its own container from the props it resumed with,
+ * and a text binding is patched in place from the state it resumed with. Either way the stored value is reverted, so
+ * the page has to know rather than find out in the console.
+ */
+export type SnapshotTargetOwner = "island" | "text-binding";
+
+export interface SnapshotTargetConflict {
+  /** The selector the page declared. */
+  target: string;
+  owner: SnapshotTargetOwner;
+  /** The island's name, when the owner is an island. */
+  island?: string;
+}
+
+const SIMPLE_ID_SELECTOR = /^#([A-Za-z][A-Za-z0-9_-]*)$/;
+const HTML_TAG = /<(\/?)([A-Za-z][A-Za-z0-9:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
+const VOID_ELEMENTS = new Set([
+  "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr",
+]);
+// A target is resolved against the rendered output, so a selector this cannot resolve is reported as unknown rather
+// than guessed at.
+const RAW_TEXT_ELEMENTS = new Set(["script", "style", "textarea", "title"]);
+
+function readHtmlAttribute(attributes: string, name: string): string | undefined {
+  const pattern = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'\`=<>]+))`, "i");
+  const match = pattern.exec(attributes);
+  if (!match) {
+    return undefined;
+  }
+  return match[1] ?? match[2] ?? match[3] ?? "";
+}
+
+/**
+ * Finds the declared targets that the runtime also owns: one inside a server-rendered island container, and one that
+ * is, or contains, a `data-rx-text` binding node. The snapshot is for display values in static markup; a value the
+ * runtime patches has to come from the state the runtime resumed with.
+ */
+export function findSnapshotTargetConflicts(html: string, entries: SnapshotEntry[]): SnapshotTargetConflict[] {
+  if (!html || entries.length === 0) {
+    return [];
+  }
+  const targets = new Map<string, SnapshotEntry>();
+  for (const entry of entries) {
+    const simple = SIMPLE_ID_SELECTOR.exec(entry.target.trim());
+    if (simple) {
+      targets.set(simple[1], entry);
+    }
+  }
+  if (targets.size === 0) {
+    return [];
+  }
+  const conflicts = new Map<string, SnapshotTargetConflict>();
+  const open: { tag: string; island?: string }[] = [];
+  const openTargets: { id: string; depth: number }[] = [];
+  let rawTextDepth = -1;
+  HTML_TAG.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = HTML_TAG.exec(html)) !== null) {
+    const closing = match[1] === "/";
+    const tag = match[2].toLowerCase();
+    const attributes = match[3] ?? "";
+    if (rawTextDepth >= 0) {
+      // Inside a script, style, textarea or title, a `<` is text until the element closes.
+      if (closing && tag === open[rawTextDepth]?.tag) {
+        open.length = rawTextDepth;
+        openTargets.length = openTargets.filter((target) => target.depth < rawTextDepth).length;
+        rawTextDepth = -1;
+      }
+      continue;
+    }
+    if (closing) {
+      let index = -1;
+      for (let position = open.length - 1; position >= 0; position -= 1) {
+        if (open[position].tag === tag) {
+          index = position;
+          break;
+        }
+      }
+      if (index >= 0) {
+        open.length = index;
+        openTargets.length = openTargets.filter((target) => target.depth <= index).length;
+      }
+      continue;
+    }
+    const currentIsland = [...open].reverse().find((element) => element.island)?.island;
+    const id = readHtmlAttribute(attributes, "id");
+    const isBinding = attributes.includes("data-rx-text");
+    if (id && targets.has(id)) {
+      const entry = targets.get(id)!;
+      const island = currentIsland ?? readHtmlAttribute(attributes, "data-rx-vue-island");
+      if (isBinding) {
+        conflicts.set(entry.target, { target: entry.target, owner: "text-binding" });
+      } else if (island) {
+        conflicts.set(entry.target, { target: entry.target, owner: "island", island });
+      }
+      if (!VOID_ELEMENTS.has(tag)) {
+        openTargets.push({ id, depth: open.length });
+      }
+    } else if (isBinding && openTargets.length > 0) {
+      // The target itself is plain markup, but the runtime patches a binding inside it: writing textContent over the
+      // target would drop that node, and the patch that follows would put the server value back.
+      for (const openTarget of openTargets) {
+        const entry = targets.get(openTarget.id)!;
+        if (!conflicts.has(entry.target)) {
+          conflicts.set(entry.target, { target: entry.target, owner: "text-binding" });
+        }
+      }
+    }
+    if (VOID_ELEMENTS.has(tag)) {
+      continue;
+    }
+    open.push({ tag, island: readHtmlAttribute(attributes, "data-rx-vue-island") });
+    if (RAW_TEXT_ELEMENTS.has(tag)) {
+      rawTextDepth = open.length - 1;
+    }
+  }
+  return [...conflicts.values()];
+}

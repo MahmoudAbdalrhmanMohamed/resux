@@ -134,6 +134,9 @@ export async function enforceBuildGuard(
   try {
     report = generateHalalReport(scanned, policy, outDir, {
       requireAuthenticated: requireAuth,
+      // The requirement, not the presence of a secret, is what the signed report records: an artifact built with
+      // a secret but without the requirement keeps the escape hatch it had.
+      recordAuthenticationRequirement: requireAuthenticated,
       signingSecret,
       secondOpinion,
     });
@@ -400,6 +403,8 @@ interface ReportRejectionState {
   hasSecret: boolean;
   authenticatedSignature: boolean;
   requireAuthenticated: boolean;
+  /** The report itself records that its build required an authenticated report. */
+  requirementRecorded: boolean;
   reportPresent: boolean;
   neverScannedMarker: boolean;
 }
@@ -421,12 +426,18 @@ function describeReportRejection(
   }
 
   if (state.requireAuthenticated && !state.authenticatedSignature) {
-    return `${detail} The report is not authenticated: it carries a plain sha256 checksum, and this process requires an authenticated HMAC signature because RESUX_HALAL_REPORT_SIGNING_SECRET or RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED is set. Rebuild with RESUX_HALAL_REPORT_SIGNING_SECRET set for the build, then set the same value for start.`;
+    const why = state.requirementRecorded
+      ? "because the report itself records that its build required an authenticated report (policy.halalAI.requireAuthenticated or RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED at build time)"
+      : "because RESUX_HALAL_REPORT_SIGNING_SECRET or RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED is set";
+    return `${detail} The report is not authenticated: it carries a plain sha256 checksum, and this process requires an authenticated HMAC signature ${why}. Rebuild with RESUX_HALAL_REPORT_SIGNING_SECRET set for the build, then set the same value for start.`;
   }
 
   if (state.authenticatedSignature && !state.hasSecret) {
     if (state.requireAuthenticated) {
-      return `${detail} The report is signed with an HMAC, and only RESUX_HALAL_REPORT_SIGNING_SECRET can check it, while this process requires an authenticated report and does not have that secret. Set the same secret the build used for start.`;
+      const why = state.requirementRecorded
+        ? "while the report records that its build required an authenticated report"
+        : "while this process requires an authenticated report";
+      return `${detail} The report is signed with an HMAC, and only RESUX_HALAL_REPORT_SIGNING_SECRET can check it, ${why}, and this process does not have that secret. Set the same secret the build used for start.`;
     }
     return `${detail} The report is signed with an HMAC, which only RESUX_HALAL_REPORT_SIGNING_SECRET can check, and this process does not have it. Set the same secret the build used for start, or set ${UNVERIFIABLE_REPORT_FLAG}=true to serve this artifact anyway, knowing that nothing in this process can check it.`;
   }
@@ -514,8 +525,13 @@ function warnUnverifiableByChoice(reason: string): void {
 // RESUX_HALAL_ALLOW_UNVERIFIABLE_REPORT=true by name.
 function guardReportAtStart(outDir: string, rejection: string): void {
   const secret = process.env.RESUX_HALAL_REPORT_SIGNING_SECRET;
-  const requireAuthenticated = requireAuthenticatedFromEnv() || Boolean(secret);
   const report = readOnDiskReport(outDir);
+  // A build that required an authenticated report records that requirement inside the signed payload, so the
+  // artifact carries it and a start enforces it. That is the difference between the operator's escape hatch and a
+  // requirement the project set: RESUX_HALAL_ALLOW_UNVERIFIABLE_REPORT excuses an artifact that never recorded a
+  // requirement, and cannot excuse one that did. A report written before the field existed records nothing.
+  const requirementRecorded = report?.requireAuthenticated === true;
+  const requireAuthenticated = requirementRecorded || requireAuthenticatedFromEnv() || Boolean(secret);
 
   // A blocked verdict is fatal whatever else is true about the file. It is read from the report itself, before
   // any signature question, so an artifact nothing here can verify is still refused for the verdict it records.
@@ -570,7 +586,7 @@ function guardReportAtStart(outDir: string, rejection: string): void {
   }
 
   console.error(
-    `\x1b[31m[resux-halal-core] ${rejection}: ${describeReportRejection(reason, { hasSecret: Boolean(secret), authenticatedSignature, requireAuthenticated, reportPresent, neverScannedMarker: Boolean(marker) })}\x1b[0m`,
+    `\x1b[31m[resux-halal-core] ${rejection}: ${describeReportRejection(reason, { hasSecret: Boolean(secret), authenticatedSignature, requireAuthenticated, requirementRecorded, reportPresent, neverScannedMarker: Boolean(marker) })}\x1b[0m`,
   );
   process.exit(1);
 }
@@ -590,11 +606,12 @@ export function enforceProductionServerGuard(outDir: string): void {
  */
 export function enforceBuildReportGuard(outDir: string): void {
   const secret = process.env.RESUX_HALAL_REPORT_SIGNING_SECRET;
-  const requireAuthenticated = requireAuthenticatedFromEnv() || Boolean(secret);
+  const requirementRecorded = readOnDiskReport(outDir)?.requireAuthenticated === true;
+  const requireAuthenticated = requirementRecorded || requireAuthenticatedFromEnv() || Boolean(secret);
   const check = checkOnDiskReportSignature(outDir, { requireAuthenticated, secret });
   if (!check.valid) {
     console.error(
-      `\x1b[31m[resux-halal-core] Build failed: the Halal report this build wrote cannot be verified (${describeReportRejection(check.reason, { hasSecret: Boolean(secret), authenticatedSignature: onDiskReportSignatureIsAuthenticated(outDir), requireAuthenticated, reportPresent: onDiskReportIsPresent(outDir), neverScannedMarker: false })}). A start or preview would reject this artifact, so the build fails here instead of at process start.\x1b[0m`,
+      `\x1b[31m[resux-halal-core] Build failed: the Halal report this build wrote cannot be verified (${describeReportRejection(check.reason, { hasSecret: Boolean(secret), authenticatedSignature: onDiskReportSignatureIsAuthenticated(outDir), requireAuthenticated, requirementRecorded, reportPresent: onDiskReportIsPresent(outDir), neverScannedMarker: false })}). A start or preview would reject this artifact, so the build fails here instead of at process start.\x1b[0m`,
     );
     process.exit(1);
   }
@@ -604,7 +621,7 @@ export function enforceDeploymentGuard(outDir: string): void {
   const check = checkOnDiskReportSignature(outDir, { requireAuthenticated: true });
   if (!check.valid) {
     console.error(
-      `\x1b[31m[resux-halal-core] Deployment rejected: ${describeReportRejection(check.reason, { hasSecret: Boolean(process.env.RESUX_HALAL_REPORT_SIGNING_SECRET), authenticatedSignature: onDiskReportSignatureIsAuthenticated(outDir), requireAuthenticated: true, reportPresent: onDiskReportIsPresent(outDir), neverScannedMarker: false })}\x1b[0m`,
+      `\x1b[31m[resux-halal-core] Deployment rejected: ${describeReportRejection(check.reason, { hasSecret: Boolean(process.env.RESUX_HALAL_REPORT_SIGNING_SECRET), authenticatedSignature: onDiskReportSignatureIsAuthenticated(outDir), requireAuthenticated: true, requirementRecorded: readOnDiskReport(outDir)?.requireAuthenticated === true, reportPresent: onDiskReportIsPresent(outDir), neverScannedMarker: false })}\x1b[0m`,
     );
     process.exit(1);
   }

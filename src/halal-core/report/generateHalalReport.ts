@@ -12,6 +12,12 @@ import type { ResuxHalalPolicy } from "../config.js";
 
 export interface GenerateHalalReportOptions {
   requireAuthenticated?: boolean;
+  /**
+   * Record in the signed report that this build required an authenticated report. Defaults to
+   * `requireAuthenticated`: a secret can be configured for a build that does not require authentication, and that
+   * artifact stays escapable at start with RESUX_HALAL_ALLOW_UNVERIFIABLE_REPORT.
+   */
+  recordAuthenticationRequirement?: boolean;
   signingSecret?: string;
   secondOpinion?: SecondOpinionOutcome | null;
 }
@@ -25,9 +31,13 @@ export function generateHalalReport(
   const baseReport = applySecondOpinion(evaluateRules(scannedData, policy), options.secondOpinion);
 
   const createdDate = new Date().toISOString();
+  const recordRequirement = options.recordAuthenticationRequirement ?? options.requireAuthenticated === true;
   const reportToSign: Omit<HalalCheckResult, "signature"> = {
     ...baseReport,
     createdDate,
+    // Written only when the build required authentication, so a report from a build that did not carry the field
+    // keeps the behaviour it had: absent is not the same value as false.
+    ...(recordRequirement ? { requireAuthenticated: true } : {}),
   };
 
   const signature = options.requireAuthenticated === true

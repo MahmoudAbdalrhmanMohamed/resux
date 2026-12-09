@@ -43,4 +43,11 @@ export interface DeploymentResolution {
   nitroPreset: string | null;
   outputLabel: string;
   reason: string;
+  /**
+   * True when this build is for a real deployment environment: a provider set one of its own variables, or the
+   * project set deploy.target in its config. A committed netlify.toml or wrangler.toml, and a NITRO_PRESET chosen
+   * for a local node-server or static build, are project configuration rather than a deployment, so they leave
+   * this false.
+   */
+  isProductionDeployment: boolean;
 }

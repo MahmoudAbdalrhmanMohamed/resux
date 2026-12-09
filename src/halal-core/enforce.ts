@@ -54,9 +54,23 @@ export async function enforceDevGuard(appRoot: string, outDir: string): Promise<
   }
 }
 
+export interface HalalBuildGuardOptions {
+  /** The deploy target the build resolved to, when the caller knows it. */
+  deployTarget?: string;
+  /** Why that target was chosen, so a failure can say what made this build a production one. */
+  deployReason?: string;
+  /**
+   * True when the build targets a real deployment (a configured or detected provider) rather than the local default.
+   * A report served in production has to be signed with a secret: without one the artifact carries an unkeyed
+   * checksum, which anyone who can write to the deployed output can recompute.
+   */
+  deployTargetIsProduction?: boolean;
+}
+
 export async function enforceBuildGuard(
   appRoot: string,
   outDir: string,
+  options: HalalBuildGuardOptions = {},
 ): Promise<void> {
   if (!verifyCoreIntegrity(appRoot)) {
     console.error("[resux-halal-core] Framework integrity compromised.");
@@ -88,12 +102,20 @@ export async function enforceBuildGuard(
       );
       process.exit(1);
     }
-    // No secret and no authentication requirement: the report is written with a plain checksum.
+    if (options.deployTargetIsProduction) {
+      const target = options.deployTarget ? ` (${options.deployTarget})` : "";
+      const reason = options.deployReason ? ` Detected by: ${options.deployReason}.` : "";
+      console.error(
+        `\x1b[31m[resux-halal-core] Build failed: this build targets a deployment${target} and RESUX_HALAL_REPORT_SIGNING_SECRET is not configured, so the Halal report would be signed with an unauthenticated checksum.${reason} Anyone who can write to the deployed output can edit that report and recompute the checksum, so a report served in production must be signed with a secret. Set RESUX_HALAL_REPORT_SIGNING_SECRET (at least 32 characters) in your environment or .env file for the build, or build for the local default target if this is not a production build.\x1b[0m`,
+      );
+      process.exit(1);
+    }
+    // No secret, no authentication requirement and no deployment target: the report is written with a plain checksum.
     // A checksum can be verified by any later process, so start and preview still reject a report that
     // was modified after the build. An ephemeral HMAC secret cannot be verified by anything: it is gone
     // when the build ends, and a build signed that way was refused at start, which took a site down.
     console.warn(
-      "\x1b[33m[resux-halal-core] Warning: RESUX_HALAL_REPORT_SIGNING_SECRET is not configured, so the Halal report is signed with an unauthenticated checksum. resux start and resux preview will serve it and warn that the report is not authenticated; they still reject a modified report. To authenticate reports, set RESUX_HALAL_REPORT_SIGNING_SECRET (at least 32 characters, in your environment or .env file; copy .env.example to .env) for the build and for start, then rebuild.\x1b[0m"
+      "\x1b[33m[resux-halal-core] Warning: RESUX_HALAL_REPORT_SIGNING_SECRET is not configured, so the Halal report is signed with an unauthenticated checksum. resux start and resux preview will serve it and warn that the report is not authenticated. That checksum catches a report edited without recomputing it, but anyone who edits the report can recompute it, so it does not show that this report is the one this build wrote. To authenticate reports, set RESUX_HALAL_REPORT_SIGNING_SECRET (at least 32 characters, in your environment or .env file; copy .env.example to .env) for the build and for start, then rebuild.\x1b[0m"
     );
   }
 
@@ -464,7 +486,7 @@ function requireAuthenticatedFromEnv(): boolean {
 
 function warnUnauthenticatedReport(prefix: string): void {
   console.warn(
-    `\x1b[33m[resux-halal-core] Warning: ${prefix} a Halal report signed with an unauthenticated checksum. A modified report is still rejected. Set RESUX_HALAL_REPORT_SIGNING_SECRET (at least 32 characters) for the build and for start to authenticate it.\x1b[0m`,
+    `\x1b[33m[resux-halal-core] Warning: ${prefix} a Halal report signed with an unauthenticated checksum. That checksum catches a report edited without recomputing it, but anyone who edits the report can recompute the checksum, so it does not show that this report is the one your build wrote. Set RESUX_HALAL_REPORT_SIGNING_SECRET (at least 32 characters) for the build and for start to authenticate it.\x1b[0m`,
   );
 }
 

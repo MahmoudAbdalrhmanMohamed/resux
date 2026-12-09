@@ -36,6 +36,21 @@ describe("strict CSP: resume bootstrap is static and the payload is a JSON data 
     expect(inline[0].attrs).toContain('type="module"');
   });
 
+  it("emits the DOMContentLoaded bootstrap only for a page that opted into resumeAtLoad", () => {
+    const plain = executable(renderDocument(clickPage()))[0].text;
+    // The page that did not opt in keeps the text it shipped with, so its script hash still matches.
+    expect(plain).toBe(getStaticResumeBootstrapSource(false));
+    expect(plain).not.toContain("DOMContentLoaded");
+
+    const optedIn = createRuntimeResult(
+      '<span data-rx-page data-rx-resume-at-load="true"><button data-rx-on-click="s0:c0:go">Go</button></span>',
+      { scopes: { s0: { id: "s0", moduleId: "c0", state: {}, asyncData: {} } }, modules: { c0: "/__resux/handlers/c0.mjs" } },
+    );
+    const gated = executable(renderDocument(optedIn))[0].text;
+    expect(gated).toContain("DOMContentLoaded");
+    expect(gated).not.toBe(plain);
+  });
+
   it("puts the page payload in an inert JSON block that parses back to the payload", () => {
     const result = clickPage({ count: 3, note: "a" });
     const html = renderDocument(result);
@@ -70,9 +85,12 @@ describe("strict CSP: resume bootstrap is static and the payload is a JSON data 
 
   it("lists the sha256 of every inline bootstrap Resux can emit in the CSP helper", () => {
     const hashes = getResumeBootstrapCspHashes();
-    expect(hashes).toHaveLength(2);
+    // Two for pages that did not opt into resumeAtLoad, and the same two again for a page that did.
+    expect(hashes).toHaveLength(4);
     expect(hashes).toContain(sha(executable(renderDocument(clickPage()))[0].text));
     expect(hashes).toContain(sha(executable(renderDocument(deferredPage()))[0].text));
+    expect(hashes).toContain(sha(getStaticResumeBootstrapSource(false, true)));
+    expect(hashes).toContain(sha(getStaticResumeBootstrapSource(true, true)));
     for (const hash of hashes) expect(hash).toMatch(/^'sha256-[A-Za-z0-9+/]{43}='$/);
   });
 
@@ -104,7 +122,8 @@ describe("strict CSP: resume bootstrap is static and the payload is a JSON data 
 
   it("is the same code as the parameterized bootstrap, with only the header lines swapped", () => {
     const legacy = getResumeBootstrapSource({ eventNames: [] });
-    const fixed = getStaticResumeBootstrapSource(false);
+    // The opted-in variant, which keeps the DOMContentLoaded line the parameterized source has.
+    const fixed = getStaticResumeBootstrapSource(false, true);
     const body = (text: string) => text.slice(text.indexOf("const __rxCleanups=[];"));
     expect(body(fixed)).toBe(body(legacy));
   });

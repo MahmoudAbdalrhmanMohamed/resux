@@ -157,6 +157,18 @@ export interface PageMeta {
   title?: string | Record<string, string>;
   meta?: Array<Record<string, string>>;
   viewTransition?: boolean;
+  /**
+   * Resume this page's scopes as soon as the document is parsed, instead of waiting for the visitor's first
+   * interaction. Off by default. Every scope on the page mounts at load, so the page pays its full hydration
+   * up front: the server markup stays on screen until the scopes mount, then the page patches. Pages without
+   * this flag are untouched and keep resuming on interaction, and their bootstrap script is unchanged.
+   *
+   * Two costs that are easy to miss. DOMContentLoaded arrives before images and web fonts finish, so an
+   * `onMounted` that measures layout can read a pre-layout value where it used to run after `load`. And the
+   * page's scopes mount one after another rather than together, so a page with many scopes pays the cost
+   * serially.
+   */
+  resumeAtLoad?: boolean;
   [key: string]: unknown;
 }
 
@@ -2878,8 +2890,11 @@ function createDefaultHtmlContext(
       deferVueIslands: bootPlan.deferVueIslands,
     })))
     : "";
+  // The resume-at-load block is only emitted for a page that carries the marker, so an app that never opts in keeps
+  // the previous bootstrap text byte for byte, and its script hash keeps working.
+  const pageResumesAtLoad = renderedAppHtml.includes('data-rx-resume-at-load="true"');
   const resumeBootstrap = bootPlan.mode === "interaction"
-    ? getStaticResumeBootstrapSource(bootPlan.deferEnhancements || bootPlan.deferVueIslands)
+    ? getStaticResumeBootstrapSource(bootPlan.deferEnhancements || bootPlan.deferVueIslands, pageResumesAtLoad)
     : "";
   const mergedHead = mergeHead([{ title }, result.head]);
   const hasExplicitCharset = (mergedHead.meta ?? []).some((meta) => meta.charset !== undefined);

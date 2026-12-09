@@ -223,7 +223,7 @@ export default createClientComponent({ id: "cart-page", name: "CartPage", file: 
   return { window, mounted, mountedRightAfterBootstrap, label };
 }
 
-describe("resumeAtLoad resumes every page scope, at the load event", () => {
+describe("resumeAtLoad resumes every page scope, at DOMContentLoaded", () => {
   it("mounts two page scopes with no interaction when the page opted in", async () => {
     const page = await loadPage({ resumeAtLoad: true });
     await waitFor(() => page.mounted.length === 2);
@@ -242,13 +242,14 @@ describe("resumeAtLoad resumes every page scope, at the load event", () => {
 
   // The two cases below are a pair. Both swallow the load event, so the only difference is the document's
   // readyState when the bootstrap runs. If the shortcut were dead code, the first case would mount nothing.
+  // The load event is still swallowed in both: a marked page must never wait for it.
   it("mounts without any load event when the document has already finished loading", async () => {
     const page = await loadPage({ resumeAtLoad: true }, { readyState: "complete", blockLoad: true });
     await waitFor(() => page.mounted.length === 2, 3000);
     expect([...page.mounted].sort()).toEqual(["cart-line", "cart-total"]);
   }, 30000);
 
-  it("mounts nothing without a load event while the document is still loading", async () => {
+  it("mounts nothing before the document is parsed while it is still loading", async () => {
     const page = await loadPage({ resumeAtLoad: true }, { readyState: "loading", blockLoad: true });
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(page.mounted).toEqual([]);
@@ -256,13 +257,13 @@ describe("resumeAtLoad resumes every page scope, at the load event", () => {
   }, 30000);
 
   // The path a real browser takes: the bootstrap runs while the document is still loading, so it registers a
-  // listener and waits. happy-dom finishes its own document before the bootstrap is imported, so the event
-  // here is dispatched by the test; that proves the registration and that the resume happens on the event
-  // and not before it, not that a browser fires load.
-  it("waits for the load event when the document is still loading, then mounts both scopes", async () => {
+  // listener and waits for the DOM to be parsed. happy-dom finishes its own document before the bootstrap is
+  // imported, so the event here is dispatched by the test; that proves the registration and that the resume
+  // happens on the event and not before it, not that a browser fires DOMContentLoaded.
+  it("waits for DOMContentLoaded when the document is still loading, then mounts both scopes", async () => {
     const page = await loadPage({ resumeAtLoad: true }, { readyState: "loading" });
     expect(page.mounted).toEqual([]);
-    page.window.dispatchEvent(new page.window.Event("load"));
+    page.window.document.dispatchEvent(new page.window.Event("DOMContentLoaded"));
     await waitFor(() => page.mounted.length === 2);
     expect([...page.mounted].sort()).toEqual(["cart-line", "cart-total"]);
     await waitFor(() => page.label("line") === "mounted-line" && page.label("total") === "mounted-total");

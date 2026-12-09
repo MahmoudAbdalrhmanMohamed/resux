@@ -5,13 +5,14 @@ import {
 } from "../src/runtime/resume.js";
 
 describe("resume at load is an explicit per-page opt-in", () => {
-  it("boots the runtime on window load when the page root opted in", () => {
+  it("boots the runtime at DOMContentLoaded when the page root opted in", () => {
     const source = getResumeBootstrapSource({ eventNames: ["click"] });
 
     expect(source).toContain("function __rxResumeAtLoad(){");
     expect(source).toContain('document.querySelector(\'[data-rx-resume-at-load="true"]\')');
     expect(source).toContain('const resume=globalThis.__RESUX_RESUME_PAGE_SCOPES__;');
-    expect(source).toContain('document.readyState==="complete"?boot():window.addEventListener("load",boot,{once:true})');
+    expect(source).toContain('if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",boot,{once:true});}else{boot();}');
+    expect(source).not.toContain('window.addEventListener("load",boot');
     expect(source).toContain("__rxResumeAtLoad();");
   });
 

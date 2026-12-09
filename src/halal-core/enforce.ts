@@ -93,7 +93,7 @@ export async function enforceBuildGuard(
     // was modified after the build. An ephemeral HMAC secret cannot be verified by anything: it is gone
     // when the build ends, and a build signed that way was refused at start, which took a site down.
     console.warn(
-      "\x1b[33m[resux-halal-core] Warning: RESUX_HALAL_REPORT_SIGNING_SECRET is not configured, so the Halal report is signed with an unauthenticated checksum. resux start and resux preview will serve it and warn that the report is not authenticated; they still reject a modified report. To authenticate reports, set RESUX_HALAL_REPORT_SIGNING_SECRET (at least 32 characters, in your environment or .env file; copy .env.example to .env) for the build and for start, then rebuild.\x1b[0m"
+      "\x1b[33m[resux-halal-core] Warning: RESUX_HALAL_REPORT_SIGNING_SECRET is not configured, so the Halal report is signed with an unauthenticated checksum. resux start and resux preview will serve it and warn that the report is not authenticated. That checksum catches a report edited without recomputing it, but anyone who edits the report can recompute it, so it does not show that this report is the one this build wrote. To authenticate reports, set RESUX_HALAL_REPORT_SIGNING_SECRET (at least 32 characters, in your environment or .env file; copy .env.example to .env) for the build and for start, then rebuild.\x1b[0m"
     );
   }
 
@@ -464,7 +464,7 @@ function requireAuthenticatedFromEnv(): boolean {
 
 function warnUnauthenticatedReport(prefix: string): void {
   console.warn(
-    `\x1b[33m[resux-halal-core] Warning: ${prefix} a Halal report signed with an unauthenticated checksum. A modified report is still rejected. Set RESUX_HALAL_REPORT_SIGNING_SECRET (at least 32 characters) for the build and for start to authenticate it.\x1b[0m`,
+    `\x1b[33m[resux-halal-core] Warning: ${prefix} a Halal report signed with an unauthenticated checksum. That checksum catches a report edited without recomputing it, but anyone who edits the report can recompute the checksum, so it does not show that this report is the one your build wrote. Set RESUX_HALAL_REPORT_SIGNING_SECRET (at least 32 characters) for the build and for start to authenticate it.\x1b[0m`,
   );
 }
 

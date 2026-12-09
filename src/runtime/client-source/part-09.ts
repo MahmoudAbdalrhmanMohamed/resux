@@ -1276,6 +1276,10 @@ function serializeProps(props) {
   return output;
 }
 
+// How a template value becomes text. This is the client mirror of stringifyValue in src/runtime/index.ts: the two
+// must stay identical, and tests/raw-text-fold.test.ts ("the fold and the single-binding path render the same text")
+// is what fails when one of them moves. Objects render as indented JSON here, which is a rendering detail, not a
+// promised API shape.
 function stringifyValue(value) {
   if (value === null || value === undefined) {
     return "";

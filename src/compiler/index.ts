@@ -66,7 +66,7 @@ export interface CompiledComponent {
   styles: ComponentStyle[];
   styleScopeId?: string;
   meta?: PageMeta;
-  expressions?: { id: string; original: string; transformed: string; locals: string[] }[];
+  expressions?: { id: string; original: string; transformed: string; locals: string[]; foldedRawText?: boolean }[];
 }
 
 export interface RouteManifestRecord {
@@ -216,7 +216,7 @@ interface CompileTemplateState {
   inlineHandlerIndex: number;
   handlers: TemplateEvent[];
   inlineHandlers: GeneratedHandler[];
-  expressions: { id: string; original: string; transformed: string; locals: string[] }[];
+  expressions: { id: string; original: string; transformed: string; locals: string[]; foldedRawText?: boolean }[];
   activeLocals: string[];
   allLocals: Set<string>;
 }
@@ -1798,7 +1798,7 @@ function compileTemplate(
   nodes: TemplateNode[];
   handlers: TemplateEvent[];
   inlineHandlers: GeneratedHandler[];
-  expressions: { id: string; original: string; transformed: string; locals: string[] }[];
+  expressions: { id: string; original: string; transformed: string; locals: string[]; foldedRawText?: boolean }[];
   allLocals: string[];
   templateRefs: string[];
   templateForRefs: string[];
@@ -2011,6 +2011,77 @@ function expressionContent(node: unknown): string {
   return "";
 }
 
+// Content of these elements is text to the HTML parser, so a span cannot carry a text binding inside them: a textarea
+// submits the wrapper markup as its value and an option loses the tag. The whole content is folded into one
+// interpolation here, so the runtime writes a single value into the element and a single patch updates it, whatever
+// mix of static text and bindings the template had. Whitespace-only text is template formatting, not content, so it
+// is not part of the value. Script and style are absent on purpose: the parser hands their content over as one text
+// node, so an interpolation inside them never becomes a binding to fold.
+const RAW_TEXT_CONTENT_TAGS = new Set([
+  "textarea", "title", "option", "noscript",
+  "xmp", "iframe", "noembed", "noframes", "plaintext",
+]);
+
+// The parser hands script and style content over as one text node, so `{{ note }}` inside them never becomes a
+// binding and the braces reach the page literally. Nothing can be folded or escaped there, so the only honest thing
+// to do is say it at build time and name the route that does work: the head config emits real script and style tags.
+const RAW_TEXT_BINDLESS_TAGS = new Set(["script", "style"]);
+
+function warnBindingInScriptOrStyle(tag: string, children: TemplateChildNode[], file: string): void {
+  const name = String(tag || "").toLowerCase();
+  if (!RAW_TEXT_BINDLESS_TAGS.has(name)) {
+    return;
+  }
+  const text = children.map((child) => (child.type === NodeTypes.TEXT ? child.content : "")).join("");
+  if (!text.includes("{{")) {
+    return;
+  }
+  console.warn(
+    `[resux] Warning: an interpolation inside <${name}> is not supported: the parser reads its content as raw text, ` +
+    `so "{{ }}" reaches the page literally. Use the head config, such as useHead({ ${name}: [...] }), to add ` +
+    `${name} content. If you meant a literal "{{", ignore this warning. (${file})`,
+  );
+}
+
+function foldRawTextChildren(tag: string, children: TemplateNode[], state: CompileTemplateState): TemplateNode[] {
+  if (!RAW_TEXT_CONTENT_TAGS.has(String(tag || "").toLowerCase())) {
+    return children;
+  }
+  if (!children.every((child) => child.type === "text" || child.type === "interpolation")) {
+    return children;
+  }
+  const content = children.filter((child) => child.type === "interpolation" || child.value.trim() !== "");
+  const bindingCount = content.filter((child) => child.type === "interpolation").length;
+  if (bindingCount === 0 || content.length === 1) {
+    return children;
+  }
+  const locals = new Set<string>();
+  const code: string[] = [];
+  const original: string[] = [];
+  for (const child of content) {
+    if (child.type === "text") {
+      code.push(JSON.stringify(child.value));
+      original.push(child.value);
+      continue;
+    }
+    const registered = state.expressions.find((entry) => entry.id === child.expression);
+    for (const name of registered?.locals ?? []) {
+      locals.add(name);
+    }
+    // The registered expression is a function, so the fold composes its source rather than its id: the new
+    // expression has to be self-contained for the same scope the parts read. Each part goes through the renderer's
+    // own stringifyValue, so a value renders the same whether it took the folded path or the single-binding path:
+    // an absent field is "" in both, not "undefined" here and "" there.
+    code.push(`__rx_text((${registered?.transformed ?? "undefined"}))`);
+    original.push(registered?.original ?? "");
+  }
+  return [{
+    type: "interpolation",
+    expression: registerRawTemplateExpression(code.join(" + "), original.join(" + "), [...locals], state, true),
+    bindingId: nextBindingId(state),
+  }];
+}
+
 function compileTemplateNode(
   node: TemplateChildNode,
   state: CompileTemplateState,
@@ -2069,12 +2140,15 @@ function compileTemplateNode(
 
   const attrs: TemplateAttribute[] = [];
   const events: TemplateEvent[] = [];
+  const hasHtmlDirective = node.props.some((prop) => prop.type === NodeTypes.DIRECTIVE && prop.name === "html");
+  warnBindingInScriptOrStyle(node.tag, node.children, state.file);
+  const children = compileTemplateChildren(node.children, state);
   const element: ElementTemplateNode = {
     type: "element",
     tag: node.tag,
     attrs,
     events,
-    children: compileTemplateChildren(node.children, state)
+    children: hasHtmlDirective ? children : foldRawTextChildren(node.tag, children, state)
   };
 
   // A native element with a static class and a :class gets one class attribute, like Vue. The static classes
@@ -2907,14 +2981,16 @@ function registerRawTemplateExpression(
   transformed: string,
   original: string,
   identifiers: string[],
-  state: CompileTemplateState
+  state: CompileTemplateState,
+  foldedRawText = false
 ): string {
   const id = `__rx_expr_${state.expressions.length}`;
   state.expressions.push({
     id,
     original,
     transformed,
-    locals: identifiers // repurposing locals to store the free identifiers needed for the closure
+    locals: identifiers, // repurposing locals to store the free identifiers needed for the closure
+    ...(foldedRawText ? { foldedRawText } : {})
   });
   return id;
 }
@@ -4127,7 +4203,7 @@ function createComponentModuleSource(options: {
   styles: ComponentStyle[];
   styleScopeId?: string;
   client: boolean;
-  expressions?: { id: string; original: string; transformed: string; locals: string[] }[];
+  expressions?: { id: string; original: string; transformed: string; locals: string[]; foldedRawText?: boolean }[];
   outDir?: string;
 }): string {
   const importPath = options.client ? "/__resux/runtime-client.mjs" : "resuxjs/runtime";
@@ -4171,6 +4247,9 @@ function createComponentModuleSource(options: {
     },`;
   }).join("\n");
 
+  // A folded raw-text value calls the renderer's stringifyValue, so the module imports it under a private name. The
+  // flag comes from the fold that registered the expression, not from searching the generated source.
+  const usesRawTextStringify = (options.expressions ?? []).some((expr) => expr.foldedRawText === true);
   const importsText = (options.analysis.importDeclarations ?? []).map((decl) => {
     return processImportDeclaration(
       decl,
@@ -4182,7 +4261,7 @@ function createComponentModuleSource(options: {
   }).filter(Boolean).join("\n");
 
   const source = [
-    `import { ${factory} } from ${JSON.stringify(importPath)};`,
+    `import { ${factory}${usesRawTextStringify ? ", stringifyValue as __rx_text" : ""} } from ${JSON.stringify(importPath)};`,
     importsText,
     `const __template = ${JSON.stringify(options.template, null, 2)};`,
     `async function __rx_setup(__ctx) {`,

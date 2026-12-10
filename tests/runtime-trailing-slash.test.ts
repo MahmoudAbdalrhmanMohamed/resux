@@ -29,6 +29,23 @@ import {
 
 type Row = { value: string; trimmed: string };
 
+const BATCH = 200;
+/**
+ * Times a batch of calls, but stops early once the caller's own bound has been blown, so a regression reports a number in
+ * seconds instead of running to completion. A cut-short batch is over the bound by construction, which is what the
+ * caller asserts on.
+ */
+const batchOf = (run: () => void, limitMs: number): number => {
+  const started = performance.now();
+  for (let index = 0; index < BATCH; index += 1) {
+    run();
+    if (performance.now() - started > limitMs) {
+      break;
+    }
+  }
+  return performance.now() - started;
+};
+
 const tables = JSON.parse(
   readFileSync(
     new URL("./fixtures/trailing-slash-cases.json", import.meta.url),
@@ -70,21 +87,48 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
   });
 
   it("stays flat on a long run of slashes", () => {
-    const timings = [4_000, 16_000, 64_000].map((length) => {
-      // The run is followed by a non-slash on purpose. A run at the very end of the string makes the old pattern succeed
-      // on its first attempt and cost nothing; the quadratic case is a run that cannot be followed by the end anchor.
-      const value = "/a" + "/".repeat(length) + "x";
-      const started = performance.now();
-      const trimmed = trimTrailingSlashes(value);
-      return { length, ms: performance.now() - started, trimmed };
-    });
-    // On main this shape cost 5.3 ms at 4 000 slashes, 82.7 ms at 16 000 and 1319 ms at 64 000, through the client
-    // runtime's own pathname normalizer; the audit measured the same 81.8 ms at 16 001 through the pattern.
-    for (const entry of timings) {
-      expect(entry.ms, `slashes=${entry.length}`).toBeLessThan(5);
-      expect(entry.trimmed).toBe("/a" + "/".repeat(entry.length) + "x");
+    // Two shapes, because they catch two different regressions.
+    //
+    // "ends in x": the run cannot reach the end anchor, so a scan returns on its first character and this shape measures
+    // almost nothing when the code is right. It is where a backtracking pattern explodes instead: main's costs 82.7 ms a
+    // call at 16 000 slashes and 1 319 ms at 64 000. Only the runaway bound belongs on this shape.
+    const runaway = "/a" + "/".repeat(16_000) + "x";
+    // "run at the end": the scan walks the whole run, so this is the shape that carries real work and the growth ratio.
+    // The old pattern succeeds here on its first attempt, so it is not the shape that catches the old code.
+    const small = "/a" + "/".repeat(16_000);
+    const big = "/a" + "/".repeat(64_000);
+    expect(trimTrailingSlashes(runaway)).toBe(runaway);
+    expect(trimTrailingSlashes(small)).toBe("/a");
+    expect(trimTrailingSlashes(big)).toBe("/a");
+    // Warm every shape first. A timing assertion in a cold process measures the JIT, not the algorithm.
+    for (let index = 0; index < 20; index += 1) {
+      trimTrailingSlashes(runaway);
+      trimTrailingSlashes(small);
+      trimTrailingSlashes(big);
     }
-  });
+    const runawayMs = batchOf(() => trimTrailingSlashes(runaway), 2_000);
+    const smallMs = batchOf(() => trimTrailingSlashes(small), 2_000);
+    const bigMs = batchOf(() => trimTrailingSlashes(big), 9_000);
+    // A runaway bound so a backtracking pattern reports itself in seconds rather than minutes.
+    expect(
+      runawayMs,
+      `runaway shape: ${runawayMs.toFixed(3)} ms for ${BATCH} calls`,
+    ).toBeLessThan(2_000);
+    expect(
+      smallMs,
+      `run-at-end 16 000 slashes: ${smallMs.toFixed(3)} ms for ${BATCH} calls`,
+    ).toBeLessThan(2_000);
+    expect(
+      bigMs,
+      `run-at-end 64 000 slashes: ${bigMs.toFixed(3)} ms for ${BATCH} calls`,
+    ).toBeLessThan(9_000);
+    // Growth on the shape that does the work: four times the input is about four times the cost when the scan is linear
+    // and about sixteen when it backtracks, so 8 is a clean 2x over the linear ratio rather than 8x over zero.
+    expect(
+      bigMs / Math.max(smallMs, 0.05),
+      `run-at-end 16k=${smallMs.toFixed(3)}ms 64k=${bigMs.toFixed(3)}ms`,
+    ).toBeLessThan(8);
+  }, 60_000);
 
   it(`returns what the client pattern returned for all ${tables.client.length} frozen client cases`, async () => {
     const payload = JSON.stringify(tables.client.map((row) => row.value));
@@ -100,21 +144,68 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
   });
 
   it("stays flat on a long run of slashes in the client runtime", async () => {
-    const timings = await runInClientRuntime<
-      { length: number; ms: number; trimmed: string }[]
+    const [entry] = await runInClientRuntime<
+      {
+        runawayMs: number;
+        smallMs: number;
+        bigMs: number;
+        runaway: string;
+        small: string;
+        big: string;
+      }[]
     >(`
-      return [4000, 16000, 64000].map((length) => {
-        const value = "/a" + "/".repeat(length) + "x";
+      const BATCH = 200;
+      // See the server test for why the two shapes are split: the x shape explodes a backtracking pattern and measures
+      // nothing for a scan, the run-at-end shape carries the work and the growth ratio.
+      const runaway = "/a" + "/".repeat(16000) + "x";
+      const small = "/a" + "/".repeat(16000);
+      const big = "/a" + "/".repeat(64000);
+      const runawayTrimmed = activeLinkPathname(runaway);
+      const smallTrimmed = activeLinkPathname(small);
+      const bigTrimmed = activeLinkPathname(big);
+      // Warm every shape first: a cold first call measures the JIT, not the algorithm.
+      for (let index = 0; index < 20; index += 1) {
+        activeLinkPathname(runaway);
+        activeLinkPathname(small);
+        activeLinkPathname(big);
+      }
+      const time = (value, limitMs) => {
         const started = performance.now();
-        const trimmed = activeLinkPathname(value);
-        return { length, ms: performance.now() - started, trimmed };
-      });
+        for (let index = 0; index < BATCH; index += 1) {
+          activeLinkPathname(value);
+          if (performance.now() - started > limitMs) break;
+        }
+        return performance.now() - started;
+      };
+      return [{
+        runawayMs: time(runaway, 2000),
+        smallMs: time(small, 2000),
+        bigMs: time(big, 9000),
+        runaway: runawayTrimmed,
+        small: smallTrimmed,
+        big: bigTrimmed,
+      }];
     `);
-    for (const entry of timings) {
-      expect(entry.ms, `slashes=${entry.length}`).toBeLessThan(5);
-      expect(entry.trimmed).toBe("/a" + "/".repeat(entry.length) + "x");
-    }
-  });
+    expect(entry.runaway).toBe("/a" + "/".repeat(16_000) + "x");
+    expect(entry.small).toBe("/a");
+    expect(entry.big).toBe("/a");
+    expect(
+      entry.runawayMs,
+      `runaway shape: ${entry.runawayMs.toFixed(3)} ms for 200 calls`,
+    ).toBeLessThan(2_000);
+    expect(
+      entry.smallMs,
+      `run-at-end 16 000 slashes: ${entry.smallMs.toFixed(3)} ms for 200 calls`,
+    ).toBeLessThan(2_000);
+    expect(
+      entry.bigMs,
+      `run-at-end 64 000 slashes: ${entry.bigMs.toFixed(3)} ms for 200 calls`,
+    ).toBeLessThan(9_000);
+    expect(
+      entry.bigMs / Math.max(entry.smallMs, 0.05),
+      `run-at-end 16k=${entry.smallMs.toFixed(3)}ms 64k=${entry.bigMs.toFixed(3)}ms`,
+    ).toBeLessThan(8);
+  }, 60_000);
 
   it("ships the shared scan in the client source and uses it in all three places", async () => {
     const source = getClientRuntimeSource();
@@ -135,12 +226,24 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
   });
 
   it("trims the leading run with a forward scan, so a long run at the front is linear too", () => {
-    expect(trimLeadingSlashes("/".repeat(10_000) + "a")).toBe("a");
-    const started = performance.now();
-    for (const length of [4_000, 16_000, 64_000]) {
-      trimLeadingSlashes("/".repeat(length) + "a");
+    const small = "/".repeat(16_000) + "a";
+    const big = "/".repeat(64_000) + "a";
+    expect(trimLeadingSlashes(small)).toBe("a");
+    expect(trimLeadingSlashes(big)).toBe("a");
+    for (let index = 0; index < 20; index += 1) {
+      trimLeadingSlashes(small);
+      trimLeadingSlashes(big);
     }
-    expect(performance.now() - started).toBeLessThan(5);
+    const smallMs = batchOf(() => trimLeadingSlashes(small));
+    const bigMs = batchOf(() => trimLeadingSlashes(big));
+    expect(
+      smallMs,
+      `16 000 slashes: ${smallMs.toFixed(3)} ms for ${BATCH} calls`,
+    ).toBeLessThan(2_000);
+    expect(
+      bigMs / Math.max(smallMs, 0.05),
+      `16k=${smallMs.toFixed(3)}ms 64k=${bigMs.toFixed(3)}ms`,
+    ).toBeLessThan(8);
   });
 
   it("leaves no call site on the old shape: the breadcrumb builder trims through the helper", () => {

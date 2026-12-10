@@ -76,11 +76,11 @@ export function registeredExpressions(component: { expressions?: { id: string; t
     (component.expressions ?? []).map((expr) => [
       expr.id,
       (scope: Record<string, unknown>) => {
-        const keys = Object.keys(scopeValues);
-        const vals = keys.map((k) => scope[k]);
         // The setup scope carries the runtime helpers the compiler writes into an expression itself (`unref`), so the
-        // harness has to provide them the way `__rx_setup`'s destructure does.
-        return new Function("unref", ...keys, `return (${expr.transformed});`)(unref, ...vals);
+        // harness provides them the way `__rx_setup`'s destructure does: as a name in the evaluation scope.
+        const keys = Object.keys({ unref, ...scopeValues });
+        const vals = keys.map((k) => (k === "unref" ? unref : scope[k]));
+        return new Function(...keys, `return (${expr.transformed});`)(...vals);
       }
     ])
   );

@@ -148,3 +148,44 @@ describe("a page serving directive reads of composable refs renders the values",
     expect(html.match(/class="row"/g)?.length).toBe(2);
   });
 });
+
+describe("a template local named like the injected helper still reads the local", () => {
+  const closers: Array<() => Promise<void>> = [];
+  afterAll(async () => {
+    await Promise.all(closers.map((close) => close()));
+  });
+
+  it("renders the alias, not the runtime helper", async () => {
+    // `unref` is the name the compiler writes for its own call. A template that declares a local with that name means
+    // the local, so the alias must be shadowed and rendered by value.
+    const root = path.join(os.tmpdir(), `resux-directive-alias-${Date.now()}`);
+    await mkdir(path.join(root, "pages"), { recursive: true });
+    await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "directive-alias", private: true, type: "module" }));
+    await writeFile(
+      path.join(root, "pages", "index.vue"),
+      [
+        '<script setup lang="ts">',
+        'const items = ["a", "b"];',
+        "</script>",
+        "<template>",
+        "  <main>",
+        '    <i v-for="unref in items" :key="unref" class="alias">{{ unref }}</i>',
+        "  </main>",
+        "</template>",
+      ].join("\n"),
+    );
+    await buildProject(root);
+    const handler = createResuxNodeHandler({ appRoot: root });
+    const server = createServer((request, response) => handler(request, response));
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    closers.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    const html = await (await fetch(`http://127.0.0.1:${port}/`)).text();
+
+    expect(html.match(/class="alias"/g)?.length).toBe(2);
+    expect(html).not.toContain("function unref");
+    const rows = [...html.matchAll(/class="alias"[^>]*>([\s\S]*?)<\/i>/g)].map((row) => row[1].replace(/<[^>]*>/g, "").trim());
+    expect(rows).toEqual(["a", "b"]);
+  });
+});

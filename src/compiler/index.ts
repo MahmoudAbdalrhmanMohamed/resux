@@ -2604,8 +2604,10 @@ function compileTemplateNode(
       if (!expression) {
         throw new ResuxCompileError("v-if needs an expression.", locationFromVueNode(state.file, prop));
       }
+      // A v-if condition is transformed by compileTemplateChildren and arrives here as ifExpressionOverride, which skips
+      // this branch. The plain registration stays for any other caller and matches the chain's read.
       element.if = {
-        expression: registerTemplateExpression(expression, state.templateRefBindings, state.file, prop, state, true),
+        expression: registerTemplateExpression(expression, state.templateRefBindings, state.file, prop, state),
         blockId: nextBindingId(state)
       };
       continue;
@@ -3474,7 +3476,10 @@ function transformTemplateExpressionCode(
       // `unref` is the compiler's own call, not a name the template reads from the component: a bare read and a member
       // read both insert it. Collecting it here would shadow it with a scope lookup, and the call would throw at render
       // time, which is also what a template that writes `unref(x)` itself would hit.
-      if (!isPropertyName && !COMPILER_INJECTED_HELPERS.has(current.text) && !["undefined", "NaN", "Infinity", "arguments", "this"].includes(current.text)) {
+      // A template can declare a local with a helper's name (`v-for="unref in items"`), and then the local is what the
+      // expression means. Only a helper the template did not declare is skipped.
+      const declaresHelperName = COMPILER_INJECTED_HELPERS.has(current.text) && (knownPlain.locals?.has(current.text) ?? false);
+      if (!isPropertyName && !(COMPILER_INJECTED_HELPERS.has(current.text) && !declaresHelperName) && !["undefined", "NaN", "Infinity", "arguments", "this"].includes(current.text)) {
         identifiers.add(current.text);
       }
     }

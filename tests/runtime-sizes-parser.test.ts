@@ -1,7 +1,11 @@
 import { readFileSync } from "node:fs";
 import { Window } from "happy-dom";
 import { describe, expect, it } from "vitest";
-import { defineComponent, getClientRuntimeSource, renderApp } from "resuxjs/runtime";
+import {
+  defineComponent,
+  getClientRuntimeSource,
+  renderApp,
+} from "resuxjs/runtime";
 
 /**
  * Output identity for the `sizes` parser on both copies, then its cost.
@@ -19,7 +23,10 @@ import { defineComponent, getClientRuntimeSource, renderApp } from "resuxjs/runt
 type Row = { sizes: string; widths: number[] };
 
 const table = JSON.parse(
-  readFileSync(new URL("./fixtures/sizes-candidates.json", import.meta.url), "utf8"),
+  readFileSync(
+    new URL("./fixtures/sizes-candidates.json", import.meta.url),
+    "utf8",
+  ),
 ) as { source: string; rows: Row[] };
 
 function pageWithSizes(sizes: string) {
@@ -63,7 +70,9 @@ function renderedWidths(html: string): number[] {
   if (!srcset) {
     return [];
   }
-  return [...srcset.matchAll(/(\d+)w(?=[,\s"]|$)/g)].map((match) => Number(match[1]));
+  return [...srcset.matchAll(/(\d+)w(?=[,\s"]|$)/g)].map((match) =>
+    Number(match[1]),
+  );
 }
 
 /**
@@ -88,28 +97,51 @@ async function runInClientRuntime<T>(body: string): Promise<T> {
 /**
  * The variant table covers what the base table cannot: the same values under other densities, and with a width set, where
  * the expansion and the width cap change the candidates. Same provenance as the base table, generated from origin/main
- * at 19aab7f, and the server and client values agree on every row.
+ * at 19aab7f.
+ *
+ * One column, not two. The table used to carry a server column and a client column, and they agreed on every row, so the
+ * client column added nothing except a second place for the two copies to drift apart quietly. Each row now carries the
+ * widths main produced, and both the server render and the client runtime are asserted against it, the same shape as the
+ * base table.
  *
  * Both sides parse a density list the same way, through parseImageNumberList on the server and
  * parseClientImageNumberList in the client, and both round each density there. The client call below goes through that
  * parser rather than handing the raw list to resolveClientImageWidthsFromSizes, because handing it the raw list is not
  * something the runtime does: it turns "1,1.5,3" into 1, 2, 3 first, and 24 at density 2 is 48 on both sides.
  */
-type VariantRow = { sizes: string; densities: string; width?: number; server: number[]; client: number[] };
+type VariantRow = {
+  sizes: string;
+  densities: string;
+  width?: number;
+  widths: number[];
+};
 
 const variants = JSON.parse(
-  readFileSync(new URL("./fixtures/sizes-candidates-variants.json", import.meta.url), "utf8"),
+  readFileSync(
+    new URL("./fixtures/sizes-candidates-variants.json", import.meta.url),
+    "utf8",
+  ),
 ) as { source: string; rows: VariantRow[] };
 
 function pageWithVariant(row: VariantRow) {
-  const attrs: { kind: string; name: string; value: string; bindingId?: string }[] = [
+  const attrs: {
+    kind: string;
+    name: string;
+    value: string;
+    bindingId?: string;
+  }[] = [
     { kind: "static", name: "src", value: "/images/hero.jpg" },
     { kind: "static", name: "alt", value: "Hero" },
     { kind: "dynamic", name: "densities", value: "densities", bindingId: "b1" },
     { kind: "dynamic", name: "sizes", value: "sizes", bindingId: "b0" },
   ];
   if (row.width !== undefined) {
-    attrs.push({ kind: "dynamic", name: "width", value: "width", bindingId: "b2" });
+    attrs.push({
+      kind: "dynamic",
+      name: "width",
+      value: "width",
+      bindingId: "b2",
+    });
   }
   return defineComponent({
     id: "sizes-variant-page",
@@ -119,7 +151,9 @@ function pageWithVariant(row: VariantRow) {
     async script() {
       return { sizes: row.sizes, densities: row.densities, width: row.width };
     },
-    template: [{ type: "element", tag: "ResuxImg", attrs, events: [], children: [] }],
+    template: [
+      { type: "element", tag: "ResuxImg", attrs, events: [], children: [] },
+    ],
   });
 }
 
@@ -128,7 +162,9 @@ describe("the sizes parser matches what the regex matched", () => {
     expect(table.rows.length).toBeGreaterThan(50);
     for (const row of table.rows) {
       const actual = renderedWidths(await renderSizes(row.sizes));
-      expect(actual, `sizes=${JSON.stringify(row.sizes.slice(0, 40))}`).toEqual(row.widths);
+      expect(actual, `sizes=${JSON.stringify(row.sizes.slice(0, 40))}`).toEqual(
+        row.widths,
+      );
     }
   }, 120_000);
 
@@ -143,7 +179,10 @@ describe("the sizes parser matches what the regex matched", () => {
     `);
     expect(actual.length).toBe(table.rows.length);
     for (const [index, row] of table.rows.entries()) {
-      expect(actual[index], `sizes=${JSON.stringify(row.sizes.slice(0, 40))}`).toEqual(row.widths);
+      expect(
+        actual[index],
+        `sizes=${JSON.stringify(row.sizes.slice(0, 40))}`,
+      ).toEqual(row.widths);
     }
   }, 120_000);
 
@@ -154,10 +193,12 @@ describe("the sizes parser matches what the regex matched", () => {
         route: { path: "/variants", params: {}, query: {} },
       });
       const label = `sizes=${JSON.stringify(row.sizes.slice(0, 24))} densities=${row.densities} width=${row.width ?? "none"}`;
-      expect(renderedWidths(result.html), label).toEqual(row.server);
+      expect(renderedWidths(result.html), label).toEqual(row.widths);
     }
 
-    const payload = JSON.stringify(variants.rows.map((row) => [row.sizes, row.densities, row.width ?? null]));
+    const payload = JSON.stringify(
+      variants.rows.map((row) => [row.sizes, row.densities, row.width ?? null]),
+    );
     const clientWidths = await runInClientRuntime<number[][]>(`
       const rows = ${payload};
       return rows.map(([sizes, densities, width]) => {
@@ -168,7 +209,7 @@ describe("the sizes parser matches what the regex matched", () => {
     `);
     for (const [index, row] of variants.rows.entries()) {
       const label = `sizes=${JSON.stringify(row.sizes.slice(0, 24))} densities=${row.densities} width=${row.width ?? "none"}`;
-      expect(clientWidths[index], label).toEqual(row.client);
+      expect(clientWidths[index], label).toEqual(row.widths);
     }
   }, 60_000);
 
@@ -191,7 +232,9 @@ describe("the sizes parser matches what the regex matched", () => {
   }, 20_000);
 
   it("parses a 4000-digit sizes value without backtracking in the client runtime", async () => {
-    const timings = await runInClientRuntime<{ digits: number; ms: number; widths: number[] }[]>(`
+    const timings = await runInClientRuntime<
+      { digits: number; ms: number; widths: number[] }[]
+    >(`
       return [250, 500, 1000, 2000, 4000].map((digits) => {
         const value = "1".repeat(digits);
         const started = Date.now();

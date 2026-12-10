@@ -111,6 +111,7 @@ async function clientNavigation(page, selector) {
 const readPlayer = (page) =>
   page.evaluate((selectors) => {
     const shell = document.querySelector(selectors.shell);
+    const stage = shell ? shell.querySelector("[data-rx-video-stage]") : null;
     const video = shell ? shell.querySelector("video") : null;
     const style = video ? getComputedStyle(video) : null;
     return {
@@ -118,12 +119,11 @@ const readPlayer = (page) =>
       videoStyles: document.querySelectorAll(selectors.style).length,
       videoRules: [...document.querySelectorAll("style")].filter((element) =>
         (element.textContent ?? "").includes(selectors.shell)).length,
-      // Two properties no inline style and no app stylesheet sets: the shell's isolation and the video's background
-      // both come from the player's own stylesheet, so they are what says its rules reached the page. display and
-      // width do not: the renderer writes those inline on the element.
-      isolation: shell ? getComputedStyle(shell).isolation : null,
+      // Two properties only the player's own stylesheet sets: the stage's overflow and the video's background. The
+      // shell's position, display and isolation do not count, because the renderer writes all three inline on the
+      // shell, so a build whose stylesheet never arrived still computes them.
+      stageOverflow: stage ? getComputedStyle(stage).overflow : null,
       background: style ? style.backgroundColor : null,
-      display: style ? style.display : null,
       readyState: video ? video.readyState : -1,
       videoWidth: video ? video.videoWidth : 0,
     };
@@ -181,8 +181,8 @@ function checks() {
     },
     {
       // A page that does render the player carries its rules in their own style element, once, and those rules are
-      // what lays the video out: display:block at the shell's full width, which the browser default for <video>
-      // (inline, content width) is not.
+      // what lays the video out: the stage clips its contents and the video paints the stage's background, neither
+      // of which any inline style or browser default provides.
       name: "a page that renders a video carries the player's rules once, and they apply to what it renders",
       run: async (page) => {
         await page.goto(url("/bc-video"));
@@ -192,7 +192,7 @@ function checks() {
         assert(state.shells === 1, `the page carries ${state.shells} video shells`);
         assert(state.videoStyles === 1, `the page carries ${state.videoStyles} ${videoStyleSelector} element(s), expected 1`);
         assert(state.videoRules === 1, `${state.videoRules} style element(s) carry the player's shell rule, expected 1`);
-        assert(state.isolation === "isolate", `the player's shell computes isolation:${state.isolation}, so the shell rule did not apply`);
+        assert(state.stageOverflow === "hidden", `the player's stage computes overflow:${state.stageOverflow}, so the stage rule did not apply`);
         assert(
           state.background === "rgb(2, 6, 23)",
           `the player's video computes background-color:${state.background}, so the stage rule did not apply`,
@@ -225,7 +225,9 @@ function checks() {
         }, { shell: shellSelector });
         assert(!decoded.error, decoded.error);
         assert(decoded.readyState >= 1, `the player's video never loaded metadata (readyState ${decoded.readyState}, source "${decoded.source}")`);
-        assert(decoded.videoWidth > 0, `the player's video reports videoWidth ${decoded.videoWidth}, so no frame decoded`);
+        // videoWidth says the container parsed and reports dimensions. It does not say a frame decoded: that claim
+        // rests on currentTime advancing in the playback observation below, and is asserted there.
+        assert(decoded.videoWidth > 0, `the player's video reports videoWidth ${decoded.videoWidth}, so its container never parsed`);
         const played = await page.evaluate(async (selectors) => {
           const video = document.querySelector(`${selectors.shell} video`);
           video.muted = true;

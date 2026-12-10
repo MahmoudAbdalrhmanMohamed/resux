@@ -31,9 +31,11 @@ describe("halal request-body scanning policy cache", () => {
     const previousCwd = process.cwd();
     process.chdir(root);
     try {
-      await expect(readHalalBody(eventWithBody({ note: "fresh bread" }))).rejects.toThrow(
-        /Failed to load resux configuration at .*resux\.config\.ts/,
-      );
+      // The policy is unknown, so the body is refused through the framework's own 451, not thrown as a config error.
+      await expect(readHalalBody(eventWithBody({ note: "fresh bread" }))).rejects.toMatchObject({
+        statusCode: 451,
+        message: expect.stringContaining("halal_config_error"),
+      });
 
       await writeFile(configPath, 'export default { projectName: "Fixed" };\n');
 

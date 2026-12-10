@@ -232,6 +232,12 @@ jobs:
       - run: npm install --no-save --no-audit --no-fund --ignore-scripts --package-lock=false playwright-core@1.60.0
       - name: Verify resumability in Chrome
         run: npm run test:browser
+      # The component checks decide whether a component works rather than whether it renders: the player's stylesheet
+      # is page-scoped and in place before the first frame of a client navigation, the player decodes, and the loading
+      # indicator draws through a real transition. They live in the repo because they were written once in /tmp and
+      # guarded nothing after that.
+      - name: Verify component behaviour in Chrome
+        run: npm run test:browser:components
       # A browser failure is often a scan verdict on a bundle nobody kept, which leaves nothing to diagnose from. The
       # harness keeps the app it built when a check fails, so publish those build outputs with the failing run.
       - name: Upload the browser build output when it fails

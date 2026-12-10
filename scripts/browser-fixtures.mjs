@@ -17,3 +17,69 @@ export const fixtureFiles = {
   "pages/bt-slots.vue": "<script setup lang=\"ts\">\nconst label = ref('L')\nfunction inc() { label.value += '!' }\n</script>\n<template>\n  <main><div id=\"x\"><button class=\"pin\" @click=\"inc\">inc</button><BtLister><template #header=\"{ count }\"><b>H:{{ label }}:{{ count }}</b></template><template v-slot:default=\"{ item, n }\"><i>{{ item.name }}-{{ n }}-{{ label }}</i></template></BtLister></div></main>\n</template>\n",
   "pages/bt-vif.vue": "<script setup lang=\"ts\">\nconst show = ref(false)\nconst label = ref('one')\nfunction toggle() { show.value = !show.value }\nfunction rename() { label.value = label.value + '!' }\n</script>\n<template>\n  <main>\n    <button id=\"t\" @click=\"toggle\">toggle</button>\n    <button id=\"r\" @click=\"rename\">rename</button>\n    <div id=\"ssr\"><BtCard><em class=\"s\">{{ label }}</em></BtCard></div>\n    <div id=\"cond\"><BtCard v-if=\"show\"><em class=\"s\">{{ label }}</em></BtCard></div>\n  </main>\n</template>\n",
 };
+
+// Fixtures for scripts/test-browser-components.mjs: pages whose behaviour is only visible in a browser, plus the slow
+// endpoint they navigate to. The player's clip is a real 160x90 H.264 file at tests/fixtures/media/clip.mp4, copied
+// in by the harness, because a video that cannot decode cannot prove that it did.
+export const componentFixtureFiles = {
+  // Every page carries one client-owned value, because a page with no client work ships no runtime at all and the
+  // router that makes a navigation client-side is part of that runtime. The button is what a check clicks first, to
+  // load the runtime the way a visitor does before following a link.
+  "pages/bc-plain.vue": `<script setup lang="ts">
+const warm = ref(0)
+</script>
+<template>
+  <main>
+    <h1 id="title">plain</h1>
+    <button id="warm" @click="warm++">{{ warm }}</button>
+    <a id="to-video" href="/bc-video">video</a>
+    <a id="to-slow" href="/bc-slow">slow</a>
+    <a id="to-slow-indicator" href="/bc-slow-indicator">slow with an indicator</a>
+  </main>
+</template>
+`,
+  "pages/bc-video.vue": `<script setup lang="ts">
+const warm = ref(0)
+</script>
+<template>
+  <main>
+    <h1 id="video-title">video</h1>
+    <button id="warm" @click="warm++">{{ warm }}</button>
+    <div id="player"><ResuxVideo src="/fixtures/clip.mp4" controls /></div>
+  </main>
+</template>
+`,
+  // The request is the point: it outlives the router, so a mark that only follows the router drops while the page is
+  // still filling in. 1200ms is long enough to sample and short enough to keep the suite quick.
+  "pages/bc-slow.vue": `<script setup lang="ts">
+const warm = ref(0)
+const { data, pending } = useFetch("/api/slow")
+</script>
+<template>
+  <main>
+    <h1 id="slow-title">slow</h1>
+    <button id="warm" @click="warm++">{{ warm }}</button>
+    <p id="slow-state">{{ pending ? "pending" : (data ? "loaded" : "empty") }}</p>
+  </main>
+</template>
+`,
+  // The same page with the element an app ships itself, which the runtime adopts instead of drawing its own bar.
+  "pages/bc-slow-indicator.vue": `<script setup lang="ts">
+const warm = ref(0)
+const { data, pending } = useFetch("/api/slow")
+</script>
+<template>
+  <main>
+    <h1 id="slow-title">slow</h1>
+    <button id="warm" @click="warm++">{{ warm }}</button>
+    <p id="slow-state">{{ pending ? "pending" : (data ? "loaded" : "empty") }}</p>
+    <ResuxLoadingIndicator />
+  </main>
+</template>
+`,
+  "server/api/slow.get.ts": `export default defineEventHandler(async () => {
+  await new Promise((resolve) => setTimeout(resolve, 1200))
+  return { value: "slow-data" }
+})
+`,
+};

@@ -3,7 +3,7 @@
 // Needs `playwright-core` (installed with --no-save in CI) and a Chrome or Chromium binary
 // (CHROME_BIN, or google-chrome-stable / chromium on PATH).
 import { spawn, spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { createServer } from "node:net";
 import os from "node:os";
@@ -17,8 +17,13 @@ const env = {
   RESUX_HALAL_REPORT_SIGNING_SECRET: "resux-browser-test-secret-not-for-production-use",
 };
 
-/** Builds the app from `files` and returns { port, browser, close(keepFiles) }. Exits the process on setup problems. */
-export async function startBrowserApp(files, readyRoute) {
+/**
+ * Builds the app from `files` and returns { port, browser, close(keepFiles) }. Exits the process on setup problems.
+ *
+ * `options.assets` copies files the fixture cannot hold as text, such as a video the player has to decode: a map of a
+ * path inside the project to a file on disk. Text fixtures go in `files`, which is what almost everything uses.
+ */
+export async function startBrowserApp(files, readyRoute, options = {}) {
   if (!existsSync(distCreate)) {
     console.error("Missing dist/create.js. Run `npm run build` before browser tests.");
     process.exit(1);
@@ -62,6 +67,11 @@ export async function startBrowserApp(files, readyRoute) {
       const target = path.join(projectRoot, relativePath);
       await mkdir(path.dirname(target), { recursive: true });
       await writeFile(target, source, "utf8");
+    }
+    for (const [relativePath, sourcePath] of Object.entries(options.assets ?? {})) {
+      const target = path.join(projectRoot, relativePath);
+      await mkdir(path.dirname(target), { recursive: true });
+      await copyFile(sourcePath, target);
     }
     console.log(`[browser] fixtures: ${Object.keys(files).join(", ")}`);
     runOrFail("npm install", npmExecutable, ["install", "--no-audit", "--no-fund", "--package-lock=false", "--legacy-peer-deps"], projectRoot);

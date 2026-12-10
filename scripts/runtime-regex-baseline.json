@@ -1,33 +1,37 @@
 {
-  "_why": "Known super-linear regexes in the concatenated client runtime. A finding listed here is reported and does not fail the build; anything not listed fails it. Remove an entry once the pattern is fixed: a baselined finding that stops failing is reported as stale.",
+  "_why": "Known super-linear regexes in every client source the browser is served. A finding listed here is reported and does not fail the build; anything not listed fails it. The key carries the source label, so an entry for one chunk cannot silence a finding in another. Remove an entry once the pattern is fixed: a baselined finding that stops failing is reported as stale.",
   "static": [
     {
-      "key": "regexp/no-super-linear-backtracking::const expectedWrapper = new RegExp(\"^\" + leadingMarkers + \"<tr(?=[\\\\s>])\", \"i\").test(sourceMarkup)",
+      "key": "client-runtime::regexp/no-super-linear-backtracking::const expectedWrapper = new RegExp(\"^\" + leadingMarkers + \"<tr(?=[\\\\s>])\", \"i\").test(sourceMarkup)",
       "pattern": "const expectedWrapper = new RegExp(\"^\" + leadingMarkers + \"<tr(?=[\\\\s>])\", \"i\").test(sourceMarkup)",
-      "note": "Table-insertion guard in teleport hydration (part-06.ts managedTeleportSourceMarkup, table parse context). The nested quantifier over comment markers is exponential, about 2x per marker: 264 characters of repeated comment markers took over 4 s. No literal exists, so the sweep cannot reach it; step A is the only coverage. Queued with the bug agent."
+      "note": "Table-insertion guard in teleport hydration (part-06.ts managedTeleportSourceMarkup, table parse context). The nested quantifier over comment markers is exponential, about 2x per marker: 264 characters of repeated comment markers took over 4 s. No literal exists, so the sweep cannot reach it; step A is the only coverage. Queued with the bug agent.",
+      "source": "client-runtime"
     },
     {
-      "key": "regexp/no-super-linear-backtracking::: new RegExp(\"^\" + leadingMarkers + \"<col(?=[\\\\s/>])\", \"i\").test(sourceMarkup)",
+      "key": "client-runtime::regexp/no-super-linear-backtracking::: new RegExp(\"^\" + leadingMarkers + \"<col(?=[\\\\s/>])\", \"i\").test(sourceMarkup)",
       "pattern": ": new RegExp(\"^\" + leadingMarkers + \"<col(?=[\\\\s/>])\", \"i\").test(sourceMarkup)",
-      "note": "The <col half of the same table-insertion guard in part-06.ts; identical construction and identical blow-up. Measured 200 characters at 1287 ms. No literal, so step A is the only coverage. Queued with the bug agent."
+      "note": "The <col half of the same table-insertion guard in part-06.ts; identical construction and identical blow-up. Measured 200 characters at 1287 ms. No literal, so step A is the only coverage. Queued with the bug agent.",
+      "source": "client-runtime"
     }
   ],
   "dynamic": [
     {
-      "key": "/;+\\s*$/",
+      "key": "client-runtime|/;+\\s*$/",
       "pattern": "/;+\\s*$/",
       "shape": ";-run-fail",
       "ratio": 101,
       "evidence": "ratio 101.0 against a limit of 25",
-      "note": "Style trim in part-08.ts:691. Quadratic against a run of semicolons followed by a character that fails the end anchor. Check it is gone once the style pair is fixed."
+      "note": "Style trim in part-08.ts:691. Quadratic against a run of semicolons followed by a character that fails the end anchor. Check it is gone once the style pair is fixed.",
+      "source": "client-runtime"
     },
     {
-      "key": "/;?\\s*$/",
+      "key": "client-runtime|/;?\\s*$/",
       "pattern": "/;?\\s*$/",
       "shape": "space-run-fail",
       "ratio": 64.7,
       "evidence": "ratio 64.7 against a limit of 25",
-      "note": "Style merge in part-09.ts:1180. Quadratic against a run of spaces followed by a character that fails the end anchor. Check it is gone once the style pair is fixed."
+      "note": "Style merge in part-09.ts:1180. Quadratic against a run of spaces followed by a character that fails the end anchor. Check it is gone once the style pair is fixed.",
+      "source": "client-runtime"
     }
   ]
 }

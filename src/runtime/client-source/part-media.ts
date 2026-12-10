@@ -2034,24 +2034,37 @@ function clearManagedPlaceholderState(target) {
   target.removeAttribute("data-resux-placeholder-active");
 }
 
+// Trailing-run trim as a backward scan. The pattern it replaces is quadratic: not anchored at the start,
+// so at every position the engine consumes the whole remaining run of semicolons and then fails the end
+// anchor. The main runtime carries the same scan in part-03.ts, but this chunk ships separately and
+// cannot import it.
+function trimMediaTrailingSemicolons(value) {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 59) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 function clearManagedPlaceholderStyle(target) {
   const style = target && target.getAttribute ? target.getAttribute("style") : "";
   if (!style) {
     return;
   }
   const placeholderStyle = target.getAttribute("data-rx-placeholder-style") || "";
-  const nextStyle = style
-    .replace(/background-image\s*:[^;]+;?/gi, "")
-    .replace(/background-size\s*:[^;]+;?/gi, "")
-    .replace(/background-position\s*:[^;]+;?/gi, "")
-    .replace(/background-repeat\s*:[^;]+;?/gi, "")
-    .split(";")
-    .map((entry) => entry.trim())
-    .filter((entry) => entry && !placeholderStyle.split(";").map((item) => item.trim()).filter(Boolean).includes(entry))
-    .join("; ")
-    .replace(/\s{2,}/g, " ")
-    .trim()
-    .replace(/;+$/g, "");
+  const nextStyle = trimMediaTrailingSemicolons(
+    style
+      .replace(/background-image\s*:[^;]+;?/gi, "")
+      .replace(/background-size\s*:[^;]+;?/gi, "")
+      .replace(/background-position\s*:[^;]+;?/gi, "")
+      .replace(/background-repeat\s*:[^;]+;?/gi, "")
+      .split(";")
+      .map((entry) => entry.trim())
+      .filter((entry) => entry && !placeholderStyle.split(";").map((item) => item.trim()).filter(Boolean).includes(entry))
+      .join("; ")
+      .replace(/\s{2,}/g, " ")
+      .trim(),
+  );
   if (!nextStyle) {
     target.removeAttribute("style");
     return;

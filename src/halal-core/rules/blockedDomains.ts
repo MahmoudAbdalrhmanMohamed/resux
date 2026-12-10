@@ -1,3 +1,4 @@
+import { trimTrailingDots } from "../../core/text.js";
 // Bundled list of known gambling, adult and scam domains. The keyword rules
 // catch domains that name what they are (api.casino, betting-gateway), but a
 // link to a known service whose name carries no keyword (bet365.com,
@@ -138,11 +139,10 @@ export interface BlockedDomainMatch {
 }
 
 export function normalizeHost(rawHost: string): string {
-  return rawHost
+  return trimTrailingDots(rawHost
     .trim()
     .toLowerCase()
-    .replace(/:\d+$/, "")
-    .replace(/\.+$/, "");
+    .replace(/:\d+$/, ""));
 }
 
 export function matchBlockedDomain(rawHost: string): BlockedDomainMatch | null {

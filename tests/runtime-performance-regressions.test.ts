@@ -98,7 +98,10 @@ describe("runtime performance regressions", () => {
     const source = getClientRuntimeSource();
 
     expect(source).toContain("function normalizeRoutePayloadKey(routePath)");
-    expect(source).toContain('target.pathname.replace(/\\/+$/, "")');
+    // The trailing-slash trim goes through the shared backward scan; the frozen table in
+    // tests/runtime-trailing-slash.test.ts pins what it returns.
+    expect(source).toContain("trimClientTrailingSlashes(target.pathname)");
+    expect(source).not.toContain('target.pathname.replace(/\\/+$/, "")');
     expect(source).toContain("return pathname + target.search;");
     expect(source).not.toContain("return pathname + target.search + target.hash;");
   });

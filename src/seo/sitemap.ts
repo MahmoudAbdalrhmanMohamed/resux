@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "../core/text.js";
 /**
  * Sitemap and robots.txt text for a Resux app, built from the routes the compiler already knows.
  *
@@ -44,7 +45,7 @@ export interface RobotsOptions {
   groups?: RobotsGroup[];
 }
 
-const normalizeOrigin = (siteUrl: string): string => siteUrl.trim().replace(/\/+$/, "");
+const normalizeOrigin = (siteUrl: string): string => trimTrailingSlashes(siteUrl.trim());
 
 const normalizePath = (route: string): string => {
   const trimmed = route.trim();

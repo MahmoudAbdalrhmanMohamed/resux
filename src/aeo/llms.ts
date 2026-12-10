@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "../core/text.js";
 /**
  * `llms.txt`: a short, machine-readable index of the site. One file, built from the route manifest the compiler already
  * resolved. There is no "full" variant: that would restate every page, and the compiler does not hold page text for a
@@ -18,7 +19,7 @@ export interface LlmsTxtOptions {
 }
 
 const absolute = (siteUrl: string, route: string): string => {
-  const origin = siteUrl.trim().replace(/\/+$/, "");
+  const origin = trimTrailingSlashes(siteUrl.trim());
   return `${origin}${route === "/" ? "/" : route}`;
 };
 
@@ -30,7 +31,7 @@ const labelFor = (entry: LlmsTxtEntry): string => {
   if (entry.path === "/") {
     return "Home";
   }
-  const last = entry.path.replace(/\/+$/, "").split("/").pop() ?? entry.path;
+  const last = trimTrailingSlashes(entry.path).split("/").pop() ?? entry.path;
   return last.replace(/[-_]+/g, " ").replace(/\b\w/g, (character) => character.toUpperCase());
 };
 

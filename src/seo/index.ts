@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "../core/text.js";
 import { mkdirSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -51,7 +52,7 @@ function buildEntries(
   i18n: ReturnType<typeof normalizeI18nRuntimeConfig>,
 ): SitemapEntry[] {
   const kept = new Set(resolveSitemapPaths(pages.map((page) => page.path), options));
-  const origin = options.siteUrl.trim().replace(/\/+$/, "");
+  const origin = trimTrailingSlashes(options.siteUrl.trim());
   const variantsByBase = new Map<string, Array<{ path: string; locale: string }>>();
   if (i18n) {
     for (const route of kept) {

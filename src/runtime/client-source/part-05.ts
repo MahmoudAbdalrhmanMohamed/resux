@@ -607,7 +607,7 @@ const RESUX_ACTIVE_LINK_ORIGIN = "https://resux.local";
 function activeLinkPathname(value) {
   const pathname = String(value || "/").split("?")[0].split("#")[0];
   if (!pathname || pathname === "/") return "/";
-  const trimmed = pathname.replace(/\/+$/, "");
+  const trimmed = trimClientTrailingSlashes(pathname);
   return trimmed || "/";
 }
 

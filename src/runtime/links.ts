@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "../core/text.js";
 // Active-link state for <ResuxLink>. The server renderer marks the link while it writes the
 // anchor, and the client runtime re-marks it after a navigation that keeps the layout in place,
 // so both sides agree on what "active" means. The client keeps a plain-JS copy of
@@ -20,7 +21,7 @@ function normalizeLinkPathname(value: string): string {
   if (!pathname || pathname === "/") {
     return "/";
   }
-  const trimmed = pathname.replace(/\/+$/, "");
+  const trimmed = trimTrailingSlashes(pathname);
   return trimmed || "/";
 }
 

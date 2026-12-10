@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "../core/text.js";
 export type ResuxI18nStrategy = "prefix_except_default" | "prefix" | "no_prefix";
 
 export interface ResuxI18nLocale {
@@ -46,7 +47,7 @@ function normalizePathname(pathname: string): string {
   }
   const withSlash = source.startsWith("/") ? source : `/${source}`;
   if (withSlash !== "/" && withSlash.endsWith("/")) {
-    return withSlash.replace(/\/+$/g, "");
+    return trimTrailingSlashes(withSlash);
   }
   return withSlash;
 }

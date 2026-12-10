@@ -20,6 +20,20 @@ import { collectServerRuntimeDependencyNames } from "../src/deploy/runtime-depen
  * order itself, so a comparator with different semantics, `localeCompare` in particular, fails here.
  */
 
+/**
+ * The comparator body, verbatim. Pinning the text rather than only its presence is what stops a later swap to
+ * `localeCompare` from shipping green in the files no behavioural test reaches: the CLI, compiler and runtime sites
+ * are only exercised through their output, and their output does not change under a locale-aware comparator on an
+ * ASCII-only input.
+ */
+const COMPARATOR_BODY = [
+  "const compareStrings = (a: string, b: string): number => {",
+  "  if (a < b) return -1;",
+  "  if (a > b) return 1;",
+  "  return 0;",
+  "};",
+].join("\n");
+
 const files = [
   "src/cli.ts",
   "src/compiler/index.ts",
@@ -31,15 +45,17 @@ describe("every flagged sort states its comparator", () => {
   it("leaves no bare sort() in the four files, and keeps all thirteen comparators", () => {
     let total = 0;
     for (const relative of files) {
-      const source = readFileSync(new URL(`../${relative}`, import.meta.url), "utf8");
+      // windows-latest checks the repository out with CRLF, and the verbatim check is a text comparison.
+      const source = readFileSync(
+        new URL(`../${relative}`, import.meta.url),
+        "utf8",
+      ).replace(/\r\n/g, "\n");
       expect(source, `${relative} still sorts without a comparator`).not.toMatch(
         /\.sort\(\s*\)/,
       );
       expect(
-        source.includes(
-          "const compareStrings = (a: string, b: string): number =>",
-        ),
-        `${relative} lost its compareStrings helper`,
+        source.includes(COMPARATOR_BODY),
+        `${relative} does not carry the code-unit comparator verbatim`,
       ).toBe(true);
       total += (source.match(/\.sort\(compareStrings\)/g) ?? []).length;
     }

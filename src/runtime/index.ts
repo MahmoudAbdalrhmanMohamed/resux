@@ -106,7 +106,11 @@ export type { ResuxViewTransition, ResuxViewTransitionOptions } from "./view-tra
  * this preserves every current ordering exactly; it is explicit so the intent sits in the code, and it is not
  * `localeCompare`, because that would make generated output and cache keys depend on the host's ICU data.
  */
-const compareStrings = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+const compareStrings = (a: string, b: string): number => {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
+};
 
 export interface AsyncDataError {
   name: string;

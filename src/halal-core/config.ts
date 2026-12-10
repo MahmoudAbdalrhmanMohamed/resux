@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -191,14 +191,15 @@ function pinSelfReference(source: string, configPath: string): string {
 }
 
 /**
- * Imports the transpiled config from a temp directory in the OS temp area.
+ * Imports the transpiled config from a directory in the OS temp area. This is the read-only fallback only.
  *
- * It used to be written next to the config file, so a project whose root is read-only (a container image, a
- * sandboxed build, a mounted source tree) failed the write and the failure was swallowed: the project's policy was
- * silently replaced with the defaults. Bare specifiers keep resolving through a link to the project's node_modules,
- * and relative ones are made absolute, so the config's own imports behave as they do in place.
+ * A module resolves its imports from where it sits, so this path cannot preserve everything the project's own
+ * directory does: relative specifiers are made absolute, the project's node_modules is linked in, and import.meta is
+ * pointed at the config's real file. A package hoisted above the app root, a `#imports` map in the app's
+ * package.json and a computed `import.meta.resolve` specifier are approximations here, which is why it runs only
+ * when the project's own directory cannot be written at all.
  */
-async function importTranspiledConfig(compiledSource: string, configPath: string, appRoot: string): Promise<Record<string, any>> {
+async function importFromTempDir(compiledSource: string, configPath: string, appRoot: string): Promise<Record<string, any>> {
   const tempDir = mkdtempSync(path.join(os.tmpdir(), "resux-config-"));
   try {
     const nodeModules = path.join(appRoot, "node_modules");
@@ -223,6 +224,37 @@ async function importTranspiledConfig(compiledSource: string, configPath: string
       rmSync(tempDir, { recursive: true, force: true });
     } catch {
       // Ignore cleanup errors for the temporary config directory.
+    }
+  }
+}
+
+/**
+ * Imports the transpiled config.
+ *
+ * The temp module is written next to the config file first, which is where it has always been written: every import
+ * form the project itself supports resolves exactly as it does for the project, including a package hoisted above
+ * the app root, a `#imports` map in the app's package.json and a computed `import.meta.resolve` specifier. Only when
+ * that write fails, which is what a read-only app root does, does it fall back to a directory in the OS temp area.
+ */
+async function importTranspiledConfig(compiledSource: string, configPath: string, appRoot: string): Promise<Record<string, any>> {
+  const tempPath = path.join(
+    path.dirname(configPath),
+    `.resux-temp-config-${Date.now()}-${Math.random().toString(36).slice(2)}.mjs`,
+  );
+  try {
+    writeFileSync(tempPath, compiledSource, "utf8");
+  } catch {
+    // The project's own directory is not writable (a container image, a sandboxed build, a mounted source tree).
+    return await importFromTempDir(compiledSource, configPath, appRoot);
+  }
+  try {
+    const module = await import(pathToFileURL(tempPath).href);
+    return module.default || module;
+  } finally {
+    try {
+      unlinkSync(tempPath);
+    } catch {
+      // Ignore cleanup errors for the temporary config file.
     }
   }
 }

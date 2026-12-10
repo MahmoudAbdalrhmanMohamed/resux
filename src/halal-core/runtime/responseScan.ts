@@ -98,7 +98,12 @@ export function createHalalResponseScanner(
 
   function loadPolicy(): Promise<ResuxHalalPolicy> {
     if (!policyPromise) {
-      policyPromise = loadProjectPolicy(options.appRoot);
+      // A rejected promise cached for the life of this scan would keep it broken after the config is fixed, so a
+      // failure clears the cache and the next call tries again.
+      policyPromise = loadProjectPolicy(options.appRoot).catch((error: unknown) => {
+        policyPromise = null;
+        throw error;
+      });
     }
     return policyPromise;
   }

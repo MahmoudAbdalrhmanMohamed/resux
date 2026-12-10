@@ -23,7 +23,12 @@ let defaultPolicyPromise: Promise<ResuxHalalPolicy> | null = null;
 
 function loadDefaultPolicy(): Promise<ResuxHalalPolicy> {
   if (!defaultPolicyPromise) {
-    defaultPolicyPromise = loadProjectPolicy(process.cwd());
+    // A rejected promise cached for the life of the process would keep scanning broken after the config is fixed,
+    // so a failure clears the cache and the next call tries again.
+    defaultPolicyPromise = loadProjectPolicy(process.cwd()).catch((error: unknown) => {
+      defaultPolicyPromise = null;
+      throw error;
+    });
   }
   return defaultPolicyPromise;
 }

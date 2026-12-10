@@ -42,7 +42,7 @@ export async function enforceDevGuard(appRoot: string, outDir: string): Promise<
     process.exit(1);
   }
 
-  const policy = await loadPolicyOrExit(appRoot, "Build");
+  const policy = await loadPolicyOrExit(appRoot, "Dev guard");
   const scanned = scanProject(appRoot);
   const report = evaluateRules(scanned, policy);
 
@@ -94,7 +94,7 @@ export async function enforceBuildGuard(
     process.exit(1);
   }
 
-  const policy = await loadPolicyOrExit(appRoot, "Dev guard");
+  const policy = await loadPolicyOrExit(appRoot, "Build");
   const scanned = scanProject(appRoot);
 
   const requireAuthenticated = policy.halalAI?.requireAuthenticated === true || process.env.RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED === "true";

@@ -81,6 +81,10 @@ describe("a config that exists and cannot be loaded refuses instead of defaultin
     expect(await exitCodeFor(root)).toBe(1);
     expect(guardErrors.join("\n")).toMatch(/Halal configuration could not be loaded/);
     expect(guardErrors.join("\n")).toMatch(/config exploded at import/);
+    // The gate names were swapped once: the dev guard said "Build failed" and the build guard said "Dev guard
+    // failed", which no assertion noticed until it was pointed out. This one is pinned by name.
+    expect(guardErrors.join("\n")).toMatch(/\[resux-halal-core\] Build failed:/);
+    expect(guardErrors.join("\n")).not.toMatch(/Dev guard failed/);
   });
 });
 
@@ -124,6 +128,61 @@ describe("a read-only app root keeps its policy", () => {
 
     expect(await exitCodeFor(root)).toBeNull();
     expect(guardErrors.join("\n")).not.toMatch(/configuration could not be loaded/);
+  });
+});
+
+describe("a writable app root keeps the project's own module resolution", () => {
+  it("resolves a package hoisted above the app root, as a workspace install does", async () => {
+    const parent = await appRoot("hoisted");
+    const pkgDir = path.join(parent, "node_modules", "hoisted-dep");
+    await mkdir(pkgDir, { recursive: true });
+    await writeFile(
+      path.join(pkgDir, "package.json"),
+      JSON.stringify({ name: "hoisted-dep", version: "1.0.0", type: "module", main: "index.mjs" }),
+    );
+    await writeFile(path.join(pkgDir, "index.mjs"), 'export default { projectName: "Hoisted" };\n');
+    const app = path.join(parent, "app");
+    await mkdir(app, { recursive: true });
+    await writeFile(
+      path.join(app, "resux.config.ts"),
+      ['import dep from "hoisted-dep";', "export default dep;", ""].join("\n"),
+    );
+
+    const config = await loadMainResuxConfig(app);
+    expect(config.projectName).toBe("Hoisted");
+  });
+
+  it("resolves a #imports subpath from the app's own package.json", async () => {
+    const root = await appRoot("imports-map");
+    await writeFile(
+      path.join(root, "package.json"),
+      JSON.stringify({ name: "probe-app", version: "0.0.0", type: "module", imports: { "#policy": "./policy.mjs" } }),
+    );
+    await writeFile(path.join(root, "policy.mjs"), 'export default { projectName: "Sibling" };\n');
+    await writeFile(
+      path.join(root, "resux.config.ts"),
+      ['import policy from "#policy";', "export default policy;", ""].join("\n"),
+    );
+
+    const config = await loadMainResuxConfig(root);
+    expect(config.projectName).toBe("Sibling");
+  });
+
+  it("resolves a specifier the config computes with import.meta.resolve", async () => {
+    const root = await appRoot("computed");
+    await writeFile(path.join(root, "policy.mjs"), 'export default { projectName: "Sibling" };\n');
+    await writeFile(
+      path.join(root, "resux.config.ts"),
+      [
+        'const url = import.meta.resolve("./policy.mjs");',
+        "const mod = await import(url);",
+        "export default mod.default;",
+        "",
+      ].join("\n"),
+    );
+
+    const config = await loadMainResuxConfig(root);
+    expect(config.projectName).toBe("Sibling");
   });
 });
 

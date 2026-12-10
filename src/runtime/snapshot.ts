@@ -339,8 +339,15 @@ function readPayloadJson(html: string, payloadJson?: string, tags?: SnapshotTag[
   // The tag list is the only safe way to find the payload element: a planted id inside another script body must not be
   // taken for it, and a ">" inside an attribute value must not end its open tag.
   const scanned = tags ?? scanTags(html);
-  const openIndex = scanned.findIndex((tag) => !tag.closing
-    && readHtmlAttribute(tag.attributes, "id") === PAYLOAD_ELEMENT_ID);
+  // The framework emits the payload as a script element, and the document's own payload is the last one. Both halves
+  // matter: a hand-written element carrying the same id must not be taken for it, and neither must an earlier one.
+  let openIndex = -1;
+  for (let index = 0; index < scanned.length; index += 1) {
+    const tag = scanned[index];
+    if (!tag.closing && tag.name === "script" && readHtmlAttribute(tag.attributes, "id") === PAYLOAD_ELEMENT_ID) {
+      openIndex = index;
+    }
+  }
   if (openIndex < 0) {
     return undefined;
   }

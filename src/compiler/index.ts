@@ -230,6 +230,7 @@ interface ClientRuntimePackageRegistry {
 interface CompileTemplateState {
   file: string;
   templateRefBindings: Set<string>;
+  plainValues: ReadonlySet<string>;
   refPropertyBindings: Map<string, readonly string[]>;
   templateRefs: Set<string>;
   bindingIndex: number;
@@ -1850,7 +1851,7 @@ export function compileVueSource(source: string, options: { file: string; id: st
 
   const script = withAutoImportedNames(descriptor.scriptSetup?.content ?? "", options.file, options.autoImports ?? [], descriptor.template.content);
   const templateBindings = inferTemplateBindings(script, options.file);
-  const template = compileTemplate(descriptor.template.content, options.file, templateBindings.refs, templateBindings.refProperties);
+  const template = compileTemplate(descriptor.template.content, options.file, templateBindings.refs, templateBindings.refProperties, templateBindings.plainValues);
   const analysis = analyzeScript(script, options.file, template.inlineHandlers);
   const compiledStyles = compileSfcStyles(descriptor.styles, {
     id: options.id,
@@ -2137,7 +2138,8 @@ function compileTemplate(
   template: string,
   file: string,
   templateRefBindings: Set<string> = new Set(),
-  refPropertyBindings: Map<string, readonly string[]> = new Map()
+  refPropertyBindings: Map<string, readonly string[]> = new Map(),
+  plainValues: ReadonlySet<string> = new Set()
 ): {
   nodes: TemplateNode[];
   handlers: TemplateEvent[];
@@ -2152,6 +2154,7 @@ function compileTemplate(
     file,
     templateRefBindings,
     refPropertyBindings,
+    plainValues,
     templateRefs: new Set<string>(),
     bindingIndex: 0,
     inlineHandlerIndex: 0,
@@ -2248,7 +2251,8 @@ function compileTemplateChildren(children: TemplateChildNode[], state: CompileTe
           state.templateRefBindings,
           state.file,
           conditionalDirective.directive,
-          state.refPropertyBindings
+          state.refPropertyBindings,
+          { locals: state.allLocals, plainValues: state.plainValues }
         );
         conditionalChainExpressions = [expressionResult.transformed];
         const compiledNode = compileTemplateNode(child, state, { ifExpressionOverride: expressionResult.transformed });
@@ -2271,7 +2275,8 @@ function compileTemplateChildren(children: TemplateChildNode[], state: CompileTe
           state.templateRefBindings,
           state.file,
           conditionalDirective.directive,
-          state.refPropertyBindings
+          state.refPropertyBindings,
+          { locals: state.allLocals, plainValues: state.plainValues }
         );
         const expression = `${buildConditionalChainGuard(conditionalChainExpressions)} && (${branchExpressionResult.transformed})`;
         conditionalChainExpressions.push(branchExpressionResult.transformed);
@@ -2631,7 +2636,7 @@ function compileTemplateNode(
       attrs.push({
         kind: "dynamic",
         name: "hidden",
-        value: registerRawTemplateExpression(`!(${transformTemplateExpressionCode(expression, state.templateRefBindings, state.file, prop, state.refPropertyBindings).transformed})`, expression, transformTemplateExpressionCode(expression, state.templateRefBindings, state.file, prop, state.refPropertyBindings).identifiers, state),
+        value: registerRawTemplateExpression(`!(${transformTemplateExpressionCode(expression, state.templateRefBindings, state.file, prop, state.refPropertyBindings, { locals: state.allLocals, plainValues: state.plainValues }).transformed})`, expression, transformTemplateExpressionCode(expression, state.templateRefBindings, state.file, prop, state.refPropertyBindings, { locals: state.allLocals, plainValues: state.plainValues }).identifiers, state),
         bindingId: nextBindingId(state)
       });
       continue;
@@ -2724,6 +2729,8 @@ function compileTemplateNode(
       state.templateRefBindings,
       state.file,
       node,
+      state.refPropertyBindings,
+      { locals: state.allLocals, plainValues: state.plainValues }
     );
     element.if = {
       expression: registerRawTemplateExpression(
@@ -3205,7 +3212,8 @@ function createInlineEventHandler(
     state.templateRefBindings,
     state.file,
     node ?? ({} as any),
-    state.refPropertyBindings
+    state.refPropertyBindings,
+    { locals: state.allLocals, plainValues: state.plainValues }
   );
   const capturedLocals = selectReferencedActiveLocals(state.activeLocals, transformed.identifiers);
   const localBindings = capturedLocals
@@ -3248,7 +3256,8 @@ function createModelBinding(
     state.templateRefBindings,
     state.file,
     node ?? ({} as any),
-    state.refPropertyBindings
+    state.refPropertyBindings,
+    { locals: state.allLocals, plainValues: state.plainValues }
   );
   const assignmentExpression = transformedExpression.transformed;
   const identifiers = transformedExpression.identifiers.slice();
@@ -3259,7 +3268,7 @@ function createModelBinding(
     const boundValue = props.find((prop): prop is DirectiveNode => prop.type === NodeTypes.DIRECTIVE && prop.name === "bind" && expressionContent(prop.arg) === "value");
     const boundExpression = boundValue ? expressionContent(boundValue.exp) : "";
     if (boundExpression) {
-      const transformedValue = transformTemplateExpressionCode(boundExpression, state.templateRefBindings, state.file, node ?? ({} as any), state.refPropertyBindings);
+      const transformedValue = transformTemplateExpressionCode(boundExpression, state.templateRefBindings, state.file, node ?? ({} as any), state.refPropertyBindings, { locals: state.allLocals, plainValues: state.plainValues });
       optionValue = `(${transformedValue.transformed})`;
       optionValueTemplate = `(${boundExpression})`;
       identifiers.push(...transformedValue.identifiers);
@@ -3317,7 +3326,7 @@ function registerTemplateExpression(
   node: VueCompilerNode,
   state: CompileTemplateState
 ): string {
-  const result = transformTemplateExpressionCode(expression, templateRefBindings, file, node, state.refPropertyBindings);
+  const result = transformTemplateExpressionCode(expression, templateRefBindings, file, node, state.refPropertyBindings, { locals: state.allLocals, plainValues: state.plainValues });
   return registerRawTemplateExpression(result.transformed, expression, result.identifiers, state);
 }
 
@@ -3344,7 +3353,8 @@ function transformTemplateExpressionCode(
   templateRefBindings: Set<string>,
   file: string,
   node: VueCompilerNode,
-  refPropertyBindings: Map<string, readonly string[]> = new Map()
+  refPropertyBindings: Map<string, readonly string[]> = new Map(),
+  knownPlain: { locals?: ReadonlySet<string>; plainValues?: ReadonlySet<string> } = {}
 ): { transformed: string; identifiers: string[] } {
   if (expression.trim() === "") {
     return { transformed: expression, identifiers: [] };
@@ -3357,6 +3367,7 @@ function transformTemplateExpressionCode(
   }
 
   const insertions: number[] = [];
+  const memberReads: { start: number; end: number; text: string }[] = [];
   const identifiers = new Set<string>();
 
   const visit = (current: ts.Node): void => {
@@ -3394,6 +3405,30 @@ function transformTemplateExpressionCode(
         if (!alreadyUnwrapped && position >= 0 && position <= expression.length) {
           insertions.push(position);
         }
+      } else if (
+        shouldAutoUnwrapTemplateIdentifier(current)
+        && !isShadowedByFunctionParameter(current)
+        && !templateRefBindings.has(current.text)
+        && !(knownPlain.locals?.has(current.text) ?? false)
+        && !(knownPlain.plainValues?.has(current.text) ?? false)
+        && parent !== undefined
+        && ts.isPropertyAccessExpression(parent)
+        && parent.expression === current
+        && parent.name.text !== "value"
+        && !isCalleeOfPropertyAccess(parent)
+        && !isObjectOfPropertyAccess(parent)
+      ) {
+        // A setup local the compiler cannot classify, read as a member. Classification is by initializer name, so a
+        // ref that comes back out of a composable is not in templateRefBindings and the member read would hit the
+        // ref object and render nothing. `unref` is already exported by both runtimes and returns a non-ref unchanged,
+        // so this costs no new runtime surface and no new bytes, and a plain object local renders what it always did.
+        // It reaches the expression from the setup destructure (COMPONENT_SETUP_GLOBALS), which is also why a handler
+        // body carrying this expression compiles: the handler is emitted inside the setup, after that destructure.
+        const start = current.getStart(sourceFile) - 1;
+        const end = parent.end - 1;
+        if (start >= 0 && end > start && end <= expression.length) {
+          memberReads.push({ start, end, text: `unref(${current.text}).${parent.name.text}` });
+        }
       } else if (shouldAutoUnwrapTemplateIdentifier(current) && !isShadowedByFunctionParameter(current)) {
         if (templateRefBindings.has(current.text)) {
           const position = current.end - 1;
@@ -3424,6 +3459,15 @@ function transformTemplateExpressionCode(
   visit(sourceFile);
   
   let transformed = expression;
+  // Whole-span replacements first, descending, so an earlier span's offsets stay valid; then the `.value`
+  // insertions, which are single points and cannot overlap a replaced span because a wrapped member is not a ref
+  // binding.
+  if (memberReads.length > 0) {
+    const spans = [...memberReads].sort((a, b) => b.start - a.start);
+    for (const span of spans) {
+      transformed = `${transformed.slice(0, span.start)}${span.text}${transformed.slice(span.end)}`;
+    }
+  }
   if (insertions.length > 0) {
     const uniqueInsertions = [...new Set(insertions)].sort((a, b) => b - a);
     for (const position of uniqueInsertions) {
@@ -3436,6 +3480,18 @@ function transformTemplateExpressionCode(
 
 // A type is erased when the component compiles, so a name inside one (`Shop` in
 // `(shop as Shop).name` or `pick<Shop>(shop)`) is not a value the expression reads.
+// `helper.format()` calls the member, and reading it through the helper would call it with no receiver. A member that
+// is itself read off the result (`a.b.c`) is left alone too: this rule covers one member read on one local.
+function isCalleeOfPropertyAccess(node: ts.PropertyAccessExpression): boolean {
+  const parent = node.parent;
+  return parent !== undefined && ts.isCallExpression(parent) && parent.expression === node;
+}
+
+function isObjectOfPropertyAccess(node: ts.PropertyAccessExpression): boolean {
+  const parent = node.parent;
+  return parent !== undefined && ts.isPropertyAccessExpression(parent) && parent.expression === node;
+}
+
 function isInsideTypeNode(node: ts.Node): boolean {
   for (let current: ts.Node | undefined = node.parent; current; current = current.parent) {
     if (ts.isTypeNode(current)) {
@@ -4117,10 +4173,14 @@ function analyzeScript(script: string, file: string, inlineHandlers: GeneratedHa
   };
 }
 
-function inferTemplateBindings(script: string, file: string): { refs: Set<string>; refProperties: Map<string, readonly string[]> } {
+function inferTemplateBindings(script: string, file: string): { refs: Set<string>; refProperties: Map<string, readonly string[]>; plainValues: Set<string> } {
   const sourceFile = ts.createSourceFile(file, script, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const bindings = new Set<string>();
   const refProperties = new Map<string, readonly string[]>();
+  // Names whose value the compiler can see is a plain value: an object or array literal, a primitive literal, a
+  // `new` expression, a defineProps result, or a name destructured out of defineProps. A member read on one of these
+  // keeps the plain member read it has always had, so this fix costs nothing on the paths that already worked.
+  const plainValues = new Set<string>();
   const factoryOfVariable = new Map<string, string>();
 
   const calleeNameOf = (call: ts.CallExpression): string => {
@@ -4202,7 +4262,65 @@ function inferTemplateBindings(script: string, file: string): { refs: Set<string
     }
   }
 
-  return { refs: bindings, refProperties };
+  // An imported name is a known binding, and the common case is a plain object, so a member read on it stays a plain
+  // member read. An imported ref therefore still needs an explicit `.value` in the template; that is the boundary.
+  for (const statement of sourceFile.statements) {
+    if (!ts.isImportDeclaration(statement) || !statement.importClause) {
+      continue;
+    }
+    const clause = statement.importClause;
+    if (clause.name) {
+      plainValues.add(clause.name.text);
+    }
+    const named = clause.namedBindings;
+    if (named && ts.isNamedImports(named)) {
+      for (const element of named.elements) {
+        plainValues.add(element.name.text);
+      }
+    } else if (named && ts.isNamespaceImport(named)) {
+      plainValues.add(named.name.text);
+    }
+  }
+
+  // A name whose initializer is a literal, a `new`, a defineProps result, or a destructured prop entry is a plain
+  // value as far as the compiler can see: a member read on it stays a plain member read.
+  for (const statement of sourceFile.statements) {
+    if (!ts.isVariableStatement(statement)) {
+      continue;
+    }
+    for (const declaration of statement.declarationList.declarations) {
+      const initializer = unwrapAwaitExpression(declaration.initializer);
+      const callee = initializer && ts.isCallExpression(initializer) ? calleeNameOf(initializer) : "";
+      if (ts.isIdentifier(declaration.name)) {
+        if (callee === "defineProps") {
+          plainValues.add(declaration.name.text);
+          continue;
+        }
+        if (
+          initializer
+          && (ts.isObjectLiteralExpression(initializer)
+            || ts.isArrayLiteralExpression(initializer)
+            || ts.isStringLiteralLike(initializer)
+            || ts.isNumericLiteral(initializer)
+            || initializer.kind === ts.SyntaxKind.TrueKeyword
+            || initializer.kind === ts.SyntaxKind.FalseKeyword
+            || ts.isNewExpression(initializer))
+        ) {
+          plainValues.add(declaration.name.text);
+        }
+        continue;
+      }
+      if (ts.isObjectBindingPattern(declaration.name) && callee === "defineProps") {
+        for (const element of declaration.name.elements) {
+          if (ts.isBindingElement(element) && ts.isIdentifier(element.name)) {
+            plainValues.add(element.name.text);
+          }
+        }
+      }
+    }
+  }
+
+  return { refs: bindings, refProperties, plainValues };
 }
 
 function unwrapAwaitExpression(node: ts.Expression | undefined): ts.Expression | undefined {

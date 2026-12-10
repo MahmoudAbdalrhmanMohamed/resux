@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
 
 export interface ReviewContact {
@@ -291,13 +291,166 @@ export async function loadMainResuxConfig(appRoot: string): Promise<Record<strin
   return {};
 }
 
-export async function loadProjectPolicy(appRoot: string): Promise<ResuxHalalPolicy> {
-  loadProjectDotEnv(appRoot);
+/** The shipped copy of the main config that a build leaves in a deployment, relative to the Nitro output's server dir. */
+export const SHIPPED_CONFIG_RELATIVE = path.join("chunks", "raw", "config.mjs");
+
+/**
+ * Reads the compiled config a build ships. Nitro bundles it as a raw chunk that exports the config module's source as a
+ * string, and `.resux/server/config.mjs` is the same module as plain source; both carry `export default <JSON>;`.
+ * Returns null when the file is absent or is not in that shape.
+ */
+export function readShippedConfigFile(file: string): Record<string, any> | null {
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+  // A minified chunk writes `const config="..."` with no spaces, so the spacing has to be optional here.
+  const wrapped = /const config\s*=\s*("(?:[^"\\]|\\.)*");/.exec(text);
+  let source = text;
+  if (wrapped) {
+    try {
+      source = JSON.parse(wrapped[1]) as string;
+    } catch {
+      return null;
+    }
+  }
+  const body = /export default\s+([\s\S]*?);?\s*$/.exec(source.trim())?.[1];
+  if (!body) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(body);
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, any>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The directory this framework module sits in, or "" when the bundle exposes no module URL. */
+function ownModuleDir(): string {
+  try {
+    return path.dirname(fileURLToPath(import.meta.url));
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * A deployment keeps its compiled config inside the build output's `server` directory. A project running from its own
+ * source tree does not, which is how the two cases are told apart without trusting the working directory.
+ */
+function isBuildServerDir(dir: string): boolean {
+  const parent = path.basename(path.dirname(dir));
+  return path.basename(dir) === "server" && (parent === ".output" || parent === ".resux");
+}
+
+/** The compiled config files a build server directory holds, in the order they are tried. */
+function shippedConfigFilesIn(serverDir: string): string[] {
+  // A Nitro output bundles the config as a raw chunk; the compile directory keeps the same module as plain source.
+  if (path.basename(path.dirname(serverDir)) === ".resux") {
+    return [path.join(serverDir, "config.mjs"), path.join(serverDir, SHIPPED_CONFIG_RELATIVE)];
+  }
+  return [path.join(serverDir, SHIPPED_CONFIG_RELATIVE), path.join(serverDir, "config.mjs")];
+}
+
+/**
+ * What a deployment's own directory says about the policy. `unreadable` means the module is inside a build output whose
+ * compiled config is missing or not in the shape a build writes: that is a broken artifact, not a reason to fall back to
+ * the defaults, so the caller refuses instead.
+ */
+export type ShippedConfigLookup =
+  | { kind: "none" }
+  | { kind: "found"; file: string; config: Record<string, any> }
+  | { kind: "unreadable"; file: string };
+
+/**
+ * The config a deployment ships, found from the framework module itself and not from the working directory. When the
+ * module sits inside `.output/server` or `.resux/server`, that build's config is the project's policy, whatever
+ * directory the host started the process in. `none` means a source tree, where the project's own config is the policy.
+ */
+export function findShippedConfigFromModule(
+  moduleDir: string = ownModuleDir(),
+): ShippedConfigLookup {
+  if (!moduleDir) {
+    return { kind: "none" };
+  }
+  let dir = moduleDir;
+  for (let depth = 0; depth < 10; depth += 1) {
+    if (isBuildServerDir(dir)) {
+      const files = shippedConfigFilesIn(dir);
+      for (const file of files) {
+        const config = readShippedConfigFile(file);
+        if (config) {
+          return { kind: "found", file, config };
+        }
+      }
+      return { kind: "unreadable", file: files[0] };
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) {
+      break;
+    }
+    dir = parent;
+  }
+  return { kind: "none" };
+}
+
+/** The build directories a project keeps in its own root, tried only when there is no source config to read. */
+function shippedConfigCandidates(appRoot: string): string[] {
+  return [
+    path.join(appRoot, ".output", "server", SHIPPED_CONFIG_RELATIVE),
+    path.join(appRoot, ".resux", "server", "config.mjs"),
+  ];
+}
+
+function loadShippedMainConfig(appRoot: string): Record<string, any> | null {
+  for (const candidate of shippedConfigCandidates(appRoot)) {
+    if (!existsSync(candidate)) {
+      continue;
+    }
+    const config = readShippedConfigFile(candidate);
+    if (config) {
+      return config;
+    }
+  }
+  return null;
+}
+
+export interface ProjectPolicyOptions {
+  /** The directory the framework module sits in. Only tests set this, to place the module inside a deployment. */
+  moduleDir?: string;
+}
+
+export async function loadProjectPolicy(
+  appRoot: string,
+  options: ProjectPolicyOptions = {},
+): Promise<ResuxHalalPolicy> {
   const policy: ResuxHalalPolicy = {};
 
   // A config that exists and cannot be loaded throws here, and the caller must refuse: the dedicated
   // resux.halal.config.ts path below has always rethrown, and the main config now follows the same rule.
-  const mainConfig = await loadMainResuxConfig(appRoot);
+  const hasSourceConfig = ["resux.config.ts", "resux.config.js", "resux.config.mjs"].some((name) => existsSync(path.join(appRoot, name)));
+  // A deployment resolves its policy from the compiled copy the build shipped, found from where this module sits, and
+  // reads nothing else: not a config lying in the working directory, not a dedicated halal file, not a .env. Halal
+  // cannot be weakened by where the host started the process. A source tree keeps reading the project's own config.
+  const shipped = findShippedConfigFromModule(options.moduleDir ?? ownModuleDir());
+  if (shipped.kind === "unreadable") {
+    throw new Error(
+      `[resux-halal-core] Halal policy could not be read from the config this build shipped at ${shipped.file}. A deployment has no resux.config, so that file is the only copy of the policy: the build output is incomplete or corrupt, and running on the defaults would drop every category the project hardened. Rebuild the site.`,
+    );
+  }
+  const deployed = shipped.kind === "found";
+  let mainConfig: Record<string, any>;
+  if (shipped.kind === "found") {
+    mainConfig = shipped.config;
+  } else {
+    loadProjectDotEnv(appRoot);
+    mainConfig = hasSourceConfig
+      ? await loadMainResuxConfig(appRoot)
+      : (loadShippedMainConfig(appRoot) ?? {});
+  }
   if (mainConfig.halalAI) {
     policy.halalAI = mainConfig.halalAI;
   }
@@ -305,11 +458,15 @@ export async function loadProjectPolicy(appRoot: string): Promise<ResuxHalalPoli
     policy.projectType = mainConfig.projectType;
   }
 
-  const possiblePaths = [
-    path.join(appRoot, "resux.halal.config.ts"),
-    path.join(appRoot, "resux.halal.config.js"),
-    path.join(appRoot, "resux.halal.config.mjs"),
-  ];
+  // A deployment never reads a halal file from disk: the build folded it into the compiled config, so a file placed
+  // next to the running process cannot change the policy.
+  const possiblePaths = deployed
+    ? []
+    : [
+      path.join(appRoot, "resux.halal.config.ts"),
+      path.join(appRoot, "resux.halal.config.js"),
+      path.join(appRoot, "resux.halal.config.mjs"),
+    ];
 
   for (const configPath of possiblePaths) {
     if (existsSync(configPath)) {

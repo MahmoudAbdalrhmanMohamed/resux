@@ -4,7 +4,7 @@ import { scanDomains } from "./scanner/scanDomains.js";
 import { evaluateRules } from "./rules/defaultBlockedRules.js";
 import { scanNamedVariants } from "./rules/scanVariants.js";
 import { isSecondOpinionEnabled, runSecondOpinion } from "./ai/secondOpinion.js";
-import { loadProjectPolicy, type ResuxHalalPolicy } from "./config.js";
+import { loadProjectPolicy, readShippedConfigFile, SHIPPED_CONFIG_RELATIVE, type ResuxHalalPolicy } from "./config.js";
 import { formatTerminalReport } from "./report/formatTerminalReport.js";
 import { generateHalalReport } from "./report/generateHalalReport.js";
 import { describeReportSigningSecretProblem } from "./report/signReport.js";
@@ -198,6 +198,72 @@ export async function enforceBuildGuard(
 }
 
 /**
+ * A deployment resolves its halal policy from the compiled config the build ships, because it has no source config.
+ * When this project's policy is not in that shipped copy, the deployed site would scan on defaults or refuse
+ * everything, so the build stops here and names the file it looked in.
+ */
+function verifyShippedPolicyOrExit(appRoot: string, outDir: string | undefined, policy: ResuxHalalPolicy): void {
+  const hasPolicy = policy.halalAI !== undefined || policy.projectType !== undefined;
+  if (!hasPolicy) {
+    return;
+  }
+  const nitroServerDir = path.join(appRoot, ".output", "server");
+  // What a deployment actually reads. When the build emitted a Nitro output, that output is what runs, so its own copy
+  // is the one that must carry the policy: a compile copy that matches proves nothing about a deployment whose bundle
+  // left the config out (a `minify: true` nitro build drops the raw chunk entirely). A build that emits only a compile
+  // directory is still checked against the copy it would deploy.
+  const deployedCopy = existsSync(nitroServerDir)
+    ? path.join(nitroServerDir, SHIPPED_CONFIG_RELATIVE)
+    : outDir
+      ? path.join(outDir, "server", "config.mjs")
+      : undefined;
+  if (!deployedCopy) {
+    return;
+  }
+  const shipped = readShippedConfigFile(deployedCopy);
+  const same =
+    shipped !== null
+    && JSON.stringify(shipped.halalAI ?? null) === JSON.stringify(policy.halalAI ?? null)
+    && JSON.stringify(shipped.projectType ?? null) === JSON.stringify(policy.projectType ?? null);
+  if (same) {
+    return;
+  }
+  // Name the real cause: the file that was looked in, and the sources that declare the policy it lacks.
+  const declaredIn = halalPolicySourceFiles(appRoot);
+  const where = declaredIn.length > 0 ? declaredIn.join(" and ") : "the project config";
+  const why = shipped === null
+    ? `${deployedCopy} is missing or cannot be read`
+    : `${deployedCopy} does not carry the policy`;
+  console.error(
+    `\x1b[31m[resux-halal-core] Built-output guard failed: ${why}, and ${where} declares a policy the deployment must carry. A deployment has no resux.config or resux.halal.config, so it would refuse every request instead of enforcing this project's policy. Rebuild, and check that halalAI and projectType are plain data in ${where}.\x1b[0m`,
+  );
+  process.exit(1);
+}
+
+/** The source files that actually declare this project's halal policy, for the guard's message. */
+function halalPolicySourceFiles(appRoot: string): string[] {
+  return [
+    "resux.config.ts",
+    "resux.config.js",
+    "resux.config.mjs",
+    "resux.halal.config.ts",
+    "resux.halal.config.js",
+    "resux.halal.config.mjs",
+  ]
+    .map((name) => path.join(appRoot, name))
+    .filter((file) => {
+      if (!existsSync(file)) {
+        return false;
+      }
+      try {
+        return /\bhalalAI\b|\bprojectType\b/.test(readFileSync(file, "utf8"));
+      } catch {
+        return true;
+      }
+    });
+}
+
+/**
  * Final build pass over `.output`: the source scan skips node_modules, so this is
  * what sees bundled dependency code. Hits are review-required, never an automatic
  * block (libraries can contain dictionary words), and the signed review file
@@ -205,6 +271,7 @@ export async function enforceBuildGuard(
  */
 export async function enforceBuiltOutputGuard(appRoot: string, outDir?: string): Promise<void> {
   const policy = await loadPolicyOrExit(appRoot, "Built-output guard");
+  verifyShippedPolicyOrExit(appRoot, outDir, policy);
   if (policy.halalAI?.scanBuiltOutput === false) {
     return;
   }

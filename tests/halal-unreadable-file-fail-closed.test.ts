@@ -23,6 +23,10 @@ vi.mock("node:fs", async (importOriginal) => {
 
 const { scanContentFiles } = await import("../src/halal-core/scanner/scanContent.js");
 
+// Windows does not deny a read when a file or folder is chmod 000; it only sets the read-only attribute, which stops
+// writes. The permission cases below need a platform that actually refuses the read, so they run on POSIX only.
+const posixOnly = it.skipIf(process.platform === "win32");
+
 const roots: string[] = [];
 const lockedFiles: string[] = [];
 const lockedDirectories: string[] = [];
@@ -53,7 +57,7 @@ afterEach(async () => {
 });
 
 describe("a source file the scanner cannot read", () => {
-  it("fails the scan and names the file instead of scanning nothing", async () => {
+  posixOnly("fails the scan and names the file instead of scanning nothing", async () => {
     const root = await project();
     await writeFile(path.join(root, "pages", "page.vue"), "<template><main><p>home</p></main></template>\n");
     const locked = path.join(root, "pages", "locked.vue");
@@ -74,7 +78,7 @@ describe("a source file the scanner cannot read", () => {
 });
 
 describe("a folder the scanner cannot read", () => {
-  it("fails the scan and names the folder instead of scanning nothing", async () => {
+  posixOnly("fails the scan and names the folder instead of scanning nothing", async () => {
     const root = await project();
     await writeFile(path.join(root, "pages", "page.vue"), "<template><main><p>home</p></main></template>\n");
     const locked = path.join(root, "pages", "locked");
@@ -98,7 +102,7 @@ describe("an entry the scanner cannot read", () => {
 });
 
 describe("a file whose first bytes cannot be read", () => {
-  it("fails the scan and names the file instead of treating it as binary and leaving it out", async () => {
+  posixOnly("fails the scan and names the file instead of treating it as binary and leaving it out", async () => {
     const root = await project();
     await writeFile(path.join(root, "pages", "page.vue"), "<template><main><p>home</p></main></template>\n");
     // No scan extension, so the scanner sniffs the first bytes to decide whether it is text.

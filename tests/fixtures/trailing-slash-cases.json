@@ -139,6 +139,46 @@
     {
       "value": "/a////////////////////////////////////////////////////////////////",
       "trimmed": "/a"
+    },
+    {
+      "value": "/a// ",
+      "trimmed": "/a// "
+    },
+    {
+      "value": "/a//\n",
+      "trimmed": "/a//\n"
+    },
+    {
+      "value": "/a///x",
+      "trimmed": "/a///x"
+    },
+    {
+      "value": "/a//\t",
+      "trimmed": "/a//\t"
+    },
+    {
+      "value": "//\n",
+      "trimmed": "//\n"
+    },
+    {
+      "value": "/a//?",
+      "trimmed": "/a//?"
+    },
+    {
+      "value": "/a//#",
+      "trimmed": "/a//#"
+    },
+    {
+      "value": " ",
+      "trimmed": " "
+    },
+    {
+      "value": "\n",
+      "trimmed": "\n"
+    },
+    {
+      "value": "/a//b",
+      "trimmed": "/a//b"
     }
   ],
   "client": [
@@ -281,6 +321,46 @@
     {
       "value": "/a////////////////////////////////////////////////////////////////",
       "trimmed": "/a"
+    },
+    {
+      "value": "/a// ",
+      "trimmed": "/a// "
+    },
+    {
+      "value": "/a//\n",
+      "trimmed": "/a//\n"
+    },
+    {
+      "value": "/a///x",
+      "trimmed": "/a///x"
+    },
+    {
+      "value": "/a//\t",
+      "trimmed": "/a//\t"
+    },
+    {
+      "value": "//\n",
+      "trimmed": "//\n"
+    },
+    {
+      "value": "/a//?",
+      "trimmed": "/a"
+    },
+    {
+      "value": "/a//#",
+      "trimmed": "/a"
+    },
+    {
+      "value": " ",
+      "trimmed": " "
+    },
+    {
+      "value": "\n",
+      "trimmed": "\n"
+    },
+    {
+      "value": "/a//b",
+      "trimmed": "/a//b"
     }
   ]
 }

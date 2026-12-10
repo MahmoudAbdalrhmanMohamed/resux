@@ -17,7 +17,11 @@ import {
  *
  * `tests/fixtures/trailing-slash-cases.json` is a frozen table generated from origin/main at 19aab7f: the server column
  * is what the old pattern returned for each value, and the client column is what the client runtime's own pathname
- * normalizer returned for it. It is data, not a second copy of the pattern, for the reason the sizes suite records:
+ * normalizer returned for it. The first 35 rows came from that head in one pass; the other 10 were added afterwards, from
+ * the same head's code, to cover a run followed by a space, a tab, a newline, a query and a hash, a run in the middle and
+ * a run followed by a character. Each row is `{ value, trimmed }`, and the two columns are two different functions, not two
+ * copies of one: the client normalizer splits on `?` and `#` before it trims, so `/a//?` trims to `/a` there and is left
+ * alone by the server pattern. It is data, not a second copy of the pattern, for the reason the sizes suite records:
  * SonarCloud scans tests here and a copy of the pattern would put a fresh S8786 on new code.
  */
 

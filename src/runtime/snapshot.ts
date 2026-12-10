@@ -191,109 +191,27 @@ export function resolveSnapshotTargetId(selector: string): string | undefined {
 }
 
 /** Where each `id="<id>"` starts in the document. */
-function idOccurrences(html: string, id: string): number[] {
-  const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const pattern = new RegExp(`\\sid\\s*=\\s*(?:"${escaped}"|'${escaped}')`, "gi");
-  const found: number[] = [];
-  let match: RegExpExecArray | null;
-  while ((match = pattern.exec(html)) !== null) {
-    found.push(match.index);
-  }
-  return found;
-}
-
-function readTagAt(html: string, index: number): { name: string; attributes: string; end: number } | undefined {
-  TAG_AT.lastIndex = index;
-  const match = TAG_AT.exec(html);
-  if (!match || match[1] === "/") {
-    return undefined;
-  }
-  return { name: match[2].toLowerCase(), attributes: match[3] ?? "", end: index + match[0].length };
-}
-
-/** True when the offset sits inside a script, style, textarea or title body, where a tag is text. */
-function insideRawText(html: string, offset: number): boolean {
-  for (const name of RAW_TEXT_ELEMENTS) {
-    let opens = 0;
-    for (let index = html.indexOf(`<${name}`, 0); index >= 0 && index < offset; index = html.indexOf(`<${name}`, index + 1)) {
-      opens += 1;
-    }
-    if (opens === 0) {
-      continue;
-    }
-    let closes = 0;
-    for (let index = html.indexOf(`</${name}`, 0); index >= 0 && index < offset; index = html.indexOf(`</${name}`, index + 1)) {
-      closes += 1;
-    }
-    if (opens > closes) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/** The open elements above this one, innermost first, as attribute strings. */
-function ancestorAttributes(html: string, tagStart: number): string[] {
-  const ancestors: string[] = [];
-  const skip = new Map<string, number>();
-  let cursor = tagStart;
-  while (cursor > 0) {
-    const open = html.lastIndexOf("<", cursor - 1);
-    if (open < 0) {
-      break;
-    }
-    TAG_AT.lastIndex = open;
-    const match = TAG_AT.exec(html);
-    if (!match) {
-      cursor = open;
-      continue;
-    }
-    const name = match[2].toLowerCase();
-    if (match[1] === "/") {
-      skip.set(name, (skip.get(name) ?? 0) + 1);
-      cursor = open;
-      continue;
-    }
-    const pending = skip.get(name) ?? 0;
-    if (pending > 0) {
-      skip.set(name, pending - 1);
-      cursor = open;
-      continue;
-    }
-    if (!VOID_ELEMENTS.has(name)) {
-      ancestors.push(match[3] ?? "");
-    }
-    cursor = open;
-  }
-  return ancestors;
-}
-
-function hasBindingAttribute(attributes: string): boolean {
-  return readHtmlAttribute(attributes, "data-rx-text") !== undefined
-    || readHtmlAttribute(attributes, "data-rx-text-host") !== undefined;
-}
-
-interface SnapshotHtmlElement {
-  name: string;
-  attributes: string;
-  end: number;
-}
-
-/** Every element in the target's own subtree that the runtime patches through a text binding, the target included. */
-function bindingElementsIn(html: string, element: SnapshotHtmlElement): SnapshotHtmlElement[] {
-  const found: SnapshotHtmlElement[] = [];
-  if (hasBindingAttribute(element.attributes)) {
-    found.push(element);
-  }
-  if (VOID_ELEMENTS.has(element.name)) {
-    return found;
-  }
-  let depth = 1;
-  let cursor = element.end;
+/**
+ * Every real tag in the document, in order. A "<" inside an attribute value, a comment, or the body of a script, style,
+ * textarea or title is not a tag. A walker that guesses where a tag starts can be silenced by markup, and silence is the
+ * one failure this check must not have.
+ */
+function scanTags(html: string): SnapshotTag[] {
+  const tags: SnapshotTag[] = [];
+  const lower = html.toLowerCase();
+  let cursor = 0;
   while (cursor < html.length) {
     const next = html.indexOf("<", cursor);
     if (next < 0) {
       break;
+    }
+    if (html.startsWith("<!--", next)) {
+      const close = html.indexOf("-->", next + 4);
+      if (close < 0) {
+        break;
+      }
+      cursor = close + 3;
+      continue;
     }
     TAG_AT.lastIndex = next;
     const match = TAG_AT.exec(html);
@@ -301,25 +219,103 @@ function bindingElementsIn(html: string, element: SnapshotHtmlElement): Snapshot
       cursor = next + 1;
       continue;
     }
+    const closing = match[1] === "/";
     const name = match[2].toLowerCase();
-    if (match[1] === "/") {
-      if (name === element.name) {
-        depth -= 1;
-        if (depth === 0) {
+    const end = next + match[0].length;
+    tags.push({ index: next, closing, name, attributes: closing ? "" : (match[3] ?? ""), end });
+    cursor = end;
+    if (!closing && RAW_TEXT_ELEMENTS.has(name) && !VOID_ELEMENTS.has(name)) {
+      const close = lower.indexOf(`</${name}`, cursor);
+      if (close < 0) {
+        break;
+      }
+      cursor = close;
+    }
+  }
+  return tags;
+}
+
+/** The opening tag whose own text covers this offset, so a tag-like string inside an attribute value is never a tag. */
+function tagAtOffset(tags: SnapshotTag[], offset: number): SnapshotTag | undefined {
+  for (const tag of tags) {
+    if (tag.index > offset) {
+      return undefined;
+    }
+    if (offset < tag.end) {
+      return tag.closing ? undefined : tag;
+    }
+  }
+  return undefined;
+}
+
+
+
+/** The open elements above this one, innermost first, as attribute strings. */
+function ancestorAttributes(tags: SnapshotTag[], elementIndex: number): string[] {
+  const ancestors: string[] = [];
+  const skip = new Map<string, number>();
+  for (let index = elementIndex - 1; index >= 0; index -= 1) {
+    const tag = tags[index];
+    if (tag.closing) {
+      skip.set(tag.name, (skip.get(tag.name) ?? 0) + 1);
+      continue;
+    }
+    const pending = skip.get(tag.name) ?? 0;
+    if (pending > 0) {
+      skip.set(tag.name, pending - 1);
+      continue;
+    }
+    if (!VOID_ELEMENTS.has(tag.name)) {
+      ancestors.push(tag.attributes);
+    }
+  }
+  return ancestors;
+}
+
+
+function hasBindingAttribute(attributes: string): boolean {
+  return readHtmlAttribute(attributes, "data-rx-text") !== undefined
+    || readHtmlAttribute(attributes, "data-rx-text-host") !== undefined;
+}
+
+interface SnapshotTag {
+  index: number;
+  closing: boolean;
+  name: string;
+  attributes: string;
+  end: number;
+}
+
+/** Every element in the target's own subtree that the runtime patches through a text binding, the target included. */
+function bindingElementsIn(tags: SnapshotTag[], elementIndex: number): number[] {
+  const element = tags[elementIndex];
+  const found: number[] = [];
+  if (hasBindingAttribute(element.attributes)) {
+    found.push(elementIndex);
+  }
+  if (VOID_ELEMENTS.has(element.name)) {
+    return found;
+  }
+  // A name stack rather than a counter: a nested element of another name must unwind on its own closing tag, or the walk
+  // runs past the target and counts bindings that belong to the rest of the document.
+  const open: string[] = [element.name];
+  for (let index = elementIndex + 1; index < tags.length; index += 1) {
+    const tag = tags[index];
+    if (tag.closing) {
+      if (open[open.length - 1] === tag.name) {
+        open.pop();
+        if (open.length === 0) {
           break;
         }
       }
-      cursor = next + match[0].length;
       continue;
     }
-    const attributes = match[3] ?? "";
-    if (hasBindingAttribute(attributes)) {
-      found.push({ name, attributes, end: next + match[0].length });
+    if (hasBindingAttribute(tag.attributes)) {
+      found.push(index);
     }
-    if (!VOID_ELEMENTS.has(name) && !RAW_TEXT_ELEMENTS.has(name)) {
-      depth += 1;
+    if (!VOID_ELEMENTS.has(tag.name)) {
+      open.push(tag.name);
     }
-    cursor = next + match[0].length;
   }
   return found;
 }
@@ -329,7 +325,7 @@ function bindingElementsIn(html: string, element: SnapshotHtmlElement): Snapshot
  * payload before it is written into the body, so a caller that has it passes it in; otherwise the rendered HTML is
  * searched, which is all a caller holding only the app markup can do.
  */
-function readPayloadJson(html: string, payloadJson?: string): unknown {
+function readPayloadJson(html: string, payloadJson?: string, tags?: SnapshotTag[]): unknown {
   if (payloadJson !== undefined) {
     if (!payloadJson) {
       return undefined;
@@ -340,17 +336,28 @@ function readPayloadJson(html: string, payloadJson?: string): unknown {
       return undefined;
     }
   }
-  const marker = html.indexOf(`id="${PAYLOAD_ELEMENT_ID}"`);
-  if (marker < 0) {
+  // The tag list is the only safe way to find the payload element: a planted id inside another script body must not be
+  // taken for it, and a ">" inside an attribute value must not end its open tag.
+  const scanned = tags ?? scanTags(html);
+  // The framework emits the payload as a script element, and the document's own payload is the last one. Both halves
+  // matter: a hand-written element carrying the same id must not be taken for it, and neither must an earlier one.
+  let openIndex = -1;
+  for (let index = 0; index < scanned.length; index += 1) {
+    const tag = scanned[index];
+    if (!tag.closing && tag.name === "script" && readHtmlAttribute(tag.attributes, "id") === PAYLOAD_ELEMENT_ID) {
+      openIndex = index;
+    }
+  }
+  if (openIndex < 0) {
     return undefined;
   }
-  const open = html.indexOf(">", marker);
-  const close = open < 0 ? -1 : html.indexOf("</script", open);
-  if (open < 0 || close < 0) {
+  const open = scanned[openIndex];
+  const close = scanned.slice(openIndex + 1).find((tag) => tag.closing && tag.name === open.name);
+  if (!close) {
     return undefined;
   }
   try {
-    return JSON.parse(html.slice(open + 1, close));
+    return JSON.parse(html.slice(open.end, close.index));
   } catch {
     return undefined;
   }
@@ -365,18 +372,21 @@ function readPayloadJson(html: string, payloadJson?: string): unknown {
 export function snapshotPathInResumedState(
   html: string,
   entry: SnapshotEntry,
-  element: SnapshotHtmlElement,
+  tags: SnapshotTag[],
+  elementIndex: number,
   payloadJson?: string,
 ): "present" | "absent" | "unknown" {
+  const element = tags[elementIndex];
   const marker = hasBindingAttribute(element.attributes)
     ? readHtmlAttribute(element.attributes, "data-rx-text") ?? readHtmlAttribute(element.attributes, "data-rx-text-host")
-    : bindingElementsIn(html, element)
-      .map((binding) => readHtmlAttribute(binding.attributes, "data-rx-text") ?? readHtmlAttribute(binding.attributes, "data-rx-text-host"))
+    : bindingElementsIn(tags, elementIndex)
+      .map((index) => readHtmlAttribute(tags[index].attributes, "data-rx-text")
+        ?? readHtmlAttribute(tags[index].attributes, "data-rx-text-host"))
       .find((value) => value !== undefined);
   if (!marker) {
     return "unknown";
   }
-  const payload = readPayloadJson(html, payloadJson) as { scopes?: Record<string, { state?: unknown }> } | undefined;
+  const payload = readPayloadJson(html, payloadJson, tags) as { scopes?: Record<string, { state?: unknown }> } | undefined;
   const state = payload?.scopes?.[marker.split(":")[0]]?.state;
   if (!state || typeof state !== "object") {
     return "unknown";
@@ -405,8 +415,8 @@ export function snapshotPathInResumedState(
  * Whether the program can seed this target. It seeds one binding node, so a target with a single binding whose content
  * is text alone is seeded and needs no report; anything else is reported with the shape that stops it.
  */
-function textBindingShape(html: string, element: SnapshotHtmlElement): SnapshotTextBindingShape | "seedable" | undefined {
-  const bindings = bindingElementsIn(html, element);
+function textBindingShape(tags: SnapshotTag[], elementIndex: number): SnapshotTextBindingShape | "seedable" | undefined {
+  const bindings = bindingElementsIn(tags, elementIndex);
   if (bindings.length === 0) {
     return undefined;
   }
@@ -414,31 +424,15 @@ function textBindingShape(html: string, element: SnapshotHtmlElement): SnapshotT
     return "multiple-bindings";
   }
   const [binding] = bindings;
-  if (VOID_ELEMENTS.has(binding.name)) {
+  if (VOID_ELEMENTS.has(tags[binding].name)) {
     return "mixed-content";
   }
-  const rest = html.slice(binding.end);
-  let cursor = 0;
-  while (cursor < rest.length) {
-    const tag = rest.indexOf("<", cursor);
-    if (tag < 0) {
-      return "seedable";
-    }
-    if (rest.startsWith("</", tag)) {
-      return "seedable";
-    }
-    // A comment holds no element, so a write does not lose anything a patch would need.
-    if (rest.startsWith("<!--", tag)) {
-      const end = rest.indexOf("-->", tag);
-      if (end < 0) {
-        return "seedable";
-      }
-      cursor = end + 3;
-      continue;
-    }
-    return "mixed-content";
+  // A comment holds no element, so a write does not lose anything a patch would need; the scan drops comments.
+  const next = tags[binding + 1];
+  if (!next || next.closing) {
+    return "seedable";
   }
-  return "seedable";
+  return "mixed-content";
 }
 
 /**
@@ -457,6 +451,7 @@ export function findSnapshotTargetConflicts(
   if (!html || entries.length === 0) {
     return [];
   }
+  const tags = scanTags(html);
   const conflicts = new Map<string, SnapshotTargetConflict>();
   for (const entry of entries) {
     const id = resolveSnapshotTargetId(entry.target);
@@ -464,29 +459,27 @@ export function findSnapshotTargetConflicts(
       conflicts.set(entry.target, { target: entry.target, owner: "unchecked" });
       continue;
     }
-    for (const offset of idOccurrences(html, id)) {
-      if (insideRawText(html, offset)) {
-        continue;
-      }
-      const tagStart = html.lastIndexOf("<", offset);
-      const element = tagStart >= 0 ? readTagAt(html, tagStart) : undefined;
+    for (const offset of idOffsets(html, id)) {
+      const element = tagAtOffset(tags, offset);
       if (!element || readHtmlAttribute(element.attributes, "id") !== id) {
         continue;
       }
-      const shape = textBindingShape(html, element);
+      const elementIndex = tags.indexOf(element);
+      const shape = textBindingShape(tags, elementIndex);
       if (shape && shape !== "seedable") {
         conflicts.set(entry.target, { target: entry.target, owner: "text-binding", shape });
         break;
       }
       const island = readHtmlAttribute(element.attributes, "data-rx-vue-island")
-        ?? ancestorAttributes(html, tagStart)
+        ?? ancestorAttributes(tags, elementIndex)
           .map((attributes) => readHtmlAttribute(attributes, "data-rx-vue-island"))
           .find((value) => value !== undefined);
       if (island !== undefined) {
         conflicts.set(entry.target, { target: entry.target, owner: "island", island });
         break;
       }
-      if (shape === "seedable" && snapshotPathInResumedState(html, entry, element, payloadJson) === "absent") {
+      if (shape === "seedable"
+        && snapshotPathInResumedState(html, entry, tags, elementIndex, payloadJson) === "absent") {
         conflicts.set(entry.target, { target: entry.target, owner: "text-binding" });
         break;
       }
@@ -500,4 +493,16 @@ export function findSnapshotTargetConflicts(
     }
   }
   return reported;
+}
+
+/** Where each `id="<id>"` starts in the document. */
+function idOffsets(html: string, id: string): number[] {
+  const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(`\\sid\\s*=\\s*(?:"${escaped}"|'${escaped}')`, "gi");
+  const found: number[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(html)) !== null) {
+    found.push(match.index);
+  }
+  return found;
 }

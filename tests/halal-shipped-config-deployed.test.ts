@@ -100,4 +100,20 @@ describe("a build ships the policy a dedicated halal file declares", () => {
     expect(compiled).toContain("gambling");
     expect(compiled).toContain("block");
   }, 60000);
+
+  it("folds the halal file into a project that also has a main config", async () => {
+    const dir = await root();
+    await mkdir(path.join(dir, "pages"), { recursive: true });
+    await writeFile(path.join(dir, "package.json"), JSON.stringify({ name: "halal-plus-config", private: true, type: "module" }));
+    await writeFile(path.join(dir, "resux.config.ts"), 'export default { projectName: "halal-plus-config" };\n');
+    await writeFile(path.join(dir, "resux.halal.config.ts"), 'export default { halalAI: { categories: { gambling: "block" } } };\n');
+    await writeFile(path.join(dir, "pages", "index.vue"), "<template><main>hi</main></template>\n");
+
+    await buildProject(dir);
+
+    const compiled = await readFile(path.join(dir, ".resux", "server", "config.mjs"), "utf8");
+    expect(compiled).toContain("gambling");
+    expect(compiled).toContain("block");
+    expect(compiled).toContain("halal-plus-config");
+  }, 60000);
 });

@@ -34,14 +34,14 @@ async function appWith(sourceConfig: string, shipped?: Record<string, unknown>):
 }
 
 /** Runs the guard and reports the exit code it asked for, or null when the build continued. */
-async function exitCodeFor(root: string): Promise<number | null> {
+async function exitCodeFor(root: string, outDir?: string): Promise<number | null> {
   const codes: number[] = [];
   vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
     codes.push(code ?? 0);
     throw new Error(`exit ${code ?? 0}`);
   }) as never);
   try {
-    await enforceBuiltOutputGuard(root);
+    await enforceBuiltOutputGuard(root, outDir);
   } catch (error) {
     if (!/^exit /.test((error as Error).message)) throw error;
   }
@@ -83,5 +83,30 @@ describe("shipped halal policy at build time", () => {
   it("does not check a project that has no halal policy to ship", async () => {
     const root = await appWith('export default { projectName: "probe-app" };\n');
     expect(await exitCodeFor(root)).toBeNull();
+  });
+
+  it("checks the compile directory it is handed, not only the Nitro copy", async () => {
+    // The caller chose this directory; the Nitro output has no compiled config. The policy is still shipped, so the
+    // build continues.
+    const root = await appWith('export default { projectType: "portfolio" };\n');
+    const custom = path.join(root, ".custom");
+    await mkdir(path.join(custom, "server"), { recursive: true });
+    await writeFile(path.join(custom, "server", "config.mjs"), `export default ${JSON.stringify({ projectType: "portfolio" }, null, 2)};\n`);
+    expect(await exitCodeFor(root, custom)).toBeNull();
+  });
+
+  it("names the halal file that declared the policy when the compiled config lacks it", async () => {
+    const root = await appWith('export default { projectName: "probe-app" };\n', { projectName: "probe-app" });
+    await writeFile(
+      path.join(root, "resux.halal.config.ts"),
+      'export default { halalAI: { categories: { gambling: "block" } } };\n',
+    );
+    const errors: string[] = [];
+    vi.spyOn(console, "error").mockImplementation(((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    }) as never);
+
+    expect(await exitCodeFor(root)).toBe(1);
+    expect(errors.join("\n")).toContain(path.join(root, "resux.halal.config.ts"));
   });
 });

@@ -2446,7 +2446,7 @@ function compileTemplateNode(
   if (node.type === NodeTypes.INTERPOLATION) {
     return {
       type: "interpolation",
-      expression: registerTemplateExpression(expressionContent(node.content), state.templateRefBindings, state.file, node, state),
+      expression: registerTemplateExpression(expressionContent(node.content), state.templateRefBindings, state.file, node, state, true),
       bindingId: nextBindingId(state)
     };
   }
@@ -3324,9 +3324,10 @@ function registerTemplateExpression(
   templateRefBindings: Set<string>,
   file: string,
   node: VueCompilerNode,
-  state: CompileTemplateState
+  state: CompileTemplateState,
+  bareRead = false
 ): string {
-  const result = transformTemplateExpressionCode(expression, templateRefBindings, file, node, state.refPropertyBindings, { locals: state.allLocals, plainValues: state.plainValues });
+  const result = transformTemplateExpressionCode(expression, templateRefBindings, file, node, state.refPropertyBindings, { locals: state.allLocals, plainValues: state.plainValues, bareRead });
   return registerRawTemplateExpression(result.transformed, expression, result.identifiers, state);
 }
 
@@ -3354,10 +3355,26 @@ function transformTemplateExpressionCode(
   file: string,
   node: VueCompilerNode,
   refPropertyBindings: Map<string, readonly string[]> = new Map(),
-  knownPlain: { locals?: ReadonlySet<string>; plainValues?: ReadonlySet<string> } = {}
+  knownPlain: { locals?: ReadonlySet<string>; plainValues?: ReadonlySet<string>; bareRead?: boolean } = {}
 ): { transformed: string; identifiers: string[] } {
   if (expression.trim() === "") {
     return { transformed: expression, identifiers: [] };
+  }
+
+  // A text interpolation that is one bare name, read off a setup local the compiler cannot classify. Classification is
+  // by initializer name, so a ref returned by a composable prints as the ref object. `unref` is the same answer the
+  // member read gives: it returns a non-ref unchanged, so a local that really is an object still prints as before.
+  const bareName = expression.trim();
+  if (
+    knownPlain.bareRead === true
+    && /^[A-Za-z_$][\w$]*$/.test(bareName)
+    && !["undefined", "NaN", "Infinity", "arguments", "this", "true", "false", "null"].includes(bareName)
+    && !templateRefBindings.has(bareName)
+    && !refPropertyBindings.has(bareName)
+    && !(knownPlain.locals?.has(bareName) ?? false)
+    && !(knownPlain.plainValues?.has(bareName) ?? false)
+  ) {
+    return { transformed: `unref(${bareName})`, identifiers: [bareName] };
   }
 
   const wrapped = `(${expression})`;

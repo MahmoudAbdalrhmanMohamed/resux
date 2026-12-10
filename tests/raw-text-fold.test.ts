@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { compileVueSource } from "resuxjs/compiler";
-import { defineComponent, renderApp, stringifyValue } from "resuxjs/runtime";
+import { defineComponent, renderApp, stringifyValue, unref } from "resuxjs/runtime";
 import type { ElementTemplateNode, TemplateNode } from "resuxjs/runtime";
 
 // Content of a raw-text element is text to the HTML parser, so a span cannot carry a text binding inside it. The
@@ -202,7 +202,9 @@ describe("the fold and the single-binding path render the same text", () => {
 
   it.each(values)("renders %s the same in both shapes", async (_label, value) => {
     const folded = compile("<textarea>a{{ v }}</textarea>").expressions?.find((entry) => entry.foldedRawText)?.transformed ?? "";
-    const foldedText = new Function("__rx_text", "v", `return (${folded});`)(stringifyValue, value) as string;
+    // The expression closure runs inside the component setup, which supplies `unref` from the runtime context; a bare
+    // read of an unclassified local goes through it, so the harness supplies the same function.
+    const foldedText = new Function("__rx_text", "unref", "v", `return (${folded});`)(stringifyValue, unref, value) as string;
 
     expect(foldedText).toBe(`a${await singleBindingText(value)}`);
   });

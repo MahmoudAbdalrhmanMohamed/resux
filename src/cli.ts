@@ -2986,7 +2986,10 @@ FROM node:24-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3000
-COPY --from=build /app /app
+# The image ships the node user's own files and runs as that user, so the server never needs a writable layer or root:
+# a container that runs as root turns any write bug into a write to the host's mounted volumes.
+COPY --from=build --chown=node:node /app /app
+USER node
 EXPOSE 3000
 CMD ["npm", "run", "start"]
 `;

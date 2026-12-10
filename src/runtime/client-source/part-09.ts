@@ -81,6 +81,59 @@ function resolveClientImageWidthCandidates(input) {
   return resolveClientImageWidthsFromSizes(input.sizes, input.densities, input.width);
 }
 
+const CLIENT_SIZE_DIGIT = /[0-9]/;
+const CLIENT_SIZE_WHITESPACE = /\s/;
+const CLIENT_SIZE_WORD_CHARACTER = /[A-Za-z0-9_]/;
+
+// The last <number>px or <number>vw in one sizes descriptor, found by scanning instead of by regex. The pattern this
+// replaced, /([0-9]*\.?[0-9]+)\s*(px|vw)\b/g, backtracks quadratically on a digit run with no unit after it, and a sizes
+// value can come from page data: 536 ms at 500 digits, 5.3 s at 2000, 41 s at 4000. This is the same scan as the
+// server's lastResuxSizeDescriptor in src/runtime/index.ts, and the sizes-parser test compares both copies against one
+// frozen table, so a change to one that the other does not share fails the suite.
+function lastClientSizeDescriptor(descriptor) {
+  let found;
+  for (let index = 0; index < descriptor.length; index += 1) {
+    const unit = descriptor.startsWith("px", index)
+      ? "px"
+      : descriptor.startsWith("vw", index)
+        ? "vw"
+        : undefined;
+    if (!unit) {
+      continue;
+    }
+    const after = descriptor[index + 2];
+    if (after !== undefined && CLIENT_SIZE_WORD_CHARACTER.test(after)) {
+      continue;
+    }
+    const number = readClientSizeNumberBefore(descriptor, index);
+    if (number) {
+      found = { number, unit };
+    }
+  }
+  return found;
+}
+
+function readClientSizeNumberBefore(descriptor, unitIndex) {
+  let index = unitIndex;
+  while (index > 0 && CLIENT_SIZE_WHITESPACE.test(descriptor[index - 1])) {
+    index -= 1;
+  }
+  const digitsEnd = index;
+  while (index > 0 && CLIENT_SIZE_DIGIT.test(descriptor[index - 1])) {
+    index -= 1;
+  }
+  if (index === digitsEnd) {
+    return undefined;
+  }
+  if (descriptor[index - 1] === ".") {
+    index -= 1;
+    while (index > 0 && CLIENT_SIZE_DIGIT.test(descriptor[index - 1])) {
+      index -= 1;
+    }
+  }
+  return descriptor.slice(index, digitsEnd);
+}
+
 function resolveClientImageWidthsFromSizes(sizes, densities, maxWidth) {
   const descriptors = String(sizes)
     .split(",")
@@ -88,16 +141,15 @@ function resolveClientImageWidthsFromSizes(sizes, densities, maxWidth) {
     .filter(Boolean);
   const baseWidths = [];
   for (const descriptor of descriptors) {
-    const matches = [...descriptor.matchAll(/([0-9]*\.?[0-9]+)\s*(px|vw)\b/g)];
-    const match = matches[matches.length - 1];
-    if (!match) {
+    const size = lastClientSizeDescriptor(descriptor);
+    if (!size) {
       continue;
     }
-    const value = Number(match[1]);
+    const value = Number(size.number);
     if (!Number.isFinite(value) || value <= 0) {
       continue;
     }
-    if (match[2] === "px") {
+    if (size.unit === "px") {
       baseWidths.push(Math.round(value));
       continue;
     }

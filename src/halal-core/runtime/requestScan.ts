@@ -46,7 +46,22 @@ export async function readHalalBody<T = unknown>(
         : safeSerialize(body);
 
   if (text) {
-    const policy = options.policy ?? (await loadDefaultPolicy());
+    let policy: ResuxHalalPolicy;
+    try {
+      policy = options.policy ?? (await loadDefaultPolicy());
+    } catch (error) {
+      // The policy is unknown, so the body is withheld through the same refusal a flagged body gets. The loader has
+      // cleared its cache, so the next request tries the config again.
+      console.warn(
+        `[resux-halal] halal_config_error: request body for ${event.path} withheld because the project's halal policy could not be loaded (${error instanceof Error ? error.message : String(error)}).`,
+      );
+      throw createError({
+        statusCode: 451,
+        statusMessage: "Unavailable For Legal Reasons",
+        message:
+          "The request body was withheld because the Resux halal policy could not be loaded (halal_config_error).",
+      });
+    }
     const decision = await evaluateHalalRuntimeContent(
       { kind: "user_content", route: event.path, text },
       {

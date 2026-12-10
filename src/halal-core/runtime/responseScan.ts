@@ -25,6 +25,11 @@ export interface HalalResponseScanVerdict {
   decision: HalalRuntimeDecision | null;
   cached: boolean;
   durationMs: number;
+  /**
+   * Set when the verdict is a refusal because the project's policy could not be loaded. The policy is unknown, so the
+   * response is withheld (halal_config_error) rather than scanned on defaults that drop what the project hardened.
+   */
+  reason?: "halal_config_error";
 }
 
 export interface HalalResponseScanner {
@@ -148,14 +153,24 @@ export function createHalalResponseScanner(
 
     async scanResponse(input): Promise<HalalResponseScanVerdict> {
       const started = Date.now();
-      if (!(await resolveEnabled())) {
-        return verdictFor(null, false, Date.now() - started);
+      let policy: ResuxHalalPolicy;
+      let maxContentCharacters: number;
+      try {
+        if (!(await resolveEnabled())) {
+          return verdictFor(null, false, Date.now() - started);
+        }
+        [policy, maxContentCharacters] = await Promise.all([
+          loadPolicy(),
+          resolveMaxContentCharacters(),
+        ]);
+      } catch (error) {
+        // The loader has already cleared its cache, so the next response tries the config again. Nothing is written to
+        // the verdict cache: a refusal for a broken config must not outlive the fix.
+        log(
+          `[resux-halal] halal_config_error: withheld ${input.kind} response for ${input.route} because the project's halal policy could not be loaded (${error instanceof Error ? error.message : String(error)}).`,
+        );
+        return { outcome: "refuse", decision: null, cached: false, durationMs: Date.now() - started, reason: "halal_config_error" };
       }
-
-      const [policy, maxContentCharacters] = await Promise.all([
-        loadPolicy(),
-        resolveMaxContentCharacters(),
-      ]);
       const key = createHash("sha256").update(input.body).digest("hex");
       const cachedDecision = readCache(key);
       if (cachedDecision) {

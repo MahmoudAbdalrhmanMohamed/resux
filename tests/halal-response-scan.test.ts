@@ -209,6 +209,53 @@ describe("runtime response scanning through the node server", () => {
     expect(await response.text()).toContain("bread");
   });
 
+  // The build loaded a good config; the runtime then finds one it cannot load. Going around the build is the only way
+  // to reach this, which is why the build refuses the same situation (tests/halal-config-fail-closed.test.ts).
+  async function breakConfigAfterBuild(root: string): Promise<void> {
+    await writeFile(
+      path.join(root, "resux.config.ts"),
+      ['export default { projectName: "Broken" };', 'throw new Error("config exploded at import");', ""].join("\n"),
+    );
+  }
+
+  it("refuses a rendered page with a halal_config_error 451 when the runtime config cannot load", async () => {
+    const root = await scaffoldApp("cfg-page");
+    await breakConfigAfterBuild(root);
+    const origin = await serve(root);
+
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const response = await fetch(`${origin}/`);
+    expect(response.status).toBe(451);
+    expect(response.headers.get("content-type")).toContain("text/html");
+    const body = await response.text();
+    expect(body).toContain("Content unavailable");
+    expect(body).not.toContain("welcome to the shop");
+    vi.restoreAllMocks();
+  });
+
+  it("refuses a server-handler response with a 451 when the runtime config cannot load", async () => {
+    const root = await scaffoldApp("cfg-api");
+    await breakConfigAfterBuild(root);
+    const origin = await serve(root);
+
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const response = await fetch(`${origin}/api/clean`);
+    expect(response.status).toBe(451);
+    expect(await response.json()).toMatchObject({ error: "content_withheld" });
+    vi.restoreAllMocks();
+  });
+
+  it("with a clean config still serves clean content and refuses flagged content, so the refusal is not blanket", async () => {
+    const root = await scaffoldApp("cfg-clean");
+    await writeFile(path.join(root, "resux.config.ts"), 'export default { projectName: "Fine" };\n');
+    const origin = await serve(root);
+
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect((await fetch(`${origin}/api/clean`)).status).toBe(200);
+    expect((await fetch(`${origin}/api/flagged`)).status).toBe(451);
+    vi.restoreAllMocks();
+  });
+
   it("serves flagged content when the project turns runtime scanning off", async () => {
     const root = await scaffoldApp("disabled", `export default { halalAI: { runtimeScan: false } };`);
     const origin = await serve(root);
@@ -244,14 +291,18 @@ describe("halal response scanner policy cache", () => {
     );
 
     const scanner = createHalalResponseScanner({ appRoot: root });
-    await expect(scanner.scanResponse({ kind: "html", route: "/", body: "<main>fresh bread</main>" })).rejects.toThrow(
-      /Failed to load resux configuration at .*resux\.config\.ts/,
-    );
+    // The policy is unknown, so the response is refused as halal_config_error, and nothing about the refusal is cached.
+    const broken = await scanner.scanResponse({ kind: "html", route: "/", body: "<main>fresh bread</main>" });
+    expect(broken.outcome).toBe("refuse");
+    expect(broken.reason).toBe("halal_config_error");
+    expect(broken.decision).toBeNull();
+    expect(scanner.cacheSize()).toBe(0);
 
     await writeFile(configPath, 'export default { projectName: "Fixed" };\n');
 
     const verdict = await scanner.scanResponse({ kind: "html", route: "/", body: "<main>fresh bread</main>" });
     expect(verdict.outcome).toBe("allow");
     expect(verdict.decision?.status).toBe("allowed");
+    expect(verdict.reason).toBeUndefined();
   });
 });

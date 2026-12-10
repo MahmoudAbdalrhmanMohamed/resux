@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { Window } from "happy-dom";
 import { describe, expect, it } from "vitest";
 import { getClientRuntimeSource } from "resuxjs/runtime";
@@ -54,6 +54,20 @@ const batchOf = (run: () => void, limitMs: number): number => {
  */
 const bestOfThree = (run: () => void, limitMs: number): number =>
   Math.min(batchOf(run, limitMs), batchOf(run, limitMs), batchOf(run, limitMs));
+
+/**
+ * Prints a timing line and, in CI, appends it to the job summary. A passing job's log is not readable without admin
+ * rights, so the ratio that a later flake needs to be compared against would otherwise be invisible: the summary is
+ * readable from the API on any run, green or red.
+ */
+const reportTiming = (line: string): void => {
+  console.log(line);
+  const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+  if (!summaryPath) {
+    return;
+  }
+  appendFileSync(summaryPath, `${line}\n`);
+};
 
 /**
  * Warm-up with an early stop, for the same reason batchOf has one. An unbounded warm-up is the one place in this file
@@ -161,8 +175,9 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
       `run-at-end 128 000 slashes: ${bigMs.toFixed(3)} ms for ${BATCH} calls`,
     ).toBeLessThan(9_000);
     const growth = bigMs / Math.max(smallMs, 0.05);
-    // Printed on every run, so a red run carries the two times and the ratio instead of only the assertion.
-    console.log(
+    // Printed and summarised on every run, so a red run carries the two times and the ratio instead of only the
+    // assertion, and a green run's numbers are readable from the job summary.
+    reportTiming(
       `trailing-slash growth (server): 16k=${smallMs.toFixed(3)}ms 128k=${bigMs.toFixed(3)}ms ratio=${growth.toFixed(2)}x`,
     );
     expect(
@@ -261,7 +276,7 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
     // noise-excursion detector, not a quadratic detector; the absolute bounds and the correctness assertions above
     // catch a real quadratic first. See the server test for the measurements behind that.
     const growth = entry.bigMs / Math.max(entry.smallMs, 0.05);
-    console.log(
+    reportTiming(
       `trailing-slash growth (client): 16k=${entry.smallMs.toFixed(3)}ms 128k=${entry.bigMs.toFixed(3)}ms ratio=${growth.toFixed(2)}x`,
     );
     expect(

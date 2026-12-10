@@ -230,3 +230,28 @@ describe("runtime response scanning through the node server", () => {
     warnSpy.mockRestore();
   });
 });
+
+describe("halal response scanner policy cache", () => {
+  // Same rule as the request scanner: a config load failure must not be cached for the scanner's life, or a project
+  // whose config was broken and then fixed keeps refusing every response until the process restarts.
+  it("loads the policy again after a broken config is fixed", async () => {
+    const root = path.join(os.tmpdir(), `resux-response-policy-reset-${Date.now()}`);
+    await mkdir(root, { recursive: true });
+    const configPath = path.join(root, "resux.config.ts");
+    await writeFile(
+      configPath,
+      ['export default { projectName: "Broken" };', 'throw new Error("config exploded at import");', ""].join("\n"),
+    );
+
+    const scanner = createHalalResponseScanner({ appRoot: root });
+    await expect(scanner.scanResponse({ kind: "html", route: "/", body: "<main>fresh bread</main>" })).rejects.toThrow(
+      /Failed to load resux configuration at .*resux\.config\.ts/,
+    );
+
+    await writeFile(configPath, 'export default { projectName: "Fixed" };\n');
+
+    const verdict = await scanner.scanResponse({ kind: "html", route: "/", body: "<main>fresh bread</main>" });
+    expect(verdict.outcome).toBe("allow");
+    expect(verdict.decision?.status).toBe("allowed");
+  });
+});

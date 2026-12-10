@@ -139,22 +139,18 @@ function scenarios() {
       ],
     },
     {
-      // Known gap, owner: the case-2 decision (a plain ref's value is not resumed state at all). A plain ref is not
-      // serialized into the payload, so its scope state carries nothing for the seed to write: the stored 5 shows at first
-      // paint, the runtime patches its own 1 over it, and the click reads 2. Nothing warns about this shape, because the
-      // ownership check treats an empty state as nothing to judge. Recorded as the behaviour we want until that call is
-      // made: if it becomes a documented limit instead, this scenario asserts 5 then 2 and the marker goes.
+      // The documented limit, recorded so it cannot drift into a claim that it works. A plain ref is not serialized into
+      // the payload, so the scope state carries nothing for the seed to write: the stored 5 shows at first paint and the
+      // runtime's own 1 is what the page settles on. Seeding it would mean running the page's own module before paint to
+      // set the ref, which is a different feature; the docs and the changelog say so, and nothing warns about the shape
+      // because the ownership check reads an empty scope state as nothing to judge.
       route: "bt-snapshot-ref",
       seed: [["bt-cart", '{"count":5}']],
       ready: "#badge",
-      knownGap: {
-        step: "the click starts from the seeded value",
-        reason: "a plain ref is not resumed state, so the seed has nothing to write and the click starts from the server's 1",
-      },
       steps: [
         ["text", "#badge", "5", "the stored value is on screen at first paint"],
         ["click", "#buy"],
-        ["text", "#badge", "6", "the click starts from the seeded value"],
+        ["text", "#badge", "2", "a plain ref keeps its own value, so the runtime's 1 is what the page settles on"],
       ],
     },
     {

@@ -22,6 +22,15 @@ docker build -t %PROJECT_NAME% .
 docker run --rm -p 3000:3000 %PROJECT_NAME%
 ```
 
+That build passes no secret: the Halal report is left unsigned and the server starts. To sign the report, pass the secret to the build and give the running container the same secret, because a signed build refuses to start without it:
+
+```sh
+docker build --secret id=resux_halal_report_signing_secret,src=./.halal-secret -t %PROJECT_NAME% .
+docker run --rm -p 3000:3000 -e RESUX_HALAL_REPORT_SIGNING_SECRET="$(cat .halal-secret)" %PROJECT_NAME%
+```
+
+The image runs as the `node` user and the app directory is owned by it.
+
 For Nitro, build with the preset you deploy to:
 
 ```sh

@@ -123,6 +123,10 @@ function readDependencyChunks(outDir: string | undefined): Map<string, string> {
  * project wrote stays in `appTexts`.
  */
 export function scanBuiltOutputParts(appRoot: string, outDir?: string): BuiltOutputScan {
+  // A project that has not been built has no output to scan, which is not a failure: the source scan already ran.
+  if (!existsSync(path.join(appRoot, ".output"))) {
+    return { appTexts: [], dependencyTexts: [] };
+  }
   const dependencyChunks = readDependencyChunks(outDir);
   const dependencyTexts: ScanResult[] = [];
   const all = scanContentFiles(

@@ -71,7 +71,7 @@
 //   node scripts/check-runtime-regexes.mjs --update-baseline rewrite the baseline from this run
 //   node scripts/check-runtime-regexes.mjs --verbose        print every measured pattern
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import * as espree from "espree";
 import { Worker } from "node:worker_threads";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -118,6 +118,9 @@ const argv = new Set(process.argv.slice(2));
 const verbose = argv.has("--verbose");
 const updateBaseline = argv.has("--update-baseline");
 
+// The list below is manual. A new emitted chunk needs its own entry here, or it ships unmeasured: the
+// compiler also emits per-component, plugin and island .mjs chunks that nothing in this file reads yet.
+//
 // Every source the browser is served, not just the main one. The media runtime ships as its own
 // lazy chunk through getClientRuntimeMediaSource(), and a guard that reads only the concatenated
 // main runtime cannot see a pattern inside it: 82 911 bytes went unanalysed while the check read
@@ -345,7 +348,45 @@ function formatMs(value) {
   return value >= 10 ? `${value.toFixed(1)}ms` : `${value.toFixed(2)}ms`;
 }
 
+// Refuse to measure a stale build. This check reads dist/runtime, so a run after a failed or skipped
+// build quietly measures the previous one and reports green on code that is not there. CI is protected
+// because `npm run quality` chains build && check; a developer running the check on its own is not, and a
+// build that dies during the emit phase is exactly how that happens.
+//
+// The build writes dist/runtime-build-stamp.json as its last step on success (scripts/stamp-runtime-build.mjs,
+// last entry in the `build` script). Nothing here compares dist chunk mtimes: a leftover file from an older
+// build, a chunk this build did not emit, or a partially written chunk all stop mattering. The only question
+// is whether a build that ran to completion started after the newest change under src/runtime. A build that
+// fails part-way never reaches the stamp, so the stamp stays at the previous build and is older than the
+// source that changed, and this refuses.
+function newestMtimeUnder(dir) {
+  let newest = null;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    const mtime = entry.isDirectory() ? newestMtimeUnder(full) : statSync(full).mtimeMs;
+    if (mtime !== null && (newest === null || mtime > newest)) newest = mtime;
+  }
+  return newest;
+}
+
+function assertBuildStampIsFresh() {
+  const stampPath = path.join(repoRoot, "dist", "runtime-build-stamp.json");
+  let stampMtime;
+  try {
+    stampMtime = statSync(stampPath).mtimeMs;
+  } catch {
+    console.error("check-runtime-regexes: no build stamp at dist/runtime-build-stamp.json, so there is no completed build to measure. Run `npm run build` first, then run the check again. This check never builds for you.");
+    process.exit(1);
+  }
+  const newestSource = newestMtimeUnder(path.join(repoRoot, "src", "runtime"));
+  if (newestSource !== null && newestSource > stampMtime) {
+    console.error("check-runtime-regexes: the last completed build (dist/runtime-build-stamp.json) is older than the newest file under src/runtime, so this run would measure a stale build. Run `npm run build` first, then run the check again. This check never builds for you.");
+    process.exit(1);
+  }
+}
+
 async function main() {
+  assertBuildStampIsFresh();
   const sources = await loadClientRuntimeSources();
   const baseline = readBaseline();
 

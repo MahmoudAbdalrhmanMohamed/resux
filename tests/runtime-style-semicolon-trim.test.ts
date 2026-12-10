@@ -75,8 +75,13 @@ const warmUp = (run: () => void, budgetMs: number): void => {
 };
 
 /** Prints a timing line and, in CI, appends it to the job summary so a green run's numbers are readable. */
-const reportTiming = (line: string): void => {
+const reportTiming = (title: string, line: string): void => {
   console.log(line);
+  // A workflow command becomes an annotation on the check run, which is readable through the API; the job summary file
+  // is not attached to the check run on this runner, and the job log needs admin rights to read.
+  if (process.env.GITHUB_ACTIONS) {
+    console.log(`::notice title=${title}::${line}`);
+  }
   const summaryPath = process.env.GITHUB_STEP_SUMMARY;
   if (!summaryPath) {
     return;
@@ -155,6 +160,7 @@ describe("the style semicolon trim is a scan, not a backtracking pattern", () =>
     // ratio is a noise-excursion detector, not a quadratic detector, and the absolute bounds above fire first.
     const growth = bigMs / Math.max(smallMs, 0.05);
     reportTiming(
+      "style semicolon scan growth (client)",
       `style semicolon scan growth (client): 16k=${smallMs.toFixed(3)}ms 128k=${bigMs.toFixed(3)}ms ratio=${growth.toFixed(2)}x`,
     );
     expect(

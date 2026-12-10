@@ -168,6 +168,28 @@ describe("snapshot target ownership", () => {
   it("does not read markup out of a script body", () => {
     const html = `<div id="__resux"><script>var s = '<span id="cart-badge" data-rx-text="s2:b0">0</span>';</script>`
       + `<span id="cart-badge">0</span></div>`;
+    // The payload matters: with a state that does not carry the path, a walker that reads the script body would find a
+    // seedable binding there and report it as owned, so this is what proves the raw-text skip rather than the silence.
+    const payload = JSON.stringify({ scopes: { s2: { state: { other: 1 } } } });
+    expect(findSnapshotTargetConflicts(html, [entry("#cart-badge")], payload)).toEqual([]);
+  });
+
+  it("does not take a payload id planted inside a script body for the page's payload", () => {
+    // Only read when the caller holds no payload: the document's own payload is the last one, and the planted one claims
+    // the state carries the path. Reading the planted one silences a report that must happen.
+    const planted = `<script>var t = '<script id="__rx_payload">{"scopes":{"s2":{"state":{"count":1}}}}</script>';</script>`;
+    const real = `<script type="application/json" id="__rx_payload">{"scopes":{"s2":{"state":{"other":1}}}}</script>`;
+    const html = `<div id="__resux">${planted}<span id="cart-badge" data-rx-text="s2:b0">0</span>${real}</div>`;
+    expect(findSnapshotTargetConflicts(html, [entry("#cart-badge")])).toEqual([
+      { target: "#cart-badge", owner: "text-binding" },
+    ]);
+  });
+
+  it("does not walk past the target's own closing tag into the rest of the document", () => {
+    // A nested element of another name has to unwind on its own closing tag. Counting depth instead lets the walk run
+    // past the target and read bindings that belong to the page, which turns static markup into a false report.
+    const html = `<div id="__resux"><span id="cart-badge"><script>x</script></span>`
+      + `<span data-rx-text="s2:b0">0</span><span data-rx-text="s2:b1">0</span></div>`;
     expect(findSnapshotTargetConflicts(html, [entry("#cart-badge")])).toEqual([]);
   });
 });

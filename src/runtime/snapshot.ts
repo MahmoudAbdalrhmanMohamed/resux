@@ -254,24 +254,20 @@ function tagAtOffset(tags: SnapshotTag[], offset: number): SnapshotTag | undefin
 function ancestorAttributes(tags: SnapshotTag[], elementIndex: number): string[] {
   const ancestors: string[] = [];
   const skip = new Map<string, number>();
-  let cursor = tags[elementIndex].index;
-  while (cursor > 0) {
-    const open = tags.map((tag) => tag.index).filter((index) => index < cursor).pop();
-    if (open === undefined) break;
-    const tag = tags.find((candidate) => candidate.index === open) as SnapshotTag;
+  for (let index = elementIndex - 1; index >= 0; index -= 1) {
+    const tag = tags[index];
     if (tag.closing) {
       skip.set(tag.name, (skip.get(tag.name) ?? 0) + 1);
-      cursor = open;
       continue;
     }
     const pending = skip.get(tag.name) ?? 0;
     if (pending > 0) {
       skip.set(tag.name, pending - 1);
-      cursor = open;
       continue;
     }
-    if (!VOID_ELEMENTS.has(tag.name)) ancestors.push(tag.attributes);
-    cursor = open;
+    if (!VOID_ELEMENTS.has(tag.name)) {
+      ancestors.push(tag.attributes);
+    }
   }
   return ancestors;
 }
@@ -300,13 +296,15 @@ function bindingElementsIn(tags: SnapshotTag[], elementIndex: number): number[] 
   if (VOID_ELEMENTS.has(element.name)) {
     return found;
   }
-  let depth = 1;
+  // A name stack rather than a counter: a nested element of another name must unwind on its own closing tag, or the walk
+  // runs past the target and counts bindings that belong to the rest of the document.
+  const open: string[] = [element.name];
   for (let index = elementIndex + 1; index < tags.length; index += 1) {
     const tag = tags[index];
     if (tag.closing) {
-      if (tag.name === element.name) {
-        depth -= 1;
-        if (depth === 0) {
+      if (open[open.length - 1] === tag.name) {
+        open.pop();
+        if (open.length === 0) {
           break;
         }
       }
@@ -316,7 +314,7 @@ function bindingElementsIn(tags: SnapshotTag[], elementIndex: number): number[] 
       found.push(index);
     }
     if (!VOID_ELEMENTS.has(tag.name)) {
-      depth += 1;
+      open.push(tag.name);
     }
   }
   return found;
@@ -327,7 +325,7 @@ function bindingElementsIn(tags: SnapshotTag[], elementIndex: number): number[] 
  * payload before it is written into the body, so a caller that has it passes it in; otherwise the rendered HTML is
  * searched, which is all a caller holding only the app markup can do.
  */
-function readPayloadJson(html: string, payloadJson?: string): unknown {
+function readPayloadJson(html: string, payloadJson?: string, tags?: SnapshotTag[]): unknown {
   if (payloadJson !== undefined) {
     if (!payloadJson) {
       return undefined;
@@ -338,17 +336,21 @@ function readPayloadJson(html: string, payloadJson?: string): unknown {
       return undefined;
     }
   }
-  const marker = html.indexOf(`id="${PAYLOAD_ELEMENT_ID}"`);
-  if (marker < 0) {
+  // The tag list is the only safe way to find the payload element: a planted id inside another script body must not be
+  // taken for it, and a ">" inside an attribute value must not end its open tag.
+  const scanned = tags ?? scanTags(html);
+  const openIndex = scanned.findIndex((tag) => !tag.closing
+    && readHtmlAttribute(tag.attributes, "id") === PAYLOAD_ELEMENT_ID);
+  if (openIndex < 0) {
     return undefined;
   }
-  const open = html.indexOf(">", marker);
-  const close = open < 0 ? -1 : html.indexOf("</script", open);
-  if (open < 0 || close < 0) {
+  const open = scanned[openIndex];
+  const close = scanned.slice(openIndex + 1).find((tag) => tag.closing && tag.name === open.name);
+  if (!close) {
     return undefined;
   }
   try {
-    return JSON.parse(html.slice(open + 1, close));
+    return JSON.parse(html.slice(open.end, close.index));
   } catch {
     return undefined;
   }
@@ -377,7 +379,7 @@ export function snapshotPathInResumedState(
   if (!marker) {
     return "unknown";
   }
-  const payload = readPayloadJson(html, payloadJson) as { scopes?: Record<string, { state?: unknown }> } | undefined;
+  const payload = readPayloadJson(html, payloadJson, tags) as { scopes?: Record<string, { state?: unknown }> } | undefined;
   const state = payload?.scopes?.[marker.split(":")[0]]?.state;
   if (!state || typeof state !== "object") {
     return "unknown";

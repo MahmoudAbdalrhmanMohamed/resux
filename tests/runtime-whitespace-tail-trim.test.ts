@@ -33,19 +33,23 @@ const table = JSON.parse(
   ),
 ) as { source: string; alphabet: string[]; rows: Row[] };
 
+/**
+ * Cuts a named function's text out of a source file. Line endings are normalised first: windows-latest checks the
+ * repository out with CRLF, and a `\n`-anchored search for the closing brace finds nothing there.
+ */
+function extractFunctionText(source: string, scanName: string): string {
+  const text = source.replace(/\r\n/g, "\n");
+  const start = text.indexOf(`function ${scanName}(`);
+  expect(start, `no function ${scanName} in the source`).toBeGreaterThan(-1);
+  const end = text.indexOf("\n}\n", start);
+  expect(end, `${scanName} has no end`).toBeGreaterThan(start);
+  return text.slice(start, end + 3);
+}
+
 /** The scan as it ships in the client runtime, lifted out of the chunk's own text rather than re-implemented here. */
 function shippedClientScan(): (value: string) => string {
-  const scanStart = clientSource.indexOf(
-    "function trimClientTrailingSemicolonAndSpace(",
-  );
-  expect(
-    scanStart,
-    "the client runtime no longer defines trimClientTrailingSemicolonAndSpace",
-  ).toBeGreaterThan(-1);
-  const end = clientSource.indexOf("\n}\n", scanStart);
-  expect(end, "the client runtime's scan has no end").toBeGreaterThan(scanStart);
   const window = new Window({ url: "http://localhost/" });
-  window.eval(clientSource.slice(scanStart, end + 3));
+  window.eval(extractFunctionText(clientSource, "trimClientTrailingSemicolonAndSpace"));
   return window.eval("trimClientTrailingSemicolonAndSpace") as (
     value: string,
   ) => string;
@@ -56,18 +60,10 @@ function shippedClientScan(): (value: string) => string {
  * a plain window; nothing else about the function is changed.
  */
 function shippedServerScan(): (value: string) => string {
-  const source = readFileSync(serverPath, "utf8");
-  const scanStart = source.indexOf(
-    "function trimRuntimeTrailingSemicolonAndSpace(",
-  );
-  expect(
-    scanStart,
-    "src/runtime/index.ts no longer defines trimRuntimeTrailingSemicolonAndSpace",
-  ).toBeGreaterThan(-1);
-  const end = source.indexOf("\n}\n", scanStart);
-  expect(end, "the server scan has no end").toBeGreaterThan(scanStart);
-  const text = source
-    .slice(scanStart, end + 3)
+  const text = extractFunctionText(
+    readFileSync(serverPath, "utf8"),
+    "trimRuntimeTrailingSemicolonAndSpace",
+  )
     .replace(/: number/g, "")
     .replace(/: boolean/g, "")
     .replace(/: string/g, "");
@@ -158,6 +154,22 @@ describe("the whitespace tail trim is a scan, not a backtracking pattern", () =>
         row.trimmed,
       );
     }
+  });
+
+  it("finds the same function text in a CRLF checkout as in an LF one", () => {
+    // windows-latest checks the repository out with CRLF. Without the normalisation in extractFunctionText the
+    // closing-brace search returns -1 there, which is exactly how the first CI run on this file failed.
+    const lf = readFileSync(serverPath, "utf8");
+    const crlf = lf.replace(/\r\n/g, "\n").replace(/\n/g, "\r\n");
+    expect(crlf.includes("\r\n"), "the synthetic copy has no CRLF").toBe(true);
+    const fromLf = extractFunctionText(lf, "trimRuntimeTrailingSemicolonAndSpace");
+    const fromCrlf = extractFunctionText(
+      crlf,
+      "trimRuntimeTrailingSemicolonAndSpace",
+    );
+    expect(fromCrlf).toBe(fromLf);
+    expect(fromLf).toContain("function trimRuntimeTrailingSemicolonAndSpace(");
+    expect(fromLf).toContain("trimEnd()");
   });
 
   it("leaves no call site on the old shape, in the client runtime or the server runtime", () => {

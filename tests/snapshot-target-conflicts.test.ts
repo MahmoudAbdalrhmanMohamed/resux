@@ -174,6 +174,17 @@ describe("snapshot target ownership", () => {
     expect(findSnapshotTargetConflicts(html, [entry("#cart-badge")], payload)).toEqual([]);
   });
 
+  it("takes the document's own payload rather than an earlier script carrying the same id", () => {
+    // The script requirement alone is not enough: an earlier script with the same id claims the path, and the document's
+    // own payload is the last one.
+    const earlier = `<script id="__rx_payload">{"scopes":{"s2":{"state":{"count":1}}}}</script>`;
+    const real = `<script type="application/json" id="__rx_payload">{"scopes":{"s2":{"state":{"other":1}}}}</script>`;
+    const html = `<div id="__resux">${earlier}<span id="cart-badge" data-rx-text="s2:b0">0</span>${real}</div>`;
+    expect(findSnapshotTargetConflicts(html, [entry("#cart-badge")])).toEqual([
+      { target: "#cart-badge", owner: "text-binding" },
+    ]);
+  });
+
   it("does not take a hand-written element carrying the payload id for the page's payload", () => {
     // The framework emits the payload as a script. A div with the same id, planted before it, claims the state carries
     // the path; taking it silences a report that must happen.

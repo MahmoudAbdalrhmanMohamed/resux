@@ -355,6 +355,10 @@ jobs:
           mkdir -p ../framework-main
           git archive FETCH_HEAD | tar -x -C ../framework-main
 
+      - name: TEMPORARY proof only: pretend main carries an undocumented export
+        run: |
+          node -e "const fs=require('node:fs');const p='framework-main/package.json';const d=JSON.parse(fs.readFileSync(p,'utf8'));d.exports['./runtime/probe']={import:'./dist/runtime/probe.js'};fs.writeFileSync(p,JSON.stringify(d,null,2)+'\\n')"
+
       - name: Fail if main already has a public export with no documentation destination
         working-directory: docs
         run: node scripts/check-framework-parity.mjs ../framework-main

@@ -3,6 +3,8 @@ import { Window } from "happy-dom";
 import { describe, expect, it } from "vitest";
 import { getClientRuntimeSource } from "resuxjs/runtime";
 import {
+  trimLeadingSlashes,
+  trimSurroundingSlashes,
   trimTrailingDots,
   trimTrailingSeparators,
   trimTrailingSlashes,
@@ -32,7 +34,7 @@ const tables = JSON.parse(
     new URL("./fixtures/trailing-slash-cases.json", import.meta.url),
     "utf8",
   ),
-) as { server: Row[]; client: Row[] };
+) as { server: Row[]; client: Row[]; surrounding: Row[] };
 
 async function runInClientRuntime<T>(body: string): Promise<T> {
   const window = new Window({ url: "http://localhost/" });
@@ -79,7 +81,7 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
     // On main this shape cost 5.3 ms at 4 000 slashes, 82.7 ms at 16 000 and 1319 ms at 64 000, through the client
     // runtime's own pathname normalizer; the audit measured the same 81.8 ms at 16 001 through the pattern.
     for (const entry of timings) {
-      expect(entry.ms, `slashes=${entry.length}`).toBeLessThan(50);
+      expect(entry.ms, `slashes=${entry.length}`).toBeLessThan(5);
       expect(entry.trimmed).toBe("/a" + "/".repeat(entry.length) + "x");
     }
   });
@@ -109,7 +111,7 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
       });
     `);
     for (const entry of timings) {
-      expect(entry.ms, `slashes=${entry.length}`).toBeLessThan(50);
+      expect(entry.ms, `slashes=${entry.length}`).toBeLessThan(5);
       expect(entry.trimmed).toBe("/a" + "/".repeat(entry.length) + "x");
     }
   });
@@ -120,5 +122,33 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
     const uses = source.split("trimClientTrailingSlashes(").length - 1;
     // The definition plus the i18n path, the active-link path and the route payload key.
     expect(uses).toBeGreaterThanOrEqual(4);
+  });
+
+  it(`returns what /^\\/+|\\/+$/g returned for all ${tables.surrounding.length} frozen surrounding cases`, () => {
+    expect(tables.surrounding.length).toBeGreaterThan(10);
+    for (const row of tables.surrounding) {
+      expect(
+        trimSurroundingSlashes(row.value),
+        `value=${JSON.stringify(row.value.slice(0, 40))}`,
+      ).toBe(row.trimmed);
+    }
+  });
+
+  it("trims the leading run with a forward scan, so a long run at the front is linear too", () => {
+    expect(trimLeadingSlashes("/".repeat(10_000) + "a")).toBe("a");
+    const started = performance.now();
+    for (const length of [4_000, 16_000, 64_000]) {
+      trimLeadingSlashes("/".repeat(length) + "a");
+    }
+    expect(performance.now() - started).toBeLessThan(5);
+  });
+
+  it("leaves no call site on the old shape: the breadcrumb builder trims through the helper", () => {
+    const source = readFileSync(
+      new URL("../src/aeo/jsonld.ts", import.meta.url),
+      "utf8",
+    );
+    expect(source).toContain("trimSurroundingSlashes(");
+    expect(source).not.toContain("/^\\/+|\\/+$/g");
   });
 });

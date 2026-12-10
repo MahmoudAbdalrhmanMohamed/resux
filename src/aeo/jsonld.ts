@@ -1,4 +1,4 @@
-import { trimTrailingSlashes } from "../core/text.js";
+import { trimSurroundingSlashes, trimTrailingSlashes } from "../core/text.js";
 /**
  * JSON-LD builders. Each one returns a plain object; nothing here invents a value the caller did not pass, because a
  * schema.org field that guesses is worse than a field that is missing: an engine that reads a wrong `datePublished`
@@ -124,7 +124,7 @@ export function breadcrumbItemsForPath(
   options: { siteName?: string; siteUrl?: string; label?: (segment: string) => string } = {},
 ): AeoBreadcrumbItem[] {
   const origin = trimToUndefined(options.siteUrl);
-  const clean = `/${String(path || "/").split("?")[0].split("#")[0].replace(/^\/+|\/+$/g, "")}`;
+  const clean = `/${trimSurroundingSlashes(String(path || "/").split("?")[0].split("#")[0])}`;
   const segments = clean === "/" ? [] : clean.slice(1).split("/");
   if (segments.length === 0) {
     return [];

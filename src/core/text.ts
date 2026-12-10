@@ -37,3 +37,23 @@ export function trimTrailingSeparators(value: string): string {
 export function trimTrailingDots(value: string): string {
   return trimTrailingRun(value, (code) => code === DOT);
 }
+
+function trimLeadingRun(
+  value: string,
+  isRunCharacter: (code: number) => boolean,
+): string {
+  let start = 0;
+  while (start < value.length && isRunCharacter(value.charCodeAt(start))) {
+    start += 1;
+  }
+  return start === 0 ? value : value.slice(start);
+}
+
+export function trimLeadingSlashes(value: string): string {
+  return trimLeadingRun(value, (code) => code === SLASH);
+}
+
+/** Both ends, for the breadcrumb path that builds a JSON-LD url. */
+export function trimSurroundingSlashes(value: string): string {
+  return trimTrailingSlashes(trimLeadingSlashes(value));
+}

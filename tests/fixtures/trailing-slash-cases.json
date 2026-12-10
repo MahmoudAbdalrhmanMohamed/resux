@@ -362,5 +362,87 @@
       "value": "/a//b",
       "trimmed": "/a//b"
     }
+  ],
+  "surrounding": [
+    {
+      "value": "",
+      "trimmed": ""
+    },
+    {
+      "value": "/",
+      "trimmed": ""
+    },
+    {
+      "value": "//",
+      "trimmed": ""
+    },
+    {
+      "value": "///",
+      "trimmed": ""
+    },
+    {
+      "value": "/a",
+      "trimmed": "a"
+    },
+    {
+      "value": "a/",
+      "trimmed": "a"
+    },
+    {
+      "value": "/a/",
+      "trimmed": "a"
+    },
+    {
+      "value": "//a//",
+      "trimmed": "a"
+    },
+    {
+      "value": "/a/b//",
+      "trimmed": "a/b"
+    },
+    {
+      "value": "/a/b/c",
+      "trimmed": "a/b/c"
+    },
+    {
+      "value": "////a////",
+      "trimmed": "a"
+    },
+    {
+      "value": "/a//b//",
+      "trimmed": "a//b"
+    },
+    {
+      "value": "/a?b=1/",
+      "trimmed": "a?b=1"
+    },
+    {
+      "value": "/a#f/",
+      "trimmed": "a#f"
+    },
+    {
+      "value": "////////////////////////////////////////////////////////////////",
+      "trimmed": ""
+    },
+    {
+      "value": "/a////////////////////////////////////////////////////////////////",
+      "trimmed": "a"
+    },
+    {
+      "value": "docs/intro/",
+      "trimmed": "docs/intro"
+    },
+    {
+      "value": "/docs//intro//",
+      "trimmed": "docs//intro"
+    },
+    {
+      "value": "/a//?q",
+      "trimmed": "a//?q"
+    },
+    {
+      "value": "/a//#h",
+      "trimmed": "a//#h"
+    }
   ]
 }

@@ -28,9 +28,9 @@ try {
       await page.goto(`http://127.0.0.1:${app.port}/${scenario.route}`);
       await page.waitForSelector(scenario.ready, { timeout: 15_000 });
       const t = ctx(page);
-      // A step is where a scenario is allowed to fail, so the failure is caught per step and named. Anything else that
-      // goes wrong, a page that threw included, is a broken run and is never read as a known gap.
-      let failedStep;
+      // Every scenario asserts behaviour that holds today, so a failing step fails the run and names itself. A step that
+      // is expected to fail would have to say which one and why, and nothing here needs that any more: the plain-ref page
+      // records the limit as the behaviour it is.
       for (const step of scenario.steps) {
         const [kind, selector, expected, label] = typeof step === "string" ? step.split("|") : step;
         try {
@@ -39,31 +39,11 @@ try {
           else if (kind === "text") await t.expectText(selector, expected, label);
           else await t.expectCount(selector, expected, label);
         } catch (error) {
-          failedStep = { label, error };
-          break;
+          throw new Error(`${label}: ${error instanceof Error ? error.message : String(error)}`);
         }
       }
       if (errors.length) throw new Error(`browser errors: ${errors.join(" | ")}`);
-      if (scenario.knownGap) {
-        // A known gap names the one step that fails today and why. The scenario is written as the behaviour should be, so
-        // a step that stops failing means the gap closed and the marker has to go, and a different step failing means this
-        // is breakage wearing the gap's name.
-        const { step: expectedStep, reason } = scenario.knownGap;
-        if (!failedStep) {
-          failed = true;
-          console.error(`[browser:${scenario.route}] known gap closed: remove knownGap from this scenario (${reason})`);
-        } else if (failedStep.label !== expectedStep) {
-          failed = true;
-          console.error(`[browser:${scenario.route}] known gap is not the failure recorded here: "${failedStep.label}" failed and "${expectedStep}" was expected (${failedStep.error instanceof Error ? failedStep.error.message : String(failedStep.error)})`);
-        } else {
-          console.log(`[browser:${scenario.route}] known gap, still open at "${expectedStep}": ${reason}`);
-        }
-      } else if (failedStep) {
-        failed = true;
-        console.error(`[browser:${scenario.route}] failed at "${failedStep.label}": ${failedStep.error instanceof Error ? failedStep.error.message : String(failedStep.error)}`);
-      } else {
-        console.log(`[browser:${scenario.route}] ok`);
-      }
+      console.log(`[browser:${scenario.route}] ok`);
     } catch (error) {
       failed = true;
       console.error(`[browser:${scenario.route}] failed: ${error instanceof Error ? error.message : String(error)}`);

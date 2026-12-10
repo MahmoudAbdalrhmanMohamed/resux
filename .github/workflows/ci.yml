@@ -303,6 +303,97 @@ jobs:
       - name: Test built framework on supported Node runtime
         run: npm test
 
+  docs-parity:
+    # Not a required check: it informs rather than blocks. It fails a pull request that would leave the framework's main
+    # branch with a public export and no documentation destination, which is how resuxjs/runtime/snapshot-csp shipped in
+    # 1.10.0 while the documentation's own parity check was red on its main branch, unseen until the next documentation
+    # change.
+    #
+    # It compares against main rather than against the pull request alone, because a check that failed the pull request
+    # which adds an export cannot be made required: that pull request would stay red until a documentation pull request
+    # landed, and the documentation pull request cannot go green until the export is on main. So an export that is
+    # already on main without a documentation destination fails this job, while an export the pull request itself adds
+    # is reported as a warning naming what the documentation needs, and the pull request that creates the export passes.
+    # The release checklist covers the new export.
+    #
+    # The cost is real and deliberate: this job depends on resux-docs main being healthy, so a documentation-side break
+    # fails this repository's pull requests until the documentation is fixed. The documentation is part of a release, so
+    # it is allowed to hold one.
+    name: Documentation parity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout framework
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: framework
+          persist-credentials: false
+
+      # The documentation repository is public and its parity script imports nothing but the node standard library, so
+      # this needs no token and no install step.
+      - name: Checkout documentation
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: MahmoudAbdalrhmanMohamed/resux-docs
+          ref: main
+          path: docs
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Capture the framework's main branch for comparison
+        working-directory: framework
+        run: |
+          git fetch --depth=1 origin main
+          mkdir -p ../framework-main
+          git archive FETCH_HEAD | tar -x -C ../framework-main
+
+      - name: Fail if main already has a public export with no documentation destination
+        working-directory: docs
+        run: node scripts/check-framework-parity.mjs ../framework-main
+
+      - name: Report exports this pull request adds or removes that the documentation does not cover yet
+        working-directory: docs
+        run: |
+          set -o pipefail
+          if node scripts/check-framework-parity.mjs ../framework 2>&1 | tee parity-head.log; then
+            exit 0
+          fi
+
+          failures="$(grep -E '^  - ' parity-head.log || true)"
+
+          # A non-zero exit with nothing to report means the script broke rather than found drift. Never let that pass as
+          # a warning: this step must not depend on the step before it having already failed the job.
+          if [ -z "$failures" ]; then
+            echo "The documentation parity script failed without naming a cause:"
+            cat parity-head.log
+            exit 1
+          fi
+
+          # Main is clean at this point, so every failure here comes from this pull request's own exports. Warn rather
+          # than fail: the change is not on main yet, and blocking this pull request would block the documentation
+          # change that has to follow it.
+          while IFS= read -r line; do
+            echo "::warning title=Documentation parity::${line#  - }"
+          done <<< "$failures"
+
+          {
+            echo "### Documentation parity"
+            echo
+            echo "This pull request changes the public exports and the documentation on its main branch does not cover the change yet:"
+            echo
+            printf '%s\n' "$failures" | sed 's/^  - /- /'
+            echo
+            echo "Not blocking. Land the matching change in MahmoudAbdalrhmanMohamed/resux-docs; once that is on its main branch this job passes here and on every later pull request."
+          } >> "$GITHUB_STEP_SUMMARY"
+
   portability:
     name: ${{ matrix.os }} portability
     runs-on: ${{ matrix.runner }}

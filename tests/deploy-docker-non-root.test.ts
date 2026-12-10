@@ -20,10 +20,17 @@ async function createApp(): Promise<string> {
   return root;
 }
 
+/**
+ * A Windows checkout writes the template files with CRLF while the generator emits LF, so every comparison in this file
+ * happens on LF-normalized text. Without that the portability job fails on a line ending the generator never produces.
+ */
+const readNormalized = async (file: string | URL): Promise<string> =>
+  (await readFile(file, "utf8")).replace(/\r\n/g, "\n");
+
 const generateDocker = async (): Promise<string> => {
   const root = await createApp();
   await generateDeploymentFiles(root, "docker", true);
-  return readFile(path.join(root, "Dockerfile"), "utf8");
+  return readNormalized(path.join(root, "Dockerfile"));
 };
 
 describe("the docker preset runs the container as the node user", () => {
@@ -42,8 +49,8 @@ describe("the docker preset runs the container as the node user", () => {
   it("documents both secret cases in the generated docker guide", async () => {
     const root = await createApp();
     await generateDeploymentFiles(root, "docker", true);
-    const dockerfile = await readFile(path.join(root, "Dockerfile"), "utf8");
-    const guide = await readFile(path.join(root, "DEPLOYMENT.md"), "utf8");
+    const dockerfile = await readNormalized(path.join(root, "Dockerfile"));
+    const guide = await readNormalized(path.join(root, "DEPLOYMENT.md"));
 
     // The guide opens with a build that passes no secret, so the mount has to stay optional. Making it required again
     // breaks that first command, which is how a plain build started demanding a secret it never needed.
@@ -57,9 +64,45 @@ describe("the docker preset runs the container as the node user", () => {
     expect(guide).toContain("-e RESUX_HALAL_REPORT_SIGNING_SECRET");
   });
 
+  it("keeps a plain build quiet when the optional secret is not mounted", async () => {
+    const dockerfile = await generateDocker();
+    const mount = /--mount=type=secret,id=([A-Za-z0-9_]+)/.exec(dockerfile)?.[1];
+    expect(mount).toBeTruthy();
+    // The mount is optional, so on a plain build the file is absent and cat writes a missing-file error to stderr. That
+    // line reads like a failure in a build that is working as intended, so it is discarded; the empty value is what
+    // leaves the report unsigned.
+    expect(dockerfile).toContain(`$(cat /run/secrets/${mount} 2>/dev/null)`);
+  });
+
+  it("installs dependencies without running their lifecycle scripts", async () => {
+    const dockerfile = await generateDocker();
+    // Sonar docker:S6505: a dependency's install scripts run arbitrary code inside the image build, so the install has
+    // to skip them and a dependency that needs one runs it explicitly instead.
+    expect(dockerfile).toContain("RUN npm ci --ignore-scripts\n");
+  });
+
   it("ships the same Dockerfile in the default template, so a scaffolded app is not behind the generator", async () => {
     const generated = await generateDocker();
-    const template = await readFile(new URL("../templates/default/Dockerfile", import.meta.url), "utf8");
+    const template = await readNormalized(new URL("../templates/default/Dockerfile", import.meta.url));
     expect(template).toBe(generated);
+  });
+
+  it("keeps the template guide's docker commands the same as the generated guide's", async () => {
+    const root = await createApp();
+    await generateDeploymentFiles(root, "docker", true);
+    const generatedGuide = await readNormalized(path.join(root, "DEPLOYMENT.md"));
+    const templateGuide = await readNormalized(new URL("../templates/default/DEPLOYMENT.md", import.meta.url));
+
+    // The template guide is hand-written and names the project with a placeholder, so it is not pinned byte for byte
+    // the way the Dockerfile is. The commands are the part a reader copies, and those are what drifted.
+    const dockerCommands = (guide: string, projectName: string): string[] =>
+      guide
+        .split("\n")
+        .map((line) => line.replace(/%PROJECT_NAME%/g, projectName).trim())
+        .filter((line) => line.startsWith("docker "));
+
+    expect(dockerCommands(templateGuide, "resux-app")).toEqual(dockerCommands(generatedGuide, "resux-app"));
+    // A command list that matched because both sides were empty would prove nothing.
+    expect(dockerCommands(generatedGuide, "resux-app").length).toBeGreaterThan(1);
   });
 });

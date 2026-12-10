@@ -31,7 +31,8 @@ describe("generated Dockerfile builds with the report secret and never stores it
     // Optional, not required: a plain docker build passes no secret, and it has to keep working.
     expect(dockerfile).toContain("--mount=type=secret,id=resux_halal_report_signing_secret");
     expect(dockerfile).not.toContain("required=true");
-    expect(dockerfile).toContain("RESUX_HALAL_REPORT_SIGNING_SECRET=\"$(cat /run/secrets/resux_halal_report_signing_secret)\" npm run build");
+    // 2>/dev/null: the mount is optional, so a plain build has no secret file and cat would print a missing-file error.
+    expect(dockerfile).toContain("RESUX_HALAL_REPORT_SIGNING_SECRET=\"$(cat /run/secrets/resux_halal_report_signing_secret 2>/dev/null)\" npm run build");
     expect(dockerfile).toContain("# syntax=docker/dockerfile:1");
   });
 

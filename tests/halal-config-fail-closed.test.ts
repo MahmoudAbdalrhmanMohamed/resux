@@ -144,6 +144,24 @@ describe("the temp module keeps the config's own imports working", () => {
     expect(config.halalAI?.strict).toBe(true);
   });
 
+  it("resolves import.meta.url to the config's own file, not the temp directory", async () => {
+    const root = await appRoot("selfref");
+    await writeFile(path.join(root, "policy.json"), JSON.stringify({ name: "FromSibling" }));
+    await writeFile(
+      path.join(root, "resux.config.ts"),
+      [
+        'import { readFileSync } from "node:fs";',
+        'import { fileURLToPath } from "node:url";',
+        'const policy = JSON.parse(readFileSync(fileURLToPath(new URL("./policy.json", import.meta.url)), "utf8"));',
+        "export default { projectName: policy.name, halalAI: { strict: true } };",
+        "",
+      ].join("\n"),
+    );
+
+    const config = await loadMainResuxConfig(root);
+    expect(config.projectName).toBe("FromSibling");
+  });
+
   it("resolves a bare import through the project's node_modules", async () => {
     const root = await appRoot("bare");
     const pkgDir = path.join(root, "node_modules", "probe-config-dep");

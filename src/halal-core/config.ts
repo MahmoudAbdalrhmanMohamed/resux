@@ -176,6 +176,21 @@ function absolutiseRelativeSpecifiers(source: string, configDir: string): string
 }
 
 /**
+ * Points `import.meta.url`, `.dirname` and `.filename` at the config's real file. The module is imported from a temp
+ * directory, so without this a config that derives a path from its own location (a policy file next to it, a content
+ * directory, a secret) would read or write the temp directory instead. That fails quietly rather than loudly, which
+ * is why it is pinned here instead of documented.
+ */
+function pinSelfReference(source: string, configPath: string): string {
+  const fileUrl = JSON.stringify(pathToFileURL(configPath).href);
+  const dirname = JSON.stringify(path.dirname(configPath));
+  return source
+    .replace(/import\.meta\.filename\b/g, JSON.stringify(configPath))
+    .replace(/import\.meta\.dirname\b/g, dirname)
+    .replace(/import\.meta\.url\b/g, fileUrl);
+}
+
+/**
  * Imports the transpiled config from a temp directory in the OS temp area.
  *
  * It used to be written next to the config file, so a project whose root is read-only (a container image, a
@@ -196,7 +211,11 @@ async function importTranspiledConfig(compiledSource: string, configPath: string
       }
     }
     const tempPath = path.join(tempDir, "resux.config.mjs");
-    writeFileSync(tempPath, absolutiseRelativeSpecifiers(compiledSource, path.dirname(configPath)), "utf8");
+    writeFileSync(
+      tempPath,
+      pinSelfReference(absolutiseRelativeSpecifiers(compiledSource, path.dirname(configPath)), configPath),
+      "utf8",
+    );
     const module = await import(pathToFileURL(tempPath).href);
     return module.default || module;
   } finally {

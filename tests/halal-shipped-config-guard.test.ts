@@ -128,6 +128,25 @@ describe("shipped halal policy at build time", () => {
     expect(errors.join("\n")).toContain(path.join(custom, "server", "config.mjs"));
   });
 
+  it("names only the file that declares the policy, not a config beside it", async () => {
+    // Both files exist, but only the halal file declares the policy. Naming resux.config.ts as a cause would send the
+    // reader to a file that has nothing to do with the failure.
+    const root = await appWith('export default { projectName: "probe-app" };\n', { projectName: "probe-app" });
+    await writeFile(
+      path.join(root, "resux.halal.config.ts"),
+      'export default { halalAI: { categories: { gambling: "block" } } };\n',
+    );
+    const errors: string[] = [];
+    vi.spyOn(console, "error").mockImplementation(((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    }) as never);
+
+    expect(await exitCodeFor(root)).toBe(1);
+    const message = errors.join("\n");
+    expect(message).toContain(path.join(root, "resux.halal.config.ts"));
+    expect(message).not.toContain(path.join(root, "resux.config.ts"));
+  });
+
   it("names the halal file that declared the policy when the compiled config lacks it", async () => {
     const root = await appWith('export default { projectName: "probe-app" };\n', { projectName: "probe-app" });
     await writeFile(

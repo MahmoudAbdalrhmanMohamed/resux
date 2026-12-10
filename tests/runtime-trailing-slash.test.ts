@@ -30,10 +30,18 @@ import {
 type Row = { value: string; trimmed: string };
 
 const BATCH = 200;
-const batchOf = (run: () => void): number => {
+/**
+ * Times a batch of calls, but stops early once the caller's own bound has been blown, so a regression reports a number in
+ * seconds instead of running to completion. A cut-short batch is over the bound by construction, which is what the
+ * caller asserts on.
+ */
+const batchOf = (run: () => void, limitMs: number): number => {
   const started = performance.now();
   for (let index = 0; index < BATCH; index += 1) {
     run();
+    if (performance.now() - started > limitMs) {
+      break;
+    }
   }
   return performance.now() - started;
 };
@@ -79,32 +87,48 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
   });
 
   it("stays flat on a long run of slashes", () => {
-    const small = "/a" + "/".repeat(16_000) + "x";
-    const big = "/a" + "/".repeat(64_000) + "x";
-    // The run is followed by a non-slash on purpose. A run at the very end of the string makes the old pattern succeed
-    // on its first attempt and cost nothing; the quadratic case is a run that cannot be followed by the end anchor.
-    expect(trimTrailingSlashes(small)).toBe(small);
-    expect(trimTrailingSlashes(big)).toBe(big);
-    // Warm both sizes before timing anything. A timing assertion in a cold process measures the JIT, not the algorithm:
-    // the scan costs 5 to 7 ms across the first few calls in a fresh process and 0.3 to 1.1 ms once warm.
+    // Two shapes, because they catch two different regressions.
+    //
+    // "ends in x": the run cannot reach the end anchor, so a scan returns on its first character and this shape measures
+    // almost nothing when the code is right. It is where a backtracking pattern explodes instead: main's costs 82.7 ms a
+    // call at 16 000 slashes and 1 319 ms at 64 000. Only the runaway bound belongs on this shape.
+    const runaway = "/a" + "/".repeat(16_000) + "x";
+    // "run at the end": the scan walks the whole run, so this is the shape that carries real work and the growth ratio.
+    // The old pattern succeeds here on its first attempt, so it is not the shape that catches the old code.
+    const small = "/a" + "/".repeat(16_000);
+    const big = "/a" + "/".repeat(64_000);
+    expect(trimTrailingSlashes(runaway)).toBe(runaway);
+    expect(trimTrailingSlashes(small)).toBe("/a");
+    expect(trimTrailingSlashes(big)).toBe("/a");
+    // Warm every shape first. A timing assertion in a cold process measures the JIT, not the algorithm.
     for (let index = 0; index < 20; index += 1) {
+      trimTrailingSlashes(runaway);
       trimTrailingSlashes(small);
       trimTrailingSlashes(big);
     }
-    const smallMs = batchOf(() => trimTrailingSlashes(small));
-    const bigMs = batchOf(() => trimTrailingSlashes(big));
-    // A runaway bound so a regression fails in seconds rather than minutes; 2 000 ms is thousands of times the cost.
+    const runawayMs = batchOf(() => trimTrailingSlashes(runaway), 2_000);
+    const smallMs = batchOf(() => trimTrailingSlashes(small), 2_000);
+    const bigMs = batchOf(() => trimTrailingSlashes(big), 9_000);
+    // A runaway bound so a backtracking pattern reports itself in seconds rather than minutes.
+    expect(
+      runawayMs,
+      `runaway shape: ${runawayMs.toFixed(3)} ms for ${BATCH} calls`,
+    ).toBeLessThan(2_000);
     expect(
       smallMs,
-      `16 000 slashes: ${smallMs.toFixed(3)} ms for ${BATCH} calls`,
+      `run-at-end 16 000 slashes: ${smallMs.toFixed(3)} ms for ${BATCH} calls`,
     ).toBeLessThan(2_000);
-    // Growth, not an absolute: four times the input costs about four times as much when the scan is linear and about
-    // sixteen times when it backtracks. Main's pattern measured 82.7 ms per call at 16 000 and 1 319 ms at 64 000.
+    expect(
+      bigMs,
+      `run-at-end 64 000 slashes: ${bigMs.toFixed(3)} ms for ${BATCH} calls`,
+    ).toBeLessThan(9_000);
+    // Growth on the shape that does the work: four times the input is about four times the cost when the scan is linear
+    // and about sixteen when it backtracks, so 8 is a clean 2x over the linear ratio rather than 8x over zero.
     expect(
       bigMs / Math.max(smallMs, 0.05),
-      `16k=${smallMs.toFixed(3)}ms 64k=${bigMs.toFixed(3)}ms`,
+      `run-at-end 16k=${smallMs.toFixed(3)}ms 64k=${bigMs.toFixed(3)}ms`,
     ).toBeLessThan(8);
-  });
+  }, 60_000);
 
   it(`returns what the client pattern returned for all ${tables.client.length} frozen client cases`, async () => {
     const payload = JSON.stringify(tables.client.map((row) => row.value));
@@ -120,38 +144,68 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
   });
 
   it("stays flat on a long run of slashes in the client runtime", async () => {
-    const timings = await runInClientRuntime<
-      { smallMs: number; bigMs: number; small: string; big: string }[]
+    const [entry] = await runInClientRuntime<
+      {
+        runawayMs: number;
+        smallMs: number;
+        bigMs: number;
+        runaway: string;
+        small: string;
+        big: string;
+      }[]
     >(`
       const BATCH = 200;
-      const small = "/a" + "/".repeat(16000) + "x";
-      const big = "/a" + "/".repeat(64000) + "x";
+      // See the server test for why the two shapes are split: the x shape explodes a backtracking pattern and measures
+      // nothing for a scan, the run-at-end shape carries the work and the growth ratio.
+      const runaway = "/a" + "/".repeat(16000) + "x";
+      const small = "/a" + "/".repeat(16000);
+      const big = "/a" + "/".repeat(64000);
+      const runawayTrimmed = activeLinkPathname(runaway);
       const smallTrimmed = activeLinkPathname(small);
       const bigTrimmed = activeLinkPathname(big);
-      // Warm both sizes: a cold first call measures the JIT, not the algorithm.
+      // Warm every shape first: a cold first call measures the JIT, not the algorithm.
       for (let index = 0; index < 20; index += 1) {
+        activeLinkPathname(runaway);
         activeLinkPathname(small);
         activeLinkPathname(big);
       }
-      const time = (value) => {
+      const time = (value, limitMs) => {
         const started = performance.now();
-        for (let index = 0; index < BATCH; index += 1) activeLinkPathname(value);
+        for (let index = 0; index < BATCH; index += 1) {
+          activeLinkPathname(value);
+          if (performance.now() - started > limitMs) break;
+        }
         return performance.now() - started;
       };
-      return [{ smallMs: time(small), bigMs: time(big), small: smallTrimmed, big: bigTrimmed }];
+      return [{
+        runawayMs: time(runaway, 2000),
+        smallMs: time(small, 2000),
+        bigMs: time(big, 9000),
+        runaway: runawayTrimmed,
+        small: smallTrimmed,
+        big: bigTrimmed,
+      }];
     `);
-    const [entry] = timings;
-    expect(entry.small).toBe("/a" + "/".repeat(16_000) + "x");
-    expect(entry.big).toBe("/a" + "/".repeat(64_000) + "x");
+    expect(entry.runaway).toBe("/a" + "/".repeat(16_000) + "x");
+    expect(entry.small).toBe("/a");
+    expect(entry.big).toBe("/a");
     expect(
-      entry.smallMs,
-      `16 000 slashes: ${entry.smallMs.toFixed(3)} ms for 200 calls`,
+      entry.runawayMs,
+      `runaway shape: ${entry.runawayMs.toFixed(3)} ms for 200 calls`,
     ).toBeLessThan(2_000);
     expect(
+      entry.smallMs,
+      `run-at-end 16 000 slashes: ${entry.smallMs.toFixed(3)} ms for 200 calls`,
+    ).toBeLessThan(2_000);
+    expect(
+      entry.bigMs,
+      `run-at-end 64 000 slashes: ${entry.bigMs.toFixed(3)} ms for 200 calls`,
+    ).toBeLessThan(9_000);
+    expect(
       entry.bigMs / Math.max(entry.smallMs, 0.05),
-      `16k=${entry.smallMs.toFixed(3)}ms 64k=${entry.bigMs.toFixed(3)}ms`,
+      `run-at-end 16k=${entry.smallMs.toFixed(3)}ms 64k=${entry.bigMs.toFixed(3)}ms`,
     ).toBeLessThan(8);
-  });
+  }, 60_000);
 
   it("ships the shared scan in the client source and uses it in all three places", async () => {
     const source = getClientRuntimeSource();

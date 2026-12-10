@@ -20,6 +20,7 @@ import type { ResuxHooks } from "../core/hooks.js";
 import { ResuxModuleContainer, type ResuxModuleContext as CoreResuxModuleContext, type ResuxModuleContributions } from "../core/module-container.js";
 import { buildLocalePath, normalizeI18nRuntimeConfig, type ResuxI18nRuntimeConfig } from "../i18n/shared.js";
 import { withResuxKitContext } from "../kit/index.js";
+import { loadProjectPolicy } from "../halal-core/config.js";
 import { writeUnscannedMarker } from "../halal-core/report/unscannedMarker.js";
 import { DEFAULT_CUSTOM_COLLECTIONS_DIR } from "../icons/constants.js";
 import { resolveIconSync } from "../icons/resolver.js";
@@ -6073,11 +6074,35 @@ async function readRuntimeConfig(root: string, outDir: string, hooks: ResuxHooks
     const claimedConfigKeys = await applyConfiguredModules(config, root, outDir, context);
     warnOnUnknownConfigKeys(config as Record<string, unknown>, claimedConfigKeys);
     delete config.modules;
+    // A deployment has neither resux.config nor resux.halal.config, so the policy it enforces is whatever this file
+    // carries. The dedicated halal file is not part of the config module, so its policy is folded in here; without it a
+    // project that keeps its policy there would ship a site that scans on the defaults.
+    const halalPolicy = await loadProjectPolicy(root);
+    if (halalPolicy.halalAI !== undefined) {
+      config.halalAI = halalPolicy.halalAI;
+    }
+    if (halalPolicy.projectType !== undefined) {
+      config.projectType = halalPolicy.projectType;
+    }
     await writeFile(outputFile, `export default ${JSON.stringify(config, null, 2)};`, "utf8");
     return { config, moduleContainer };
   }
 
-  return { config: createResux({ rootDir: root, buildDir: outDir, config: {} }).options, moduleContainer };
+  // A project can keep its whole policy in resux.halal.config and have no main config at all. The deployment still
+  // needs a compiled copy to read, so one is written with the halal policy folded in and nothing else.
+  const emptyConfig = createResux({ rootDir: root, buildDir: outDir, config: {} }).options;
+  const halalOnlyPolicy = await loadProjectPolicy(root);
+  if (halalOnlyPolicy.halalAI !== undefined || halalOnlyPolicy.projectType !== undefined) {
+    if (halalOnlyPolicy.halalAI !== undefined) {
+      (emptyConfig as Record<string, unknown>).halalAI = halalOnlyPolicy.halalAI;
+    }
+    if (halalOnlyPolicy.projectType !== undefined) {
+      (emptyConfig as Record<string, unknown>).projectType = halalOnlyPolicy.projectType;
+    }
+    const outputFile = path.join(outDir, "server", "config.mjs");
+    await writeFile(outputFile, `export default ${JSON.stringify(emptyConfig, null, 2)};`, "utf8");
+  }
+  return { config: emptyConfig, moduleContainer };
 }
 
 function normalizeConfigHelpers(source: string): string {

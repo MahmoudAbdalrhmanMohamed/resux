@@ -202,29 +202,52 @@ export async function enforceBuildGuard(
  * When this project's policy is not in that shipped copy, the deployed site would scan on defaults or refuse
  * everything, so the build stops here and names the file it looked in.
  */
-function verifyShippedPolicyOrExit(appRoot: string, policy: ResuxHalalPolicy): void {
-  const serverDir = path.join(appRoot, ".output", "server");
-  if (!existsSync(serverDir)) {
+function verifyShippedPolicyOrExit(appRoot: string, outDir: string | undefined, policy: ResuxHalalPolicy): void {
+  const nitroServerDir = path.join(appRoot, ".output", "server");
+  if (!existsSync(nitroServerDir)) {
     return;
   }
   const hasPolicy = policy.halalAI !== undefined || policy.projectType !== undefined;
   if (!hasPolicy) {
     return;
   }
-  const shippedPath = path.join(serverDir, SHIPPED_CONFIG_RELATIVE);
-  const shipped = readShippedConfigFile(shippedPath);
-  const same =
-    shipped !== null
-    && JSON.stringify(shipped.halalAI ?? null) === JSON.stringify(policy.halalAI ?? null)
-    && JSON.stringify(shipped.projectType ?? null) === JSON.stringify(policy.projectType ?? null);
-  if (same) {
-    return;
+  // The compiled config this build wrote, and the copy Nitro bundles into the deployment. Both are checked: the compile
+  // directory can be anywhere the caller chose, and the deployment copy is what a host actually runs.
+  const candidates = [
+    ...(outDir ? [path.join(outDir, "server", "config.mjs")] : []),
+    path.join(nitroServerDir, SHIPPED_CONFIG_RELATIVE),
+  ];
+  for (const candidate of candidates) {
+    const shipped = readShippedConfigFile(candidate);
+    const same =
+      shipped !== null
+      && JSON.stringify(shipped.halalAI ?? null) === JSON.stringify(policy.halalAI ?? null)
+      && JSON.stringify(shipped.projectType ?? null) === JSON.stringify(policy.projectType ?? null);
+    if (same) {
+      return;
+    }
   }
-  const why = shipped === null ? "is missing or cannot be read" : "does not carry this project's halal policy";
+  // Name the real cause: which file was looked in, and which source declared the policy that is not in it.
+  const declaredIn = halalPolicySourceFiles(appRoot);
+  const where = declaredIn.length > 0 ? declaredIn.join(" and ") : "the project config";
   console.error(
-    `\x1b[31m[resux-halal-core] Built-output guard failed: ${shippedPath} ${why}. A deployment has no resux.config, so it would run on a policy that is not this project's. Rebuild, and check that halalAI and projectType are plain data in resux.config.\x1b[0m`,
+    `\x1b[31m[resux-halal-core] Built-output guard failed: the policy declared in ${where} is not in the compiled config (${candidates.join(", ")}). A deployment has no resux.config or resux.halal.config, so it would run on a policy that is not this project's. Rebuild, and check that halalAI and projectType are plain data in ${where}.\x1b[0m`,
   );
   process.exit(1);
+}
+
+/** The source files this project declares its halal policy in, for the guard's message. */
+function halalPolicySourceFiles(appRoot: string): string[] {
+  return [
+    "resux.config.ts",
+    "resux.config.js",
+    "resux.config.mjs",
+    "resux.halal.config.ts",
+    "resux.halal.config.js",
+    "resux.halal.config.mjs",
+  ]
+    .map((name) => path.join(appRoot, name))
+    .filter((file) => existsSync(file));
 }
 
 /**
@@ -235,7 +258,7 @@ function verifyShippedPolicyOrExit(appRoot: string, policy: ResuxHalalPolicy): v
  */
 export async function enforceBuiltOutputGuard(appRoot: string, outDir?: string): Promise<void> {
   const policy = await loadPolicyOrExit(appRoot, "Built-output guard");
-  verifyShippedPolicyOrExit(appRoot, policy);
+  verifyShippedPolicyOrExit(appRoot, outDir, policy);
   if (policy.halalAI?.scanBuiltOutput === false) {
     return;
   }

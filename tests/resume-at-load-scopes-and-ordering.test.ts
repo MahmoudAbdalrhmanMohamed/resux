@@ -112,7 +112,7 @@ type Loaded = {
 
 async function loadPage(
   pageMeta: Record<string, unknown> | undefined,
-  options: { readyState?: string; blockLoad?: boolean } = {},
+  options: { readyState?: string; blockLoad?: boolean; blockDomContentLoaded?: boolean } = {},
 ): Promise<Loaded> {
   const mounted: Sink = [];
   (globalThis as Record<string, unknown>).__RESUX_TEST_MOUNTED__ = mounted;
@@ -192,6 +192,11 @@ export default createClientComponent({ id: "cart-page", name: "CartPage", file: 
     // The shortcut reads this before it decides between booting now and waiting for the event.
     Object.defineProperty(window.document, "readyState", { value: options.readyState, configurable: true });
   }
+  if (options.blockDomContentLoaded) {
+    // Swallow DOMContentLoaded at capture, the same way blockLoad swallows load: whatever a case proves about a
+    // document that is still loading, it must not depend on an event the test does not deliver itself.
+    window.document.addEventListener("DOMContentLoaded", (event) => event.stopImmediatePropagation(), true);
+  }
   if (options.blockLoad) {
     // Swallow the event at capture so no load listener the bootstrap adds can ever run. Whatever mounts
     // after this did not mount because of the event.
@@ -233,8 +238,10 @@ describe("resumeAtLoad resumes every page scope, at DOMContentLoaded", () => {
 
   it("does not mount during the bootstrap import", async () => {
     const page = await loadPage({ resumeAtLoad: true });
-    // Whatever path runs later, the bootstrap itself must not resume the page on the way in. In happy-dom
-    // the document is already complete by this point, so the mount that follows comes from the shortcut.
+    // Whatever path runs later, the bootstrap itself must not resume the page on the way in. happy-dom has no
+    // parse lifecycle to wait for: its document reports readyState "complete" about a millisecond after the
+    // window is constructed and it never dispatches DOMContentLoaded, so the mount that follows comes from the
+    // shortcut.
     expect(page.mountedRightAfterBootstrap).toEqual([]);
     await waitFor(() => page.mounted.length === 2);
     expect([...page.mounted].sort()).toEqual(["cart-line", "cart-total"]);
@@ -250,7 +257,15 @@ describe("resumeAtLoad resumes every page scope, at DOMContentLoaded", () => {
   }, 30000);
 
   it("mounts nothing before the document is parsed while it is still loading", async () => {
-    const page = await loadPage({ resumeAtLoad: true }, { readyState: "loading", blockLoad: true });
+    const page = await loadPage({ resumeAtLoad: true }, {
+      readyState: "loading",
+      blockLoad: true,
+      blockDomContentLoaded: true,
+    });
+    // Nothing at the import, and nothing on its own either. The wait is only a wait for the code under test:
+    // DOMContentLoaded is swallowed at capture, so no event can arrive and make the negative false. The case
+    // below this one delivers the event itself and proves the mount happens on it.
+    expect(page.mounted).toEqual([]);
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(page.mounted).toEqual([]);
     expect(page.label("line")).toBe("server-line");

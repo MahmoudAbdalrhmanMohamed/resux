@@ -85,6 +85,44 @@ async function runInClientRuntime<T>(body: string): Promise<T> {
   }
 }
 
+/**
+ * The variant table covers what the base table cannot: the same values under other densities, and with a width set, where
+ * the expansion and the width cap change the candidates. Same provenance as the base table, generated from origin/main
+ * at 19aab7f.
+ *
+ * One row records a pre-existing server/client difference, not a parser one: `"1px, 24px"` at densities `1,1.5,3` with
+ * width 400 gives 48 on the server and 36 in the client at main, because the two copies round the density differently
+ * before expanding. Each side is compared with its own frozen expectation so this suite stays about parsing; the
+ * density difference is separate work.
+ */
+type VariantRow = { sizes: string; densities: string; width?: number; server: number[]; client: number[] };
+
+const variants = JSON.parse(
+  readFileSync(new URL("./fixtures/sizes-candidates-variants.json", import.meta.url), "utf8"),
+) as { source: string; rows: VariantRow[] };
+
+function pageWithVariant(row: VariantRow) {
+  const attrs: { kind: string; name: string; value: string; bindingId?: string }[] = [
+    { kind: "static", name: "src", value: "/images/hero.jpg" },
+    { kind: "static", name: "alt", value: "Hero" },
+    { kind: "dynamic", name: "densities", value: "densities", bindingId: "b1" },
+    { kind: "dynamic", name: "sizes", value: "sizes", bindingId: "b0" },
+  ];
+  if (row.width !== undefined) {
+    attrs.push({ kind: "dynamic", name: "width", value: "width", bindingId: "b2" });
+  }
+  return defineComponent({
+    id: "sizes-variant-page",
+    name: "SizesVariantPage",
+    file: "SizesVariantPage.vue",
+    handlers: [],
+    async script() {
+      return { sizes: row.sizes, densities: row.densities, width: row.width };
+    },
+    template: [{ type: "element", tag: "ResuxImg", attrs, events: [], children: [] }],
+  });
+}
+
 describe("the sizes parser matches what the regex matched", () => {
   it(`returns the same width candidates for all ${table.rows.length} frozen cases on the server`, async () => {
     expect(table.rows.length).toBeGreaterThan(50);
@@ -108,6 +146,31 @@ describe("the sizes parser matches what the regex matched", () => {
       expect(actual[index], `sizes=${JSON.stringify(row.sizes.slice(0, 40))}`).toEqual(row.widths);
     }
   }, 120_000);
+
+  it(`returns the same width candidates under other densities and with a width set for all ${variants.rows.length} variant cases`, async () => {
+    for (const row of variants.rows) {
+      const result = await renderApp({
+        page: pageWithVariant(row),
+        route: { path: "/variants", params: {}, query: {} },
+      });
+      const label = `sizes=${JSON.stringify(row.sizes.slice(0, 24))} densities=${row.densities} width=${row.width ?? "none"}`;
+      expect(renderedWidths(result.html), label).toEqual(row.server);
+    }
+
+    const payload = JSON.stringify(variants.rows.map((row) => [row.sizes, row.densities, row.width ?? null]));
+    const clientWidths = await runInClientRuntime<number[][]>(`
+      const rows = ${payload};
+      return rows.map(([sizes, densities, width]) => {
+        const list = densities.split(",").map(Number).filter((entry) => Number.isFinite(entry) && entry > 0);
+        const widths = resolveClientImageWidthsFromSizes(sizes, list, width === null ? undefined : width);
+        return Array.isArray(widths) ? widths : [];
+      });
+    `);
+    for (const [index, row] of variants.rows.entries()) {
+      const label = `sizes=${JSON.stringify(row.sizes.slice(0, 24))} densities=${row.densities} width=${row.width ?? "none"}`;
+      expect(clientWidths[index], label).toEqual(row.client);
+    }
+  }, 60_000);
 
   it("ships the scan in the client source the browser receives", async () => {
     const source = getClientRuntimeSource();

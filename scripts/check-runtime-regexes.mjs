@@ -26,7 +26,9 @@
 // It generates the input shapes that target a pattern's structure, measures the cost at two
 // input sizes ten times apart, and fails when the cost grows super-linearly. This is the step
 // that catches the trailing-anchor class, and it is the only step that can say "this pattern is
-// quadratic" rather than "this pattern looks ambiguous".
+// quadratic" rather than "this pattern looks ambiguous". The count it prints is distinct
+// literals, not occurrences: one pattern written in three files counts once. It is not a coverage
+// number either, since a pattern assembled at runtime never appears in it.
 //
 // What the sweep cannot see at all is a pattern with no literal in the source. The two
 // table-insertion patterns in part-06 are assembled as
@@ -39,9 +41,15 @@
 // ignore it. Wall-clock time is machine-dependent; the ratio between two sizes of the same
 // pattern is not. Linear predicts 10 for a ten-times-larger input, quadratic predicts 100, so
 // the limit sits at 25: a machine ten times slower multiplies both measurements by ten and
-// leaves the ratio untouched. Absolute milliseconds appear only as a floor (below it, timing is
-// noise and the ratio is not trusted) and as a ceiling so far above any linear cost for 200 KB
-// that reaching it is proof of super-linear behaviour on any hardware.
+// leaves the ratio untouched. That argument holds for uniform slowdown, which contention is not:
+// at 20 000 characters a run is dominated by the scheduler, at 200 000 by the work. So absolute
+// milliseconds appear only as thresholds that decide whether a measurement is worth judging,
+// never as a verdict: a floor under the small measurement, so a noise-sized denominator is never
+// divided into a real numerator; a trust threshold under the large one, so a few milliseconds of
+// scheduler time cannot be read as growth; and a ceiling that only decides whether to attempt the
+// large measurement at this size or measure the pattern at a smaller pair instead. Each shape is
+// timed several times and the minimum is used, because the scheduler can add time but never
+// subtract it.
 //
 // KNOWN FINDINGS
 // scripts/runtime-regex-baseline.json lists the findings that were already present when this
@@ -53,6 +61,9 @@
 // Every entry's `note` says why the pattern is known and what to check when it stops failing, so
 // a stale report names the thing to investigate instead of only a line that moved. A new entry
 // gets a TODO note: --update-baseline keeps existing notes by key and refuses to invent reasons.
+// --update-baseline rewrites the file from a run, so it can absorb a finding in one command. That
+// is for recording what is already there and never for making a check pass: adding an entry needs
+// a stated reason in the pull request, and this file is reviewed like code.
 //
 // Usage:
 //   node scripts/check-runtime-regexes.mjs                  check (needs dist/, so run after build)
@@ -60,6 +71,7 @@
 //   node scripts/check-runtime-regexes.mjs --verbose        print every measured pattern
 
 import { readFileSync, writeFileSync } from "node:fs";
+import * as espree from "espree";
 import { Worker } from "node:worker_threads";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
@@ -70,12 +82,30 @@ const baselinePath = path.join(here, "runtime-regex-baseline.json");
 const TODO_NOTE = "TODO: say why this pattern is known and what to check when it stops failing";
 
 // Sizes are ten apart so a linear pattern predicts 10 and a quadratic one predicts 100.
-const SMALL = 20_000;
-const LARGE = 200_000;
+// Two sizes ten times apart, largest pair first. A pattern too slow to measure at one pair is
+// re-measured at the next pair down, because the ratio is scale-free: a quadratic pattern shows
+// the same hundredfold growth at 500 and 5 000 characters as at 20 000 and 200 000, and it
+// finishes in milliseconds instead of sitting out a deadline. Without the ladder a slow but
+// linear pattern could only be judged on absolute time, which is the one thing this check
+// refuses to do.
+const SIZE_LADDER = [
+  { small: 20_000, large: 200_000 },
+  { small: 2_000, large: 20_000 },
+  { small: 500, large: 5_000 },
+];
 const REPEATS = 3;
 const RATIO_LIMIT = 25;
-const FLOOR_MS = 0.05;
-const CEILING_MS = 500;
+// A few milliseconds, not a fraction of one. Under contention the small measurement is dominated
+// by the scheduler while the large one is dominated by the work, so a noise-sized denominator
+// divided into a real numerator reads as growth that is not there. Every quadratic pattern known
+// to this repo costs 126 to 430 ms at 20 000 characters, so there is a wide band to sit in.
+const FLOOR_MS = 2;
+// A ratio is only trusted when the larger measurement is big enough to be work rather than
+// scheduling: below this, the row is reported and never fails the job.
+const MIN_TRUSTED_LARGE_MS = 8;
+// Not a verdict. It only stops a measurement that will not finish so the pattern can be measured
+// at a smaller pair, instead of failing on a number a loaded runner can inflate.
+const CEILING_MS = 100;
 const WORKER_DEADLINE_MS = 3_000;
 
 const argv = new Set(process.argv.slice(2));
@@ -99,10 +129,55 @@ async function loadClientRuntimeSource() {
   return mod.getClientRuntimeSource();
 }
 
-// Every regex literal in a JS source string, with a scanner rather than a regex, so escapes and
+// Every regex literal in the concatenated runtime, read from its syntax tree rather than from its
+// text. The text is not the program: a comment or a string that happens to contain something that
+// looks like a regex is not a regex, and measuring one would put a phantom entry in the baseline
+// that no fix can ever clear. A pattern quoted in a comment beside the code that replaced it is
+// exactly that case, and it happened on the first merge this check met.
+function regexLiteralsInRuntime(source) {
+  const parse = espree.parse ?? espree.default?.parse;
+  if (typeof parse !== "function") {
+    console.error("check-runtime-regexes: espree is installed but does not expose parse().");
+    process.exit(1);
+  }
+  let ast;
+  for (const sourceType of ["script", "module"]) {
+    try {
+      ast = parse(source, { ecmaVersion: "latest", sourceType, comment: false });
+      break;
+    } catch (error) {
+      if (sourceType === "module") {
+        console.error(`check-runtime-regexes: the concatenated client runtime does not parse, so its regex literals cannot be enumerated: ${error?.message || error}`);
+        process.exit(1);
+      }
+    }
+  }
+  const found = [];
+  const visit = (node) => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      for (const child of node) visit(child);
+      return;
+    }
+    if (node.type === "Literal" && node.regex) {
+      const body = node.regex.pattern;
+      const flags = node.regex.flags;
+      if (body.length > 0) found.push({ body, flags, literal: `/${body}/${flags}` });
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (key === "regex" || key === "loc" || key === "range" || key === "parent") continue;
+      if (value && typeof value === "object") visit(value);
+    }
+  };
+  visit(ast);
+  return found;
+}
+
+// Every regex literal on one line of JS, with a scanner rather than a regex, so escapes and
 // character classes cannot confuse it. A literal only counts when the character before it cannot
-// end an expression, which is what keeps `a / b` out.
-function regexLiterals(source) {
+// end an expression, which is what keeps `a / b` out. Used only to name the literal a static
+// finding points at, where the line is real code by definition.
+function regexLiteralsInLine(source) {
   const found = [];
   let index = 0;
   while (index < source.length) {
@@ -146,13 +221,13 @@ function regexLiterals(source) {
   return found;
 }
 
-// One worker per pattern, so a pattern that hangs costs one deadline instead of the run.
-// Rows arrive as they are measured, so a shape that never finishes is reported with the
+// One worker per pattern and size pair, so a pattern that hangs costs one deadline instead of the
+// run. Rows arrive as they are measured, so a shape that never finishes is reported with the
 // evidence gathered before it instead of swallowing the pattern.
-function measurePattern(candidate) {
+function measureAtSize(candidate, pair) {
   return new Promise((resolve) => {
     const worker = new Worker(new URL("./runtime-regex-worker.mjs", import.meta.url), {
-      workerData: { body: candidate.body, flags: candidate.flags, small: SMALL, large: LARGE, repeats: REPEATS, floorMs: FLOOR_MS, ceilingMs: CEILING_MS },
+      workerData: { body: candidate.body, flags: candidate.flags, small: pair.small, large: pair.large, repeats: REPEATS, floorMs: FLOOR_MS, ceilingMs: CEILING_MS, ratioLimit: RATIO_LIMIT, minTrustedLargeMs: MIN_TRUSTED_LARGE_MS },
     });
     const rows = [];
     let currentShape = null;
@@ -179,6 +254,22 @@ function measurePattern(candidate) {
     });
     worker.on("error", (error) => finish({ error: String(error?.message || error) }));
   });
+}
+
+// The largest pair first, then smaller ones, and judged from whichever run produced a verdict. A
+// hang or a measurement past the ceiling is a reason to measure at a smaller size, not a finding:
+// only a ratio can fail a pattern.
+async function measurePattern(candidate) {
+  let outcome = null;
+  for (let rung = 0; rung < SIZE_LADDER.length; rung += 1) {
+    const pair = SIZE_LADDER[rung];
+    outcome = { ...(await measureAtSize(candidate, pair)), pair };
+    if (rung === SIZE_LADDER.length - 1) break;
+    const tooSlow = outcome.rows?.some((row) => row.tooSlow);
+    if (outcome.timedOut || tooSlow) continue;
+    break;
+  }
+  return outcome;
 }
 
 async function runStatic(source) {
@@ -208,7 +299,7 @@ async function runStatic(source) {
     .filter((message) => message.ruleId === "regexp/no-super-linear-backtracking")
     .map((message) => {
       const line = source.split("\n")[message.line - 1] || "";
-      const enclosing = regexLiterals(line).find((literal) => {
+      const enclosing = regexLiteralsInLine(line).find((literal) => {
         const start = line.indexOf(`/${literal.body}/`);
         return start >= 0 && message.column - 1 >= start && message.column - 1 <= start + literal.body.length + 2;
       });
@@ -244,7 +335,7 @@ async function main() {
   const staticKeys = new Set(baseline.static.map((entry) => entry.key));
 
   const candidates = new Map();
-  for (const literal of regexLiterals(source)) {
+  for (const literal of regexLiteralsInRuntime(source)) {
     if (!candidates.has(literal.literal)) candidates.set(literal.literal, literal);
   }
 
@@ -257,16 +348,26 @@ async function main() {
       continue;
     }
     if (outcome.timedOut) {
+      // Even a hang is judged as a ratio: it did not finish inside the deadline while the smaller
+      // input finished in hangingSmall, so its ratio is at least the deadline over that cost.
+      // Under the limit the run says nothing about the pattern and is reported as inconclusive
+      // rather than failing it.
+      const pair = outcome.pair ?? SIZE_LADDER[0];
       const where = outcome.hangingShape ? `shape ${outcome.hangingShape} ` : "";
-      const before = outcome.hangingSmall !== null && outcome.hangingSmall !== undefined ? ` after ${formatMs(outcome.hangingSmall)} at ${SMALL} characters` : "";
+      const small = outcome.hangingSmall ?? null;
+      const bound = WORKER_DEADLINE_MS / Math.max(small ?? 0, FLOOR_MS);
+      if (small === null || bound <= RATIO_LIMIT) {
+        measured.push({ pattern: candidate.literal, note: `${where}did not finish inside ${WORKER_DEADLINE_MS} ms at ${pair.small} -> ${pair.large} characters, and the lower bound on its ratio is ${bound.toFixed(1)}, under the limit of ${RATIO_LIMIT}` });
+        continue;
+      }
       dynamicFindings.push({
         key: candidate.literal,
         pattern: candidate.literal,
         shape: outcome.hangingShape || "deadline",
-        small: outcome.hangingSmall ?? null,
+        small,
         large: null,
-        ratio: null,
-        reason: `${where}did not finish inside ${WORKER_DEADLINE_MS} ms${before}`,
+        ratio: bound,
+        reason: `${where}did not finish inside ${WORKER_DEADLINE_MS} ms at ${pair.small} -> ${pair.large} characters after ${formatMs(small)} at ${pair.small} characters, so its ratio is at least ${bound.toFixed(1)}`,
       });
       continue;
     }

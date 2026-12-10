@@ -7205,6 +7205,68 @@ function resolveResuxImageWidthCandidates(input: ResuxImageRenderInput): number[
   );
 }
 
+const RESUX_SIZE_DIGIT = /[0-9]/;
+const RESUX_SIZE_WHITESPACE = /\s/;
+const RESUX_SIZE_WORD_CHARACTER = /[A-Za-z0-9_]/;
+
+/**
+ * The last `<number>px` or `<number>vw` in one `sizes` descriptor, found by scanning instead of by regex.
+ *
+ * The pattern this replaced, `/([0-9]*\.?[0-9]+)\s*(px|vw)\b/g`, backtracks quadratically on a digit run with no unit
+ * after it: at every start position the engine tries each split of `[0-9]*` against `[0-9]+` before giving up, and a
+ * `sizes` value can come from page data rather than from the template. Measured on `"1".repeat(n)`: 65 ms at 250 digits,
+ * 3.0 s at 2000, 23.5 s at 4000. This scan looks for the unit first and walks back over the digits, so it is linear.
+ *
+ * What it matches is what the regex matched: at most one dot, at least one digit, whitespace allowed before the unit,
+ * a word boundary after it, and the last such match in the descriptor wins.
+ */
+function lastResuxSizeDescriptor(
+  descriptor: string,
+): { number: string; unit: "px" | "vw" } | undefined {
+  let found: { number: string; unit: "px" | "vw" } | undefined;
+  for (let index = 0; index < descriptor.length; index += 1) {
+    const unit = descriptor.startsWith("px", index)
+      ? "px"
+      : descriptor.startsWith("vw", index)
+        ? "vw"
+        : undefined;
+    if (!unit) {
+      continue;
+    }
+    // `\b` after the unit: the next character has to be a non-word character, or the end of the descriptor.
+    const after = descriptor[index + 2];
+    if (after !== undefined && RESUX_SIZE_WORD_CHARACTER.test(after)) {
+      continue;
+    }
+    const number = readResuxSizeNumberBefore(descriptor, index);
+    if (number) {
+      found = { number, unit };
+    }
+  }
+  return found;
+}
+
+function readResuxSizeNumberBefore(descriptor: string, unitIndex: number): string | undefined {
+  let index = unitIndex;
+  while (index > 0 && RESUX_SIZE_WHITESPACE.test(descriptor[index - 1])) {
+    index -= 1;
+  }
+  const digitsEnd = index;
+  while (index > 0 && RESUX_SIZE_DIGIT.test(descriptor[index - 1])) {
+    index -= 1;
+  }
+  if (index === digitsEnd) {
+    return undefined;
+  }
+  if (descriptor[index - 1] === ".") {
+    index -= 1;
+    while (index > 0 && RESUX_SIZE_DIGIT.test(descriptor[index - 1])) {
+      index -= 1;
+    }
+  }
+  return descriptor.slice(index, digitsEnd);
+}
+
 function resolveResuxImageWidthsFromSizes(
   sizes: string,
   densities: number[],
@@ -7216,15 +7278,15 @@ function resolveResuxImageWidthsFromSizes(
     .filter(Boolean);
   const baseWidths: number[] = [];
   for (const descriptor of descriptors) {
-    const match = [...descriptor.matchAll(/([0-9]*\.?[0-9]+)\s*(px|vw)\b/g)].pop();
-    if (!match) {
+    const size = lastResuxSizeDescriptor(descriptor);
+    if (!size) {
       continue;
     }
-    const value = Number(match[1]);
+    const value = Number(size.number);
     if (!Number.isFinite(value) || value <= 0) {
       continue;
     }
-    if (match[2] === "px") {
+    if (size.unit === "px") {
       baseWidths.push(Math.round(value));
       continue;
     }

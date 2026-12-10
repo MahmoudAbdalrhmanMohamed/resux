@@ -18,14 +18,29 @@ try {
       if (message.type() === "error" && !url.includes("favicon")) errors.push(`${message.text()} (${url})`);
     });
     try {
+      // A stored value the page will read before first paint, which is what a returning visitor has. It has to be in
+      // place before the document's own scripts run, so it goes in as an init script rather than after the load.
+      for (const [key, value] of scenario.seed ?? []) {
+        await page.addInitScript(([k, v]) => {
+          try { localStorage.setItem(k, v); } catch {}
+        }, [key, value]);
+      }
       await page.goto(`http://127.0.0.1:${app.port}/${scenario.route}`);
       await page.waitForSelector(scenario.ready, { timeout: 15_000 });
       const t = ctx(page);
+      // Every scenario asserts behaviour that holds today, so a failing step fails the run and names itself. A step that
+      // is expected to fail would have to say which one and why, and nothing here needs that any more: the plain-ref page
+      // records the limit as the behaviour it is.
       for (const step of scenario.steps) {
         const [kind, selector, expected, label] = typeof step === "string" ? step.split("|") : step;
-        if (kind === "click") await page.click(selector);
-        else if (kind === "text") await t.expectText(selector, expected, label);
-        else await t.expectCount(selector, expected, label);
+        try {
+          if (kind === "click") await page.click(selector);
+          else if (kind === "wait") await page.waitForTimeout(Number(selector) || 400);
+          else if (kind === "text") await t.expectText(selector, expected, label);
+          else await t.expectCount(selector, expected, label);
+        } catch (error) {
+          throw new Error(`${label}: ${error instanceof Error ? error.message : String(error)}`);
+        }
       }
       if (errors.length) throw new Error(`browser errors: ${errors.join(" | ")}`);
       console.log(`[browser:${scenario.route}] ok`);
@@ -88,6 +103,44 @@ function scenarios() {
         ["click", "#r"],
         ["text", "#ssr .s", "one!", "slot content follows parent state"],
         ["count", "#cond .cb", 1, "card survives a parent re-render"],
+      ],
+    },
+    {
+      // The value is this page's own scope state, so the payload carries {"count":1}, the seed writes 5 into it, and the
+      // boot resumes from 5. The click is the proof: from a seeded state it reads 6, and from the server's 1 it reads 2,
+      // so a run that only checked the text at first paint would pass on a page whose state the seed never reached.
+      route: "bt-snapshot",
+      seed: [["bt-cart", '{"count":5}']],
+      ready: "#badge",
+      steps: [
+        ["text", "#badge", "5", "the stored value is on screen at first paint"],
+        ["click", "#buy"],
+        ["text", "#badge", "6", "the seeded value reached the runtime state, so the click starts from 5"],
+      ],
+    },
+    {
+      // The documented limit, recorded so it cannot drift into a claim that it works. A plain ref is not serialized into
+      // the payload, so the scope state carries nothing for the seed to write: the stored 5 shows at first paint and the
+      // runtime's own 1 is what the page settles on. Seeding it would mean running the page's own module before paint to
+      // set the ref, which is a different feature; the docs and the changelog say so, and nothing warns about the shape
+      // because the ownership check reads an empty scope state as nothing to judge.
+      route: "bt-snapshot-ref",
+      seed: [["bt-cart", '{"count":5}']],
+      ready: "#badge",
+      steps: [
+        ["text", "#badge", "5", "the stored value is on screen at first paint"],
+        ["click", "#buy"],
+        ["text", "#badge", "2", "a plain ref keeps its own value, so the runtime's 1 is what the page settles on"],
+      ],
+    },
+    {
+      // The same page with nothing stored: the server value stands and the click starts from it.
+      route: "bt-snapshot",
+      ready: "#badge",
+      steps: [
+        ["text", "#badge", "1", "no stored value leaves the server value"],
+        ["click", "#buy"],
+        ["text", "#badge", "2", "the click starts from the server value"],
       ],
     },
     {

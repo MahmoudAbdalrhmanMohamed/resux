@@ -2464,6 +2464,15 @@ async function assertDirectory(directory: string): Promise<void> {
   }
 }
 
+/** The file's text, or undefined when it cannot be read, which is not evidence that it is unchanged. */
+async function fileContents(file: string): Promise<string | undefined> {
+  try {
+    return await readFile(file, "utf8");
+  } catch {
+    return undefined;
+  }
+}
+
 async function writeDeploymentFile(
   appRoot: string,
   relativePath: string,
@@ -2471,11 +2480,18 @@ async function writeDeploymentFile(
   force: boolean,
 ): Promise<string> {
   const file = path.join(appRoot, relativePath);
+  const present = await exists(file);
 
-  if (!force && (await exists(file))) {
+  if (!force && present) {
     throw new Error(
       `${relativePath} already exists. Re-run with --force to overwrite it.`,
     );
+  }
+
+  // A built app must boot on a read-only root filesystem, so a framework-owned file that is already exactly right is
+  // left untouched instead of being rewritten on every start. Anything that differs is still written.
+  if (present && (await fileContents(file)) === contents) {
+    return relativePath;
   }
 
   await mkdir(path.dirname(file), { recursive: true });

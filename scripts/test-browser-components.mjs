@@ -1,0 +1,397 @@
+// Browser-level checks for the behaviour that only exists in a real browser: the media player's stylesheet, the
+// player decoding, and the loading indicator during a real client transition. Builds a real app from the packed
+// framework and drives it in Chromium, the same way scripts/test-browser.mjs does.
+//
+// Each check names one observable that a broken build gets wrong, and each one was run against a build where that
+// behaviour was absent before it was allowed to guard a build where it works; the failing-first proof for each check
+// is recorded in the pull request that added it. A check that passes on both the working and the broken build is
+// worse than no check, because it advertises coverage that does not exist, so nothing here asserts "the page
+// rendered".
+//
+// Needs `playwright-core` (installed with --no-save in CI) and a Chrome or Chromium binary (CHROME_BIN, or
+// google-chrome-stable / chromium on PATH). `--only <text>` runs the checks whose name contains that text.
+import path from "node:path";
+import { componentFixtureFiles } from "./browser-fixtures.mjs";
+import { startBrowserApp } from "./browser-harness.mjs";
+
+const only = process.argv.indexOf("--only");
+const filter = only === -1 ? "" : (process.argv[only + 1] ?? "");
+const clip = path.join(process.cwd(), "tests", "fixtures", "media", "clip.mp4");
+const shellSelector = '[data-rx-video-shell="true"]';
+const videoStyleSelector = 'style[data-rx-video-css="true"]';
+
+let app;
+
+async function main() {
+  let failed = 0;
+  let ran = 0;
+
+  try {
+    app = await startBrowserApp(componentFixtureFiles, "bc-plain", {
+      assets: { "public/fixtures/clip.mp4": clip },
+    });
+    for (const entry of checks()) {
+      if (filter && !entry.name.includes(filter)) continue;
+      ran += 1;
+      const page = await app.browser.newPage();
+      const errors = [];
+      page.on("pageerror", (error) => errors.push(String(error)));
+      page.on("console", (message) => {
+        const url = message.location().url ?? "";
+        if (message.type() === "error" && !url.includes("favicon")) errors.push(`${message.text()} (${url})`);
+      });
+      try {
+        await entry.run(page);
+        if (errors.length) throw new Error(`browser errors: ${errors.join(" | ")}`);
+        console.log(`[components] ok      ${entry.name}`);
+      } catch (error) {
+        failed += 1;
+        console.error(`[components] failed  ${entry.name}: ${error instanceof Error ? error.message : String(error)}`);
+      } finally {
+        await page.close();
+      }
+    }
+  } catch (error) {
+    failed += 1;
+    console.error(`[components] failed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
+  } finally {
+    await app?.close(failed > 0);
+  }
+
+  if (!ran) {
+    console.error(`[components] no check matched "${filter}"`);
+    process.exitCode = 1;
+  } else if (failed) {
+    process.exitCode = 1;
+  } else {
+    console.log(`\nAll ${ran} component browser checks passed.`);
+  }
+}
+
+function assert(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+function url(route) {
+  return `http://127.0.0.1:${app.port}${route}`;
+}
+
+const sleep = (page, ms) => page.waitForTimeout(ms);
+
+/** Waits for one observable, and fails naming it: a bare waitForFunction timeout says nothing about what it wanted. */
+async function step(label, action) {
+  try {
+    return await action();
+  } catch (error) {
+    const detail = error instanceof Error ? (error.message.split("\n")[0] ?? String(error)) : String(error);
+    throw new Error(`${label}: ${detail}`);
+  }
+}
+
+/**
+ * Follows a link the way a visitor does, and proves the navigation stayed on the client. A page ships no runtime
+ * until it is needed, so the first click is what loads it; the second follows the link through the router. A full
+ * page load would replace the document, so the marker set before the click is what tells the two apart, and every
+ * check that claims something about a client navigation rests on it.
+ */
+async function clientNavigation(page, selector) {
+  await page.click("#warm");
+  await step("the client runtime loads after the first interaction", () =>
+    page.waitForFunction(() => globalThis.__RESUX_INSTALLED__ === true, null, { timeout: 15_000 }));
+  const documentId = await page.evaluate(() => {
+    globalThis.__rxDocumentId = Math.random().toString(36).slice(2);
+    return globalThis.__rxDocumentId;
+  });
+  await page.click(selector);
+  const after = await page.evaluate(() => globalThis.__rxDocumentId ?? null);
+  assert(after === documentId, `following ${selector} reloaded the document instead of navigating on the client`);
+}
+
+/** Reads the player's state as the browser sees it, not as the markup claims it. */
+const readPlayer = (page) =>
+  page.evaluate((selectors) => {
+    const shell = document.querySelector(selectors.shell);
+    const stage = shell ? shell.querySelector("[data-rx-video-stage]") : null;
+    const video = shell ? shell.querySelector("video") : null;
+    const style = video ? getComputedStyle(video) : null;
+    return {
+      shells: document.querySelectorAll(selectors.shell).length,
+      videoStyles: document.querySelectorAll(selectors.style).length,
+      videoRules: [...document.querySelectorAll("style")].filter((element) =>
+        (element.textContent ?? "").includes(selectors.shell)).length,
+      // Two properties only the player's own stylesheet sets: the stage's overflow and the video's background. The
+      // shell's position, display and isolation do not count, because the renderer writes all three inline on the
+      // shell, so a build whose stylesheet never arrived still computes them.
+      stageOverflow: stage ? getComputedStyle(stage).overflow : null,
+      background: style ? style.backgroundColor : null,
+      readyState: video ? video.readyState : -1,
+      videoWidth: video ? video.videoWidth : 0,
+    };
+  }, { shell: shellSelector, style: videoStyleSelector });
+
+/** Reads the loading mark, and the bar that is actually drawing, from the attribute and the pseudo-element. */
+const readLoading = (page) =>
+  page.evaluate(() => {
+    const root = document.getElementById("__resux");
+    const element = document.querySelector("[data-rx-loading-indicator]");
+    const drawn = root ? getComputedStyle(root, "::before") : null;
+    return {
+      mark: root ? root.getAttribute("data-route-transition") : null,
+      busy: root ? root.getAttribute("aria-busy") : null,
+      builtInContent: drawn ? drawn.content : null,
+      builtInHeight: drawn ? drawn.height : null,
+      elements: document.querySelectorAll("[data-rx-loading-indicator]").length,
+      adopted: document.documentElement.hasAttribute("data-rx-loading-element"),
+      hidden: element ? element.hidden : null,
+      state: element ? element.dataset.state : null,
+      progress: element ? Number.parseFloat(element.style.getPropertyValue("--resux-progress")) : null,
+      slowState: document.querySelector("#slow-state")?.textContent?.trim() ?? null,
+    };
+  });
+
+function checks() {
+  return [
+    {
+      // The player's rules are 6.5 KB on every page that renders no video, and they left the shared style block in
+      // 1.8.2. A page that renders no player must carry none of them, in a style element or in a stylesheet the
+      // document adopted.
+      name: "a page that renders no video carries none of the player's rules",
+      run: async (page) => {
+        await page.goto(url("/bc-plain"));
+        await page.waitForSelector("#title");
+        const state = await readPlayer(page);
+        assert(state.shells === 0, `the page carries ${state.shells} video shell(s)`);
+        assert(state.videoRules === 0, `${state.videoRules} style element(s) carry the player's shell rule`);
+        assert(state.videoStyles === 0, `the page carries ${state.videoStyles} ${videoStyleSelector} element(s)`);
+        const rules = await page.evaluate(() => {
+          const texts = [];
+          for (const sheet of document.styleSheets) {
+            let cssRules;
+            try {
+              cssRules = [...sheet.cssRules];
+            } catch {
+              continue;
+            }
+            for (const rule of cssRules) texts.push(rule.cssText);
+          }
+          return texts.filter((text) => text.includes('[data-rx-video-shell="true"]')).length;
+        });
+        assert(rules === 0, `${rules} rule(s) in the document's stylesheets match the player's shell selector`);
+      },
+    },
+    {
+      // A page that does render the player carries its rules in their own style element, once, and those rules are
+      // what lays the video out: the stage clips its contents and the video paints the stage's background, neither
+      // of which any inline style or browser default provides.
+      name: "a page that renders a video carries the player's rules once, and they apply to what it renders",
+      run: async (page) => {
+        await page.goto(url("/bc-video"));
+        await page.waitForSelector(`${shellSelector} video`);
+        await sleep(page, 300);
+        const state = await readPlayer(page);
+        assert(state.shells === 1, `the page carries ${state.shells} video shells`);
+        assert(state.videoStyles === 1, `the page carries ${state.videoStyles} ${videoStyleSelector} element(s), expected 1`);
+        assert(state.videoRules === 1, `${state.videoRules} style element(s) carry the player's shell rule, expected 1`);
+        assert(state.stageOverflow === "hidden", `the player's stage computes overflow:${state.stageOverflow}, so the stage rule did not apply`);
+        assert(
+          state.background === "rgb(2, 6, 23)",
+          `the player's video computes background-color:${state.background}, so the stage rule did not apply`,
+        );
+      },
+    },
+    {
+      // The player is a component, not a stylesheet: the element it renders has to reach its source and decode. This
+      // is the check the 1.8.2 stylesheet split had to leave alone, and the one a broken source path fails.
+      name: "the player's video decodes, and plays",
+      run: async (page) => {
+        await page.goto(url("/bc-video"));
+        await page.waitForSelector(`${shellSelector} video`);
+        // Metadata first, and on its own: a player with no usable source never fires loadedmetadata, and a play()
+        // attempt on it can stay pending forever, so the two are separate observations with their own bounds.
+        const decoded = await page.evaluate(async (selectors) => {
+          const video = document.querySelector(`${selectors.shell} video`);
+          if (!video) return { error: "no video element inside the shell" };
+          if (video.readyState < 1) {
+            await new Promise((resolve) => {
+              video.addEventListener("loadedmetadata", resolve, { once: true });
+              setTimeout(resolve, 4000);
+            });
+          }
+          return {
+            readyState: video.readyState,
+            videoWidth: video.videoWidth,
+            source: video.currentSrc || video.getAttribute("src") || "",
+          };
+        }, { shell: shellSelector });
+        assert(!decoded.error, decoded.error);
+        assert(decoded.readyState >= 1, `the player's video never loaded metadata (readyState ${decoded.readyState}, source "${decoded.source}")`);
+        // videoWidth says the container parsed and reports dimensions. It does not say a frame decoded: that claim
+        // rests on currentTime advancing in the playback observation below, and is asserted there.
+        assert(decoded.videoWidth > 0, `the player's video reports videoWidth ${decoded.videoWidth}, so its container never parsed`);
+        const played = await page.evaluate(async (selectors) => {
+          const video = document.querySelector(`${selectors.shell} video`);
+          video.muted = true;
+          const outcome = await Promise.race([
+            video.play().then(() => "started", (error) => `play() rejected: ${error instanceof Error ? error.message : String(error)}`),
+            new Promise((resolve) => setTimeout(() => resolve("play() did not settle within 3s"), 3000)),
+          ]);
+          if (outcome !== "started") return outcome;
+          await new Promise((resolve) => setTimeout(resolve, 400));
+          return video.currentTime;
+        }, { shell: shellSelector });
+        assert(typeof played === "number", String(played));
+        assert(played > 0, `playback did not advance: currentTime ${played} after 400ms`);
+      },
+    },
+    {
+      // The first frame of a client navigation is the frame the visitor sees. The player's rules have to be in the
+      // document before the player's markup is, or a frame paints the video unstyled: the stylesheet travels in the
+      // route payload for exactly this reason.
+      name: "a client navigation to a video page applies the rules before the first frame",
+      run: async (page) => {
+        await page.goto(url("/bc-plain"));
+        await page.waitForSelector("#to-video");
+        await page.evaluate((selectors) => {
+          globalThis.__rxOrder = [];
+          globalThis.__rxFrames = [];
+          globalThis.__rxSampling = true;
+          const seen = (node, selector) =>
+            node.nodeType === 1 && (node.matches(selector) || Boolean(node.querySelector(selector)));
+          new MutationObserver((records) => {
+            for (const record of records) {
+              for (const node of record.addedNodes) {
+                if (seen(node, selectors.style)) globalThis.__rxOrder.push("style");
+                if (seen(node, selectors.shell)) globalThis.__rxOrder.push("shell");
+              }
+            }
+          }).observe(document.documentElement, { childList: true, subtree: true });
+          // A frame is what paints, so every animation frame records the state it would paint with.
+          const sample = () => {
+            const shell = document.querySelector(selectors.shell);
+            if (shell) {
+              const video = shell.querySelector("video");
+              globalThis.__rxFrames.push({
+                style: Boolean(document.querySelector(selectors.style)),
+                background: video ? getComputedStyle(video).backgroundColor : null,
+              });
+            }
+            if (globalThis.__rxSampling) requestAnimationFrame(sample);
+          };
+          requestAnimationFrame(sample);
+        }, { shell: shellSelector, style: videoStyleSelector });
+        await clientNavigation(page, "#to-video");
+        await step("the navigated page renders the player", () => page.waitForSelector("#video-title", { timeout: 8000 }));
+        await step("the navigated player decodes", () =>
+          page.waitForFunction((selectors) => document.querySelector(`${selectors.shell} video`)?.readyState >= 1, { shell: shellSelector }, { timeout: 10_000 }));
+        await sleep(page, 400);
+        const record = await page.evaluate(() => {
+          globalThis.__rxSampling = false;
+          return { order: globalThis.__rxOrder, frames: globalThis.__rxFrames };
+        });
+        const state = await readPlayer(page);
+        assert(state.shells === 1, `after the navigation the page carries ${state.shells} video shells`);
+        assert(state.videoStyles === 1, `after the navigation the page carries ${state.videoStyles} ${videoStyleSelector} element(s), expected 1`);
+        assert(state.readyState >= 1 && state.videoWidth > 0, `the navigated player never decoded (readyState ${state.readyState}, videoWidth ${state.videoWidth})`);
+        const styleIndex = record.order.indexOf("style");
+        const shellIndex = record.order.indexOf("shell");
+        assert(styleIndex !== -1, "the player's stylesheet never entered the document on a client navigation");
+        assert(
+          shellIndex === -1 || styleIndex < shellIndex,
+          `the player's markup entered the document before its stylesheet (${record.order.join(" then ")})`,
+        );
+        assert(record.frames.length > 0, "no frame was sampled with the player in the document");
+        const unstyled = record.frames.filter((frame) => !frame.style || frame.background !== "rgb(2, 6, 23)");
+        assert(
+          unstyled.length === 0,
+          `${unstyled.length} of ${record.frames.length} frames would paint the player without its rules `
+            + `(first: style=${unstyled[0]?.style}, background=${unstyled[0]?.background})`,
+        );
+      },
+    },
+    {
+      // The default indicator is the attribute the runtime sets plus the built-in CSS, and it creates no element. A
+      // build that appends its own bar changes what the page paints and what the app's own CSS has to fight.
+      name: "the default indicator draws from the route attribute and creates no element",
+      run: async (page) => {
+        await page.goto(url("/bc-plain"));
+        await page.waitForSelector("#to-slow");
+        await clientNavigation(page, "#to-slow");
+        // Read the element count before waiting for the mark: a build that creates its own bar does it when the
+        // navigation starts, and this check is about that element, so it has to fail on it rather than on a mark that
+        // a build without data tracking may never show for a frame.
+        const created = await page.evaluate(() => document.querySelectorAll("[data-rx-loading-indicator]").length);
+        assert(created === 0, `the runtime created ${created} [data-rx-loading-indicator] element(s) on a page that ships none`);
+        await step("the route container is marked loading", () =>
+          page.waitForFunction(() => document.getElementById("__resux")?.getAttribute("data-route-transition") === "loading", null, { timeout: 8000 }));
+        const state = await readLoading(page);
+        assert(state.elements === 0, `the runtime created ${state.elements} [data-rx-loading-indicator] element(s) on a page that ships none`);
+        assert(state.busy === "true", `the route container is marked loading but aria-busy is ${state.busy}`);
+        assert(state.builtInContent === '""', `the built-in bar is not drawn: the route container's ::before content is ${state.builtInContent}`);
+        assert(state.builtInHeight === "3px", `the built-in bar is ${state.builtInHeight} tall, expected 3px`);
+        await step("the mark clears when the page settles", () =>
+          page.waitForFunction(() => !document.getElementById("__resux")?.hasAttribute("data-route-transition"), null, { timeout: 8000 }));
+        const cleared = await readLoading(page);
+        assert(cleared.mark === null && cleared.busy === null, `the mark did not clear when the page settled (mark ${cleared.mark}, aria-busy ${cleared.busy})`);
+      },
+    },
+    {
+      // A page whose data is still loading is still a page that is loading. The router settles when the markup swaps,
+      // and the mark has to outlive it until the request that fills the page finishes.
+      name: "a slow data request keeps the mark up after the router settles",
+      run: async (page) => {
+        await page.goto(url("/bc-plain"));
+        await page.waitForSelector("#to-slow");
+        await clientNavigation(page, "#to-slow");
+        await step("the destination renders while its request runs", () => page.waitForSelector("#slow-title", { timeout: 8000 }));
+        // The default bar waits 120ms before it paints, so the request has to still be running when the mark appears.
+        // That is the whole claim, and a build that only marks the router never reaches this state at all.
+        await step("the mark appears while the destination's request is still running", () =>
+          page.waitForFunction(() => {
+            const root = document.getElementById("__resux");
+            const state = document.querySelector("#slow-state")?.textContent?.trim();
+            return state === "pending" && root?.getAttribute("data-route-transition") === "loading";
+          }, null, { timeout: 5000 }));
+        const during = await readLoading(page);
+        assert(during.slowState === "pending", `the destination's request had already finished (${during.slowState}) when the mark was read`);
+        assert(during.busy === "true", `aria-busy is ${during.busy} while the destination's request is still running`);
+        await step("the mark clears once the request that filled the page finishes", async () => {
+          await page.waitForFunction(() => document.querySelector("#slow-state")?.textContent?.trim() === "loaded", null, { timeout: 8000 });
+          await page.waitForFunction(() => !document.getElementById("__resux")?.hasAttribute("data-route-transition"), null, { timeout: 8000 });
+        });
+      },
+    },
+    {
+      // An app that ships its own indicator keeps it: the runtime adopts that element, marks the document root so the
+      // built-in bar stands down, and drives the element's progress instead of drawing a second bar beside it.
+      name: "a shipped indicator is adopted, is the only bar, and its progress advances",
+      run: async (page) => {
+        await page.goto(url("/bc-plain"));
+        await page.waitForSelector("#to-slow-indicator");
+        await clientNavigation(page, "#to-slow-indicator");
+        await step("the shipped element becomes visible during the transition", () =>
+          page.waitForFunction(() => {
+            const element = document.querySelector("[data-rx-loading-indicator]");
+            return Boolean(element) && element.hidden === false;
+          }, null, { timeout: 8000 }));
+        const first = await readLoading(page);
+        assert(first.elements === 1, `the page carries ${first.elements} [data-rx-loading-indicator] element(s), expected the one it ships`);
+        assert(first.adopted, "the runtime did not mark the document root when it adopted the shipped element");
+        assert(first.builtInContent === "none", `the built-in bar still draws beside the shipped element (::before content is ${first.builtInContent})`);
+        assert(["start", "fetching", "swapping"].includes(first.state), `the shipped element is in state "${first.state}" while a transition is running`);
+        await sleep(page, 400);
+        const second = await readLoading(page);
+        assert(second.hidden === false, "the shipped element hid before the transition finished");
+        assert(
+          typeof first.progress === "number" && typeof second.progress === "number" && second.progress > first.progress,
+          `the shipped element's progress did not advance (${first.progress}% then ${second.progress}%)`,
+        );
+        await step("the shipped element hides once the page has settled", async () => {
+          await page.waitForFunction(() => document.querySelector("#slow-state")?.textContent?.trim() === "loaded", null, { timeout: 8000 });
+          await page.waitForFunction(() => document.querySelector("[data-rx-loading-indicator]")?.hidden === true, null, { timeout: 8000 });
+        });
+      },
+    },
+  ];
+}
+
+await main();

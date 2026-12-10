@@ -270,10 +270,7 @@ function trimClientTrailingSlashes(value) {
   return end === value.length ? value : value.slice(0, end);
 }
 
-// Trailing-semicolon trim as a backward scan. The pattern it replaces matched a run of semicolons followed by
-// optional whitespace at the end of the string, and it was not anchored at the start: at every position the engine
-// consumed the whole remaining run and then failed the end anchor, which is quadratic on a long run. Callers trim
-// the value first, so there is no trailing whitespace for that pattern to have matched.
+// Trailing-semicolon scan: the pattern it replaces was quadratic on a long run because it was not start-anchored.
 function trimClientTrailingSemicolons(value) {
   let end = value.length;
   while (end > 0 && value.charCodeAt(end - 1) === 59) {

@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import ts from "typescript";
@@ -161,6 +162,103 @@ export function loadProjectDotEnv(appRoot: string): void {
   }
 }
 
+const RELATIVE_SPECIFIER = /((?:from|import)\s*\(?\s*)(["'])(\.{1,2}\/[^"']*)\2/g;
+
+/**
+ * Rewrites relative import and export specifiers to absolute file URLs. The config is imported from a temp file
+ * outside the project so a read-only app root cannot fail the load, and a relative specifier would otherwise be
+ * resolved against that temp directory instead of the project.
+ */
+function absolutiseRelativeSpecifiers(source: string, configDir: string): string {
+  return source.replace(RELATIVE_SPECIFIER, (_match: string, prefix: string, quote: string, specifier: string) => {
+    return `${prefix}${quote}${pathToFileURL(path.resolve(configDir, specifier)).href}${quote}`;
+  });
+}
+
+/**
+ * Points `import.meta.url`, `.dirname` and `.filename` at the config's real file. The module is imported from a temp
+ * directory, so without this a config that derives a path from its own location (a policy file next to it, a content
+ * directory, a secret) would read or write the temp directory instead. That fails quietly rather than loudly, which
+ * is why it is pinned here instead of documented.
+ */
+function pinSelfReference(source: string, configPath: string): string {
+  const fileUrl = JSON.stringify(pathToFileURL(configPath).href);
+  const dirname = JSON.stringify(path.dirname(configPath));
+  return source
+    .replace(/import\.meta\.filename\b/g, JSON.stringify(configPath))
+    .replace(/import\.meta\.dirname\b/g, dirname)
+    .replace(/import\.meta\.url\b/g, fileUrl);
+}
+
+/**
+ * Imports the transpiled config from a directory in the OS temp area. This is the read-only fallback only.
+ *
+ * A module resolves its imports from where it sits, so this path cannot preserve everything the project's own
+ * directory does: relative specifiers are made absolute, the project's node_modules is linked in, and import.meta is
+ * pointed at the config's real file. A package hoisted above the app root, a `#imports` map in the app's
+ * package.json and a computed `import.meta.resolve` specifier are approximations here, which is why it runs only
+ * when the project's own directory cannot be written at all.
+ */
+async function importFromTempDir(compiledSource: string, configPath: string, appRoot: string): Promise<Record<string, any>> {
+  const tempDir = mkdtempSync(path.join(os.tmpdir(), "resux-config-"));
+  try {
+    const nodeModules = path.join(appRoot, "node_modules");
+    if (existsSync(nodeModules)) {
+      try {
+        symlinkSync(nodeModules, path.join(tempDir, "node_modules"), "junction");
+      } catch {
+        // Without the link a bare import in the config cannot resolve; that surfaces as a load failure, never as a
+        // default policy.
+      }
+    }
+    const tempPath = path.join(tempDir, "resux.config.mjs");
+    writeFileSync(
+      tempPath,
+      pinSelfReference(absolutiseRelativeSpecifiers(compiledSource, path.dirname(configPath)), configPath),
+      "utf8",
+    );
+    const module = await import(pathToFileURL(tempPath).href);
+    return module.default || module;
+  } finally {
+    try {
+      rmSync(tempDir, { recursive: true, force: true });
+    } catch {
+      // Ignore cleanup errors for the temporary config directory.
+    }
+  }
+}
+
+/**
+ * Imports the transpiled config.
+ *
+ * The temp module is written next to the config file first, which is where it has always been written: every import
+ * form the project itself supports resolves exactly as it does for the project, including a package hoisted above
+ * the app root, a `#imports` map in the app's package.json and a computed `import.meta.resolve` specifier. Only when
+ * that write fails, which is what a read-only app root does, does it fall back to a directory in the OS temp area.
+ */
+async function importTranspiledConfig(compiledSource: string, configPath: string, appRoot: string): Promise<Record<string, any>> {
+  const tempPath = path.join(
+    path.dirname(configPath),
+    `.resux-temp-config-${Date.now()}-${Math.random().toString(36).slice(2)}.mjs`,
+  );
+  try {
+    writeFileSync(tempPath, compiledSource, "utf8");
+  } catch {
+    // The project's own directory is not writable (a container image, a sandboxed build, a mounted source tree).
+    return await importFromTempDir(compiledSource, configPath, appRoot);
+  }
+  try {
+    const module = await import(pathToFileURL(tempPath).href);
+    return module.default || module;
+  } finally {
+    try {
+      unlinkSync(tempPath);
+    } catch {
+      // Ignore cleanup errors for the temporary config file.
+    }
+  }
+}
+
 export async function loadMainResuxConfig(appRoot: string): Promise<Record<string, any>> {
   const possiblePaths = [
     path.join(appRoot, "resux.config.ts"),
@@ -169,40 +267,25 @@ export async function loadMainResuxConfig(appRoot: string): Promise<Record<strin
   ];
 
   for (const configPath of possiblePaths) {
-    if (existsSync(configPath)) {
-      try {
-        let compiledSource: string;
-        if (configPath.endsWith(".ts")) {
-          const source = readFileSync(configPath, "utf8");
-          const normalized = source.replace(/\bdefineResuxConfig\s*\(/g, "(");
-          compiledSource = ts.transpileModule(normalized, {
+    if (!existsSync(configPath)) {
+      continue;
+    }
+    try {
+      const source = readFileSync(configPath, "utf8");
+      const compiledSource = configPath.endsWith(".ts")
+        ? ts.transpileModule(source.replace(/\bdefineResuxConfig\s*\(/g, "("), {
             compilerOptions: {
               target: ts.ScriptTarget.ES2022,
-              module: ts.ModuleKind.ES2022
-            }
-          }).outputText;
-        } else {
-          compiledSource = readFileSync(configPath, "utf8");
-        }
-
-        const tempPath = path.join(appRoot, `.resux-temp-config-${Date.now()}-${Math.random().toString(36).slice(2)}.mjs`);
-        writeFileSync(tempPath, compiledSource, "utf8");
-
-        try {
-          const fileUrl = pathToFileURL(tempPath).href;
-          const module = await import(fileUrl);
-          const config = module.default || module;
-          return config;
-        } finally {
-          try {
-            unlinkSync(tempPath);
-          } catch {
-            // Ignore cleanup errors for temporary config file
-          }
-        }
-      } catch (err: any) {
-        console.warn(`[resux-halal-core] Warning: failed to load resux.config.ts for Halal AI check: ${err.message}`);
-      }
+              module: ts.ModuleKind.ES2022,
+            },
+          }).outputText
+        : source;
+      return await importTranspiledConfig(compiledSource, configPath, appRoot);
+    } catch (err: any) {
+      // A config that exists and cannot be loaded is not a project without a config. Its policy is unknown, and
+      // running the scanner on the defaults would silently drop every category the project hardened, so this throws
+      // and the caller refuses instead.
+      throw new Error(`[resux-halal-core] Failed to load resux configuration at ${configPath}: ${err?.message ?? err}`);
     }
   }
   return {};
@@ -212,18 +295,14 @@ export async function loadProjectPolicy(appRoot: string): Promise<ResuxHalalPoli
   loadProjectDotEnv(appRoot);
   const policy: ResuxHalalPolicy = {};
 
-  try {
-    const mainConfig = await loadMainResuxConfig(appRoot);
-    if (mainConfig.halalAI) {
-      policy.halalAI = mainConfig.halalAI;
-    }
-    if (mainConfig.projectType) {
-      policy.projectType = mainConfig.projectType;
-    }
-  } catch (err: any) {
-    if (err.message.includes("not permitted to disable")) {
-      throw err;
-    }
+  // A config that exists and cannot be loaded throws here, and the caller must refuse: the dedicated
+  // resux.halal.config.ts path below has always rethrown, and the main config now follows the same rule.
+  const mainConfig = await loadMainResuxConfig(appRoot);
+  if (mainConfig.halalAI) {
+    policy.halalAI = mainConfig.halalAI;
+  }
+  if (mainConfig.projectType) {
+    policy.projectType = mainConfig.projectType;
   }
 
   const possiblePaths = [

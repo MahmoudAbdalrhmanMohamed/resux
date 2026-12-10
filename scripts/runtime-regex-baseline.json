@@ -1,0 +1,54 @@
+{
+  "_why": "Known super-linear regexes in the concatenated client runtime. A finding listed here is reported and does not fail the build; anything not listed fails it. Remove an entry once the pattern is fixed: a baselined finding that stops failing is reported as stale.",
+  "static": [
+    {
+      "key": "regexp/no-super-linear-backtracking::const expectedWrapper = new RegExp(\"^\" + leadingMarkers + \"<tr(?=[\\\\s>])\", \"i\").test(sourceMarkup)",
+      "pattern": "const expectedWrapper = new RegExp(\"^\" + leadingMarkers + \"<tr(?=[\\\\s>])\", \"i\").test(sourceMarkup)",
+      "note": "known"
+    },
+    {
+      "key": "regexp/no-super-linear-backtracking::: new RegExp(\"^\" + leadingMarkers + \"<col(?=[\\\\s/>])\", \"i\").test(sourceMarkup)",
+      "pattern": ": new RegExp(\"^\" + leadingMarkers + \"<col(?=[\\\\s/>])\", \"i\").test(sourceMarkup)",
+      "note": "known"
+    },
+    {
+      "key": "regexp/no-super-linear-backtracking::/([0-9]*\\.?[0-9]+)\\s*(px|vw)\\b/g",
+      "pattern": "/([0-9]*\\.?[0-9]+)\\s*(px|vw)\\b/g",
+      "note": "known"
+    }
+  ],
+  "dynamic": [
+    {
+      "key": "/\\/+$/",
+      "pattern": "/\\/+$/",
+      "shape": "/-run-fail",
+      "ratio": null,
+      "evidence": "shape /-run-fail did not finish inside 3000 ms after 126.9ms at 20000 characters",
+      "note": "known"
+    },
+    {
+      "key": "/;+\\s*$/",
+      "pattern": "/;+\\s*$/",
+      "shape": ";-run-fail",
+      "ratio": null,
+      "evidence": "shape ;-run-fail did not finish inside 3000 ms after 428.7ms at 20000 characters",
+      "note": "known"
+    },
+    {
+      "key": "/([0-9]*\\.?[0-9]+)\\s*(px|vw)\\b/g",
+      "pattern": "/([0-9]*\\.?[0-9]+)\\s*(px|vw)\\b/g",
+      "shape": "0-run-fail",
+      "ratio": null,
+      "evidence": "shape 0-run-fail did not finish inside 3000 ms",
+      "note": "known"
+    },
+    {
+      "key": "/;?\\s*$/",
+      "pattern": "/;?\\s*$/",
+      "shape": "space-run-fail",
+      "ratio": null,
+      "evidence": "shape space-run-fail did not finish inside 3000 ms after 128.5ms at 20000 characters",
+      "note": "known"
+    }
+  ]
+}

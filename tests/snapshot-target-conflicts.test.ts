@@ -31,6 +31,36 @@ describe("snapshot target ownership", () => {
     expect(findSnapshotTargetConflicts(html, [entry("#inner")])).toHaveLength(1);
   });
 
+  it("finds a target whose own attribute holds a tag-like string", () => {
+    // The id offset's lastIndexOf("<") lands inside title's value, so a walker that guesses the tag start parses
+    // `<div>` as the element and never matches the real span. Hand-authored because Resux escapes attribute values.
+    const html = `<div id="__resux"><div data-rx-vue-island="CartBadge">`
+      + `<span title="<div>" id="cart-badge">0</span></div></div>`;
+    expect(findSnapshotTargetConflicts(html, [entry("#cart-badge")])).toEqual([
+      { target: "#cart-badge", owner: "island", island: "CartBadge" },
+    ]);
+  });
+
+  it("still finds the island above a target whose ancestor attribute holds a closing tag", () => {
+    // The backward scan that looks for ancestors hits the "</div>" inside title's value. Read as a real closing tag it
+    // cancels the island above, and the target is reported as static markup instead of owned.
+    const html = `<div id="__resux"><div data-rx-vue-island="CartBadge" title="</div>">`
+      + `<span id="cart-badge">0</span></div></div>`;
+    expect(findSnapshotTargetConflicts(html, [entry("#cart-badge")])).toEqual([
+      { target: "#cart-badge", owner: "island", island: "CartBadge" },
+    ]);
+  });
+
+  it("keeps walking a target whose subtree holds a raw-text body with a closing tag", () => {
+    // The script body contains "</span>". A walker that treats every "<" as a tag ends the subtree there and misses
+    // both bindings, which is the silence this check exists to prevent.
+    const html = `<div id="__resux"><span id="cart-badge"><script>var s = "</span>";</script>`
+      + `<span data-rx-text="s2:b0">0</span><span data-rx-text="s2:b1">0</span></span></div>`;
+    expect(findSnapshotTargetConflicts(html, [entry("#cart-badge")])).toEqual([
+      { target: "#cart-badge", owner: "text-binding", shape: "multiple-bindings" },
+    ]);
+  });
+
   it("says nothing about a text-bound target the program can seed", () => {
     const html = `<div id="__resux"><header><span id="cart-badge" data-rx-text="s2:b0">0</span></header></div>`;
     expect(findSnapshotTargetConflicts(html, [entry("#cart-badge")])).toEqual([]);

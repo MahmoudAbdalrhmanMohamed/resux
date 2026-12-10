@@ -1,0 +1,120 @@
+import { readFileSync } from "node:fs";
+import { Window } from "happy-dom";
+import { describe, expect, it } from "vitest";
+import { getClientRuntimeSource } from "resuxjs/runtime";
+import {
+  trimTrailingDots,
+  trimTrailingSeparators,
+  trimTrailingSlashes,
+} from "../dist/core/text.js";
+
+/**
+ * The trailing-slash trim used to be `value.replace(/\/+$/, "")`, which is quadratic: the pattern is not anchored at the
+ * start, so at every position the engine consumes the whole remaining run of slashes and then fails the end anchor. The
+ * client router runs it on `location.pathname`, which the browser hands over raw, so a path with thousands of trailing
+ * slashes costs milliseconds per call with no app cooperation at all. The server normalizes first on its own routes, so
+ * the reachable half is the browser.
+ *
+ * `tests/fixtures/trailing-slash-cases.json` is a frozen table generated from origin/main at 19aab7f: the server column
+ * is what the old pattern returned for each value, and the client column is what the client runtime's own pathname
+ * normalizer returned for it. It is data, not a second copy of the pattern, for the reason the sizes suite records:
+ * SonarCloud scans tests here and a copy of the pattern would put a fresh S8786 on new code.
+ */
+
+type Row = { value: string; trimmed: string };
+
+const tables = JSON.parse(
+  readFileSync(
+    new URL("./fixtures/trailing-slash-cases.json", import.meta.url),
+    "utf8",
+  ),
+) as { server: Row[]; client: Row[] };
+
+async function runInClientRuntime<T>(body: string): Promise<T> {
+  const window = new Window({ url: "http://localhost/" });
+  try {
+    const source = getClientRuntimeSource()
+      .replaceAll("import.meta", "({env:{DEV:false}})")
+      .replace(/^export \{[^}]*\};?\s*$/gm, "")
+      .replace(/^export (?=(async )?(function|const|let|var|class))/gm, "");
+    window.eval(source);
+    return window.eval(`(() => { ${body} })()`) as T;
+  } finally {
+    await window.happyDOM.close();
+  }
+}
+
+describe("the trailing-slash trim is a scan, not a backtracking pattern", () => {
+  it(`returns what the pattern returned for all ${tables.server.length} frozen server cases`, () => {
+    for (const row of tables.server) {
+      expect(
+        trimTrailingSlashes(row.value),
+        JSON.stringify(row.value.slice(0, 30)),
+      ).toBe(row.trimmed);
+    }
+  });
+
+  it("trims build separators and host dots the same way", () => {
+    expect(trimTrailingSeparators("C:\\app\\\\")).toBe("C:\\app");
+    expect(trimTrailingSeparators("/app///")).toBe("/app");
+    expect(trimTrailingSeparators("/")).toBe("");
+    expect(trimTrailingDots("example.com...")).toBe("example.com");
+    expect(trimTrailingDots("...")).toBe("");
+    expect(trimTrailingDots("example.com")).toBe("example.com");
+  });
+
+  it("stays flat on a long run of slashes", () => {
+    const timings = [4_000, 16_000, 64_000].map((length) => {
+      // The run is followed by a non-slash on purpose. A run at the very end of the string makes the old pattern succeed
+      // on its first attempt and cost nothing; the quadratic case is a run that cannot be followed by the end anchor.
+      const value = "/a" + "/".repeat(length) + "x";
+      const started = performance.now();
+      const trimmed = trimTrailingSlashes(value);
+      return { length, ms: performance.now() - started, trimmed };
+    });
+    // On main this shape cost 5.3 ms at 4 000 slashes, 82.7 ms at 16 000 and 1319 ms at 64 000, through the client
+    // runtime's own pathname normalizer; the audit measured the same 81.8 ms at 16 001 through the pattern.
+    for (const entry of timings) {
+      expect(entry.ms, `slashes=${entry.length}`).toBeLessThan(50);
+      expect(entry.trimmed).toBe("/a" + "/".repeat(entry.length) + "x");
+    }
+  });
+
+  it(`returns what the client pattern returned for all ${tables.client.length} frozen client cases`, async () => {
+    const payload = JSON.stringify(tables.client.map((row) => row.value));
+    const actual = await runInClientRuntime<string[]>(`
+      const paths = ${payload};
+      return paths.map((value) => activeLinkPathname(value));
+    `);
+    for (const [index, row] of tables.client.entries()) {
+      expect(actual[index], JSON.stringify(row.value.slice(0, 30))).toBe(
+        row.trimmed,
+      );
+    }
+  });
+
+  it("stays flat on a long run of slashes in the client runtime", async () => {
+    const timings = await runInClientRuntime<
+      { length: number; ms: number; trimmed: string }[]
+    >(`
+      return [4000, 16000, 64000].map((length) => {
+        const value = "/a" + "/".repeat(length) + "x";
+        const started = performance.now();
+        const trimmed = activeLinkPathname(value);
+        return { length, ms: performance.now() - started, trimmed };
+      });
+    `);
+    for (const entry of timings) {
+      expect(entry.ms, `slashes=${entry.length}`).toBeLessThan(50);
+      expect(entry.trimmed).toBe("/a" + "/".repeat(entry.length) + "x");
+    }
+  });
+
+  it("ships the shared scan in the client source and uses it in all three places", async () => {
+    const source = getClientRuntimeSource();
+    expect(source).toContain("function trimClientTrailingSlashes(");
+    const uses = source.split("trimClientTrailingSlashes(").length - 1;
+    // The definition plus the i18n path, the active-link path and the route payload key.
+    expect(uses).toBeGreaterThanOrEqual(4);
+  });
+});

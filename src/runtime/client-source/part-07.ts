@@ -37,7 +37,7 @@ function isRouterManagedPagePath(pathname){
 }
 function normalizeRoutePayloadKey(routePath){
   const target=new URL(String(routePath||"/"),typeof location!=="undefined"&&location.href?location.href:"http://resux.local/");
-  const pathname=target.pathname==="/"?"/":target.pathname.replace(/\/+$/, "")||"/";
+  const pathname=target.pathname==="/"?"/":trimClientTrailingSlashes(target.pathname)||"/";
   return pathname + target.search;
 }
 

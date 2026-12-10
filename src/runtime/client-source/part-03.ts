@@ -259,8 +259,19 @@ function splitClientI18nTarget(to) {
   return { pathname: url.pathname || "/", search: url.search, hash: url.hash };
 }
 
+// Trailing-slash trim as a backward scan. The pattern it replaces is quadratic on a long run of slashes, and the
+// input here is location.pathname, which the browser hands over raw. The server keeps the same helper in
+// src/core/text.ts.
+function trimClientTrailingSlashes(value) {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 function clientI18nLogicalPath(pathname, config) {
-  const normalized = pathname === "/" ? "/" : pathname.replace(/\/+$/, "") || "/";
+  const normalized = pathname === "/" ? "/" : trimClientTrailingSlashes(pathname) || "/";
   const segments = normalized.split("/").filter(Boolean);
   const first = segments[0]?.toLowerCase();
   const locale = config.locales.find((entry) => entry.code === first);

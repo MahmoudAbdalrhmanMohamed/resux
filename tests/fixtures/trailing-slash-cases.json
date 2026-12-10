@@ -1,0 +1,286 @@
+{
+  "server": [
+    {
+      "value": "",
+      "trimmed": ""
+    },
+    {
+      "value": "/",
+      "trimmed": ""
+    },
+    {
+      "value": "//",
+      "trimmed": ""
+    },
+    {
+      "value": "///",
+      "trimmed": ""
+    },
+    {
+      "value": "/a",
+      "trimmed": "/a"
+    },
+    {
+      "value": "/a/",
+      "trimmed": "/a"
+    },
+    {
+      "value": "/a//",
+      "trimmed": "/a"
+    },
+    {
+      "value": "a",
+      "trimmed": "a"
+    },
+    {
+      "value": "a/",
+      "trimmed": "a"
+    },
+    {
+      "value": "a//",
+      "trimmed": "a"
+    },
+    {
+      "value": "a///",
+      "trimmed": "a"
+    },
+    {
+      "value": "/a/b//",
+      "trimmed": "/a/b"
+    },
+    {
+      "value": "//a",
+      "trimmed": "//a"
+    },
+    {
+      "value": "/a/b/",
+      "trimmed": "/a/b"
+    },
+    {
+      "value": "/a?b=1/",
+      "trimmed": "/a?b=1"
+    },
+    {
+      "value": "/a#frag/",
+      "trimmed": "/a#frag"
+    },
+    {
+      "value": "/a/b?x=//",
+      "trimmed": "/a/b?x="
+    },
+    {
+      "value": "/ü/",
+      "trimmed": "/ü"
+    },
+    {
+      "value": "/a//b//",
+      "trimmed": "/a//b"
+    },
+    {
+      "value": "/a/b/c/////",
+      "trimmed": "/a/b/c"
+    },
+    {
+      "value": " /a/ ",
+      "trimmed": " /a/ "
+    },
+    {
+      "value": "/__resux/",
+      "trimmed": "/__resux"
+    },
+    {
+      "value": "/__resux/client//",
+      "trimmed": "/__resux/client"
+    },
+    {
+      "value": "/a/b/c",
+      "trimmed": "/a/b/c"
+    },
+    {
+      "value": "/a/b/c/",
+      "trimmed": "/a/b/c"
+    },
+    {
+      "value": "/a/./",
+      "trimmed": "/a/."
+    },
+    {
+      "value": "/a/../",
+      "trimmed": "/a/.."
+    },
+    {
+      "value": "/a%2F/",
+      "trimmed": "/a%2F"
+    },
+    {
+      "value": "/a b/",
+      "trimmed": "/a b"
+    },
+    {
+      "value": "/a/ b//",
+      "trimmed": "/a/ b"
+    },
+    {
+      "value": "///a///",
+      "trimmed": "///a"
+    },
+    {
+      "value": "////",
+      "trimmed": ""
+    },
+    {
+      "value": "/////",
+      "trimmed": ""
+    },
+    {
+      "value": "////////////////////////////////////////////////////////////////",
+      "trimmed": ""
+    },
+    {
+      "value": "/a////////////////////////////////////////////////////////////////",
+      "trimmed": "/a"
+    }
+  ],
+  "client": [
+    {
+      "value": "",
+      "trimmed": "/"
+    },
+    {
+      "value": "/",
+      "trimmed": "/"
+    },
+    {
+      "value": "//",
+      "trimmed": "/"
+    },
+    {
+      "value": "///",
+      "trimmed": "/"
+    },
+    {
+      "value": "/a",
+      "trimmed": "/a"
+    },
+    {
+      "value": "/a/",
+      "trimmed": "/a"
+    },
+    {
+      "value": "/a//",
+      "trimmed": "/a"
+    },
+    {
+      "value": "a",
+      "trimmed": "a"
+    },
+    {
+      "value": "a/",
+      "trimmed": "a"
+    },
+    {
+      "value": "a//",
+      "trimmed": "a"
+    },
+    {
+      "value": "a///",
+      "trimmed": "a"
+    },
+    {
+      "value": "/a/b//",
+      "trimmed": "/a/b"
+    },
+    {
+      "value": "//a",
+      "trimmed": "//a"
+    },
+    {
+      "value": "/a/b/",
+      "trimmed": "/a/b"
+    },
+    {
+      "value": "/a?b=1/",
+      "trimmed": "/a"
+    },
+    {
+      "value": "/a#frag/",
+      "trimmed": "/a"
+    },
+    {
+      "value": "/a/b?x=//",
+      "trimmed": "/a/b"
+    },
+    {
+      "value": "/ü/",
+      "trimmed": "/ü"
+    },
+    {
+      "value": "/a//b//",
+      "trimmed": "/a//b"
+    },
+    {
+      "value": "/a/b/c/////",
+      "trimmed": "/a/b/c"
+    },
+    {
+      "value": " /a/ ",
+      "trimmed": " /a/ "
+    },
+    {
+      "value": "/__resux/",
+      "trimmed": "/__resux"
+    },
+    {
+      "value": "/__resux/client//",
+      "trimmed": "/__resux/client"
+    },
+    {
+      "value": "/a/b/c",
+      "trimmed": "/a/b/c"
+    },
+    {
+      "value": "/a/b/c/",
+      "trimmed": "/a/b/c"
+    },
+    {
+      "value": "/a/./",
+      "trimmed": "/a/."
+    },
+    {
+      "value": "/a/../",
+      "trimmed": "/a/.."
+    },
+    {
+      "value": "/a%2F/",
+      "trimmed": "/a%2F"
+    },
+    {
+      "value": "/a b/",
+      "trimmed": "/a b"
+    },
+    {
+      "value": "/a/ b//",
+      "trimmed": "/a/ b"
+    },
+    {
+      "value": "///a///",
+      "trimmed": "///a"
+    },
+    {
+      "value": "////",
+      "trimmed": "/"
+    },
+    {
+      "value": "/////",
+      "trimmed": "/"
+    },
+    {
+      "value": "////////////////////////////////////////////////////////////////",
+      "trimmed": "/"
+    },
+    {
+      "value": "/a////////////////////////////////////////////////////////////////",
+      "trimmed": "/a"
+    }
+  ]
+}

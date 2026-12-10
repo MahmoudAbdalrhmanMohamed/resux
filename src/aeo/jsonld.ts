@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "../core/text.js";
 /**
  * JSON-LD builders. Each one returns a plain object; nothing here invents a value the caller did not pass, because a
  * schema.org field that guesses is worse than a field that is missing: an engine that reads a wrong `datePublished`
@@ -65,7 +66,7 @@ const compact = (value: JsonLdObject): JsonLdObject => {
   return result;
 };
 
-const absolute = (url: string): string => url.trim().replace(/\/+$/, "");
+const absolute = (url: string): string => trimTrailingSlashes(url.trim());
 
 export function buildOrganizationJsonLd(input: AeoOrganizationInput): JsonLdObject {
   return compact({

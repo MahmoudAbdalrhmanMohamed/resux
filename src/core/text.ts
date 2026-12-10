@@ -1,0 +1,39 @@
+/**
+ * Trailing-run trims, written as backward scans.
+ *
+ * The obvious alternative, a pattern matching a run of slashes anchored at the end of the string, is quadratic: the
+ * pattern is not anchored at the start, so at every position the engine consumes the whole remaining run and then fails
+ * the end anchor, which is O(n) work at each of n positions. A pathname or a host arrives from outside, so a long run is
+ * not hypothetical: the client router trims `location.pathname`, and a path with thousands of trailing slashes costs
+ * milliseconds per call and worse as the run grows.
+ *
+ * These return exactly what the patterns returned, including the empty string when the value is all run.
+ */
+
+const SLASH = 47;
+const BACKSLASH = 92;
+const DOT = 46;
+
+function trimTrailingRun(
+  value: string,
+  isRunCharacter: (code: number) => boolean,
+): string {
+  let end = value.length;
+  while (end > 0 && isRunCharacter(value.charCodeAt(end - 1))) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
+export function trimTrailingSlashes(value: string): string {
+  return trimTrailingRun(value, (code) => code === SLASH);
+}
+
+/** Slashes and backslashes, for build paths that arrive from either platform. */
+export function trimTrailingSeparators(value: string): string {
+  return trimTrailingRun(value, (code) => code === SLASH || code === BACKSLASH);
+}
+
+export function trimTrailingDots(value: string): string {
+  return trimTrailingRun(value, (code) => code === DOT);
+}

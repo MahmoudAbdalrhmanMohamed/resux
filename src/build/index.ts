@@ -1,3 +1,4 @@
+import { trimTrailingSeparators } from "../core/text.js";
 export const RESUX_BUILD_CONTRACT_VERSION = 1 as const;
 
 export const RESUX_BUILD_MODULES = {
@@ -43,7 +44,7 @@ function normalizeBuildDir(buildDir: string): string {
   const root = BUILD_DIR_ROOT_PATTERN.exec(buildDir);
   if (root) return `${root[1] ?? ""}${root[2]}`;
 
-  return buildDir.replace(/[\\/]+$/, "");
+  return trimTrailingSeparators(buildDir);
 }
 
 function joinBuildPath(buildDir: string, file: string): string {

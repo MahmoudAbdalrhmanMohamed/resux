@@ -183,7 +183,10 @@
       "import": "./dist/halal.js",
       "default": "./dist/halal.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./runtime/probe": {
+      "import": "./dist/runtime/probe.js"
+    }
   },
   "scripts": {
     "typecheck": "tsc -b",

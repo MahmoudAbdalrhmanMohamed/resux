@@ -391,6 +391,36 @@ function checks() {
         });
       },
     },
+    {
+      // The compiler's shape test says the handler body carries `unref(studio).label`. It does not say the handler can
+      // reach `unref`: that comes from the destructure at the top of the setup, and only because the handler is
+      // emitted inside the setup, after it. A handler hoisted to module scope keeps every compile-level assertion
+      // green and throws on every click of this shape, so this clicks it and reads what the handler recorded. The
+      // page's own spans are the control: they say the page's member reads worked whether or not the handler did.
+      name: "a member read inside an inline handler runs on click and records the unwrapped value",
+      run: async (page) => {
+        await page.goto(url("/bc-composable-ref"));
+        await page.waitForSelector("#cr-read");
+        const textOf = async (selector) => (await page.textContent(selector))?.trim() ?? "MISSING";
+        const label = await textOf("#cr-label");
+        assert(label === "composable-label", `the page rendered ${JSON.stringify(label)} for the composable member read`);
+        const inlineLabel = await textOf("#cr-inline-label");
+        assert(inlineLabel === "inline-label", `the page rendered ${JSON.stringify(inlineLabel)} for the inline state member read`);
+        const seen = await textOf("#cr-seen");
+        assert(seen === "none", `the handler's recorded value started at ${JSON.stringify(seen)} instead of "none"`);
+        // The first interaction is what loads the runtime, so it is a click on the button under test either way; the
+        // second one is made once the runtime is installed, so a handler that throws reports a page error here.
+        await page.click("#cr-read");
+        await step("the client runtime loads after the first interaction", () =>
+          page.waitForFunction(() => globalThis.__RESUX_INSTALLED__ === true, null, { timeout: 15_000 }));
+        await page.click("#cr-read");
+        await step("the handler records the composable member value", () =>
+          page.waitForFunction(() => document.querySelector("#cr-seen")?.textContent?.trim() === "composable-label", null, { timeout: 5000 }));
+        await page.click("#cr-read-inline");
+        await step("the handler records the inline state member value", () =>
+          page.waitForFunction(() => document.querySelector("#cr-seen-inline")?.textContent?.trim() === "inline-label", null, { timeout: 5000 }));
+      },
+    },
   ];
 }
 

@@ -25,7 +25,7 @@ const composableSetup = [
 const inlineSetup = "const inline = useState('inline', () => ({ label: 'inline-label' }));";
 
 describe("a member read on a ref returned by a composable is unwrapped", () => {
-  it("reads the member through the runtime helper rather than off the ref object", () => {
+  it("reads the member through unref rather than off the ref object", () => {
     expect(compile("{{ studio.label }}", composableSetup)).toContain("unref(studio).label");
   });
 
@@ -71,10 +71,25 @@ describe("a member read on a ref returned by a composable is unwrapped", () => {
   });
 
   it("compiles a member read inside an inline event handler", () => {
-    // The same transform runs over handler bodies, so the helper has to be a name the capture check knows, or a
-    // template that builds on main stops building.
+    // The same transform runs over handler bodies. `unref` has to be a name the capture check accepts, or a template
+    // that builds on main stops building.
     const source = compile('<button @click="studio.label">x</button>', composableSetup);
     expect(source).toContain("unref(studio).label");
+  });
+
+  it("emits the handler inside the setup, after the destructure that supplies unref", () => {
+    // The handler reads `unref` from the setup's own scope, not from an import: nothing in the handler's expression
+    // says where that name comes from, so the nesting is what makes it resolve. A handler emitted at module scope
+    // would keep every assertion above green and throw on the first click.
+    const setup = `${composableSetup}\nfunction record(value: string) { console.log(value); }`;
+    const source = compile('<button @click="record(studio.label)">x</button>', setup);
+    const setupStart = source.indexOf("async function __rx_setup(__ctx) {");
+    const destructureEnd = source.indexOf("} = __ctx;");
+    const handler = source.indexOf("function __rx_inline_0(");
+    expect(setupStart).toBeGreaterThan(-1);
+    expect(destructureEnd).toBeGreaterThan(setupStart);
+    expect(handler).toBeGreaterThan(destructureEnd);
+    expect(source.slice(handler)).toContain("record(unref(studio).label)");
   });
 
   it("leaves a member read on props exactly as it is today", () => {
@@ -85,6 +100,7 @@ describe("a member read on a ref returned by a composable is unwrapped", () => {
   });
 
   it("does not add the unref import to a component that never needs it", () => {
+    // `unref` reaches the generated module from the setup destructure, so no import line may carry it in any shape.
     const source = compile("{{ inline.label }}", inlineSetup);
     expect(source).not.toMatch(/import \{[^}]*unref/);
   });

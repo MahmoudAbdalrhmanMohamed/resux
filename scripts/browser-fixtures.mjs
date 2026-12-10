@@ -82,4 +82,33 @@ const { data, pending } = useFetch("/api/slow")
   return { value: "slow-data" }
 })
 `,
+  // The composable form of a state ref, which the compiler cannot classify from the initializer and therefore reads
+  // through `unref`. The button carries that member read inside an inline handler, which only works while the handler
+  // is emitted inside the setup, after the destructure that supplies `unref`.
+  "composables/useStudio.ts": `import { useState } from "resuxjs/runtime";
+export function useStudio() {
+  return useState("bc-studio", () => ({ label: "composable-label" }));
+}
+`,
+  "pages/bc-composable-ref.vue": `<script setup lang="ts">
+import { useStudio } from "../composables/useStudio";
+const studio = useStudio();
+const inline = useState("bc-inline-state", () => ({ label: "inline-label" }));
+const fromComposable = useState("bc-from-composable", () => "none");
+const fromInline = useState("bc-from-inline", () => "none");
+function recordComposable(value: string) { fromComposable.value = value; }
+function recordInline(value: string) { fromInline.value = value; }
+</script>
+<template>
+  <main>
+    <h1 id="cr-title">composable ref</h1>
+    <span id="cr-label">{{ studio.label }}</span>
+    <span id="cr-inline-label">{{ inline.label }}</span>
+    <span id="cr-seen">{{ fromComposable }}</span>
+    <span id="cr-seen-inline">{{ fromInline }}</span>
+    <button id="cr-read" @click="recordComposable(studio.label)">read</button>
+    <button id="cr-read-inline" @click="recordInline(inline.label)">read inline</button>
+  </main>
+</template>
+`,
 };

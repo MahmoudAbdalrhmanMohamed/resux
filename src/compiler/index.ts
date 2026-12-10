@@ -3422,6 +3422,8 @@ function transformTemplateExpressionCode(
         // ref that comes back out of a composable is not in templateRefBindings and the member read would hit the
         // ref object and render nothing. `unref` is already exported by both runtimes and returns a non-ref unchanged,
         // so this costs no new runtime surface and no new bytes, and a plain object local renders what it always did.
+        // It reaches the expression from the setup destructure (COMPONENT_SETUP_GLOBALS), which is also why a handler
+        // body carrying this expression compiles: the handler is emitted inside the setup, after that destructure.
         const start = current.getStart(sourceFile) - 1;
         const end = parent.end - 1;
         if (start >= 0 && end > start && end <= expression.length) {
@@ -4548,10 +4550,7 @@ function findUnsupportedCapture(
   const allowedTopLevel = new Set([
     ...analysis.resumableBindings,
     ...analysis.handlerNames,
-    ...analysis.importedBindings,
-    // The template transform reads a member off an unclassified setup local through `unref`, which the generated
-    // module imports. A handler body can carry that expression, so the capture check has to know it.
-    "unref"
+    ...analysis.importedBindings
   ]);
 
   function registerPattern(name: ts.BindingName): void {
@@ -4747,7 +4746,6 @@ function createComponentModuleSource(options: {
   // A folded raw-text value calls the renderer's stringifyValue, so the module imports it under a private name. The
   // flag comes from the fold that registered the expression, not from searching the generated source.
   const usesRawTextStringify = (options.expressions ?? []).some((expr) => expr.foldedRawText === true);
-  const usesUnrefHelper = (options.expressions ?? []).some((expr) => /(^|[^.\w$])unref\(/.test(expr.transformed));
   const importsText = (options.analysis.importDeclarations ?? []).map((decl) => {
     return processImportDeclaration(
       decl,
@@ -4759,7 +4757,7 @@ function createComponentModuleSource(options: {
   }).filter(Boolean).join("\n");
 
   const source = [
-    `import { ${factory}${usesRawTextStringify ? ", stringifyValue as __rx_text" : ""}${usesUnrefHelper ? ", unref" : ""} } from ${JSON.stringify(importPath)};`,
+    `import { ${factory}${usesRawTextStringify ? ", stringifyValue as __rx_text" : ""} } from ${JSON.stringify(importPath)};`,
     importsText,
     `const __template = ${JSON.stringify(options.template, null, 2)};`,
     `async function __rx_setup(__ctx) {`,

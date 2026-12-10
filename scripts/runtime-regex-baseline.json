@@ -4,17 +4,17 @@
     {
       "key": "regexp/no-super-linear-backtracking::const expectedWrapper = new RegExp(\"^\" + leadingMarkers + \"<tr(?=[\\\\s>])\", \"i\").test(sourceMarkup)",
       "pattern": "const expectedWrapper = new RegExp(\"^\" + leadingMarkers + \"<tr(?=[\\\\s>])\", \"i\").test(sourceMarkup)",
-      "note": "known"
+      "note": "Table-insertion guard in teleport hydration (part-06.ts managedTeleportSourceMarkup, table parse context). The nested quantifier over comment markers is exponential, about 2x per marker: 264 characters of repeated comment markers took over 4 s. No literal exists, so the sweep cannot reach it; step A is the only coverage. Queued with the bug agent."
     },
     {
       "key": "regexp/no-super-linear-backtracking::: new RegExp(\"^\" + leadingMarkers + \"<col(?=[\\\\s/>])\", \"i\").test(sourceMarkup)",
       "pattern": ": new RegExp(\"^\" + leadingMarkers + \"<col(?=[\\\\s/>])\", \"i\").test(sourceMarkup)",
-      "note": "known"
+      "note": "The <col half of the same table-insertion guard in part-06.ts; identical construction and identical blow-up. Measured 200 characters at 1287 ms. No literal, so step A is the only coverage. Queued with the bug agent."
     },
     {
       "key": "regexp/no-super-linear-backtracking::/([0-9]*\\.?[0-9]+)\\s*(px|vw)\\b/g",
       "pattern": "/([0-9]*\\.?[0-9]+)\\s*(px|vw)\\b/g",
-      "note": "known"
+      "note": "Sizes parser shipped in the client runtime at part-09.ts:91; the server copy is the one #496 fixes, so this client copy stays after that merge. Measured 23.6 s on a 4 000-character value. Re-measure when part-09 stops shipping it."
     }
   ],
   "dynamic": [
@@ -23,16 +23,16 @@
       "pattern": "/\\/+$/",
       "shape": "/-run-fail",
       "ratio": null,
-      "evidence": "shape /-run-fail did not finish inside 3000 ms after 126.9ms at 20000 characters",
-      "note": "known"
+      "evidence": "shape /-run-fail did not finish inside 3000 ms after 125.8ms at 20000 characters",
+      "note": "Router pathname trim, three copies: part-03.ts:263, part-05.ts:610, part-07.ts:40. Reachable from the URL with no app cooperation, so this is the highest-exposure entry: quadratic, 32 ms at 10 000 trailing slashes. Path family queued ahead of the style pair."
     },
     {
       "key": "/;+\\s*$/",
       "pattern": "/;+\\s*$/",
       "shape": ";-run-fail",
       "ratio": null,
-      "evidence": "shape ;-run-fail did not finish inside 3000 ms after 428.7ms at 20000 characters",
-      "note": "known"
+      "evidence": "shape ;-run-fail did not finish inside 3000 ms after 429.2ms at 20000 characters",
+      "note": "Style trim in part-08.ts:691. Quadratic against a run of semicolons followed by a character that fails the end anchor. Check it is gone once the style pair is fixed."
     },
     {
       "key": "/([0-9]*\\.?[0-9]+)\\s*(px|vw)\\b/g",
@@ -40,15 +40,15 @@
       "shape": "0-run-fail",
       "ratio": null,
       "evidence": "shape 0-run-fail did not finish inside 3000 ms",
-      "note": "known"
+      "note": "Same sizes parser as the static entry above, seen from the timing side: the sweep hangs on the digit-run shape and hits the worker deadline rather than returning a ratio. Goes away with the part-09.ts:91 fix."
     },
     {
       "key": "/;?\\s*$/",
       "pattern": "/;?\\s*$/",
       "shape": "space-run-fail",
       "ratio": null,
-      "evidence": "shape space-run-fail did not finish inside 3000 ms after 128.5ms at 20000 characters",
-      "note": "known"
+      "evidence": "shape space-run-fail did not finish inside 3000 ms after 128.3ms at 20000 characters",
+      "note": "Style merge in part-09.ts:1180. Quadratic against a run of spaces followed by a character that fails the end anchor. Check it is gone once the style pair is fixed."
     }
   ]
 }

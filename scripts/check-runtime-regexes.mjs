@@ -28,6 +28,12 @@
 // that catches the trailing-anchor class, and it is the only step that can say "this pattern is
 // quadratic" rather than "this pattern looks ambiguous".
 //
+// What the sweep cannot see at all is a pattern with no literal in the source. The two
+// table-insertion patterns in part-06 are assembled as
+// `new RegExp("^" + leadingMarkers + "<tr(?=[\\s>])")`, so there is no literal for the sweep to
+// drive and it never runs them. For that class step A is the only coverage, and a green sweep
+// says nothing about it. Neither step can be dropped as redundant with the other.
+//
 // WHY IT ASSERTS A RATIO AND NEVER MILLISECONDS
 // A guard that fails on a slow runner is worse than no guard, because it teaches everyone to
 // ignore it. Wall-clock time is machine-dependent; the ratio between two sizes of the same
@@ -44,6 +50,10 @@
 // entry only after the pattern is fixed is what keeps this green today without pretending the
 // backlog is empty.
 //
+// Every entry's `note` says why the pattern is known and what to check when it stops failing, so
+// a stale report names the thing to investigate instead of only a line that moved. A new entry
+// gets a TODO note: --update-baseline keeps existing notes by key and refuses to invent reasons.
+//
 // Usage:
 //   node scripts/check-runtime-regexes.mjs                  check (needs dist/, so run after build)
 //   node scripts/check-runtime-regexes.mjs --update-baseline rewrite the baseline from this run
@@ -57,6 +67,7 @@ import path from "node:path";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "..");
 const baselinePath = path.join(here, "runtime-regex-baseline.json");
+const TODO_NOTE = "TODO: say why this pattern is known and what to check when it stops failing";
 
 // Sizes are ten apart so a linear pattern predicts 10 and a quadratic one predicts 100.
 const SMALL = 20_000;
@@ -278,20 +289,30 @@ async function main() {
   const dynamicKeys = new Set(baseline.dynamic.map((entry) => entry.key));
 
   if (updateBaseline) {
+    const previousNotes = new Map(
+      [...(baseline.static ?? []), ...(baseline.dynamic ?? [])]
+        .filter((entry) => typeof entry.note === "string" && entry.note.trim() && entry.note !== TODO_NOTE)
+        .map((entry) => [entry.key, entry.note]),
+    );
+    const noteFor = (key) => previousNotes.get(key) ?? TODO_NOTE;
     const next = {
       _why: "Known super-linear regexes in the concatenated client runtime. A finding listed here is reported and does not fail the build; anything not listed fails it. Remove an entry once the pattern is fixed: a baselined finding that stops failing is reported as stale.",
-      static: staticFindings.map((finding) => ({ key: finding.key, pattern: finding.pattern, note: "known" })),
+      static: staticFindings.map((finding) => ({ key: finding.key, pattern: finding.pattern, note: noteFor(finding.key) })),
       dynamic: dynamicFindings.map((finding) => ({
         key: finding.key,
         pattern: finding.pattern,
         shape: finding.shape,
         ratio: finding.ratio === null ? null : Number(finding.ratio.toFixed(1)),
         evidence: finding.reason,
-        note: "known",
+        note: noteFor(finding.key),
       })),
     };
     writeFileSync(baselinePath, `${JSON.stringify(next, null, 2)}\n`);
     console.log(`check-runtime-regexes: baseline rewritten with ${next.static.length} static and ${next.dynamic.length} dynamic findings.`);
+    const undocumented = [...next.static, ...next.dynamic].filter((entry) => entry.note === TODO_NOTE).length;
+    if (undocumented) {
+      console.log(`check-runtime-regexes: ${undocumented} entr${undocumented === 1 ? "y" : "ies"} still ${undocumented === 1 ? "has" : "have"} a TODO note. Say why the pattern is known and what to check when it stops failing.`);
+    }
     return;
   }
 
@@ -314,6 +335,10 @@ async function main() {
     console.log(`  ${known ? "known" : "NEW  "} dynamic ${finding.pattern}  (${numbers})`);
   }
   for (const entry of staleStatic) console.log(`  stale static  ${entry.key} no longer reported, remove it from the baseline`);
+  const unexplained = [...baseline.static, ...baseline.dynamic].filter((entry) => !entry.note || entry.note === TODO_NOTE);
+  if (unexplained.length) {
+    console.log(`  ${unexplained.length} baseline entr${unexplained.length === 1 ? "y has" : "ies have"} no note saying why it is known`);
+  }
   for (const entry of staleDynamic) console.log(`  stale dynamic ${entry.key} no longer fails, remove it from the baseline`);
 
   if (verbose) {

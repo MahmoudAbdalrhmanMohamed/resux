@@ -270,6 +270,15 @@ function trimClientTrailingSlashes(value) {
   return end === value.length ? value : value.slice(0, end);
 }
 
+// Trailing-semicolon scan: the pattern it replaces was quadratic on a long run because it was not start-anchored.
+function trimClientTrailingSemicolons(value) {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 59) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 function clientI18nLogicalPath(pathname, config) {
   const normalized = pathname === "/" ? "/" : trimClientTrailingSlashes(pathname) || "/";
   const segments = normalized.split("/").filter(Boolean);

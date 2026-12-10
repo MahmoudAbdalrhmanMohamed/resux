@@ -369,6 +369,9 @@ function newestMtimeUnder(dir) {
   return newest;
 }
 
+// The stamp certifies that a build ran, not that dist matches the source: touching the stamp makes a stale tree
+// pass. It guards against accidental staleness only, and build and check must stay in one job, because a split would
+// need dist carried with source mtimes preserved.
 function assertBuildStampIsFresh() {
   const stampPath = path.join(repoRoot, "dist", "runtime-build-stamp.json");
   let stampMtime;

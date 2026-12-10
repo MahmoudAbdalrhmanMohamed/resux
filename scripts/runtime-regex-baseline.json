@@ -16,15 +16,6 @@
   ],
   "dynamic": [
     {
-      "key": "client-runtime|/;+\\s*$/",
-      "pattern": "/;+\\s*$/",
-      "shape": ";-run-fail",
-      "ratio": 101,
-      "evidence": "ratio 101.0 against a limit of 25",
-      "note": "Style trim in part-08.ts:691. Quadratic against a run of semicolons followed by a character that fails the end anchor. Check it is gone once the style pair is fixed.",
-      "source": "client-runtime"
-    },
-    {
       "key": "client-runtime|/;?\\s*$/",
       "pattern": "/;?\\s*$/",
       "shape": "space-run-fail",

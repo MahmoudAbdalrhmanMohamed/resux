@@ -688,7 +688,7 @@ function renderClientResuxVideo(node, scope, locals, styleScopeId, scopeId) {
   const hasSourceChildren = activeSources.length > 0;
   const styleParts = [];
   if (typeof props.style === "string" && props.style.trim()) {
-    styleParts.push(props.style.trim().replace(/;+\s*$/, ""));
+    styleParts.push(trimClientTrailingSemicolons(props.style.trim()));
   }
   if (props.aspectRatio !== undefined && props.aspectRatio !== null && props.aspectRatio !== false) {
     const aspectValue = String(props.aspectRatio).trim();

@@ -1,0 +1,109 @@
+{
+  "source": "origin/main 743b319",
+  "rows": [
+    {
+      "value": "",
+      "trimmed": ""
+    },
+    {
+      "value": " ",
+      "trimmed": ""
+    },
+    {
+      "value": "   ",
+      "trimmed": ""
+    },
+    {
+      "value": ";",
+      "trimmed": ""
+    },
+    {
+      "value": ";;;",
+      "trimmed": ""
+    },
+    {
+      "value": "; ;",
+      "trimmed": "; "
+    },
+    {
+      "value": "color: red",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red;",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red;;",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red; ",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red;;  ",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red ; ;",
+      "trimmed": "color: red ; "
+    },
+    {
+      "value": ";;;color: red",
+      "trimmed": ";;;color: red"
+    },
+    {
+      "value": ";color: red;;;",
+      "trimmed": ";color: red"
+    },
+    {
+      "value": "color: red;\n",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red;;\t",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red;x",
+      "trimmed": "color: red;x"
+    },
+    {
+      "value": "color: red;;x;",
+      "trimmed": "color: red;;x"
+    },
+    {
+      "value": "a;b;;",
+      "trimmed": "a;b"
+    },
+    {
+      "value": "a;b;; ",
+      "trimmed": "a;b"
+    },
+    {
+      "value": "aspect-ratio: 16/9;;",
+      "trimmed": "aspect-ratio: 16/9"
+    },
+    {
+      "value": ";;; ",
+      "trimmed": ""
+    },
+    {
+      "value": " ;;;",
+      "trimmed": ""
+    },
+    {
+      "value": "color: red ; ; ",
+      "trimmed": "color: red ; "
+    },
+    {
+      "value": "a;;;b",
+      "trimmed": "a;;;b"
+    },
+    {
+      "value": "color: red;\r\n",
+      "trimmed": "color: red"
+    }
+  ]
+}

@@ -42,14 +42,15 @@
 // pattern is not. Linear predicts 10 for a ten-times-larger input, quadratic predicts 100, so
 // the limit sits at 25: a machine ten times slower multiplies both measurements by ten and
 // leaves the ratio untouched. That argument holds for uniform slowdown, which contention is not:
-// at 20 000 characters a run is dominated by the scheduler, at 200 000 by the work. So absolute
-// milliseconds appear only as thresholds that decide whether a measurement is worth judging,
-// never as a verdict: a floor under the small measurement, so a noise-sized denominator is never
-// divided into a real numerator; a trust threshold under the large one, so a few milliseconds of
-// scheduler time cannot be read as growth; and a ceiling that only decides whether to attempt the
-// large measurement at this size or measure the pattern at a smaller pair instead. Each shape is
-// timed several times and the minimum is used, because the scheduler can add time but never
-// subtract it.
+// at 20 000 characters a run is dominated by the scheduler, at 200 000 by the work. So a row fails
+// only when two things are true: the ratio exceeds 25, and the larger measurement exceeds the
+// smaller by at least 10 ms of real time. The second condition is what keeps a few milliseconds of
+// scheduler jitter from reading as growth, and it is also what stops the ratio from being fooled
+// in the other direction, where a tiny denominator caps a genuine quadratic just under the limit.
+// Absolute milliseconds never decide a verdict on their own. A third number, the ceiling, only
+// decides whether to attempt the large measurement at this size or measure the pattern at a
+// smaller pair instead. Each shape is timed several times and the minimum is used, because the
+// scheduler can add time but never subtract it.
 //
 // KNOWN FINDINGS
 // scripts/runtime-regex-baseline.json lists the findings that were already present when this
@@ -95,14 +96,19 @@ const SIZE_LADDER = [
 ];
 const REPEATS = 3;
 const RATIO_LIMIT = 25;
-// A few milliseconds, not a fraction of one. Under contention the small measurement is dominated
-// by the scheduler while the large one is dominated by the work, so a noise-sized denominator
-// divided into a real numerator reads as growth that is not there. Every quadratic pattern known
-// to this repo costs 126 to 430 ms at 20 000 characters, so there is a wide band to sit in.
-const FLOOR_MS = 2;
-// A ratio is only trusted when the larger measurement is big enough to be work rather than
-// scheduling: below this, the row is reported and never fails the job.
-const MIN_TRUSTED_LARGE_MS = 8;
+// Timer noise, nothing more. The floor stops a measurement of a few microseconds being divided
+// into a real millisecond numerator.
+const FLOOR_MS = 0.05;
+// The margin that decides whether a ratio is evidence. A ratio alone can lie in either direction:
+// divide by a floor-capped 2 ms and a genuine quadratic scoring 0.5 ms to 50 ms reads as exactly
+// 25, which is not greater than the limit, so it passes. So a row fails only when the ratio
+// exceeds the limit AND the larger measurement exceeds the smaller by this much in absolute time,
+// which is what separates real growth from a floor artefact or scheduler noise. 10 ms comes from
+// the measurements, not from taste: the worst false-positive growth seen on a saturated two-core
+// box was 3.5 ms, and the smallest growth of any genuinely quadratic pattern this repo has
+// measured is 124 ms, so 10 ms sits about three times above the noise and twelve times below the
+// signal.
+const MIN_GROWTH_MS = 10;
 // Not a verdict. It only stops a measurement that will not finish so the pattern can be measured
 // at a smaller pair, instead of failing on a number a loaded runner can inflate.
 const CEILING_MS = 100;
@@ -227,7 +233,7 @@ function regexLiteralsInLine(source) {
 function measureAtSize(candidate, pair) {
   return new Promise((resolve) => {
     const worker = new Worker(new URL("./runtime-regex-worker.mjs", import.meta.url), {
-      workerData: { body: candidate.body, flags: candidate.flags, small: pair.small, large: pair.large, repeats: REPEATS, floorMs: FLOOR_MS, ceilingMs: CEILING_MS, ratioLimit: RATIO_LIMIT, minTrustedLargeMs: MIN_TRUSTED_LARGE_MS },
+      workerData: { body: candidate.body, flags: candidate.flags, small: pair.small, large: pair.large, repeats: REPEATS, floorMs: FLOOR_MS, ceilingMs: CEILING_MS, ratioLimit: RATIO_LIMIT, minGrowthMs: MIN_GROWTH_MS },
     });
     const rows = [];
     let currentShape = null;

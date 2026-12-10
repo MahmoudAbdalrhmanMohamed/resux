@@ -2,7 +2,7 @@
 // Runs in its own worker so a pattern that never finishes costs one deadline, not the run.
 import { parentPort, workerData } from "node:worker_threads";
 
-const { body, flags, small, large, repeats, floorMs, ceilingMs, minTrustedLargeMs } = workerData;
+const { body, flags, small, large, repeats, floorMs, ceilingMs, minGrowthMs } = workerData;
 
 // Ten times the input is ten times the work for a linear pattern and a hundred for a quadratic
 // one. 25 sits far enough above 10 that a loaded runner cannot reach it by being noisy, and far
@@ -99,23 +99,25 @@ for (const shape of shapesFor(body)) {
   // floor instead of the measurement itself: that understates the growth and never invents one.
   const trustedSmall = Math.max(smallCost, floorMs);
   const ratio = largeCost / trustedSmall;
-  // A ratio is only trusted when the larger measurement is work rather than scheduling. Below the
-  // threshold the row is reported and cannot fail the job, which is what keeps a loaded runner
-  // from turning a few milliseconds of scheduler time into a finding.
-  const trusted = largeCost >= minTrustedLargeMs;
+  // Growth in absolute time, which is the part a scheduler cannot fake and a floor cannot cap. A
+  // row fails only when the ratio exceeds the limit and the larger measurement is this much slower
+  // in real milliseconds; below the margin the row is reported and cannot fail the job.
+  const growth = largeCost - smallCost;
+  const trusted = growth >= minGrowthMs;
   const failed = trusted && ratio > RATIO_LIMIT;
   const row = {
     label: shape.label,
     small: smallCost,
     large: largeCost,
+    growth,
     ratio,
     trusted,
     verdict: failed ? "fail" : "pass",
     reason: failed
-      ? `ratio ${ratio.toFixed(1)} against a limit of ${RATIO_LIMIT}`
+      ? `ratio ${ratio.toFixed(1)} against a limit of ${RATIO_LIMIT}, and ${growth.toFixed(1)}ms slower on the ten-times input`
       : trusted
         ? ""
-        : `the larger measurement is ${largeCost.toFixed(2)}ms, under the ${minTrustedLargeMs}ms needed to trust a ratio`,
+        : `only ${growth.toFixed(2)}ms slower on the ten-times input, under the ${minGrowthMs}ms needed to read a ratio as growth`,
   };
   rows.push(row);
   parentPort.postMessage({ type: "row", row });

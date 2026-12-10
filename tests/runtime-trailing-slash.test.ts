@@ -131,11 +131,22 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
       bigMs,
       `run-at-end 128 000 slashes: ${bigMs.toFixed(3)} ms for ${BATCH} calls`,
     ).toBeLessThan(9_000);
-    // Growth on the shape that does the work. Eight times the input is about eight times the cost for a scan and about
-    // sixty-four for a backtracking pattern, so the bound sits at 20, in the gap between them rather than 0.16% from the
-    // edge of the linear ratio: a 4x step with a bound of 8 crossed on windows-latest at 8.0126x on a single sample.
+    // What catches a true quadratic is not this ratio. It is the correctness assertions at the top of this test and
+    // then the absolute bounds above: a per-character copy quadratic does not finish a single call at 16 000 characters,
+    // so it never reaches the timing block, and a rope-slice lookalike (`result = result.slice(0, -1)` per trailing
+    // slash) is linear in practice because V8 makes the repeated slice a rope.
+    //
+    // This ratio is for the other failure mode: one noisy sample on a slow or contended runner. Eight times the input is
+    // about eight times the cost for a scan and about sixty-four for a backtracking pattern, so 20 sits in that gap
+    // rather than 0.16% from the edge of the linear ratio, where a 4x step with a bound of 8 crossed on windows-latest
+    // at 8.0126x. The same 4x step measured 2.95x to 3.98x idle and 10.62x under four CPU hogs.
+    const growth = bigMs / Math.max(smallMs, 0.05);
+    // Printed on every run, so a red run carries the two times and the ratio instead of only the assertion.
+    console.log(
+      `trailing-slash growth (server): 16k=${smallMs.toFixed(3)}ms 128k=${bigMs.toFixed(3)}ms ratio=${growth.toFixed(2)}x`,
+    );
     expect(
-      bigMs / Math.max(smallMs, 0.05),
+      growth,
       `run-at-end 16k=${smallMs.toFixed(3)}ms 128k=${bigMs.toFixed(3)}ms`,
     ).toBeLessThan(20);
   }, 60_000);
@@ -214,9 +225,15 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
       entry.bigMs,
       `run-at-end 128 000 slashes: ${entry.bigMs.toFixed(3)} ms for 200 calls`,
     ).toBeLessThan(9_000);
-    // Eight times the input: about 8x for a scan, about 64x for a backtracking pattern, bound at 20. See the server test.
+    // Eight times the input: about 8x for a scan, about 64x for a backtracking pattern, bound at 20. The ratio is a
+    // noise-excursion detector, not a quadratic detector; the absolute bounds and the correctness assertions above
+    // catch a real quadratic first. See the server test for the measurements behind that.
+    const growth = entry.bigMs / Math.max(entry.smallMs, 0.05);
+    console.log(
+      `trailing-slash growth (client): 16k=${entry.smallMs.toFixed(3)}ms 128k=${entry.bigMs.toFixed(3)}ms ratio=${growth.toFixed(2)}x`,
+    );
     expect(
-      entry.bigMs / Math.max(entry.smallMs, 0.05),
+      growth,
       `run-at-end 16k=${entry.smallMs.toFixed(3)}ms 128k=${entry.bigMs.toFixed(3)}ms`,
     ).toBeLessThan(20);
   }, 60_000);

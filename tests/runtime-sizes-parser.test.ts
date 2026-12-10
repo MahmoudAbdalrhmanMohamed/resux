@@ -1,120 +1,23 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { defineComponent, renderApp } from "resuxjs/runtime";
 
 /**
- * The `sizes` parser is checked for output identity against the regex implementation it replaced, then for cost.
+ * Output identity for the `sizes` parser, then its cost.
  *
- * `referenceCandidates` below is the old pipeline verbatim: `/([0-9]*\.?[0-9]+)\s*(px|vw)\b/g` per descriptor, last
- * match wins, `vw` expanded over the runtime's viewport widths, then the same normalize step the runtime applies.
+ * `tests/fixtures/sizes-candidates.json` is a frozen table generated from the implementation on main before this
+ * change (origin/main 19aab7f): every value was rendered through `renderApp` and the `Nw` descriptors read back out of
+ * the srcset. It is data, not a second copy of the parser. The obvious oracle, the old regex pipeline run verbatim in
+ * this file, would have put the backtracking pattern back into a scanned file: SonarCloud scans tests in this repo and
+ * already reports S1523 and S4036 in test files, so a copy here would raise a fresh S8786 on new code and keep the
+ * reliability gate red right after this change removed the last one from src.
  */
 
-const RESPONSIVE_VIEWPORT_WIDTHS = [320, 640, 768, 1024, 1280, 1536, 1920, 2560];
+type Row = { sizes: string; widths: number[] };
 
-function referenceCandidates(sizes: string): number[] {
-  const descriptors = sizes
-    .split(",")
-    .map((entry) => entry.trim().toLowerCase())
-    .filter(Boolean);
-  const baseWidths: number[] = [];
-  for (const descriptor of descriptors) {
-    const match = [...descriptor.matchAll(/([0-9]*\.?[0-9]+)\s*(px|vw)\b/g)].pop();
-    if (!match) {
-      continue;
-    }
-    const value = Number(match[1]);
-    if (!Number.isFinite(value) || value <= 0) {
-      continue;
-    }
-    if (match[2] === "px") {
-      baseWidths.push(Math.round(value));
-      continue;
-    }
-    for (const viewportWidth of RESPONSIVE_VIEWPORT_WIDTHS) {
-      baseWidths.push(Math.round((viewportWidth * value) / 100));
-    }
-  }
-  const normalized = [...new Set(baseWidths
-    .map((entry) => Number(entry))
-    .filter((entry) => Number.isFinite(entry) && entry > 0)
-    .map((entry) => Math.min(8192, Math.max(1, Math.round(entry)))))].sort((left, right) => left - right);
-  const compacted: number[] = [];
-  for (const width of normalized) {
-    const previous = compacted[compacted.length - 1];
-    if (previous === undefined || width - previous >= 24) {
-      compacted.push(width);
-    }
-  }
-  return compacted;
-}
-
-const digits = (count: number) => "1".repeat(count);
-
-// Well-formed values in the shape the deployment guide and the component docs describe, the shapes the runtime
-// accepted before, and the malformed shapes that made the old pattern backtrack. The digit runs stop at 250 here
-// because the reference below is the slow implementation; the 4000-digit case is measured on its own in the second
-// test, where the reference is not run.
-const corpus: string[] = [
-  "",
-  " ",
-  ",",
-  "px",
-  "vw",
-  "100vw",
-  "100 px",
-  "100\tpx",
-  "100\npx",
-  "100\u00a0px",
-  "100\t\tvw",
-  "100 vw",
-  ".5px",
-  "0.5px",
-  "1px",
-  "12px",
-  "23px",
-  "24px",
-  "1.5px",
-  "12.34px",
-  "1.5vw",
-  "0.0001vw",
-  "(min-width: 1280px) 960px, 100vw",
-  "(min-width: 768px) 50vw, (min-width: 1024px) 33vw, 100vw",
-  "calc(100vw - 20px)",
-  "100px 200px",
-  "100px, 200px",
-  "100vw 200px 300vw",
-  "100PX",
-  "100VW",
-  "12pX",
-  "1e3px",
-  "1.2.3px",
-  "12.34.56px",
-  "1.5.6.7.8px",
-  "....px",
-  "abc12px",
-  "12pxabc",
-  "12px_abc",
-  "12px-abc",
-  "0px",
-  "-5px",
-  "999999px",
-  "10000px",
-  "1000000vw",
-  "1px, 24px",
-  "10vw, 20vw",
-  "1.5px 2.5px",
-  "12  px",
-  "\t12px",
-  "12px,",
-  ",12px",
-  "1,2,3,4,5",
-  "\uff11\uff12px",
-  "100px" + digits(300),
-  digits(300) + " 100px",
-  digits(250),
-  digits(250) + "x",
-  digits(250) + " v",
-  digits(250) + "px",
-];
+const table = JSON.parse(
+  readFileSync(new URL("./fixtures/sizes-candidates.json", import.meta.url), "utf8"),
+) as { source: string; rows: Row[] };
 
 function pageWithSizes(sizes: string) {
   return defineComponent({
@@ -143,7 +46,7 @@ function pageWithSizes(sizes: string) {
   });
 }
 
-const renderSizes = async (sizes: string) => {
+const renderSizes = async (sizes: string): Promise<string> => {
   const result = await renderApp({
     page: pageWithSizes(sizes),
     route: { path: "/sizes", params: {}, query: {} },
@@ -161,17 +64,16 @@ function renderedWidths(html: string): number[] {
 }
 
 describe("the sizes parser matches what the regex matched", () => {
-  it(`returns the same width candidates for all ${corpus.length} corpus entries`, async () => {
-    for (const sizes of corpus) {
-      // An empty or whitespace-only value never reaches the parser: the runtime treats it as no sizes at all.
-      const expected = sizes.trim() ? referenceCandidates(sizes) : [];
-      const actual = renderedWidths(await renderSizes(sizes));
-      expect(actual, `sizes=${JSON.stringify(sizes.slice(0, 40))}`).toEqual(expected);
+  it(`returns the same width candidates for all ${table.rows.length} frozen cases`, async () => {
+    expect(table.rows.length).toBeGreaterThan(50);
+    for (const row of table.rows) {
+      const actual = renderedWidths(await renderSizes(row.sizes));
+      expect(actual, `sizes=${JSON.stringify(row.sizes.slice(0, 40))}`).toEqual(row.widths);
     }
   }, 120_000);
 
   it("renders a 4000-digit sizes value without backtracking", async () => {
-    const sizes = digits(4000);
+    const sizes = "1".repeat(4000);
     const started = performance.now();
     const html = await renderSizes(sizes);
     const elapsed = performance.now() - started;

@@ -4,6 +4,49 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [1.10.2] - 2026-12-10
+
+### Fixed
+
+- halal: a deployment now reads its policy from the compiled config its own build shipped, found from the framework module's own location. Before, a deployed site has no `resux.config`, so the request-body guard and the response scanner fell back to the framework defaults instead of the policy the project declared: a category the project had hardened to a hard block was scanned at the default review level. A `resux.halal.config` file or a `resux.config` in the working directory can no longer change the policy a deployed site enforces, and a dedicated halal file is folded into the compiled config at build time, including for a project with no main config.
+- halal: a build output whose compiled config is missing or unreadable refuses with `halal_config_error` naming the path, instead of falling back to the defaults. The guard checks the copy the deployment actually reads, so a `minify: true` build in the project's own `nitro.config.ts`, which drops the raw config chunk from the deployment, now fails the build and names the missing file rather than shipping a site that refuses every request.
+- halal: a runtime policy that cannot load now returns the framework's 451 refusal with reason `halal_config_error`, instead of throwing a configuration error into every page render and server-handler response, which surfaced as a 500.
+- halal: a project whose config cannot be loaded is no longer scanned on the defaults. The loader caught every failure and returned an empty config, so a project that had hardened a category to a hard block was blocked with its config loaded and passed with it unloadable. It now throws and the guards refuse. A project with no config file at all still gets the defaults.
+- compiler: a member read on a ref returned by a composable, as in `{{ user.name }}` where `user` comes from a composable, now reads through the ref instead of off the ref object.
+- compiler: a text interpolation that is one bare name off a setup local the compiler cannot classify now goes through `unref`, so `{{ title }}` on a composable-returned ref prints the value instead of `[object Object]`. Plain objects, inline factory locals, template locals, props and imports keep their plain read.
+- runtime: the `sizes` attribute is parsed with a linear scan instead of a pattern that backtracked on the input the browser hands over. Both runtimes carry the change.
+- snapshot: the ownership check reads the page's tags by scanning them instead of guessing at their shape, so markup in the document can no longer silence it. The page payload is read from the last script that carries its id.
+- cli: `resux start` no longer rewrites the halal guard on every start when the guard already matches.
+- quality: all thirteen sorts Sonar flagged now state their comparator.
+- compiler: a directive value that is a bare template name now reads through the ref it resolves to. Before, `v-if="open"` or `v-show="open"` on a ref returned by a composable read the ref object rather than its value, and a `v-for` alias named `unref` collided with the helper the compiler injects into every component's expression closure, so the key and the text rendered the helper's own source. The compiler now excludes its injected `unref` only when the template did not declare that name, so a v-for alias called `unref` keeps its own binding.
+
+### Changed
+
+- docker: the container runs as the `node` user, and the generated Dockerfile ships in the template. The secret mount stays optional, the app root is owned by that user, and both secret cases are documented.
+
+### Performance
+
+- core: the trailing-slash trim is a backward scan instead of a pattern that was quadratic in the length of the run. The client router runs it on `location.pathname`, which the browser hands over raw. The same helper replaces the separator and dot trims, in all three client copies and on the server.
+- runtime: the style attribute's trailing semicolons are trimmed with a backward scan in both the server render and the client copy. One call with a run followed by a failing character cost 1.07 ms at 1 000 semicolons and 69.62 ms at 8 000.
+- runtime: the whitespace tail is trimmed with a scan in both runtimes.
+- media: the lazy media chunk trims its style semicolons with a scan. The audit measured 5.14 ms to 81.66 ms going from 4 000 to 16 000 semicolons.
+- ci: the runtime-regex check now loads every source the browser is served, not only `getClientRuntimeSource()`, so 82 911 bytes of shipped client code that went unanalysed is covered, and the baseline is keyed by source label so an entry for one chunk cannot silence a finding in another. The build fails on a super-linear pattern in any of them.
+
+### Tests
+
+- halal: the shipped-config resolution, the deployed-copy guard, the refusal for a missing or unreadable config, the minified-chunk parser, and a real `minify: true` build that must fail naming the deployment copy.
+- halal: the runtime policy cache reset is pinned in both scanners.
+- compiler: the composable-ref member read and the bare interpolation, each with the mutation it catches.
+- resume: the at-load negative case blocks `DOMContentLoaded` at capture, the refresh guard is pinned above the 1488 write, and a server child whose props differ only in key order is adopted.
+- islands: the attribute boundary at an island, and a snapshot inside one.
+- browser: the component browser checks moved out of `/tmp` and into the repo.
+- compiler: the template-reference harness now supplies the `unref` the compiler writes into an expression through the scope map it already builds, so a directive fixture evaluates the same way the setup destructure does. The harness still evaluates compiled expressions with `new Function`, as it always has.
+- runtime: the growth assertions judge growth on a step with a bound in the gap instead of a cold millisecond, and the sizes parser is covered against a frozen table at other densities and a width.
+
+### Notes
+
+- A deployed site that was built before this release still carries its policy only if the build shipped it. Rebuild with 1.10.2 and check the build output for the compiled config; a build that cannot ship the policy now fails instead of deploying a site that scans on defaults.
+
 ## [1.10.1] - 2026-12-09
 
 ### Fixed

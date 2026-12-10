@@ -156,5 +156,15 @@ describe("the client family compares props with the same form on both sides", ()
       source.includes("updateClientChildProps({ id: childId, meta: { component, tag: patch.tag, propsJson: stableChildJson(record.props) } }"),
       "the 1488 refresh no longer targets a throwaway meta object: it would store a stable form where the plain compare reads",
     ).toBe(true);
+    // The refresh's own guard, one line above the call it feeds: it compares the stored props with the stable form
+    // of the incoming ones, so a child whose props arrive in another key order is left alone. This is the site the
+    // behavioural tests cannot reach. A stable-versus-plain mismatch here does not drop a node or lose state, it
+    // makes every refresh re-render the child with the values it already had, and the DOM, the node identity and
+    // the scope state are identical either way. Seeing it would need a template expression with a side effect,
+    // which is not something the framework promises, so it is pinned here instead.
+    expect(
+      source.includes("if (stableChildJson(record.props) === nextJson) return;"),
+      "the refresh guard no longer compares the stored props with the stable form of the incoming ones",
+    ).toBe(true);
   });
 });

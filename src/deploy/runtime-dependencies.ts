@@ -4,6 +4,17 @@ import path from "node:path";
 import ts from "typescript";
 import { pathExists, readJsonRecord } from "./common.js";
 
+/**
+ * Code-unit order, written out instead of left implicit. The default array sort compares strings by code unit too, so
+ * this preserves every current ordering exactly; it is explicit so the intent sits in the code, and it is not
+ * `localeCompare`, because that would make generated output and cache keys depend on the host's ICU data.
+ */
+const compareStrings = (a: string, b: string): number => {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
+};
+
 interface PackageRecord extends Record<string, unknown> {
   name?: unknown;
   dependencies?: unknown;
@@ -127,7 +138,7 @@ export async function collectServerRuntimeDependencyNames(
     }
   }
 
-  return [...dependencyNames].sort();
+  return [...dependencyNames].sort(compareStrings);
 }
 
 function collectStaticModuleSpecifiers(sourceFile: ts.SourceFile): string[] {

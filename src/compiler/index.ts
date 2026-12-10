@@ -41,6 +41,17 @@ import {
   type TemplateNode,
 } from "../runtime/index.js";
 
+/**
+ * Code-unit order, written out instead of left implicit. The default array sort compares strings by code unit too, so
+ * this preserves every current ordering exactly; it is explicit so the intent sits in the code, and it is not
+ * `localeCompare`, because that would make generated output and cache keys depend on the host's ICU data.
+ */
+const compareStrings = (a: string, b: string): number => {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
+};
+
 export interface CompileErrorLocation {
   file: string;
   line: number;
@@ -6279,7 +6290,7 @@ async function discoverVueFiles(dir: string): Promise<string[]> {
       }
     }
 
-    return files.sort();
+    return files.sort(compareStrings);
   } catch {
     return [];
   }
@@ -6429,7 +6440,7 @@ function collectNamedExportsFromSource(file: string, source: string): string[] {
       }
     }
   }
-  return [...names].sort();
+  return [...names].sort(compareStrings);
 }
 
 function isStatementExported(statement: ts.Statement): boolean {
@@ -6555,7 +6566,7 @@ function buildRuntimeArtifacts(input: RuntimeArtifactsInput): RuntimeArtifacts {
       componentMap.set(basename, component);
     }
   }
-  const componentNames = unique([...componentMap.keys()].filter(Boolean)).sort();
+  const componentNames = unique([...componentMap.keys()].filter(Boolean)).sort(compareStrings);
   const imports = dedupeImports([...BUILTIN_AUTO_IMPORTS, ...input.contributions.imports]);
   const importsSignatures = imports
     .map((entry) => `${entry.name}${entry.as ? ` as ${entry.as}` : ""} from ${entry.from}`)
@@ -7181,14 +7192,14 @@ async function analyzePackageUsage(
     }
     output.push({
       name,
-      specifiers: [...usage.specifiers].sort(),
-      files: [...usage.files].sort(),
-      modes: [...usage.modes].sort(),
+      specifiers: [...usage.specifiers].sort(compareStrings),
+      files: [...usage.files].sort(compareStrings),
+      modes: [...usage.modes].sort(compareStrings),
       dynamic: usage.dynamic,
-      cssImports: [...usage.cssImports].sort(),
+      cssImports: [...usage.cssImports].sort(compareStrings),
       missing,
       declaredMode: usage.declaredMode,
-      warnings: [...usage.warnings].sort(),
+      warnings: [...usage.warnings].sort(compareStrings),
     });
   }
 

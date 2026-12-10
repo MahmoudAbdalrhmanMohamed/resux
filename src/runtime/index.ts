@@ -101,6 +101,17 @@ import { normalizeRequestHeaders } from "./request-headers.js";
 export { useViewTransition } from "./view-transitions/index.js";
 export type { ResuxViewTransition, ResuxViewTransitionOptions } from "./view-transitions/index.js";
 
+/**
+ * Code-unit order, written out instead of left implicit. The default array sort compares strings by code unit too, so
+ * this preserves every current ordering exactly; it is explicit so the intent sits in the code, and it is not
+ * `localeCompare`, because that would make generated output and cache keys depend on the host's ICU data.
+ */
+const compareStrings = (a: string, b: string): number => {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
+};
+
 export interface AsyncDataError {
   name: string;
   message: string;
@@ -1313,7 +1324,7 @@ function normalizePackageCssInput(css?: string[] | string): string[] {
 }
 
 function packageCacheKey(name: string, options: ResuxLazyPackageOptions): string {
-  const css = normalizePackageCssInput(options.css).sort().join(",");
+  const css = normalizePackageCssInput(options.css).sort(compareStrings).join(",");
   const exportName = options.exportName ?? "";
   const mode = normalizePackageMode(options.mode, options.clientOnly === true ? "clientOnly" : "ssr");
   const preferDefault = options.preferDefault === false ? "0" : "1";
@@ -4411,7 +4422,7 @@ function createImageTransformSignature(
   }
   const extraKeys = Object.keys(modifiers)
     .filter((key) => !["width", "height", "quality", "fit", "format", "cache"].includes(key))
-    .sort();
+    .sort(compareStrings);
   for (const key of extraKeys) {
     const value = modifiers[key];
     if (value === undefined || value === null || value === false) {

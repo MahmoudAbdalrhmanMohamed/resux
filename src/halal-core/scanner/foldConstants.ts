@@ -61,7 +61,11 @@ const STRING_METHODS = new Set([
  * plain literals (the scanner already reads those). Never throws; returns [] on any
  * parse or budget problem.
  */
-export function foldDerivedStrings(file: string, text: string): string[] {
+export function foldDerivedStrings(
+  file: string,
+  text: string,
+  onAnalyzerFailure?: (message: string) => void,
+): string[] {
   try {
     const extension = file.slice(file.lastIndexOf(".")).toLowerCase();
     if (text.length > MAX_SOURCE_CHARS) {
@@ -73,10 +77,24 @@ export function foldDerivedStrings(file: string, text: string): string[] {
     if (SFC_EXTENSIONS.has(extension)) {
       return foldSfc(text, extension);
     }
-  } catch {
-    // A scan helper must never break the scan itself.
+  } catch (error) {
+    // A file the folder cannot analyze is a file whose assembled strings are unseen. That is never clean: it is
+    // reported for review when the caller takes findings, and the scan refuses when there is nowhere to report it.
+    const message = `the string expressions could not be analyzed (${describeError(error)})`;
+    if (onAnalyzerFailure) {
+      onAnalyzerFailure(message);
+      return [];
+    }
+    throw new Error(
+      `[resux-halal-core] Cannot scan ${file}: ${message}. `
+      + "Halal Core does not skip a file it cannot analyze, because a string built at run time would go unseen.",
+    );
   }
   return [];
+}
+
+function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function foldSfc(text: string, extension: string): string[] {

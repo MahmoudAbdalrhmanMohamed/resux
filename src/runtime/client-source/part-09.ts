@@ -1229,7 +1229,7 @@ function injectAttrsIntoHtml(html, attrs) {
     const value = eq < 0 ? "" : attr.slice(eq + 2, attr.length - 1);
     const existing = new RegExp("\\s" + name.replace(/[^\w-]/g, "\\$&") + '="([^"]*)"').exec(open);
     if (existing && (name === "class" || name === "style")) {
-      const joined = name === "style" ? existing[1].replace(/;?\s*$/, "") + ";" + value : existing[1] + " " + value;
+      const joined = name === "style" ? trimClientTrailingSemicolonAndSpace(existing[1]) + ";" + value : existing[1] + " " + value;
       open = open.replace(existing[0], " " + name + '="' + joined + '"');
     } else if (existing && (name === "id" || name.startsWith("aria-") || (name.startsWith("data-") && !name.startsWith("data-rx-")))) {
       open = open.replace(existing[0], " " + attr);

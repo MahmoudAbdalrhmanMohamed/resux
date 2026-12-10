@@ -6074,6 +6074,13 @@ function trimRuntimeTrailingSemicolons(value: string): string {
   return end === value.length ? value : value.slice(0, end);
 }
 
+// Same result as the old end-anchored optional-semicolon pattern: trimEnd strips exactly the set \s matched.
+function trimRuntimeTrailingSemicolonAndSpace(value: string): string {
+  const trimmed = value.trimEnd();
+  const end = trimmed.length > 0 && trimmed.charCodeAt(trimmed.length - 1) === 59 ? trimmed.length - 1 : trimmed.length;
+  return end === value.length ? value : trimmed.slice(0, end);
+}
+
 function renderResuxVideo(
   node: ElementTemplateNode,
   context: RenderTemplateContext,
@@ -10210,7 +10217,7 @@ function applyRootAttributes(html: string, attrs: string[]): string {
     const existing = merge ? new RegExp(`\\s${merge[1]}="([^"]*)"`).exec(open) : null;
     if (merge && existing) {
       const joined = merge[1] === "style"
-        ? `${existing[1].replace(/;?\s*$/, "")};${merge[2]}`
+        ? `${trimRuntimeTrailingSemicolonAndSpace(existing[1])};${merge[2]}`
         : `${existing[1]} ${merge[2]}`;
       open = open.replace(existing[0], ` ${merge[1]}="${joined}"`);
     } else if (!merge && new RegExp(`\\s${attr.split("=")[0]}=`).test(open) && /^(id|aria-|data-)/.test(attr) && !attr.startsWith("data-rx-")) {

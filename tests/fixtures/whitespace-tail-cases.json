@@ -1,0 +1,610 @@
+{
+  "source": "origin/main at f0863246ab18c398e24b964d7b92298c6a6273ec, computed with the old /;?\\s*$/ pattern",
+  "alphabet": [
+    "U+0009",
+    "U+000B",
+    "U+000C",
+    "U+000D",
+    "U+000A",
+    "U+0020",
+    "U+00A0",
+    "U+1680",
+    "U+2000",
+    "U+2005",
+    "U+200A",
+    "U+2028",
+    "U+2029",
+    "U+202F",
+    "U+205F",
+    "U+3000",
+    "U+FEFF",
+    "U+200B",
+    "U+180E"
+  ],
+  "rows": [
+    {
+      "value": "color: red\t\t\t",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red;\t\t\t",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red\t\t\t;",
+      "trimmed": "color: red\t\t\t"
+    },
+    {
+      "value": "color: red;\t;\t",
+      "trimmed": "color: red;\t"
+    },
+    {
+      "value": "color: red\t;\t\t\t",
+      "trimmed": "color: red\t"
+    },
+    {
+      "value": "color: red\t\t\tx",
+      "trimmed": "color: red\t\t\tx"
+    },
+    {
+      "value": "color: red\tx\t",
+      "trimmed": "color: red\tx"
+    },
+    {
+      "value": "color: red\u000b\u000b\u000b",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red;\u000b\u000b\u000b",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red\u000b\u000b\u000b;",
+      "trimmed": "color: red\u000b\u000b\u000b"
+    },
+    {
+      "value": "color: red;\u000b;\u000b",
+      "trimmed": "color: red;\u000b"
+    },
+    {
+      "value": "color: red\u000b;\u000b\u000b\u000b",
+      "trimmed": "color: red\u000b"
+    },
+    {
+      "value": "color: red\u000b\u000b\u000bx",
+      "trimmed": "color: red\u000b\u000b\u000bx"
+    },
+    {
+      "value": "color: red\u000bx\u000b",
+      "trimmed": "color: red\u000bx"
+    },
+    {
+      "value": "color: red\f\f\f",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red;\f\f\f",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red\f\f\f;",
+      "trimmed": "color: red\f\f\f"
+    },
+    {
+      "value": "color: red;\f;\f",
+      "trimmed": "color: red;\f"
+    },
+    {
+      "value": "color: red\f;\f\f\f",
+      "trimmed": "color: red\f"
+    },
+    {
+      "value": "color: red\f\f\fx",
+      "trimmed": "color: red\f\f\fx"
+    },
+    {
+      "value": "color: red\fx\f",
+      "trimmed": "color: red\fx"
+    },
+    {
+      "value": "color: red\r\r\r",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red;\r\r\r",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red\r\r\r;",
+      "trimmed": "color: red\r\r\r"
+    },
+    {
+      "value": "color: red;\r;\r",
+      "trimmed": "color: red;\r"
+    },
+    {
+      "value": "color: red\r;\r\r\r",
+      "trimmed": "color: red\r"
+    },
+    {
+      "value": "color: red\r\r\rx",
+      "trimmed": "color: red\r\r\rx"
+    },
+    {
+      "value": "color: red\rx\r",
+      "trimmed": "color: red\rx"
+    },
+    {
+      "value": "color: red\n\n\n",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red;\n\n\n",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red\n\n\n;",
+      "trimmed": "color: red\n\n\n"
+    },
+    {
+      "value": "color: red;\n;\n",
+      "trimmed": "color: red;\n"
+    },
+    {
+      "value": "color: red\n;\n\n\n",
+      "trimmed": "color: red\n"
+    },
+    {
+      "value": "color: red\n\n\nx",
+      "trimmed": "color: red\n\n\nx"
+    },
+    {
+      "value": "color: red\nx\n",
+      "trimmed": "color: red\nx"
+    },
+    {
+      "value": "color: red   ",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red;   ",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red   ;",
+      "trimmed": "color: red   "
+    },
+    {
+      "value": "color: red; ; ",
+      "trimmed": "color: red; "
+    },
+    {
+      "value": "color: red ;   ",
+      "trimmed": "color: red "
+    },
+    {
+      "value": "color: red   x",
+      "trimmed": "color: red   x"
+    },
+    {
+      "value": "color: red x ",
+      "trimmed": "color: red x"
+    },
+    {
+      "value": "color: red   ",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red;   ",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red   ;",
+      "trimmed": "color: red   "
+    },
+    {
+      "value": "color: red; ; ",
+      "trimmed": "color: red; "
+    },
+    {
+      "value": "color: red ;   ",
+      "trimmed": "color: red "
+    },
+    {
+      "value": "color: red   x",
+      "trimmed": "color: red   x"
+    },
+    {
+      "value": "color: red x ",
+      "trimmed": "color: red x"
+    },
+    {
+      "value": "color: red   ",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red;   ",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red   ;",
+      "trimmed": "color: red   "
+    },
+    {
+      "value": "color: red; ; ",
+      "trimmed": "color: red; "
+    },
+    {
+      "value": "color: red ;   ",
+      "trimmed": "color: red "
+    },
+    {
+      "value": "color: red   x",
+      "trimmed": "color: red   x"
+    },
+    {
+      "value": "color: red x ",
+      "trimmed": "color: red x"
+    },
+    {
+      "value": "color: red   ",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red;   ",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red   ;",
+      "trimmed": "color: red   "
+    },
+    {
+      "value": "color: red; ; ",
+      "trimmed": "color: red; "
+    },
+    {
+      "value": "color: red ;   ",
+      "trimmed": "color: red "
+    },
+    {
+      "value": "color: red   x",
+      "trimmed": "color: red   x"
+    },
+    {
+      "value": "color: red x ",
+      "trimmed": "color: red x"
+    },
+    {
+      "value": "color: red   ",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red;   ",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red   ;",
+      "trimmed": "color: red   "
+    },
+    {
+      "value": "color: red; ; ",
+      "trimmed": "color: red; "
+    },
+    {
+      "value": "color: red ;   ",
+      "trimmed": "color: red "
+    },
+    {
+      "value": "color: red   x",
+      "trimmed": "color: red   x"
+    },
+    {
+      "value": "color: red x ",
+      "trimmed": "color: red x"
+    },
+    {
+      "value": "color: red   ",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red;   ",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red   ;",
+      "trimmed": "color: red   "
+    },
+    {
+      "value": "color: red; ; ",
+      "trimmed": "color: red; "
+    },
+    {
+      "value": "color: red ;   ",
+      "trimmed": "color: red "
+    },
+    {
+      "value": "color: red   x",
+      "trimmed": "color: red   x"
+    },
+    {
+      "value": "color: red x ",
+      "trimmed": "color: red x"
+    },
+    {
+      "value": "color: red   ",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red;   ",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red   ;",
+      "trimmed": "color: red   "
+    },
+    {
+      "value": "color: red; ; ",
+      "trimmed": "color: red; "
+    },
+    {
+      "value": "color: red ;   ",
+      "trimmed": "color: red "
+    },
+    {
+      "value": "color: red   x",
+      "trimmed": "color: red   x"
+    },
+    {
+      "value": "color: red x ",
+      "trimmed": "color: red x"
+    },
+    {
+      "value": "color: red   ",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red;   ",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red   ;",
+      "trimmed": "color: red   "
+    },
+    {
+      "value": "color: red; ; ",
+      "trimmed": "color: red; "
+    },
+    {
+      "value": "color: red ;   ",
+      "trimmed": "color: red "
+    },
+    {
+      "value": "color: red   x",
+      "trimmed": "color: red   x"
+    },
+    {
+      "value": "color: red x ",
+      "trimmed": "color: red x"
+    },
+    {
+      "value": "color: red   ",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red;   ",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red   ;",
+      "trimmed": "color: red   "
+    },
+    {
+      "value": "color: red; ; ",
+      "trimmed": "color: red; "
+    },
+    {
+      "value": "color: red ;   ",
+      "trimmed": "color: red "
+    },
+    {
+      "value": "color: red   x",
+      "trimmed": "color: red   x"
+    },
+    {
+      "value": "color: red x ",
+      "trimmed": "color: red x"
+    },
+    {
+      "value": "color: red   ",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red;   ",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red   ;",
+      "trimmed": "color: red   "
+    },
+    {
+      "value": "color: red; ; ",
+      "trimmed": "color: red; "
+    },
+    {
+      "value": "color: red ;   ",
+      "trimmed": "color: red "
+    },
+    {
+      "value": "color: red   x",
+      "trimmed": "color: red   x"
+    },
+    {
+      "value": "color: red x ",
+      "trimmed": "color: red x"
+    },
+    {
+      "value": "color: red　　　",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red;　　　",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red　　　;",
+      "trimmed": "color: red　　　"
+    },
+    {
+      "value": "color: red;　;　",
+      "trimmed": "color: red;　"
+    },
+    {
+      "value": "color: red　;　　　",
+      "trimmed": "color: red　"
+    },
+    {
+      "value": "color: red　　　x",
+      "trimmed": "color: red　　　x"
+    },
+    {
+      "value": "color: red　x　",
+      "trimmed": "color: red　x"
+    },
+    {
+      "value": "color: red﻿﻿﻿",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red;﻿﻿﻿",
+      "trimmed": "color: red"
+    },
+    {
+      "value": "color: red﻿﻿﻿;",
+      "trimmed": "color: red﻿﻿﻿"
+    },
+    {
+      "value": "color: red;﻿;﻿",
+      "trimmed": "color: red;﻿"
+    },
+    {
+      "value": "color: red﻿;﻿﻿﻿",
+      "trimmed": "color: red﻿"
+    },
+    {
+      "value": "color: red﻿﻿﻿x",
+      "trimmed": "color: red﻿﻿﻿x"
+    },
+    {
+      "value": "color: red﻿x﻿",
+      "trimmed": "color: red﻿x"
+    },
+    {
+      "value": "color: red​​​",
+      "trimmed": "color: red​​​"
+    },
+    {
+      "value": "color: red;​​​",
+      "trimmed": "color: red;​​​"
+    },
+    {
+      "value": "color: red​​​;",
+      "trimmed": "color: red​​​"
+    },
+    {
+      "value": "color: red;​;​",
+      "trimmed": "color: red;​;​"
+    },
+    {
+      "value": "color: red​;​​​",
+      "trimmed": "color: red​;​​​"
+    },
+    {
+      "value": "color: red​​​x",
+      "trimmed": "color: red​​​x"
+    },
+    {
+      "value": "color: red​x​",
+      "trimmed": "color: red​x​"
+    },
+    {
+      "value": "color: red᠎᠎᠎",
+      "trimmed": "color: red᠎᠎᠎"
+    },
+    {
+      "value": "color: red;᠎᠎᠎",
+      "trimmed": "color: red;᠎᠎᠎"
+    },
+    {
+      "value": "color: red᠎᠎᠎;",
+      "trimmed": "color: red᠎᠎᠎"
+    },
+    {
+      "value": "color: red;᠎;᠎",
+      "trimmed": "color: red;᠎;᠎"
+    },
+    {
+      "value": "color: red᠎;᠎᠎᠎",
+      "trimmed": "color: red᠎;᠎᠎᠎"
+    },
+    {
+      "value": "color: red᠎᠎᠎x",
+      "trimmed": "color: red᠎᠎᠎x"
+    },
+    {
+      "value": "color: red᠎x᠎",
+      "trimmed": "color: red᠎x᠎"
+    },
+    {
+      "value": "",
+      "trimmed": ""
+    },
+    {
+      "value": " ",
+      "trimmed": ""
+    },
+    {
+      "value": ";",
+      "trimmed": ""
+    },
+    {
+      "value": ";;;",
+      "trimmed": ";;"
+    },
+    {
+      "value": "  　",
+      "trimmed": ""
+    },
+    {
+      "value": "　 ;",
+      "trimmed": "　 "
+    },
+    {
+      "value": ";   ; 　 ",
+      "trimmed": ";   "
+    },
+    {
+      "value": "color: red; ;",
+      "trimmed": "color: red; "
+    },
+    {
+      "value": "color: red;​",
+      "trimmed": "color: red;​"
+    },
+    {
+      "value": "color: red;᠎",
+      "trimmed": "color: red;᠎"
+    },
+    {
+      "value": "color: red​;",
+      "trimmed": "color: red​"
+    },
+    {
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  ;",
+      "trimmed": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  "
+    },
+    {
+      "value": "color:red;background:blue;　　",
+      "trimmed": "color:red;background:blue"
+    }
+  ]
+}

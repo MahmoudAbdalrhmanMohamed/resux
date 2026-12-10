@@ -255,10 +255,21 @@ function scanEntry(realDirectory: string, file: string, context: ScanContext): v
     context.results.push({ file: relativePath, text: chunk });
   }
   // Words the code builds at run time from literals ("ca" + "sino", atob("...")).
+  // A file an analyzer cannot read is not clean: it becomes a review finding naming the file, the same as a construct
+  // the scanner cannot compute. With nowhere to record it, the analyzer refuses instead of passing the file.
+  const analyzerFailure = context.dynamicFindings
+    ? (message: string): void => {
+      context.dynamicFindings?.push({
+        file: relativePath,
+        construct: "source the analyzer could not read",
+        snippet: message,
+      });
+    }
+    : undefined;
   if (context.dynamicFindings) {
-    context.dynamicFindings.push(...findDynamicConstructs(file, text));
+    context.dynamicFindings.push(...findDynamicConstructs(file, text, analyzerFailure));
   }
-  const derived = foldDerivedStrings(file, text);
+  const derived = foldDerivedStrings(file, text, analyzerFailure);
   if (derived.length > 0) {
     for (const chunk of splitIntoChunks(derived.join("\n"))) {
       context.results.push({ file: relativePath, text: chunk });

@@ -85,6 +85,13 @@ import {
   type HalalResponseBodyKind,
 } from "./halal-core/runtime/responseScan.js";
 
+/**
+ * Code-unit order, written out instead of left implicit. The default array sort compares strings by code unit too, so
+ * this preserves every current ordering exactly; it is explicit so the intent sits in the code, and it is not
+ * `localeCompare`, because that would make generated output and cache keys depend on the host's ICU data.
+ */
+const compareStrings = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
 function getResuxVersion(): string {
   try {
     const fileUrl = typeof import.meta?.url === "string" && !import.meta.url.startsWith("file:///_")
@@ -1721,7 +1728,7 @@ async function checkProject(appRoot: string, outDir: string, options: ResuxCheck
     if (!deps.resuxjs) {
       errors.push("Dependency \"resuxjs\" is missing from package.json.");
     }
-    details.dependencies = Object.keys(deps).sort();
+    details.dependencies = Object.keys(deps).sort(compareStrings);
   }
 
   const builtManifestFile = path.join(outDir, "manifest.json");
@@ -5134,7 +5141,7 @@ function createImageTransformSignature(
   }
 
   const extras = options.extraModifiers ?? {};
-  for (const key of Object.keys(extras).sort()) {
+  for (const key of Object.keys(extras).sort(compareStrings)) {
     const value = extras[key];
     if (!value) {
       continue;

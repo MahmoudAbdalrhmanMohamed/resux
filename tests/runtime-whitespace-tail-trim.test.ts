@@ -1,0 +1,256 @@
+import { appendFileSync, readFileSync } from "node:fs";
+import { Window } from "happy-dom";
+import { describe, expect, it } from "vitest";
+import { getClientRuntimeSource } from "resuxjs/runtime";
+
+/**
+ * Merging a parent's style onto a child's root used `/;?\s*$/` to strip the parent's trailing separator: an optional
+ * semicolon followed by optional whitespace at the end of the string. It is not anchored at the start, so at every
+ * position the engine consumes the whole remaining whitespace run and then fails the end anchor: quadratic in the
+ * length of the run, over the whole `\s` set rather than a single code point.
+ *
+ * It appeared twice: `src/runtime/index.ts` for the server render and `src/runtime/client-source/part-09.ts` for the
+ * client copy that ships as text. Both now call a backward scan that walks the `\s` set once.
+ *
+ * The server twin is the one the guard's ratio sweep cannot reach, because that sweep reads the client runtime and the
+ * media chunk only. So it gets its own equivalence proof here, lifted out of `src/runtime/index.ts` by hand, over the
+ * same frozen rows as the client scan.
+ *
+ * The oracle is frozen, not live. `tests/fixtures/whitespace-tail-cases.json` holds rows generated from origin/main at
+ * f0863246ab18c398e24b964d7b92298c6a6273ec, because SonarCloud scans test files here and a copy of the pattern would
+ * put a fresh S8786 on new code.
+ */
+
+const clientSource = getClientRuntimeSource();
+const serverPath = new URL("../src/runtime/index.ts", import.meta.url);
+
+type Row = { value: string; trimmed: string };
+const table = JSON.parse(
+  readFileSync(
+    new URL("./fixtures/whitespace-tail-cases.json", import.meta.url),
+    "utf8",
+  ),
+) as { source: string; alphabet: string[]; rows: Row[] };
+
+/** The scan as it ships in the client runtime, lifted out of the chunk's own text rather than re-implemented here. */
+function shippedClientScan(): (value: string) => string {
+  const scanStart = clientSource.indexOf(
+    "function trimClientTrailingSemicolonAndSpace(",
+  );
+  expect(
+    scanStart,
+    "the client runtime no longer defines trimClientTrailingSemicolonAndSpace",
+  ).toBeGreaterThan(-1);
+  const end = clientSource.indexOf("\n}\n", scanStart);
+  expect(end, "the client runtime's scan has no end").toBeGreaterThan(scanStart);
+  const window = new Window({ url: "http://localhost/" });
+  window.eval(clientSource.slice(scanStart, end + 3));
+  return window.eval("trimClientTrailingSemicolonAndSpace") as (
+    value: string,
+  ) => string;
+}
+
+/**
+ * The server twin, lifted out of `src/runtime/index.ts`. The type annotations are stripped only so the text can run in
+ * a plain window; nothing else about the function is changed.
+ */
+function shippedServerScan(): (value: string) => string {
+  const source = readFileSync(serverPath, "utf8");
+  const scanStart = source.indexOf(
+    "function trimRuntimeTrailingSemicolonAndSpace(",
+  );
+  expect(
+    scanStart,
+    "src/runtime/index.ts no longer defines trimRuntimeTrailingSemicolonAndSpace",
+  ).toBeGreaterThan(-1);
+  const end = source.indexOf("\n}\n", scanStart);
+  expect(end, "the server scan has no end").toBeGreaterThan(scanStart);
+  const text = source
+    .slice(scanStart, end + 3)
+    .replace(/: number/g, "")
+    .replace(/: boolean/g, "")
+    .replace(/: string/g, "");
+  const window = new Window({ url: "http://localhost/" });
+  window.eval(text);
+  return window.eval("trimRuntimeTrailingSemicolonAndSpace") as (
+    value: string,
+  ) => string;
+}
+
+const BATCH = 200;
+
+/** Times a batch of calls, stopping early once the bound is blown so a regression reports a number in seconds. */
+const batchOf = (run: () => void, limitMs: number): number => {
+  const started = performance.now();
+  for (let index = 0; index < BATCH; index += 1) {
+    run();
+    if (performance.now() - started > limitMs) {
+      break;
+    }
+  }
+  return performance.now() - started;
+};
+
+const bestOfThree = (run: () => void, limitMs: number): number =>
+  Math.min(batchOf(run, limitMs), batchOf(run, limitMs), batchOf(run, limitMs));
+
+/** Bounded warm-up: an unbounded one is where a slow implementation sits silently and no timeout can interrupt it. */
+const warmUp = (run: () => void, budgetMs: number): void => {
+  const started = performance.now();
+  for (let index = 0; index < 20; index += 1) {
+    run();
+    if (performance.now() - started > budgetMs) {
+      return;
+    }
+  }
+};
+
+/** Prints a timing line and, in CI, emits it as a workflow command so the number is readable on the check run. */
+const reportTiming = (title: string, line: string): void => {
+  console.log(line);
+  // A workflow command becomes an annotation on the check run, which is readable through the API; the job summary file
+  // is not attached to the check run on this runner, and the job log needs admin rights to read.
+  if (process.env.GITHUB_ACTIONS) {
+    console.log(`::notice title=${title}::${line}`);
+  }
+  const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+  if (!summaryPath) {
+    return;
+  }
+  appendFileSync(summaryPath, `${line}\n`);
+};
+
+describe("the whitespace tail trim is a scan, not a backtracking pattern", () => {
+  it("covers the whitespace alphabet the pattern matched, with the two near-misses as controls", () => {
+    expect(table.alphabet).toEqual(
+      expect.arrayContaining([
+        "U+00A0",
+        "U+1680",
+        "U+2000",
+        "U+2005",
+        "U+200A",
+        "U+2028",
+        "U+2029",
+        "U+202F",
+        "U+205F",
+        "U+3000",
+        "U+FEFF",
+        "U+200B",
+        "U+180E",
+      ]),
+    );
+  });
+
+  it(`returns what the pattern returned for all ${table.rows.length} frozen cases, client scan`, () => {
+    const scan = shippedClientScan();
+    for (const row of table.rows) {
+      expect(scan(row.value), JSON.stringify(row.value.slice(0, 30))).toBe(
+        row.trimmed,
+      );
+    }
+  });
+
+  it(`returns what the pattern returned for all ${table.rows.length} frozen cases, server scan`, () => {
+    const scan = shippedServerScan();
+    for (const row of table.rows) {
+      expect(scan(row.value), JSON.stringify(row.value.slice(0, 30))).toBe(
+        row.trimmed,
+      );
+    }
+  });
+
+  it("leaves no call site on the old shape, in the client runtime or the server runtime", () => {
+    const serverSource = readFileSync(serverPath, "utf8");
+    expect(
+      clientSource.includes(";?\\s*$"),
+      "the client runtime still carries the backtracking whitespace pattern",
+    ).toBe(false);
+    expect(
+      serverSource.includes(";?\\s*$"),
+      "src/runtime/index.ts still carries the backtracking whitespace pattern",
+    ).toBe(false);
+    expect(
+      clientSource.includes("function trimClientTrailingSemicolonAndSpace("),
+      "the client runtime lost its scan",
+    ).toBe(true);
+    expect(
+      serverSource.includes("function trimRuntimeTrailingSemicolonAndSpace("),
+      "the server runtime lost its scan",
+    ).toBe(true);
+  });
+
+  it("stays flat on a long whitespace run in both scans", () => {
+    const clientScan = shippedClientScan();
+    const serverScan = shippedServerScan();
+    // "run then x": the run cannot reach the end anchor, which is where the old pattern exploded. Only the runaway
+    // bound belongs on this shape, and it is measured first, so a regression reports a number in seconds instead of
+    // dragging the 128 000 leg through a quadratic pattern.
+    const runaway = "color: red" + " ".repeat(16_000) + "x";
+    expect(clientScan(runaway)).toBe(runaway);
+    expect(serverScan(runaway)).toBe(runaway);
+    warmUp(() => clientScan(runaway), 500);
+    warmUp(() => serverScan(runaway), 500);
+    const clientRunawayMs = batchOf(() => clientScan(runaway), 2_000);
+    const serverRunawayMs = batchOf(() => serverScan(runaway), 2_000);
+    expect(
+      clientRunawayMs,
+      `client run-then-x shape: ${clientRunawayMs.toFixed(3)} ms for ${BATCH} calls`,
+    ).toBeLessThan(2_000);
+    expect(
+      serverRunawayMs,
+      `server run-then-x shape: ${serverRunawayMs.toFixed(3)} ms for ${BATCH} calls`,
+    ).toBeLessThan(2_000);
+    // "run at the end": the scan walks the whole run, so this is the shape that carries real work and the ratio.
+    const small = "color: red" + " ".repeat(16_000);
+    const big = "color: red" + " ".repeat(128_000);
+    expect(clientScan(small)).toBe("color: red");
+    expect(serverScan(small)).toBe("color: red");
+    warmUp(() => clientScan(small), 500);
+    warmUp(() => serverScan(small), 500);
+    const clientSmallMs = bestOfThree(() => clientScan(small), 2_000);
+    const serverSmallMs = bestOfThree(() => serverScan(small), 2_000);
+    expect(
+      clientSmallMs,
+      `client run-at-end 16 000 spaces: ${clientSmallMs.toFixed(3)} ms for ${BATCH} calls`,
+    ).toBeLessThan(2_000);
+    expect(
+      serverSmallMs,
+      `server run-at-end 16 000 spaces: ${serverSmallMs.toFixed(3)} ms for ${BATCH} calls`,
+    ).toBeLessThan(2_000);
+    // The 128 000 leg only once the small one has proved the implementation is affordable.
+    expect(clientScan(big)).toBe("color: red");
+    expect(serverScan(big)).toBe("color: red");
+    warmUp(() => clientScan(big), 500);
+    warmUp(() => serverScan(big), 500);
+    const clientBigMs = bestOfThree(() => clientScan(big), 9_000);
+    const serverBigMs = bestOfThree(() => serverScan(big), 9_000);
+    expect(
+      clientBigMs,
+      `client run-at-end 128 000 spaces: ${clientBigMs.toFixed(3)} ms for ${BATCH} calls`,
+    ).toBeLessThan(9_000);
+    expect(
+      serverBigMs,
+      `server run-at-end 128 000 spaces: ${serverBigMs.toFixed(3)} ms for ${BATCH} calls`,
+    ).toBeLessThan(9_000);
+    // Eight times the input: about 8x for a scan, about 64x for the pattern this replaced. 20 sits in that gap; the
+    // ratio is a noise-excursion detector, not a quadratic detector, and the absolute bounds above fire first.
+    const clientGrowth = clientBigMs / Math.max(clientSmallMs, 0.05);
+    reportTiming(
+      "whitespace tail scan growth (client)",
+      `whitespace tail scan growth (client): 16k=${clientSmallMs.toFixed(3)}ms 128k=${clientBigMs.toFixed(3)}ms ratio=${clientGrowth.toFixed(2)}x`,
+    );
+    expect(
+      clientGrowth,
+      `client run-at-end 16k=${clientSmallMs.toFixed(3)}ms 128k=${clientBigMs.toFixed(3)}ms`,
+    ).toBeLessThan(20);
+    const serverGrowth = serverBigMs / Math.max(serverSmallMs, 0.05);
+    reportTiming(
+      "whitespace tail scan growth (server)",
+      `whitespace tail scan growth (server): 16k=${serverSmallMs.toFixed(3)}ms 128k=${serverBigMs.toFixed(3)}ms ratio=${serverGrowth.toFixed(2)}x`,
+    );
+    expect(
+      serverGrowth,
+      `server run-at-end 16k=${serverSmallMs.toFixed(3)}ms 128k=${serverBigMs.toFixed(3)}ms`,
+    ).toBeLessThan(20);
+  }, 60_000);
+});

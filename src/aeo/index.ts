@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "../core/text.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -77,7 +78,7 @@ export function useAeo(input: UseAeoInput = {}): void {
   const route = useRoute();
   const runtimeConfig = useRuntimeConfig() as { public?: { aeo?: AeoRuntimeConfig; i18n?: unknown } };
   const aeo = runtimeConfig.public?.aeo ?? {};
-  const origin = String(aeo.siteUrl ?? "").trim().replace(/\/+$/, "") || String(route.origin ?? "").trim().replace(/\/+$/, "");
+  const origin = trimTrailingSlashes(String(aeo.siteUrl ?? "").trim()) || trimTrailingSlashes(String(route.origin ?? "").trim());
   const canonicalUrl = input.url
     ? input.url
     : origin
@@ -134,7 +135,7 @@ export default /* @__PURE__ */ defineResuxModule<ResuxAeoModuleOptions>({
       return;
     }
     const name = String(options.name ?? "").trim() || new URL(siteUrl).hostname;
-    const origin = siteUrl.replace(/\/+$/, "");
+    const origin = trimTrailingSlashes(siteUrl);
 
     // Organization and WebSite describe the site, not the page, so they go into the app head once and every page carries
     // them. Anything page-specific is written by useAeo(), which knows the route.
@@ -252,7 +253,7 @@ function routeFromFile(publicDir: string, file: string): string {
   const relative = path.relative(publicDir, file).split(path.sep).join("/");
   const withoutIndex = relative.replace(/(^|\/)index\.html$/, "");
   const withoutExtension = withoutIndex.replace(/\.html$/, "");
-  return `/${withoutExtension}`.replace(/\/+$/, "") || "/";
+  return trimTrailingSlashes(`/${withoutExtension}`) || "/";
 }
 
 async function collectHtmlFiles(dir: string, found: string[] = []): Promise<string[]> {

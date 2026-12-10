@@ -1,24 +1,10 @@
 {
-  "source": "resux origin/main",
+  "source": "resux origin/main at 19aab7f, one column asserted from both the server render and the client runtime",
   "rows": [
     {
       "sizes": "100vw",
       "densities": "1,2",
-      "server": [
-        320,
-        640,
-        768,
-        1024,
-        1280,
-        1536,
-        1920,
-        2048,
-        2560,
-        3072,
-        3840,
-        5120
-      ],
-      "client": [
+      "widths": [
         320,
         640,
         768,
@@ -36,25 +22,7 @@
     {
       "sizes": "(min-width: 768px) 50vw, 100vw",
       "densities": "1,2",
-      "server": [
-        160,
-        320,
-        384,
-        512,
-        640,
-        768,
-        960,
-        1024,
-        1280,
-        1536,
-        1920,
-        2048,
-        2560,
-        3072,
-        3840,
-        5120
-      ],
-      "client": [
+      "widths": [
         160,
         320,
         384,
@@ -76,22 +44,7 @@
     {
       "sizes": "(min-width: 1280px) 960px, 100vw",
       "densities": "1,2",
-      "server": [
-        320,
-        640,
-        768,
-        960,
-        1024,
-        1280,
-        1536,
-        1920,
-        2048,
-        2560,
-        3072,
-        3840,
-        5120
-      ],
-      "client": [
+      "widths": [
         320,
         640,
         768,
@@ -110,31 +63,21 @@
     {
       "sizes": "12.34px",
       "densities": "1,2",
-      "server": [
-        12
-      ],
-      "client": [
+      "widths": [
         12
       ]
     },
     {
       "sizes": ".5px",
       "densities": "1,2",
-      "server": [
-        1
-      ],
-      "client": [
+      "widths": [
         1
       ]
     },
     {
       "sizes": "1px, 24px",
       "densities": "1,2",
-      "server": [
-        1,
-        48
-      ],
-      "client": [
+      "widths": [
         1,
         48
       ]
@@ -142,31 +85,21 @@
     {
       "sizes": "999999px",
       "densities": "1,2",
-      "server": [
-        8192
-      ],
-      "client": [
+      "widths": [
         8192
       ]
     },
     {
       "sizes": "calc(100vw - 20px)",
       "densities": "1,2",
-      "server": [
-        20
-      ],
-      "client": [
+      "widths": [
         20
       ]
     },
     {
       "sizes": "100 px",
       "densities": "1,2",
-      "server": [
-        100,
-        200
-      ],
-      "client": [
+      "widths": [
         100,
         200
       ]
@@ -174,20 +107,13 @@
     {
       "sizes": "1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111",
       "densities": "1,2",
-      "server": [],
-      "client": []
+      "widths": []
     },
     {
       "sizes": "100vw",
       "densities": "1,2",
       "width": 800,
-      "server": [
-        320,
-        640,
-        768,
-        800
-      ],
-      "client": [
+      "widths": [
         320,
         640,
         768,
@@ -198,11 +124,7 @@
       "sizes": "100vw",
       "densities": "1,1.5,3",
       "width": 400,
-      "server": [
-        320,
-        400
-      ],
-      "client": [
+      "widths": [
         320,
         400
       ]
@@ -211,10 +133,7 @@
       "sizes": "12.34px",
       "densities": "1,2",
       "width": 800,
-      "server": [
-        12
-      ],
-      "client": [
+      "widths": [
         12
       ]
     },
@@ -222,11 +141,7 @@
       "sizes": "12.34px",
       "densities": "1,1.5,3",
       "width": 400,
-      "server": [
-        12,
-        36
-      ],
-      "client": [
+      "widths": [
         12,
         36
       ]
@@ -235,11 +150,7 @@
       "sizes": "1px, 24px",
       "densities": "1,2",
       "width": 800,
-      "server": [
-        1,
-        48
-      ],
-      "client": [
+      "widths": [
         1,
         48
       ]
@@ -248,12 +159,7 @@
       "sizes": "1px, 24px",
       "densities": "1,1.5,3",
       "width": 400,
-      "server": [
-        1,
-        48,
-        72
-      ],
-      "client": [
+      "widths": [
         1,
         48,
         72

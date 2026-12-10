@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "../core/text.js";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { htmlToText } from "../aeo/llms.js";
@@ -23,7 +24,7 @@ const JSON_LD = /<script[^>]*type=["']application\/ld\+json["'][^>]*>/gi;
 export function routeFromHtmlFile(publicDir: string, file: string): string {
   const relative = path.relative(publicDir, file).split(path.sep).join("/");
   const withoutIndex = relative.replace(/(^|\/)index\.html$/, "").replace(/\.html$/, "");
-  return `/${withoutIndex}`.replace(/\/+$/, "") || "/";
+  return trimTrailingSlashes(`/${withoutIndex}`) || "/";
 }
 
 async function collectHtml(dir: string, found: string[] = []): Promise<string[]> {

@@ -60,8 +60,13 @@ const bestOfThree = (run: () => void, limitMs: number): number =>
  * rights, so the ratio that a later flake needs to be compared against would otherwise be invisible: the summary is
  * readable from the API on any run, green or red.
  */
-const reportTiming = (line: string): void => {
+const reportTiming = (title: string, line: string): void => {
   console.log(line);
+  // A workflow command becomes an annotation on the check run, which is readable through the API; the job summary file
+  // is not attached to the check run on this runner, and the job log needs admin rights to read.
+  if (process.env.GITHUB_ACTIONS) {
+    console.log(`::notice title=${title}::${line}`);
+  }
   const summaryPath = process.env.GITHUB_STEP_SUMMARY;
   if (!summaryPath) {
     return;
@@ -178,6 +183,7 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
     // Printed and summarised on every run, so a red run carries the two times and the ratio instead of only the
     // assertion, and a green run's numbers are readable from the job summary.
     reportTiming(
+      "trailing-slash growth (server)",
       `trailing-slash growth (server): 16k=${smallMs.toFixed(3)}ms 128k=${bigMs.toFixed(3)}ms ratio=${growth.toFixed(2)}x`,
     );
     expect(
@@ -277,6 +283,7 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
     // catch a real quadratic first. See the server test for the measurements behind that.
     const growth = entry.bigMs / Math.max(entry.smallMs, 0.05);
     reportTiming(
+      "trailing-slash growth (client)",
       `trailing-slash growth (client): 16k=${entry.smallMs.toFixed(3)}ms 128k=${entry.bigMs.toFixed(3)}ms ratio=${growth.toFixed(2)}x`,
     );
     expect(
@@ -305,23 +312,34 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
 
   it("trims the leading run with a forward scan, so a long run at the front is linear too", () => {
     const small = "/".repeat(16_000) + "a";
-    const big = "/".repeat(64_000) + "a";
+    const big = "/".repeat(128_000) + "a";
     expect(trimLeadingSlashes(small)).toBe("a");
-    expect(trimLeadingSlashes(big)).toBe("a");
-    for (let index = 0; index < 20; index += 1) {
-      trimLeadingSlashes(small);
-      trimLeadingSlashes(big);
-    }
-    const smallMs = batchOf(() => trimLeadingSlashes(small));
-    const bigMs = batchOf(() => trimLeadingSlashes(big));
+    // Bounded warm-up, same reason as the other timing assertions in this file.
+    warmUp(() => trimLeadingSlashes(small), 500);
+    const smallMs = bestOfThree(() => trimLeadingSlashes(small), 2_000);
     expect(
       smallMs,
-      `16 000 slashes: ${smallMs.toFixed(3)} ms for ${BATCH} calls`,
+      `16 000 leading slashes: ${smallMs.toFixed(3)} ms for ${BATCH} calls`,
     ).toBeLessThan(2_000);
+    // The 128 000 leg only once the small one has proved the implementation is affordable.
+    expect(trimLeadingSlashes(big)).toBe("a");
+    warmUp(() => trimLeadingSlashes(big), 500);
+    const bigMs = bestOfThree(() => trimLeadingSlashes(big), 9_000);
     expect(
-      bigMs / Math.max(smallMs, 0.05),
-      `16k=${smallMs.toFixed(3)}ms 64k=${bigMs.toFixed(3)}ms`,
-    ).toBeLessThan(8);
+      bigMs,
+      `128 000 leading slashes: ${bigMs.toFixed(3)} ms for ${BATCH} calls`,
+    ).toBeLessThan(9_000);
+    // Eight times the input: about 8x for a scan, about 64x for a backtracking pattern, so 20 sits in that gap. This
+    // assertion carried a 4x step with a bound of 8, the shape that crossed at 8.0126x on windows-latest.
+    const growth = bigMs / Math.max(smallMs, 0.05);
+    reportTiming(
+      "leading-slash scan growth",
+      `leading-slash scan growth: 16k=${smallMs.toFixed(3)}ms 128k=${bigMs.toFixed(3)}ms ratio=${growth.toFixed(2)}x`,
+    );
+    expect(
+      growth,
+      `leading-run 16k=${smallMs.toFixed(3)}ms 128k=${bigMs.toFixed(3)}ms`,
+    ).toBeLessThan(20);
   });
 
   it("leaves no call site on the old shape: the breadcrumb builder trims through the helper", () => {

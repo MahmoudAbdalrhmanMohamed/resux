@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { Window } from "happy-dom";
 import { describe, expect, it } from "vitest";
 import { getClientRuntimeMediaSource } from "resuxjs/runtime";
@@ -104,38 +104,73 @@ describe("the media chunk's style trim is a scan, not a backtracking pattern", (
     // A run at the end of the string, so the scan walks it. The x shape would measure a scan returning on its first
     // character, which is a floor rather than a measurement, and it is the guard's job to catch the pattern there.
     const small = "a" + ";".repeat(16_000);
-    const big = "a" + ";".repeat(64_000);
+    const big = "a" + ";".repeat(128_000);
     expect(trim(small)).toBe("a");
-    expect(trim(big)).toBe("a");
-    // Warm both sizes first: a timing assertion in a cold process measures the JIT, not the algorithm.
-    for (let index = 0; index < 20; index += 1) {
-      trim(small);
-      trim(big);
-    }
+    // Bounded warm-up: a timing assertion in a cold process measures the JIT, not the algorithm, but an unbounded
+    // warm-up is where a slow implementation sits silently and no timeout can interrupt synchronous work.
+    const warmUp = (value: string, budgetMs: number): void => {
+      const started = performance.now();
+      for (let index = 0; index < 20; index += 1) {
+        trim(value);
+        if (performance.now() - started > budgetMs) {
+          return;
+        }
+      }
+    };
+    warmUp(small, 500);
     // Minimum of repeats, never a mean: the scheduler can add time but never subtract it.
-    const best = (value: string): number => {
+    const best = (value: string, limitMs: number): number => {
       let lowest = Number.POSITIVE_INFINITY;
       for (let repeat = 0; repeat < REPEATS; repeat += 1) {
         const started = performance.now();
         for (let index = 0; index < BATCH; index += 1) {
           trim(value);
+          if (performance.now() - started > limitMs) {
+            break;
+          }
         }
         lowest = Math.min(lowest, performance.now() - started);
       }
       return lowest;
     };
-    const smallMs = best(small);
-    const bigMs = best(big);
+    const smallMs = best(small, 2_000);
     // The small batch has to be doing real work for a ratio to mean anything: a no-op over 200 calls reads as
     // microseconds. This is a floor on the shape, not a performance bound, so a slow runner cannot fail it.
     expect(
       smallMs,
       `16 000 semicolons: ${smallMs.toFixed(3)} ms for ${BATCH} calls`,
     ).toBeGreaterThan(1);
-    // Four times the input is about four times the cost when the scan is linear, sixteen when it backtracks.
+    // An absolute bound before the big leg, so a runaway implementation reports a number in seconds.
     expect(
-      bigMs / smallMs,
-      `16k=${smallMs.toFixed(3)}ms 64k=${bigMs.toFixed(3)}ms`,
-    ).toBeLessThan(8);
+      smallMs,
+      `16 000 semicolons: ${smallMs.toFixed(3)} ms for ${BATCH} calls`,
+    ).toBeLessThan(2_000);
+    // The 128 000 leg only once the small one has proved the implementation is affordable.
+    expect(trim(big)).toBe("a");
+    warmUp(big, 500);
+    const bigMs = best(big, 9_000);
+    expect(
+      bigMs,
+      `128 000 semicolons: ${bigMs.toFixed(3)} ms for ${BATCH} calls`,
+    ).toBeLessThan(9_000);
+    // Eight times the input: about 8x for a scan, about 64x for the pattern this replaced, so the bound sits at 20 in
+    // that gap rather than 0.16% from the edge of the linear ratio, where a 4x step with a bound of 8 crossed at 8.47x
+    // on Node 22.19. The ratio is a noise-excursion detector, not a quadratic detector; the bounds above fire first.
+    const growth = bigMs / Math.max(smallMs, 0.05);
+    const line = `media semicolon scan growth: 16k=${smallMs.toFixed(3)}ms 128k=${bigMs.toFixed(3)}ms ratio=${growth.toFixed(2)}x`;
+    console.log(line);
+    // A workflow command becomes an annotation on the check run, which is readable through the API; the job summary
+    // file is not attached to the check run on this runner, and the job log needs admin rights to read.
+    if (process.env.GITHUB_ACTIONS) {
+      console.log(`::notice title=media semicolon scan growth::${line}`);
+    }
+    const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+    if (summaryPath) {
+      appendFileSync(summaryPath, `${line}\n`);
+    }
+    expect(
+      growth,
+      `run-at-end 16k=${smallMs.toFixed(3)}ms 128k=${bigMs.toFixed(3)}ms`,
+    ).toBeLessThan(20);
   }, 60_000);
 });

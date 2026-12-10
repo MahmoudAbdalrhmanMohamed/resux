@@ -46,6 +46,15 @@ const batchOf = (run: () => void, limitMs: number): number => {
   return performance.now() - started;
 };
 
+/**
+ * Three batches, minimum. One sample is a ratio of two single measurements, and on a contended runner either leg can
+ * land several times off: the same 4x step that measured 2.95x and 3.98x on an idle machine measured 10.62x with four
+ * CPU hogs running, because the small leg happened to land at 6.6 ms. A minimum keeps a scheduling gap on one leg out
+ * of the ratio.
+ */
+const bestOfThree = (run: () => void, limitMs: number): number =>
+  Math.min(batchOf(run, limitMs), batchOf(run, limitMs), batchOf(run, limitMs));
+
 const tables = JSON.parse(
   readFileSync(
     new URL("./fixtures/trailing-slash-cases.json", import.meta.url),
@@ -96,7 +105,7 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
     // "run at the end": the scan walks the whole run, so this is the shape that carries real work and the growth ratio.
     // The old pattern succeeds here on its first attempt, so it is not the shape that catches the old code.
     const small = "/a" + "/".repeat(16_000);
-    const big = "/a" + "/".repeat(64_000);
+    const big = "/a" + "/".repeat(128_000);
     expect(trimTrailingSlashes(runaway)).toBe(runaway);
     expect(trimTrailingSlashes(small)).toBe("/a");
     expect(trimTrailingSlashes(big)).toBe("/a");
@@ -107,8 +116,8 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
       trimTrailingSlashes(big);
     }
     const runawayMs = batchOf(() => trimTrailingSlashes(runaway), 2_000);
-    const smallMs = batchOf(() => trimTrailingSlashes(small), 2_000);
-    const bigMs = batchOf(() => trimTrailingSlashes(big), 9_000);
+    const smallMs = bestOfThree(() => trimTrailingSlashes(small), 2_000);
+    const bigMs = bestOfThree(() => trimTrailingSlashes(big), 9_000);
     // A runaway bound so a backtracking pattern reports itself in seconds rather than minutes.
     expect(
       runawayMs,
@@ -120,14 +129,15 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
     ).toBeLessThan(2_000);
     expect(
       bigMs,
-      `run-at-end 64 000 slashes: ${bigMs.toFixed(3)} ms for ${BATCH} calls`,
+      `run-at-end 128 000 slashes: ${bigMs.toFixed(3)} ms for ${BATCH} calls`,
     ).toBeLessThan(9_000);
-    // Growth on the shape that does the work: four times the input is about four times the cost when the scan is linear
-    // and about sixteen when it backtracks, so 8 is a clean 2x over the linear ratio rather than 8x over zero.
+    // Growth on the shape that does the work. Eight times the input is about eight times the cost for a scan and about
+    // sixty-four for a backtracking pattern, so the bound sits at 20, in the gap between them rather than 0.16% from the
+    // edge of the linear ratio: a 4x step with a bound of 8 crossed on windows-latest at 8.0126x on a single sample.
     expect(
       bigMs / Math.max(smallMs, 0.05),
-      `run-at-end 16k=${smallMs.toFixed(3)}ms 64k=${bigMs.toFixed(3)}ms`,
-    ).toBeLessThan(8);
+      `run-at-end 16k=${smallMs.toFixed(3)}ms 128k=${bigMs.toFixed(3)}ms`,
+    ).toBeLessThan(20);
   }, 60_000);
 
   it(`returns what the client pattern returned for all ${tables.client.length} frozen client cases`, async () => {
@@ -159,7 +169,7 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
       // nothing for a scan, the run-at-end shape carries the work and the growth ratio.
       const runaway = "/a" + "/".repeat(16000) + "x";
       const small = "/a" + "/".repeat(16000);
-      const big = "/a" + "/".repeat(64000);
+      const big = "/a" + "/".repeat(128000);
       const runawayTrimmed = activeLinkPathname(runaway);
       const smallTrimmed = activeLinkPathname(small);
       const bigTrimmed = activeLinkPathname(big);
@@ -177,10 +187,13 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
         }
         return performance.now() - started;
       };
+      // Three batches, minimum: see bestOfThree in the server test.
+      const bestOfThree = (value, limitMs) =>
+        Math.min(time(value, limitMs), time(value, limitMs), time(value, limitMs));
       return [{
         runawayMs: time(runaway, 2000),
-        smallMs: time(small, 2000),
-        bigMs: time(big, 9000),
+        smallMs: bestOfThree(small, 2000),
+        bigMs: bestOfThree(big, 9000),
         runaway: runawayTrimmed,
         small: smallTrimmed,
         big: bigTrimmed,
@@ -199,12 +212,13 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
     ).toBeLessThan(2_000);
     expect(
       entry.bigMs,
-      `run-at-end 64 000 slashes: ${entry.bigMs.toFixed(3)} ms for 200 calls`,
+      `run-at-end 128 000 slashes: ${entry.bigMs.toFixed(3)} ms for 200 calls`,
     ).toBeLessThan(9_000);
+    // Eight times the input: about 8x for a scan, about 64x for a backtracking pattern, bound at 20. See the server test.
     expect(
       entry.bigMs / Math.max(entry.smallMs, 0.05),
-      `run-at-end 16k=${entry.smallMs.toFixed(3)}ms 64k=${entry.bigMs.toFixed(3)}ms`,
-    ).toBeLessThan(8);
+      `run-at-end 16k=${entry.smallMs.toFixed(3)}ms 128k=${entry.bigMs.toFixed(3)}ms`,
+    ).toBeLessThan(20);
   }, 60_000);
 
   it("ships the shared scan in the client source and uses it in all three places", async () => {

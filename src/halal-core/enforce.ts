@@ -203,40 +203,44 @@ export async function enforceBuildGuard(
  * everything, so the build stops here and names the file it looked in.
  */
 function verifyShippedPolicyOrExit(appRoot: string, outDir: string | undefined, policy: ResuxHalalPolicy): void {
-  const nitroServerDir = path.join(appRoot, ".output", "server");
-  if (!existsSync(nitroServerDir)) {
-    return;
-  }
   const hasPolicy = policy.halalAI !== undefined || policy.projectType !== undefined;
   if (!hasPolicy) {
     return;
   }
-  // The compiled config this build wrote, and the copy Nitro bundles into the deployment. Both are checked: the compile
-  // directory can be anywhere the caller chose, and the deployment copy is what a host actually runs.
-  const candidates = [
-    ...(outDir ? [path.join(outDir, "server", "config.mjs")] : []),
-    path.join(nitroServerDir, SHIPPED_CONFIG_RELATIVE),
-  ];
-  for (const candidate of candidates) {
-    const shipped = readShippedConfigFile(candidate);
-    const same =
-      shipped !== null
-      && JSON.stringify(shipped.halalAI ?? null) === JSON.stringify(policy.halalAI ?? null)
-      && JSON.stringify(shipped.projectType ?? null) === JSON.stringify(policy.projectType ?? null);
-    if (same) {
-      return;
-    }
+  const nitroServerDir = path.join(appRoot, ".output", "server");
+  // What a deployment actually reads. When the build emitted a Nitro output, that output is what runs, so its own copy
+  // is the one that must carry the policy: a compile copy that matches proves nothing about a deployment whose bundle
+  // left the config out (a `minify: true` nitro build drops the raw chunk entirely). A build that emits only a compile
+  // directory is still checked against the copy it would deploy.
+  const deployedCopy = existsSync(nitroServerDir)
+    ? path.join(nitroServerDir, SHIPPED_CONFIG_RELATIVE)
+    : outDir
+      ? path.join(outDir, "server", "config.mjs")
+      : undefined;
+  if (!deployedCopy) {
+    return;
   }
-  // Name the real cause: which file was looked in, and which source declared the policy that is not in it.
+  const shipped = readShippedConfigFile(deployedCopy);
+  const same =
+    shipped !== null
+    && JSON.stringify(shipped.halalAI ?? null) === JSON.stringify(policy.halalAI ?? null)
+    && JSON.stringify(shipped.projectType ?? null) === JSON.stringify(policy.projectType ?? null);
+  if (same) {
+    return;
+  }
+  // Name the real cause: the file that was looked in, and the sources that declare the policy it lacks.
   const declaredIn = halalPolicySourceFiles(appRoot);
   const where = declaredIn.length > 0 ? declaredIn.join(" and ") : "the project config";
+  const why = shipped === null
+    ? `${deployedCopy} is missing or cannot be read`
+    : `${deployedCopy} does not carry the policy`;
   console.error(
-    `\x1b[31m[resux-halal-core] Built-output guard failed: the policy declared in ${where} is not in the compiled config (${candidates.join(", ")}). A deployment has no resux.config or resux.halal.config, so it would run on a policy that is not this project's. Rebuild, and check that halalAI and projectType are plain data in ${where}.\x1b[0m`,
+    `\x1b[31m[resux-halal-core] Built-output guard failed: ${why} that ${where} declares. A deployment has no resux.config or resux.halal.config, so it would refuse every request instead of enforcing this project's policy. Rebuild, and check that halalAI and projectType are plain data in ${where}.\x1b[0m`,
   );
   process.exit(1);
 }
 
-/** The source files this project declares its halal policy in, for the guard's message. */
+/** The source files that actually declare this project's halal policy, for the guard's message. */
 function halalPolicySourceFiles(appRoot: string): string[] {
   return [
     "resux.config.ts",
@@ -247,7 +251,16 @@ function halalPolicySourceFiles(appRoot: string): string[] {
     "resux.halal.config.mjs",
   ]
     .map((name) => path.join(appRoot, name))
-    .filter((file) => existsSync(file));
+    .filter((file) => {
+      if (!existsSync(file)) {
+        return false;
+      }
+      try {
+        return /\bhalalAI\b|\bprojectType\b/.test(readFileSync(file, "utf8"));
+      } catch {
+        return true;
+      }
+    });
 }
 
 /**

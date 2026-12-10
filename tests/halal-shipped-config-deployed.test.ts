@@ -117,3 +117,17 @@ describe("a build ships the policy a dedicated halal file declares", () => {
     expect(compiled).toContain("halal-plus-config");
   }, 60000);
 });
+
+describe("a minified raw chunk is still readable", () => {
+  it("parses const config= with no spaces", async () => {
+    const dir = await root();
+    const chunk = path.join(dir, ".output", "server", "chunks", "raw", "config.mjs");
+    await mkdir(path.dirname(chunk), { recursive: true });
+    const source = `export default ${JSON.stringify({ halalAI: { categories: { gambling: "block" } } })};`;
+    await writeFile(chunk, `const config=${JSON.stringify(source)};export{config as default};`);
+
+    const policy = await loadProjectPolicy(dir, { moduleDir: outputModuleDir(dir) });
+
+    expect(policy.halalAI?.categories?.gambling).toBe("block");
+  });
+});

@@ -306,7 +306,8 @@ export function readShippedConfigFile(file: string): Record<string, any> | null 
   } catch {
     return null;
   }
-  const wrapped = /const config = ("(?:[^"\\]|\\.)*");/.exec(text);
+  // A minified chunk writes `const config="..."` with no spaces, so the spacing has to be optional here.
+  const wrapped = /const config\s*=\s*("(?:[^"\\]|\\.)*");/.exec(text);
   let source = text;
   if (wrapped) {
     try {

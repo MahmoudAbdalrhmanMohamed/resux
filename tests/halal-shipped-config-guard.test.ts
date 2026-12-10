@@ -85,14 +85,47 @@ describe("shipped halal policy at build time", () => {
     expect(await exitCodeFor(root)).toBeNull();
   });
 
-  it("checks the compile directory it is handed, not only the Nitro copy", async () => {
-    // The caller chose this directory; the Nitro output has no compiled config. The policy is still shipped, so the
-    // build continues.
+  it("checks the compile directory it is handed when there is no Nitro output", async () => {
+    // A build that emits only a compile directory is checked against the copy it would deploy, in the directory the
+    // caller chose.
     const root = await appWith('export default { projectType: "portfolio" };\n');
+    await rm(path.join(root, ".output"), { recursive: true, force: true });
     const custom = path.join(root, ".custom");
     await mkdir(path.join(custom, "server"), { recursive: true });
     await writeFile(path.join(custom, "server", "config.mjs"), `export default ${JSON.stringify({ projectType: "portfolio" }, null, 2)};\n`);
     expect(await exitCodeFor(root, custom)).toBeNull();
+  });
+
+  it("fails when the deployment copy is missing even though the compile copy matches", async () => {
+    // What a `minify: true` nitro build emits: the compile copy carries the policy, but the bundle has no raw config
+    // chunk, so the deployment would refuse every request. The build must stop here instead.
+    const root = await appWith('export default { projectType: "portfolio" };\n');
+    const custom = path.join(root, ".resux");
+    await mkdir(path.join(custom, "server"), { recursive: true });
+    await writeFile(path.join(custom, "server", "config.mjs"), `export default ${JSON.stringify({ projectType: "portfolio" }, null, 2)};\n`);
+    const errors: string[] = [];
+    vi.spyOn(console, "error").mockImplementation(((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    }) as never);
+
+    expect(await exitCodeFor(root, custom)).toBe(1);
+    expect(errors.join("\n")).toContain(path.join(root, ".output", "server", "chunks", "raw", "config.mjs"));
+  });
+
+  it("fails when there is no Nitro output and the compile copy lacks the policy", async () => {
+    // A build that emits only a compile directory is still checked against what it would deploy.
+    const root = await appWith('export default { projectType: "portfolio" };\n');
+    await rm(path.join(root, ".output"), { recursive: true, force: true });
+    const custom = path.join(root, ".custom");
+    await mkdir(path.join(custom, "server"), { recursive: true });
+    await writeFile(path.join(custom, "server", "config.mjs"), `export default ${JSON.stringify({ projectName: "probe-app" }, null, 2)};\n`);
+    const errors: string[] = [];
+    vi.spyOn(console, "error").mockImplementation(((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    }) as never);
+
+    expect(await exitCodeFor(root, custom)).toBe(1);
+    expect(errors.join("\n")).toContain(path.join(custom, "server", "config.mjs"));
   });
 
   it("names the halal file that declared the policy when the compiled config lacks it", async () => {

@@ -118,7 +118,12 @@ const argv = new Set(process.argv.slice(2));
 const verbose = argv.has("--verbose");
 const updateBaseline = argv.has("--update-baseline");
 
-async function loadClientRuntimeSource() {
+// Every source the browser is served, not just the main one. The media runtime ships as its own
+// lazy chunk through getClientRuntimeMediaSource(), and a guard that reads only the concatenated
+// main runtime cannot see a pattern inside it: 82 911 bytes went unanalysed while the check read
+// green. Each source carries a label so a finding says which chunk it came from, and the baseline
+// keys on that label, so an entry for one chunk can never silence a finding in another.
+async function loadClientRuntimeSources() {
   const distEntry = path.join(repoRoot, "dist", "runtime", "index.js");
   let mod;
   try {
@@ -128,11 +133,17 @@ async function loadClientRuntimeSource() {
     console.error(String(error?.message || error));
     process.exit(1);
   }
-  if (typeof mod.getClientRuntimeSource !== "function") {
-    console.error("check-runtime-regexes: dist/runtime/index.js does not export getClientRuntimeSource().");
-    process.exit(1);
-  }
-  return mod.getClientRuntimeSource();
+  const sources = [
+    { label: "client-runtime", exported: "getClientRuntimeSource" },
+    { label: "media-runtime", exported: "getClientRuntimeMediaSource" },
+  ];
+  return sources.map(({ label, exported }) => {
+    if (typeof mod[exported] !== "function") {
+      console.error(`check-runtime-regexes: dist/runtime/index.js does not export ${exported}().`);
+      process.exit(1);
+    }
+    return { label, source: mod[exported]() };
+  });
 }
 
 // Every regex literal in the concatenated runtime, read from its syntax tree rather than from its
@@ -278,7 +289,7 @@ async function measurePattern(candidate) {
   return outcome;
 }
 
-async function runStatic(source) {
+async function runStatic(source, label) {
   let ESLint;
   let regexpPlugin;
   try {
@@ -300,7 +311,7 @@ async function runStatic(source) {
       },
     ],
   });
-  const [result] = await eslint.lintText(source, { filePath: "client-runtime.js" });
+  const [result] = await eslint.lintText(source, { filePath: `${label}.js` });
   return result.messages
     .filter((message) => message.ruleId === "regexp/no-super-linear-backtracking")
     .map((message) => {
@@ -313,7 +324,8 @@ async function runStatic(source) {
       // identity: stable across unrelated edits, unlike a line number.
       const trimmed = line.trim();
       return {
-        key: `regexp/no-super-linear-backtracking::${enclosing ? enclosing.literal : trimmed}`,
+        key: `${label}::regexp/no-super-linear-backtracking::${enclosing ? enclosing.literal : trimmed}`,
+        source: label,
         pattern: enclosing ? enclosing.literal : trimmed,
         line: message.line,
         message: message.message,
@@ -334,15 +346,24 @@ function formatMs(value) {
 }
 
 async function main() {
-  const source = await loadClientRuntimeSource();
+  const sources = await loadClientRuntimeSources();
   const baseline = readBaseline();
 
-  const staticFindings = await runStatic(source);
+  const staticFindings = [];
   const staticKeys = new Set(baseline.static.map((entry) => entry.key));
 
   const candidates = new Map();
-  for (const literal of regexLiteralsInRuntime(source)) {
-    if (!candidates.has(literal.literal)) candidates.set(literal.literal, literal);
+  const literalsBySource = new Map();
+  for (const { label, source } of sources) {
+    staticFindings.push(...(await runStatic(source, label)));
+    let distinct = 0;
+    for (const literal of regexLiteralsInRuntime(source)) {
+      const key = `${label}|${literal.literal}`;
+      if (candidates.has(key)) continue;
+      candidates.set(key, { ...literal, key, source: label });
+      distinct += 1;
+    }
+    literalsBySource.set(label, distinct);
   }
 
   const dynamicFindings = [];
@@ -381,7 +402,8 @@ async function main() {
       if (verbose) measured.push({ pattern: candidate.literal, ...row });
       if (row.verdict !== "fail") continue;
       dynamicFindings.push({
-        key: candidate.literal,
+        key: candidate.key,
+        source: candidate.source,
         pattern: candidate.literal,
         shape: row.label,
         small: row.small,
@@ -404,9 +426,10 @@ async function main() {
     const noteFor = (key) => previousNotes.get(key) ?? TODO_NOTE;
     const next = {
       _why: "Known super-linear regexes in the concatenated client runtime. A finding listed here is reported and does not fail the build; anything not listed fails it. Remove an entry once the pattern is fixed: a baselined finding that stops failing is reported as stale.",
-      static: staticFindings.map((finding) => ({ key: finding.key, pattern: finding.pattern, note: noteFor(finding.key) })),
+      static: staticFindings.map((finding) => ({ key: finding.key, source: finding.source, pattern: finding.pattern, note: noteFor(finding.key) })),
       dynamic: dynamicFindings.map((finding) => ({
         key: finding.key,
+        source: finding.source,
         pattern: finding.pattern,
         shape: finding.shape,
         ratio: finding.ratio === null ? null : Number(finding.ratio.toFixed(1)),
@@ -428,18 +451,20 @@ async function main() {
   const staleStatic = baseline.static.filter((entry) => !staticFindings.some((finding) => finding.key === entry.key));
   const staleDynamic = baseline.dynamic.filter((entry) => !dynamicFindings.some((finding) => finding.key === entry.key));
 
-  console.log(`client runtime: ${source.length} bytes, ${source.split("\n").length} lines, ${candidates.size} distinct regex literals`);
+  for (const { label, source } of sources) {
+    console.log(`${label}: ${source.length} bytes, ${source.split("\n").length} lines, ${literalsBySource.get(label)} distinct regex literals`);
+  }
   console.log(`step A (static, eslint-plugin-regexp): ${staticFindings.length} finding(s), ${staticFindings.length - newStatic.length} baselined, ${newStatic.length} new`);
   console.log(`step B (dynamic, ratio sweep): ${dynamicFindings.length} failing pattern(s), ${dynamicFindings.length - newDynamic.length} baselined, ${newDynamic.length} new`);
 
   for (const finding of staticFindings) {
     const known = staticKeys.has(finding.key);
-    console.log(`  ${known ? "known" : "NEW  "} static  ${finding.pattern}`);
+    console.log(`  ${known ? "known" : "NEW  "} static  [${finding.source}] ${finding.pattern}`);
   }
   for (const finding of dynamicFindings) {
     const known = dynamicKeys.has(finding.key);
     const numbers = finding.ratio === null ? finding.reason : `${formatMs(finding.small)} -> ${formatMs(finding.large)} on ${finding.shape}, ratio ${finding.ratio.toFixed(1)}`;
-    console.log(`  ${known ? "known" : "NEW  "} dynamic ${finding.pattern}  (${numbers})`);
+    console.log(`  ${known ? "known" : "NEW  "} dynamic [${finding.source}] ${finding.pattern}  (${numbers})`);
   }
   for (const entry of staleStatic) console.log(`  stale static  ${entry.key} no longer reported, remove it from the baseline`);
   const unexplained = [...baseline.static, ...baseline.dynamic].filter((entry) => !entry.note || entry.note === TODO_NOTE);

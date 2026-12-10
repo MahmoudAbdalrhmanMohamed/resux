@@ -104,10 +104,24 @@ function findChrome() {
       if (existsSync(candidate)) return candidate;
       continue;
     }
+    // Playwright needs a path, not a name it resolves itself: handing it "google-chrome-stable" fails with
+    // "executable doesn't exist at google-chrome-stable" on a machine where the binary is on PATH and CHROME_BIN is
+    // not set. So probe the name for a runnable binary, then return the path that probe proved.
     const probe = spawnSync(candidate, ["--version"], { encoding: "utf8" });
-    if (probe.status === 0) return candidate;
+    if (probe.status !== 0) continue;
+    const resolved = resolveOnPath(candidate);
+    if (resolved) return resolved;
   }
   return undefined;
+}
+
+/** The path a bare command name resolves to on this machine's PATH, or undefined when it does not resolve. */
+function resolveOnPath(name) {
+  const locator = process.platform === "win32" ? "where" : "which";
+  const found = spawnSync(locator, [name], { encoding: "utf8" });
+  if (found.status !== 0) return undefined;
+  const first = (found.stdout ?? "").split(/\r?\n/).map((line) => line.trim()).find(Boolean);
+  return first && existsSync(first) ? first : undefined;
 }
 
 function run(command, args, options) {

@@ -88,12 +88,12 @@ async function runInClientRuntime<T>(body: string): Promise<T> {
 /**
  * The variant table covers what the base table cannot: the same values under other densities, and with a width set, where
  * the expansion and the width cap change the candidates. Same provenance as the base table, generated from origin/main
- * at 19aab7f.
+ * at 19aab7f, and the server and client values agree on every row.
  *
- * One row records a pre-existing server/client difference, not a parser one: `"1px, 24px"` at densities `1,1.5,3` with
- * width 400 gives 48 on the server and 36 in the client at main, because the two copies round the density differently
- * before expanding. Each side is compared with its own frozen expectation so this suite stays about parsing; the
- * density difference is separate work.
+ * Both sides parse a density list the same way, through parseImageNumberList on the server and
+ * parseClientImageNumberList in the client, and both round each density there. The client call below goes through that
+ * parser rather than handing the raw list to resolveClientImageWidthsFromSizes, because handing it the raw list is not
+ * something the runtime does: it turns "1,1.5,3" into 1, 2, 3 first, and 24 at density 2 is 48 on both sides.
  */
 type VariantRow = { sizes: string; densities: string; width?: number; server: number[]; client: number[] };
 
@@ -161,7 +161,7 @@ describe("the sizes parser matches what the regex matched", () => {
     const clientWidths = await runInClientRuntime<number[][]>(`
       const rows = ${payload};
       return rows.map(([sizes, densities, width]) => {
-        const list = densities.split(",").map(Number).filter((entry) => Number.isFinite(entry) && entry > 0);
+        const list = parseClientImageNumberList(densities) || [1];
         const widths = resolveClientImageWidthsFromSizes(sizes, list, width === null ? undefined : width);
         return Array.isArray(widths) ? widths : [];
       });

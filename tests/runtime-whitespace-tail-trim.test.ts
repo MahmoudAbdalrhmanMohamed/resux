@@ -10,7 +10,8 @@ import { getClientRuntimeSource } from "resuxjs/runtime";
  * length of the run, over the whole `\s` set rather than a single code point.
  *
  * It appeared twice: `src/runtime/index.ts` for the server render and `src/runtime/client-source/part-09.ts` for the
- * client copy that ships as text. Both now call a backward scan that walks the `\s` set once.
+ * client copy that ships as text. Both now trim the trailing whitespace with `trimEnd`, which strips exactly the set
+ * `\s` matched, and then drop the one semicolon that can be left in front of it.
  *
  * The server twin is the one the guard's ratio sweep cannot reach, because that sweep reads the client runtime and the
  * media chunk only. So it gets its own equivalence proof here, lifted out of `src/runtime/index.ts` by hand, over the

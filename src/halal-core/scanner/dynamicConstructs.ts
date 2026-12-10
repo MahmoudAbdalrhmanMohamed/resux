@@ -22,7 +22,11 @@ export interface DynamicConstructFinding {
  * Returns the constructs in the file whose text cannot be computed at build
  * time. Never throws; returns [] on any parse problem.
  */
-export function findDynamicConstructs(file: string, text: string): DynamicConstructFinding[] {
+export function findDynamicConstructs(
+  file: string,
+  text: string,
+  onAnalyzerFailure?: (message: string) => void,
+): DynamicConstructFinding[] {
   try {
     const extension = file.slice(file.lastIndexOf(".")).toLowerCase();
     if (text.length > MAX_SOURCE_CHARS) {
@@ -38,10 +42,24 @@ export function findDynamicConstructs(file: string, text: string): DynamicConstr
       }
       return findings;
     }
-  } catch {
-    // A scan helper must never break the scan itself.
+  } catch (error) {
+    // A file the check cannot analyze is a file whose run-time-built strings are unseen. Never clean: reported for
+    // review when the caller takes findings, refused when there is nowhere to report it.
+    const message = `the code could not be analyzed for run-time-built strings (${describeError(error)})`;
+    if (onAnalyzerFailure) {
+      onAnalyzerFailure(message);
+      return [];
+    }
+    throw new Error(
+      `[resux-halal-core] Cannot scan ${file}: ${message}. `
+      + "Halal Core does not skip a file it cannot analyze, because a string built at run time would go unseen.",
+    );
   }
   return [];
+}
+
+function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function findInSource(file: string, code: string, kind: ts.ScriptKind): DynamicConstructFinding[] {

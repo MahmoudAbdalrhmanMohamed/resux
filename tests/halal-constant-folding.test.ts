@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { evaluateRules } from "../src/halal-core/rules/defaultBlockedRules.js";
 import { foldDerivedStrings } from "../src/halal-core/scanner/foldConstants.js";
 import { scanContentFiles } from "../src/halal-core/scanner/scanContent.js";
+import { scanProject } from "../src/halal-core/scanner/scanProject.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -65,6 +66,16 @@ describe("halal constant folding", () => {
     expect(scanProjectFile("pages/b.vue", "<template><p>{{ 'ca' + 'sino' }}</p></template>").status).toBe("blocked");
   });
 
+  it("hands the assembled word to the scanned text", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "halal-fold-"));
+    dirs.push(root);
+    fs.mkdirSync(path.join(root, "src"), { recursive: true });
+    fs.writeFileSync(path.join(root, "src", "a.ts"), 'const w = "ca" + "sino"; render(w);\n');
+    const results = scanContentFiles(root, root);
+    // The raw text holds only the parts; "casino" exists in the scan because the folder assembled it.
+    expect(results.some((entry) => entry.text.includes("casino"))).toBe(true);
+  });
+
   it("only returns derived strings, never plain literals", () => {
     expect(foldDerivedStrings("a.ts", 'const x = "hello"; const y = "wor" + "ld"')).toEqual(["world"]);
   });
@@ -91,8 +102,32 @@ describe("halal constant folding", () => {
   it("stays bounded on hostile input", () => {
     const started = Date.now();
     expect(foldDerivedStrings("a.ts", 'render("x".repeat(1000000000))')).toEqual([]);
-    expect(foldDerivedStrings("a.ts", `render(${"'a' + ".repeat(20000)}'b')`).length).toBeLessThanOrEqual(1);
-    expect(foldDerivedStrings("a.ts", "render(" + "(".repeat(5000) + "'a'" + ")".repeat(5000) + ")")).toEqual([]);
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+
+  it("reports input too deeply nested to analyze instead of passing it as clean", () => {
+    // 20,000 concatenated terms, and 5,000 nested calls, overflow the parser's stack. That used to be caught and
+    // turned into no derived strings, so a file the folder could not read passed as if it held nothing assembled.
+    const failures: string[] = [];
+    expect(foldDerivedStrings("a.ts", `render(${"'a' + ".repeat(20000)}'b')`, (m) => failures.push(m))).toEqual([]);
+    expect(foldDerivedStrings("a.ts", "render(" + "(".repeat(5000) + "'a'" + ")".repeat(5000) + ")", (m) => failures.push(m))).toEqual([]);
+    expect(failures).toHaveLength(2);
+    expect(failures[0]).toContain("the string expressions could not be analyzed");
+  });
+
+  it("reviews a project whose file is too deeply nested to analyze, naming the file", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "halal-fold-"));
+    dirs.push(root);
+    fs.mkdirSync(path.join(root, "src"), { recursive: true });
+    fs.writeFileSync(path.join(root, "src", "deep.ts"), "render(" + "(".repeat(5000) + "'a'" + ")".repeat(5000) + ")\n");
+    const scanned = scanProject(root);
+    const verdict = evaluateRules(scanned, { projectName: "deep-nesting" });
+    expect(verdict.status).toBe("review_required");
+    expect(JSON.stringify(verdict)).toContain("deep.ts");
+  });
+
+  it("keeps the rest of the hostile input bounded", () => {
+    const started = Date.now();
     expect(foldDerivedStrings("a.ts", 'render("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!".replace(/(a+)+$/, "x"))')).toEqual([]);
     expect(foldDerivedStrings("a.ts", 'const a = "xxxxxxxxxxxxxxxxxxxx"; render(a.repeat(100000))')).toEqual([]);
     expect(foldDerivedStrings("a.ts", "this is not ( valid typescript ".repeat(10))).toEqual([]);

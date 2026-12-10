@@ -1,0 +1,164 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { loadMainResuxConfig, loadProjectPolicy } from "../src/halal-core/config.js";
+import { enforceBuildGuard } from "../src/halal-core/enforce.js";
+
+// The halal gate's config load used to swallow every failure and return {}, so a project whose config could not be
+// loaded was scanned on the defaults. The defaults are strict for content, but they are not the project's policy: a
+// review-level category a project hardened to a hard block, plus a valid signed review approval, was blocked with
+// the config loaded and passed with it unloadable. These cases hold both halves of the fix: an existing config that
+// cannot be loaded must refuse, and a project that genuinely has no config must still get the defaults rather than
+// a blanket refusal.
+
+const roots: string[] = [];
+const originalEnv = { ...process.env };
+
+async function appRoot(name: string): Promise<string> {
+  const root = await mkdtemp(path.join(os.tmpdir(), `resux-halal-config-${name}-`));
+  roots.push(root);
+  return root;
+}
+
+/** Runs the build guard and reports the exit code it asked for, or null when the build continued. */
+async function exitCodeFor(root: string): Promise<number | null> {
+  const codes: number[] = [];
+  vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
+    codes.push(code ?? 0);
+    throw new Error(`exit ${code ?? 0}`);
+  }) as never);
+  const errors: string[] = [];
+  vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+    errors.push(args.map(String).join(" "));
+  });
+  try {
+    await enforceBuildGuard(root, path.join(root, ".resux"));
+  } catch (error) {
+    if (!/^exit /.test((error as Error).message)) throw error;
+  }
+  guardErrors = errors;
+  return codes.length > 0 ? codes[0] : null;
+}
+
+let guardErrors: string[] = [];
+
+beforeEach(() => {
+  guardErrors = [];
+  delete process.env.RESUX_HALAL_REPORT_SIGNING_SECRET;
+  delete process.env.RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED;
+});
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  process.env = { ...originalEnv };
+  for (const root of roots.splice(0)) {
+    // A read-only case restores the mode first so the cleanup can remove the tree.
+    await chmod(root, 0o755).catch(() => {});
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+describe("a config that exists and cannot be loaded refuses instead of defaulting", () => {
+  it("throws from the loader and names the file", async () => {
+    const root = await appRoot("broken");
+    await writeFile(
+      path.join(root, "resux.config.ts"),
+      ['export default { projectName: "Broken" };', 'throw new Error("config exploded at import");', ""].join("\n"),
+    );
+
+    await expect(loadProjectPolicy(root)).rejects.toThrow(/Failed to load resux configuration at .*resux\.config\.ts/);
+    await expect(loadProjectPolicy(root)).rejects.toThrow(/config exploded at import/);
+  });
+
+  it("stops the build guard for that reason and not another", async () => {
+    const root = await appRoot("gate");
+    await writeFile(
+      path.join(root, "resux.config.ts"),
+      ['export default { projectName: "Broken" };', 'throw new Error("config exploded at import");', ""].join("\n"),
+    );
+
+    expect(await exitCodeFor(root)).toBe(1);
+    expect(guardErrors.join("\n")).toMatch(/Halal configuration could not be loaded/);
+    expect(guardErrors.join("\n")).toMatch(/config exploded at import/);
+  });
+});
+
+describe("a project with no config file still gets the defaults", () => {
+  it("loads an empty policy rather than throwing", async () => {
+    const root = await appRoot("none");
+    await expect(loadMainResuxConfig(root)).resolves.toEqual({});
+    await expect(loadProjectPolicy(root)).resolves.not.toThrow();
+  });
+
+  it("lets a build with no config continue, so the fix is not a blanket refusal", async () => {
+    const root = await appRoot("none-gate");
+    expect(await exitCodeFor(root)).toBeNull();
+    expect(guardErrors.join("\n")).not.toMatch(/configuration could not be loaded/);
+  });
+});
+
+describe("a read-only app root keeps its policy", () => {
+  it("loads the project's own config when nothing can be written next to it", async () => {
+    const root = await appRoot("readonly");
+    await writeFile(
+      path.join(root, "resux.config.ts"),
+      ["export default {", '  projectName: "ReadOnlyApp",', "  halalAI: { strict: true }", "};", ""].join("\n"),
+    );
+    await chmod(root, 0o555);
+
+    const config = await loadMainResuxConfig(root);
+    expect(config.projectName).toBe("ReadOnlyApp");
+    expect(config.halalAI?.strict).toBe(true);
+  });
+
+  it("still lets an allowed build through with a read-only root", async () => {
+    const root = await appRoot("readonly-gate");
+    await writeFile(
+      path.join(root, "resux.config.ts"),
+      ["export default {", '  projectName: "ReadOnlyApp",', "  halalAI: { strict: true }", "};", ""].join("\n"),
+    );
+    // The guard writes its report into .resux, so that directory is created before the root goes read-only.
+    await mkdir(path.join(root, ".resux"), { recursive: true });
+    await chmod(root, 0o555);
+
+    expect(await exitCodeFor(root)).toBeNull();
+    expect(guardErrors.join("\n")).not.toMatch(/configuration could not be loaded/);
+  });
+});
+
+describe("the temp module keeps the config's own imports working", () => {
+  it("resolves a relative import from the project, not from the temp directory", async () => {
+    const root = await appRoot("relative");
+    await writeFile(
+      path.join(root, "halal-policy.mjs"),
+      'export default { projectName: "RelativeApp", halalAI: { strict: true } };\n',
+    );
+    await writeFile(
+      path.join(root, "resux.config.ts"),
+      ['import policy from "./halal-policy.mjs";', "export default policy;", ""].join("\n"),
+    );
+
+    const config = await loadMainResuxConfig(root);
+    expect(config.projectName).toBe("RelativeApp");
+    expect(config.halalAI?.strict).toBe(true);
+  });
+
+  it("resolves a bare import through the project's node_modules", async () => {
+    const root = await appRoot("bare");
+    const pkgDir = path.join(root, "node_modules", "probe-config-dep");
+    await mkdir(pkgDir, { recursive: true });
+    await writeFile(
+      path.join(pkgDir, "package.json"),
+      JSON.stringify({ name: "probe-config-dep", version: "1.0.0", type: "module", main: "index.mjs" }),
+    );
+    await writeFile(path.join(pkgDir, "index.mjs"), 'export default { projectName: "BareApp" };\n');
+    await writeFile(
+      path.join(root, "resux.config.ts"),
+      ['import dep from "probe-config-dep";', "export default dep;", ""].join("\n"),
+    );
+
+    const config = await loadMainResuxConfig(root);
+    expect(config.projectName).toBe("BareApp");
+  });
+});

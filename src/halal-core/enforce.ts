@@ -4,7 +4,7 @@ import { scanDomains } from "./scanner/scanDomains.js";
 import { evaluateRules } from "./rules/defaultBlockedRules.js";
 import { scanNamedVariants } from "./rules/scanVariants.js";
 import { isSecondOpinionEnabled, runSecondOpinion } from "./ai/secondOpinion.js";
-import { loadProjectPolicy } from "./config.js";
+import { loadProjectPolicy, type ResuxHalalPolicy } from "./config.js";
 import { formatTerminalReport } from "./report/formatTerminalReport.js";
 import { generateHalalReport } from "./report/generateHalalReport.js";
 import { describeReportSigningSecretProblem } from "./report/signReport.js";
@@ -19,13 +19,30 @@ import path from "node:path";
 import { verifyCoreIntegrity } from "./tamper/verifyCoreIntegrity.js";
 import { readUnscannedMarker, UNSCANNED_MARKER_FILE, type UnscannedMarker } from "./report/unscannedMarker.js";
 
+/**
+ * Loads the project's policy for a gate. A config that exists and cannot be loaded throws out of
+ * loadProjectPolicy, and the gate refuses here: running on the defaults would drop every category the project
+ * hardened, which is the hole this closes. A project with no config file at all still gets the defaults.
+ */
+async function loadPolicyOrExit(appRoot: string, gate: string): Promise<ResuxHalalPolicy> {
+  try {
+    return await loadProjectPolicy(appRoot);
+  } catch (error) {
+    const cause = error instanceof Error ? error.message : String(error);
+    console.error(
+      `\x1b[31m[resux-halal-core] ${gate} failed: the Halal configuration could not be loaded, so this project's policy is unknown. Running on the defaults would drop every category it hardened. ${cause}\x1b[0m`,
+    );
+    process.exit(1);
+  }
+}
+
 export async function enforceDevGuard(appRoot: string, outDir: string): Promise<void> {
   if (!verifyCoreIntegrity(appRoot)) {
     console.error("[resux-halal-core] Framework integrity compromised.");
     process.exit(1);
   }
 
-  const policy = await loadProjectPolicy(appRoot);
+  const policy = await loadPolicyOrExit(appRoot, "Build");
   const scanned = scanProject(appRoot);
   const report = evaluateRules(scanned, policy);
 
@@ -77,7 +94,7 @@ export async function enforceBuildGuard(
     process.exit(1);
   }
 
-  const policy = await loadProjectPolicy(appRoot);
+  const policy = await loadPolicyOrExit(appRoot, "Dev guard");
   const scanned = scanProject(appRoot);
 
   const requireAuthenticated = policy.halalAI?.requireAuthenticated === true || process.env.RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED === "true";
@@ -187,7 +204,7 @@ export async function enforceBuildGuard(
  * covers them. Off with `halalAI.scanBuiltOutput: false`.
  */
 export async function enforceBuiltOutputGuard(appRoot: string, outDir?: string): Promise<void> {
-  const policy = await loadProjectPolicy(appRoot);
+  const policy = await loadPolicyOrExit(appRoot, "Built-output guard");
   if (policy.halalAI?.scanBuiltOutput === false) {
     return;
   }

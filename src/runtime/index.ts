@@ -7219,6 +7219,10 @@ const RESUX_SIZE_WORD_CHARACTER = /[A-Za-z0-9_]/;
  *
  * What it matches is what the regex matched: at most one dot, at least one digit, whitespace allowed before the unit,
  * a word boundary after it, and the last such match in the descriptor wins.
+ *
+ * The client runtime carries the same scan as lastClientSizeDescriptor in src/runtime/client-source/part-09.ts, because
+ * that file is a separate hand-written copy. The sizes-parser suite compares both against one frozen table, so a change
+ * to one that the other does not share fails the suite.
  */
 function lastResuxSizeDescriptor(
   descriptor: string,

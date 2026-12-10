@@ -14,15 +14,5 @@
       "source": "client-runtime"
     }
   ],
-  "dynamic": [
-    {
-      "key": "client-runtime|/;?\\s*$/",
-      "pattern": "/;?\\s*$/",
-      "shape": "space-run-fail",
-      "ratio": 64.7,
-      "evidence": "ratio 64.7 against a limit of 25",
-      "note": "Style merge in part-09.ts:1180. Quadratic against a run of spaces followed by a character that fails the end anchor. Check it is gone once the style pair is fixed.",
-      "source": "client-runtime"
-    }
-  ]
+  "dynamic": []
 }

@@ -421,6 +421,9 @@ const SUPPORT_CLIENT_RUNTIME_HELPERS = [
 
 // Names the generated component setup destructures from the runtime context. A project auto-import that collides with
 // one of these keeps the runtime name: the built-in wins and the project export must be imported explicitly.
+/** Runtime helpers the compiler writes into a template expression itself. A template read of one is never a scope lookup. */
+const COMPILER_INJECTED_HELPERS = new Set<string>(["unref"]);
+
 const COMPONENT_SETUP_GLOBALS = [
   "ref",
   "reactive",
@@ -2253,7 +2256,7 @@ function compileTemplateChildren(children: TemplateChildNode[], state: CompileTe
           state.file,
           conditionalDirective.directive,
           state.refPropertyBindings,
-          { locals: state.allLocals, plainValues: state.plainValues }
+          { locals: state.allLocals, plainValues: state.plainValues, bareRead: true }
         );
         conditionalChainExpressions = [expressionResult.transformed];
         const compiledNode = compileTemplateNode(child, state, { ifExpressionOverride: expressionResult.transformed });
@@ -2277,7 +2280,7 @@ function compileTemplateChildren(children: TemplateChildNode[], state: CompileTe
           state.file,
           conditionalDirective.directive,
           state.refPropertyBindings,
-          { locals: state.allLocals, plainValues: state.plainValues }
+          { locals: state.allLocals, plainValues: state.plainValues, bareRead: true }
         );
         const expression = `${buildConditionalChainGuard(conditionalChainExpressions)} && (${branchExpressionResult.transformed})`;
         conditionalChainExpressions.push(branchExpressionResult.transformed);
@@ -2557,7 +2560,7 @@ function compileTemplateNode(
       attrs.push({
         kind: "dynamic",
         name: arg,
-        value: registerTemplateExpression(boundExpression, state.templateRefBindings, state.file, prop, state),
+        value: registerTemplateExpression(boundExpression, state.templateRefBindings, state.file, prop, state, true),
         bindingId: nextBindingId(state)
       });
       continue;
@@ -2602,6 +2605,8 @@ function compileTemplateNode(
       if (!expression) {
         throw new ResuxCompileError("v-if needs an expression.", locationFromVueNode(state.file, prop));
       }
+      // A v-if condition is transformed by compileTemplateChildren and arrives here as ifExpressionOverride, which skips
+      // this branch. The plain registration stays for any other caller and matches the chain's read.
       element.if = {
         expression: registerTemplateExpression(expression, state.templateRefBindings, state.file, prop, state),
         blockId: nextBindingId(state)
@@ -2625,7 +2630,7 @@ function compileTemplateNode(
         throw new ResuxCompileError("v-for needs an expression.", locationFromVueNode(state.file, prop));
       }
       element.for = parseForExpression(expression, state.file, prop, state);
-      element.for.source = registerTemplateExpression(element.for.source, state.templateRefBindings, state.file, prop, state);
+      element.for.source = registerTemplateExpression(element.for.source, state.templateRefBindings, state.file, prop, state, true);
       continue;
     }
 
@@ -2634,10 +2639,13 @@ function compileTemplateNode(
       if (!expression) {
         throw new ResuxCompileError("v-show needs an expression.", locationFromVueNode(state.file, prop));
       }
+      // The negated form is built here, so the bare read has to be unwrapped before the `!` is added: `!unref(x)`, not
+      // `unref(!x)`.
+      const shown = transformTemplateExpressionCode(expression, state.templateRefBindings, state.file, prop, state.refPropertyBindings, { locals: state.allLocals, plainValues: state.plainValues, bareRead: true });
       attrs.push({
         kind: "dynamic",
         name: "hidden",
-        value: registerRawTemplateExpression(`!(${transformTemplateExpressionCode(expression, state.templateRefBindings, state.file, prop, state.refPropertyBindings, { locals: state.allLocals, plainValues: state.plainValues }).transformed})`, expression, transformTemplateExpressionCode(expression, state.templateRefBindings, state.file, prop, state.refPropertyBindings, { locals: state.allLocals, plainValues: state.plainValues }).identifiers, state),
+        value: registerRawTemplateExpression(`!(${shown.transformed})`, expression, shown.identifiers, state),
         bindingId: nextBindingId(state)
       });
       continue;
@@ -2650,7 +2658,7 @@ function compileTemplateNode(
       }
       element.children = [{
         type: "interpolation",
-        expression: registerTemplateExpression(expression, state.templateRefBindings, state.file, prop, state),
+        expression: registerTemplateExpression(expression, state.templateRefBindings, state.file, prop, state, true),
         bindingId: nextBindingId(state)
       }];
       continue;
@@ -2662,7 +2670,7 @@ function compileTemplateNode(
         throw new ResuxCompileError("v-html needs an expression.", locationFromVueNode(state.file, prop));
       }
       element.html = {
-        expression: registerTemplateExpression(expression, state.templateRefBindings, state.file, prop, state),
+        expression: registerTemplateExpression(expression, state.templateRefBindings, state.file, prop, state, true),
         bindingId: nextBindingId(state)
       };
       element.children = [];
@@ -3466,7 +3474,13 @@ function transformTemplateExpressionCode(
         }
       }
 
-      if (!isPropertyName && !["undefined", "NaN", "Infinity", "arguments", "this"].includes(current.text)) {
+      // `unref` is the compiler's own call, not a name the template reads from the component: a bare read and a member
+      // read both insert it. Collecting it here would shadow it with a scope lookup, and the call would throw at render
+      // time, which is also what a template that writes `unref(x)` itself would hit.
+      // A template can declare a local with a helper's name (`v-for="unref in items"`), and then the local is what the
+      // expression means. Only a helper the template did not declare is skipped.
+      const declaresHelperName = COMPILER_INJECTED_HELPERS.has(current.text) && (knownPlain.locals?.has(current.text) ?? false);
+      if (!isPropertyName && !(COMPILER_INJECTED_HELPERS.has(current.text) && !declaresHelperName) && !["undefined", "NaN", "Infinity", "arguments", "this"].includes(current.text)) {
         identifiers.add(current.text);
       }
     }

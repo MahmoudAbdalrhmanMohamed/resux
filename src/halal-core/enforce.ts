@@ -4,7 +4,7 @@ import { scanDomains } from "./scanner/scanDomains.js";
 import { evaluateRules } from "./rules/defaultBlockedRules.js";
 import { scanNamedVariants } from "./rules/scanVariants.js";
 import { isSecondOpinionEnabled, runSecondOpinion } from "./ai/secondOpinion.js";
-import { loadProjectPolicy, type ResuxHalalPolicy } from "./config.js";
+import { loadProjectPolicy, readShippedConfigFile, SHIPPED_CONFIG_RELATIVE, type ResuxHalalPolicy } from "./config.js";
 import { formatTerminalReport } from "./report/formatTerminalReport.js";
 import { generateHalalReport } from "./report/generateHalalReport.js";
 import { describeReportSigningSecretProblem } from "./report/signReport.js";
@@ -198,6 +198,36 @@ export async function enforceBuildGuard(
 }
 
 /**
+ * A deployment resolves its halal policy from the compiled config the build ships, because it has no source config.
+ * When this project's policy is not in that shipped copy, the deployed site would scan on defaults or refuse
+ * everything, so the build stops here and names the file it looked in.
+ */
+function verifyShippedPolicyOrExit(appRoot: string, policy: ResuxHalalPolicy): void {
+  const serverDir = path.join(appRoot, ".output", "server");
+  if (!existsSync(serverDir)) {
+    return;
+  }
+  const hasPolicy = policy.halalAI !== undefined || policy.projectType !== undefined;
+  if (!hasPolicy) {
+    return;
+  }
+  const shippedPath = path.join(serverDir, SHIPPED_CONFIG_RELATIVE);
+  const shipped = readShippedConfigFile(shippedPath);
+  const same =
+    shipped !== null
+    && JSON.stringify(shipped.halalAI ?? null) === JSON.stringify(policy.halalAI ?? null)
+    && JSON.stringify(shipped.projectType ?? null) === JSON.stringify(policy.projectType ?? null);
+  if (same) {
+    return;
+  }
+  const why = shipped === null ? "is missing or cannot be read" : "does not carry this project's halal policy";
+  console.error(
+    `\x1b[31m[resux-halal-core] Built-output guard failed: ${shippedPath} ${why}. A deployment has no resux.config, so it would run on a policy that is not this project's. Rebuild, and check that halalAI and projectType are plain data in resux.config.\x1b[0m`,
+  );
+  process.exit(1);
+}
+
+/**
  * Final build pass over `.output`: the source scan skips node_modules, so this is
  * what sees bundled dependency code. Hits are review-required, never an automatic
  * block (libraries can contain dictionary words), and the signed review file
@@ -205,6 +235,7 @@ export async function enforceBuildGuard(
  */
 export async function enforceBuiltOutputGuard(appRoot: string, outDir?: string): Promise<void> {
   const policy = await loadPolicyOrExit(appRoot, "Built-output guard");
+  verifyShippedPolicyOrExit(appRoot, policy);
   if (policy.halalAI?.scanBuiltOutput === false) {
     return;
   }

@@ -6062,6 +6062,18 @@ function resolveVideoLoadStrategy(value: string | undefined): ResuxVideoLoadStra
   return null;
 }
 
+// Trailing-semicolon trim as a backward scan. The pattern it replaces matched a run of semicolons followed by
+// optional whitespace at the end of the string, and it was not anchored at the start: at every position the engine
+// consumed the whole remaining run and then failed the end anchor, which is quadratic on a long run. Callers trim
+// the value first, so there is no trailing whitespace for that pattern to have matched.
+function trimRuntimeTrailingSemicolons(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 59) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 function renderResuxVideo(
   node: ElementTemplateNode,
   context: RenderTemplateContext,
@@ -6326,7 +6338,7 @@ function renderResuxVideo(
 
   const styleParts: string[] = [];
   if (typeof props.style === "string" && props.style.trim().length > 0) {
-    styleParts.push(props.style.trim().replace(/;+\s*$/, ""));
+    styleParts.push(trimRuntimeTrailingSemicolons(props.style.trim()));
   }
   const aspectRatio = props.aspectRatio;
   if (aspectRatio !== undefined && aspectRatio !== null && aspectRatio !== false) {

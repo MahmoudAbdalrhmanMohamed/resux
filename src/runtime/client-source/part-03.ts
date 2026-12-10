@@ -270,6 +270,18 @@ function trimClientTrailingSlashes(value) {
   return end === value.length ? value : value.slice(0, end);
 }
 
+// Trailing-semicolon trim as a backward scan. The pattern it replaces matched a run of semicolons followed by
+// optional whitespace at the end of the string, and it was not anchored at the start: at every position the engine
+// consumed the whole remaining run and then failed the end anchor, which is quadratic on a long run. Callers trim
+// the value first, so there is no trailing whitespace for that pattern to have matched.
+function trimClientTrailingSemicolons(value) {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 59) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 function clientI18nLogicalPath(pathname, config) {
   const normalized = pathname === "/" ? "/" : trimClientTrailingSlashes(pathname) || "/";
   const segments = normalized.split("/").filter(Boolean);

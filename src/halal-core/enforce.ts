@@ -235,7 +235,7 @@ function verifyShippedPolicyOrExit(appRoot: string, outDir: string | undefined, 
     ? `${deployedCopy} is missing or cannot be read`
     : `${deployedCopy} does not carry the policy`;
   console.error(
-    `\x1b[31m[resux-halal-core] Built-output guard failed: ${why} that ${where} declares. A deployment has no resux.config or resux.halal.config, so it would refuse every request instead of enforcing this project's policy. Rebuild, and check that halalAI and projectType are plain data in ${where}.\x1b[0m`,
+    `\x1b[31m[resux-halal-core] Built-output guard failed: ${why}, and ${where} declares a policy the deployment must carry. A deployment has no resux.config or resux.halal.config, so it would refuse every request instead of enforcing this project's policy. Rebuild, and check that halalAI and projectType are plain data in ${where}.\x1b[0m`,
   );
   process.exit(1);
 }

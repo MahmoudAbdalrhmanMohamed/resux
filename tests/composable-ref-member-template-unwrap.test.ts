@@ -77,10 +77,10 @@ describe("a member read on a ref returned by a composable is unwrapped", () => {
     expect(source).toContain("unref(studio).label");
   });
 
-  it("emits the handler inside the setup, after the destructure that supplies unref", () => {
-    // The handler reads `unref` from the setup's own scope, not from an import: nothing in the handler's expression
-    // says where that name comes from, so the nesting is what makes it resolve. A handler emitted at module scope
-    // would keep every assertion above green and throw on the first click.
+  it("emits the handler after the setup's runtime destructure", () => {
+    // This is an ordering tripwire, not proof that the handler can reach `unref`: it compares three offsets, and a
+    // handler emitted after the setup closes would satisfy it too. The browser check in
+    // scripts/test-browser-components.mjs clicks the handler and owns that consequence.
     const setup = `${composableSetup}\nfunction record(value: string) { console.log(value); }`;
     const source = compile('<button @click="record(studio.label)">x</button>', setup);
     const setupStart = source.indexOf("async function __rx_setup(__ctx) {");

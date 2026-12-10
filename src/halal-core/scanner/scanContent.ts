@@ -183,9 +183,6 @@ function traverseDirectory(currentDir: string, context: ScanContext): void {
   }
 
   const files = readDirectory(realDirectory);
-  if (!files) {
-    return;
-  }
 
   for (const file of files) {
     scanEntry(realDirectory, file, context);
@@ -209,19 +206,26 @@ function resolveDirectory(currentDir: string, context: ScanContext): string | nu
   return realDirectory;
 }
 
-function readDirectory(directory: string): string[] | null {
+function readDirectory(directory: string): string[] {
   try {
     return readdirSync(directory).sort(compareCodeUnits);
-  } catch {
-    return null;
+  } catch (error) {
+    throw new Error(
+      `[resux-halal-core] Cannot scan ${directory}: the directory could not be read (${describeError(error)}). `
+      + "Halal Core does not skip a folder it cannot read, because every file inside it would go unscanned.",
+    );
   }
+}
+
+function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function scanEntry(realDirectory: string, file: string, context: ScanContext): void {
   const fullPath = path.join(realDirectory, file);
   const relativePath = normalizeRelativePath(path.relative(context.realRoot, fullPath));
   const stats = readStats(fullPath);
-  if (!stats || stats.isSymbolicLink()) {
+  if (stats.isSymbolicLink()) {
     return;
   }
   if (shouldIgnoreEntry(file, relativePath, context.ignoreRules, stats.isDirectory())) {
@@ -269,7 +273,14 @@ function readScannableText(file: string, size: number, relativePath: string): st
       + "Halal Core does not skip part of a file. Remove the file, shrink it, or move it out of the project.",
     );
   }
-  return readFileRange(file, 0, size);
+  const text = readFileRange(file, 0, size);
+  if (text === null) {
+    throw new Error(
+      `[resux-halal-core] Cannot scan ${relativePath}: the file could not be read. `
+      + "Halal Core does not skip a file it cannot read, because its content would go unscanned.",
+    );
+  }
+  return text;
 }
 
 export function splitIntoChunks(text: string): string[] {
@@ -287,11 +298,14 @@ export function splitIntoChunks(text: string): string[] {
   return chunks;
 }
 
-function readStats(file: string): Stats | null {
+function readStats(file: string): Stats {
   try {
     return lstatSync(file);
-  } catch {
-    return null;
+  } catch (error) {
+    throw new Error(
+      `[resux-halal-core] Cannot scan ${file}: the entry could not be read (${describeError(error)}). `
+      + "Halal Core does not skip a file it cannot read.",
+    );
   }
 }
 
@@ -391,9 +405,11 @@ function looksLikeBinaryFile(file: string): boolean {
       }
     }
     return suspicious / bytesRead > 0.1;
-  } catch {
-    // An unreadable file is left out rather than scanned.
-    return true;
+  } catch (error) {
+    throw new Error(
+      `[resux-halal-core] Cannot scan ${file}: the first bytes could not be read (${describeError(error)}). `
+      + "Halal Core does not skip a file it cannot read.",
+    );
   } finally {
     if (descriptor !== undefined) {
       try {

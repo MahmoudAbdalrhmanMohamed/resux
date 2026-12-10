@@ -95,8 +95,10 @@ describe("resume: a server child whose props differ only in key order is adopted
       const node = { type: "element", tag: "Item", events: [], children: [], for: { source: "items", value: "r", blockId: "b0" },
         attrs: [{ kind: "dynamic", name: "size", value: "'lg'" }, { kind: "dynamic", name: "label", value: "r" }, { kind: "dynamic", name: "align", value: "'center'" }] };
       const render = (items) => { const h = renderNode(node, { items }, {}, "", "s0", "p1"); return h.slice(h.indexOf(">") + 1, h.lastIndexOf("</span>")); };
-      // A tick, not a sleep: the patch path settles on its own awaits, and the mutation proof for this test is red
-      // at 0ms, so nothing here depends on wall-clock time.
+      // One macrotask turn, not a delay. The patch path queues microtasks that these assertions have to run after,
+      // and a 0ms timer is FIFO behind them, so this cannot false-green on a slow machine. It is an ordering
+      // dependency, not a window: swapping it for Promise.resolve() fails on a clean build, and under the 1370
+      // mutation it fails on the markers and the state too.
       const settle = () => new Promise((r) => setTimeout(r, 0));
       const patch = async (items) => { applyPatches("s0", [{ type: "block", id: "b0", value: render(items) }]); await settle(); };
       const texts = () => Array.from(document.querySelectorAll("button.bb")).map((b) => b.textContent.trim()).join(",");
@@ -141,11 +143,18 @@ describe("the client family compares props with the same form on both sides", ()
     ).replace(/\r\n/g, "\n");
     expect(
       source.includes("propsJson: JSON.stringify(entry.props)"),
-      "the mount site no longer records a mounted child's props with plain JSON.stringify",
+      "the mount site no longer records a mounted child's props with plain JSON.stringify. Plain stringify is this family's form on both sides, so a site that moves to stableChildJson has to move its pair, and this pin, with it.",
     ).toBe(true);
     expect(
       source.includes("const nextPropsJson = JSON.stringify(pending.props);"),
-      "the held-child site no longer reads a held child's props with plain JSON.stringify",
+      "the held-child site no longer reads a held child's props with plain JSON.stringify. Plain stringify is this family's form on both sides, so a site that moves to stableChildJson has to move its pair, and this pin, with it.",
+    ).toBe(true);
+    // The refresh at part-07.ts:1488 passes a throwaway meta object to updateClientChildProps and never stores it.
+    // If it were made to write the real meta, the stored value would become a stableChildJson string and the plain
+    // compare above would be comparing across families, which is the defect this file exists to catch.
+    expect(
+      source.includes("updateClientChildProps({ id: childId, meta: { component, tag: patch.tag, propsJson: stableChildJson(record.props) } }"),
+      "the 1488 refresh no longer targets a throwaway meta object: it would store a stable form where the plain compare reads",
     ).toBe(true);
   });
 });

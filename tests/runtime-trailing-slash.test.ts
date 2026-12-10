@@ -55,6 +55,22 @@ const batchOf = (run: () => void, limitMs: number): number => {
 const bestOfThree = (run: () => void, limitMs: number): number =>
   Math.min(batchOf(run, limitMs), batchOf(run, limitMs), batchOf(run, limitMs));
 
+/**
+ * Warm-up with an early stop, for the same reason batchOf has one. An unbounded warm-up is the one place in this file
+ * where a slow implementation can sit silently: a per-character copy quadratic returns the right answer for a single
+ * 16 000-character call after about 2 s, so nothing fails there, and twenty unbounded warm-up iterations of a
+ * 128 000-character call is half an hour of synchronous work that vitest's timeout cannot interrupt.
+ */
+const warmUp = (run: () => void, budgetMs: number): void => {
+  const started = performance.now();
+  for (let index = 0; index < 20; index += 1) {
+    run();
+    if (performance.now() - started > budgetMs) {
+      return;
+    }
+  }
+};
+
 const tables = JSON.parse(
   readFileSync(
     new URL("./fixtures/trailing-slash-cases.json", import.meta.url),
@@ -106,18 +122,28 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
     // The old pattern succeeds here on its first attempt, so it is not the shape that catches the old code.
     const small = "/a" + "/".repeat(16_000);
     const big = "/a" + "/".repeat(128_000);
+    // The order below is the point. Everything that can be measured cheaply happens first, and the 128 000-character
+    // leg is only touched once the 16 000-character leg has proved the implementation is affordable.
+    //
+    // What catches what, in the order it fires:
+    //   1. The correctness assertions on the 16 000-character shapes. A per-character copy quadratic still returns the
+    //      right answer here, in about 2 s a call, so this does not catch it; it catches a wrong answer.
+    //   2. The runaway bound and the small leg's absolute bound, both of which stop early. A per-character copy
+    //      quadratic blows the 2 000 ms small bound on its first batch, so it reports a number in a few seconds.
+    //   3. Only then the 128 000-character leg: its correctness, its absolute bound, and the growth ratio.
+    //   4. The growth ratio is last and is not a quadratic detector. A real quadratic never reaches it. Its job is the
+    //      other failure mode: one noisy sample on a slow or contended runner, which is what crossed on windows-latest
+    //      at 8.0126x on the old 4x step with a bound of 8. The same 4x step measured 2.95x to 3.98x idle and 10.62x
+    //      under four CPU hogs. Eight times the input is about eight times the cost for a scan and about sixty-four for
+    //      a backtracking pattern, so 20 sits in that gap rather than 0.16% from the edge of the linear ratio.
     expect(trimTrailingSlashes(runaway)).toBe(runaway);
     expect(trimTrailingSlashes(small)).toBe("/a");
-    expect(trimTrailingSlashes(big)).toBe("/a");
-    // Warm every shape first. A timing assertion in a cold process measures the JIT, not the algorithm.
-    for (let index = 0; index < 20; index += 1) {
-      trimTrailingSlashes(runaway);
-      trimTrailingSlashes(small);
-      trimTrailingSlashes(big);
-    }
+    // Bounded warm-up: a timing assertion in a cold process measures the JIT, not the algorithm, but an unbounded warm-up
+    // is where a slow implementation sits silently for half an hour. See warmUp.
+    warmUp(() => trimTrailingSlashes(runaway), 500);
+    warmUp(() => trimTrailingSlashes(small), 500);
     const runawayMs = batchOf(() => trimTrailingSlashes(runaway), 2_000);
     const smallMs = bestOfThree(() => trimTrailingSlashes(small), 2_000);
-    const bigMs = bestOfThree(() => trimTrailingSlashes(big), 9_000);
     // A runaway bound so a backtracking pattern reports itself in seconds rather than minutes.
     expect(
       runawayMs,
@@ -127,19 +153,13 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
       smallMs,
       `run-at-end 16 000 slashes: ${smallMs.toFixed(3)} ms for ${BATCH} calls`,
     ).toBeLessThan(2_000);
+    expect(trimTrailingSlashes(big)).toBe("/a");
+    warmUp(() => trimTrailingSlashes(big), 500);
+    const bigMs = bestOfThree(() => trimTrailingSlashes(big), 9_000);
     expect(
       bigMs,
       `run-at-end 128 000 slashes: ${bigMs.toFixed(3)} ms for ${BATCH} calls`,
     ).toBeLessThan(9_000);
-    // What catches a true quadratic is not this ratio. It is the correctness assertions at the top of this test and
-    // then the absolute bounds above: a per-character copy quadratic does not finish a single call at 16 000 characters,
-    // so it never reaches the timing block, and a rope-slice lookalike (`result = result.slice(0, -1)` per trailing
-    // slash) is linear in practice because V8 makes the repeated slice a rope.
-    //
-    // This ratio is for the other failure mode: one noisy sample on a slow or contended runner. Eight times the input is
-    // about eight times the cost for a scan and about sixty-four for a backtracking pattern, so 20 sits in that gap
-    // rather than 0.16% from the edge of the linear ratio, where a 4x step with a bound of 8 crossed on windows-latest
-    // at 8.0126x. The same 4x step measured 2.95x to 3.98x idle and 10.62x under four CPU hogs.
     const growth = bigMs / Math.max(smallMs, 0.05);
     // Printed on every run, so a red run carries the two times and the ratio instead of only the assertion.
     console.log(
@@ -172,7 +192,7 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
         bigMs: number;
         runaway: string;
         small: string;
-        big: string;
+        big: string | null;
       }[]
     >(`
       const BATCH = 200;
@@ -183,13 +203,17 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
       const big = "/a" + "/".repeat(128000);
       const runawayTrimmed = activeLinkPathname(runaway);
       const smallTrimmed = activeLinkPathname(small);
-      const bigTrimmed = activeLinkPathname(big);
-      // Warm every shape first: a cold first call measures the JIT, not the algorithm.
-      for (let index = 0; index < 20; index += 1) {
-        activeLinkPathname(runaway);
-        activeLinkPathname(small);
-        activeLinkPathname(big);
-      }
+      // Bounded warm-up and cheap legs first, for the reason the server test records: an unbounded warm-up on a slow
+      // implementation sits there for half an hour and no timeout can interrupt synchronous work.
+      const warmUp = (value, budgetMs) => {
+        const started = performance.now();
+        for (let index = 0; index < 20; index += 1) {
+          activeLinkPathname(value);
+          if (performance.now() - started > budgetMs) return;
+        }
+      };
+      warmUp(runaway, 500);
+      warmUp(small, 500);
       const time = (value, limitMs) => {
         const started = performance.now();
         for (let index = 0; index < BATCH; index += 1) {
@@ -201,18 +225,24 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
       // Three batches, minimum: see bestOfThree in the server test.
       const bestOfThree = (value, limitMs) =>
         Math.min(time(value, limitMs), time(value, limitMs), time(value, limitMs));
-      return [{
+      const result = {
         runawayMs: time(runaway, 2000),
         smallMs: bestOfThree(small, 2000),
-        bigMs: bestOfThree(big, 9000),
+        bigMs: 0,
         runaway: runawayTrimmed,
         small: smallTrimmed,
-        big: bigTrimmed,
-      }];
+        big: null,
+      };
+      // The 128 000-character leg only once the small one has proved the implementation is affordable.
+      if (result.smallMs <= 2000) {
+        result.big = activeLinkPathname(big);
+        warmUp(big, 500);
+        result.bigMs = bestOfThree(big, 9000);
+      }
+      return [result];
     `);
     expect(entry.runaway).toBe("/a" + "/".repeat(16_000) + "x");
     expect(entry.small).toBe("/a");
-    expect(entry.big).toBe("/a");
     expect(
       entry.runawayMs,
       `runaway shape: ${entry.runawayMs.toFixed(3)} ms for 200 calls`,
@@ -221,6 +251,8 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
       entry.smallMs,
       `run-at-end 16 000 slashes: ${entry.smallMs.toFixed(3)} ms for 200 calls`,
     ).toBeLessThan(2_000);
+    // Reached only when the small leg was affordable; a runaway implementation fails above, with a number.
+    expect(entry.big).toBe("/a");
     expect(
       entry.bigMs,
       `run-at-end 128 000 slashes: ${entry.bigMs.toFixed(3)} ms for 200 calls`,

@@ -28,7 +28,9 @@ const generateDocker = async (root: string): Promise<string> => {
 describe("generated Dockerfile builds with the report secret and never stores it", () => {
   it("mounts the signing secret as a BuildKit secret for the build step", async () => {
     const dockerfile = await generateDocker(await createApp());
-    expect(dockerfile).toContain("--mount=type=secret,id=resux_halal_report_signing_secret,required=true");
+    // Optional, not required: a plain docker build passes no secret, and it has to keep working.
+    expect(dockerfile).toContain("--mount=type=secret,id=resux_halal_report_signing_secret");
+    expect(dockerfile).not.toContain("required=true");
     expect(dockerfile).toContain("RESUX_HALAL_REPORT_SIGNING_SECRET=\"$(cat /run/secrets/resux_halal_report_signing_secret)\" npm run build");
     expect(dockerfile).toContain("# syntax=docker/dockerfile:1");
   });

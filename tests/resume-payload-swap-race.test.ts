@@ -17,7 +17,15 @@ const probe = `
   let release;
   const gate = new Promise(function (resolve) { release = resolve; });
   const stale = {
-    createScope: async function (serialized) { await gate; return { id: serialized.id, emitQueue: [] }; },
+    // createScope registers the scope on whatever payload is current when it runs, as the real one does. That is what
+    // makes the check after importComponent observable: without it the old mount creates a scope on the new page and
+    // the second check can only stop the html, not the orphan record.
+    createScope: async function (serialized) {
+      const record = { id: serialized.id, moduleId: serialized.moduleId };
+      globalThis.__RESUX__.scopes[serialized.id] = record;
+      await gate;
+      return { id: serialized.id, emitQueue: [] };
+    },
     renderHtml: function () { return '<b class="stale-child">stale</b>'; },
     serialize: function () { return { props: {}, state: {} }; }
   };
@@ -49,13 +57,80 @@ const probe = `
     mounted.length === 1 && pageB.scopes[mounted[0]].moduleId === "m2", JSON.stringify(pageB.scopes));
   t("the old payload owns nothing that mounted",
     Object.keys(pageA.scopes).length === 0, JSON.stringify(pageA.scopes));
+  t("no scope of the old page was recorded on the new payload",
+    Object.keys(pageB.scopes).filter(function (id) { return pageB.scopes[id].moduleId === "m1"; }).length === 0,
+    JSON.stringify(pageB.scopes));
+`;
+
+
+// The fixture above swaps the payload before the mount resumes, so the check right after importComponent is the one that
+// fires. The check after createScope is a separate guard: it is what stops a mount whose payload was swapped while the
+// scope was being created, which is a longer window than the import. This case holds the mount inside createScope until
+// the swap has happened, so dropping either check on its own now fails.
+const createScopeProbe = `
+  const pageA = { route: { path: "/a" }, modules: { m1: "/m1.mjs" }, scopes: {}, componentIds: { Stale: "m1" } };
+  const pageB = { route: { path: "/b" }, modules: { m2: "/m2.mjs" }, scopes: {}, componentIds: { Stale: "m2" } };
+  globalThis.__RESUX__ = pageA;
+  document.body.innerHTML = renderClientChildPlaceholder({ tag: "Stale", attrs: [], children: [] }, "m1", {}, {}, "", "s1", "m1");
+  const placeholder = document.querySelector("[data-rx-child]");
+
+  let release;
+  let scopeStarted;
+  const gate = new Promise(function (resolve) { release = resolve; });
+  const entered = new Promise(function (resolve) { scopeStarted = resolve; });
+  let createScopeCalls = 0;
+  const stale = {
+    createScope: async function (serialized) {
+      createScopeCalls += 1;
+      scopeStarted();
+      await gate;
+      return { id: serialized.id, emitQueue: [] };
+    },
+    renderHtml: function () { return '<b class="stale-child">stale</b>'; },
+    serialize: function () { return { props: {}, state: {} }; }
+  };
+  const fresh = {
+    createScope: async function (serialized) { return { id: serialized.id, emitQueue: [] }; },
+    renderHtml: function () { return '<b class="fresh-child">fresh</b>'; },
+    serialize: function () { return { props: {}, state: {} }; }
+  };
+  globalThis.importComponent = async function (moduleId) { return moduleId === "m2" ? fresh : stale; };
+
+  const inFlight = mountClientChildren(document);
+
+  // The import has finished and the first check has passed; the mount is now inside createScope. Only then does the
+  // navigation swap the payload, so the second check is the one that has to notice.
+  await entered;
+  t("the mount is inside createScope when the payload is swapped", createScopeCalls === 1, String(createScopeCalls));
+
+  globalThis.__RESUX__ = pageB;
+  document.body.innerHTML = "";
+  document.body.appendChild(placeholder);
+  release();
+  await inFlight;
+
+  t("a mount whose scope was created after the swap does not inject the old component",
+    document.querySelector(".stale-child") === null, document.body.innerHTML);
+
+  await mountClientChildren(document);
+  t("the new page still mounts the placeholder with its own component",
+    document.querySelector(".fresh-child") !== null, document.body.innerHTML);
+  const mounted = Object.keys(pageB.scopes);
+  t("the new payload owns the scope that mounted", mounted.length === 1 && pageB.scopes[mounted[0]].moduleId === "m2", JSON.stringify(pageB.scopes));
+  t("the swapped-away payload owns nothing", Object.keys(pageA.scopes).length === 0, JSON.stringify(pageA.scopes));
 `;
 
 describe("a client child mount that outlives its payload", () => {
   it("leaves the new page owning its own scope", async () => {
     const results = await runClientEngineProbe(probe);
     expectAllPass(results);
-    expect(results.length).toBe(4);
+    expect(results.length).toBe(5);
+  });
+
+  it("does not inject a component whose scope was created after the payload was swapped", async () => {
+    const results = await runClientEngineProbe(createScopeProbe);
+    expectAllPass(results);
+    expect(results.length).toBe(5);
   });
 });
 

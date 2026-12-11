@@ -4,11 +4,11 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { scanProject } from "../src/halal-core/scanner/scanProject.js";
 
-// scanPages, scanComponents, scanApiRoutes and scanTranslations each swallow a read failure, because they collect names
-// and words rather than reading for the verdict. That is only safe while another reader throws for the same file, and
-// the one that does is scanContentFiles. These cases hold that: an unreadable file in each of those trees fails the
-// scan, so a silent catch in a name reader cannot hide content. If someone ever narrows what the content scanner walks,
-// one of these goes red instead of a build passing on content nobody read.
+// An unreadable file under pages, components, server/api or i18n has to fail the scan rather than be skipped. These
+// cases hold that end to end through scanProject, whichever reader reaches the file first: the name readers throw for a
+// folder or entry they cannot read themselves now that they go through the shared read guard, and scanContentFiles
+// throws for the file it cannot read. A regression on either side turns one of these red instead of a build passing on
+// content nobody read.
 
 const posixOnly = it.skipIf(process.platform === "win32");
 const roots: string[] = [];
@@ -37,7 +37,7 @@ async function projectWith(dir: string, file: string, content: string): Promise<
   return root;
 }
 
-describe("a reader that swallows a failure is covered by one that throws", () => {
+describe("an unreadable file in a scanned tree fails the scan", () => {
   posixOnly("an unreadable page fails the scan", async () => {
     const root = await projectWith("pages", "locked.vue", "<template><main>casino</main></template>\n");
     expect(() => scanProject(root)).toThrow(/Cannot scan pages[/\\]locked\.vue/);

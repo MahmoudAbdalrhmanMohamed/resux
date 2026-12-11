@@ -55,6 +55,10 @@ export interface DependencyMetadata {
  * Reads each installed dependency's own package.json for its description and
  * keywords, so the keyword rules can judge what a package says it is, not only
  * what it is called. Packages that are not installed are skipped.
+ *
+ * The reporter is optional because there is exactly one production caller, `scanProject`, which always passes it.
+ * If a second caller is added, make it required, or add a test that fails when a caller omits it: an unreported
+ * manifest failure is a package judged by its name alone, which is the silent pass this reporter exists to stop.
  */
 export function scanDependencyMetadata(
   appRoot: string,

@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [1.11.0] - unreleased
 
+### Added
+
+- assets: a public file now answers a single byte `Range` with `206` and `Content-Range`, which is what makes seeking in a video work; before, the whole file was sent and a media element could not seek in anything a Resux app served. A request for several ranges, a malformed range, an unknown unit or a reversed range still gets the whole file, because a partial answer that is not exactly what was asked for is a corrupt file rather than a slow one. A range the file cannot satisfy gets `416` with `bytes */size`. A ranged response is always the identity bytes of the file, never a slice of the gzip copy the build produced.
+
 ### Changed
 
 - fonts: an italic or oblique face is no longer preloaded by default, including in a family whose strategy is `preload`. The browser only fetches an italic face when italic text renders, so preloading it put a file most pages never use on the critical path. If a page does show italic text above the fold, ask for the preload back on the face (`faces: [{ src: "...-italic.woff2", style: "italic", preload: true }]`) or on the family (`preload: true`). The `@font-face` rule is unchanged, so italic text still renders from the local file either way. This is a change to the head a self-hosted italic face produces, not a bug fix: check your own font config before upgrading if you rely on the old default.

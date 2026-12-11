@@ -47,8 +47,10 @@ export async function startBrowserApp(files, readyRoute, options = {}) {
   const { chromium } = await import(process.env.RESUX_PLAYWRIGHT_CORE ?? "playwright-core");
   const chromePath = findChrome();
   if (!chromePath) {
-    console.error("No Chrome or Chromium found. Set CHROME_BIN.");
-    process.exit(1);
+    // Nothing has been built yet, so there is nothing to clean up: report it in the same shape as the steps below.
+    console.error(`[browser] setup failed at browser: no check ran, so nothing here is a verdict on the code.`);
+    console.error("No Chrome or Chromium found. Set CHROME_BIN to the browser binary these checks should use.");
+    process.exit(HARNESS_SETUP_EXIT_CODE);
   }
   const pack = run(npmExecutable, ["pack"], { cwd: repoRoot, stdio: "pipe" });
   if (pack.status !== 0) {
@@ -105,12 +107,16 @@ export async function startBrowserApp(files, readyRoute, options = {}) {
     if (!(await waitForHttp(`http://127.0.0.1:${port}/${readyRoute}`, 60_000))) {
       throw new HarnessSetupError("start", logs.join(""));
     }
-    browser = await chromium.launch({ executablePath: chromePath, args: ["--no-sandbox"] });
+    try {
+      browser = await chromium.launch({ executablePath: chromePath, args: ["--no-sandbox"] });
+    } catch (error) {
+      throw new HarnessSetupError("browser launch", error instanceof Error ? error.message : String(error));
+    }
     return { port, browser, close };
   } catch (error) {
     await close(true);
     if (error instanceof HarnessSetupError) {
-      console.error(`[browser] setup failed at ${error.stage}: the app these checks need could not be built, so no check ran and nothing here is a verdict on the code.`);
+      console.error(`[browser] setup failed at ${error.stage}: no check ran, so nothing here is a verdict on the code.`);
       if (error.detail.trim()) console.error(error.detail.trimEnd());
       process.exit(HARNESS_SETUP_EXIT_CODE);
     }

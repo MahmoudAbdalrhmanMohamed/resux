@@ -247,7 +247,7 @@ function proveRed(mutation) {
     const at = lines.findIndex((line) => line.startsWith("[browser] setup failed"));
     const header = at === -1 ? "the harness reported a setup failure" : lines[at];
     const detail = at === -1 ? "" : lines.slice(at + 1, at + 16).join("\n").trim();
-    throw new SetupFailure(`the app could not be built for this run, so this mutation has no verdict: ${header}${detail ? `\n${detail}` : ""}`);
+    throw new SetupFailure(`this run could not be set up, so this mutation has no verdict: ${header}${detail ? `\n${detail}` : ""}`);
   }
   const lines = checkLines(result.output);
   if (lines.length !== 1) {
@@ -307,7 +307,7 @@ if (!controlled) {
   process.exit(1);
 }
 if (setupFailures > 0) {
-  console.error(`[mutation] ${setupFailures} mutation(s) never ran because the app could not be built. That is a setup failure, not a check that failed to go red, and not a proof either way.`);
+  console.error(`[mutation] ${setupFailures} mutation(s) never ran because the run could not be set up. That is a setup failure, not a check that failed to go red, and not a proof either way.`);
   process.exit(HARNESS_SETUP_EXIT_CODE);
 }
 if (failed > 0) {

@@ -78,6 +78,10 @@ export function registeredExpressions(component: { expressions?: { id: string; t
       (scope: Record<string, unknown>) => {
         // The setup scope carries the runtime helpers the compiler writes into an expression itself (`unref`), so the
         // harness provides them the way `__rx_setup`'s destructure does: as a name in the evaluation scope.
+        // new Function is deliberate here and stays: the argument is `expr.transformed`, which is the compiler's own
+        // output for a fixture template in this repository, never request data or anything a test reads from outside.
+        // Running a compiled expression is the behaviour under test, and reimplementing the compiler's expression
+        // semantics to avoid evaluating it would test the reimplementation instead.
         const keys = Object.keys({ unref, ...scopeValues });
         const vals = keys.map((k) => (k === "unref" ? unref : scope[k]));
         return new Function(...keys, `return (${expr.transformed});`)(...vals);

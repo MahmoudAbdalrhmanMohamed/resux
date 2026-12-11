@@ -107,6 +107,17 @@ async function clientNavigation(page, selector) {
   assert(after === documentId, `following ${selector} reloaded the document instead of navigating on the client`);
 }
 
+/**
+ * Opens the player page and waits until its element has data, which is what every control check needs first: a
+ * control driven before the element has metadata acts on a video that cannot do anything yet.
+ */
+async function openPlayer(page) {
+  await page.goto(url("/bc-video"));
+  await page.waitForSelector(`${shellSelector} video`);
+  await step("the video loads metadata", () =>
+    page.waitForFunction((selector) => document.querySelector(`${selector} video`)?.readyState >= 1, shellSelector, { timeout: 10_000 }));
+}
+
 /** Reads the player's state as the browser sees it, not as the markup claims it. */
 const readPlayer = (page) =>
   page.evaluate((selectors) => {
@@ -389,6 +400,164 @@ function checks() {
           await page.waitForFunction(() => document.querySelector("#slow-state")?.textContent?.trim() === "loaded", null, { timeout: 8000 });
           await page.waitForFunction(() => document.querySelector("[data-rx-loading-indicator]")?.hidden === true, null, { timeout: 8000 });
         });
+      },
+    },
+    {
+      // A player whose buttons do nothing is a player that renders. The toggle has to reach the element and change
+      // what it is doing, and the button's own accessible name has to follow, or a screen reader announces "Play"
+      // over a playing video.
+      name: "the player's custom controls play, pause and mute the video",
+      run: async (page) => {
+        await page.goto(url("/bc-video"));
+        await page.waitForSelector(`${shellSelector} video`);
+        await step("the player's video loads metadata", () =>
+          page.waitForFunction((selector) => document.querySelector(`${selector} video`)?.readyState >= 1, shellSelector, { timeout: 10_000 }));
+        const state = () =>
+          page.evaluate((selector) => {
+            const shell = document.querySelector(selector);
+            const video = shell.querySelector("video");
+            const toggle = shell.querySelector("[data-rx-video-toggle]");
+            return {
+              paused: video.paused,
+              muted: video.muted,
+              toggleLabel: toggle ? toggle.getAttribute("aria-label") : null,
+              controlsReady: shell.dataset.rxVideoControlsReady,
+            };
+          }, shellSelector);
+        const start = await state();
+        assert(start.controlsReady === "true", `the player's custom controls are not ready (data-rx-video-controls-ready=${start.controlsReady})`);
+        assert(start.paused === true, "the player started playing before any control was touched");
+        // The controls hide while the video plays, so the pointer has to be over the player before the button is
+        // clickable: that is how a visitor reaches it too.
+        await page.hover(shellSelector);
+        await page.click("[data-rx-video-toggle]");
+        await step("the video plays after the toggle is clicked", () =>
+          page.waitForFunction((selector) => document.querySelector(`${selector} video`)?.paused === false, shellSelector, { timeout: 5000 }));
+        const playing = await state();
+        assert(playing.toggleLabel === "Pause video", `the toggle still announces ${JSON.stringify(playing.toggleLabel)} while the video plays`);
+        await page.hover(shellSelector);
+        await page.click("[data-rx-video-toggle]");
+        await step("the video pauses after the toggle is clicked again", () =>
+          page.waitForFunction((selector) => document.querySelector(`${selector} video`)?.paused === true, shellSelector, { timeout: 5000 }));
+        const paused = await state();
+        assert(paused.toggleLabel === "Play video", `the toggle announces ${JSON.stringify(paused.toggleLabel)} while the video is paused`);
+        await page.hover(shellSelector);
+        await page.click("[data-rx-video-mute]");
+        await step("the video mutes when the mute control is clicked", () =>
+          page.waitForFunction((selector) => document.querySelector(`${selector} video`)?.muted === true, shellSelector, { timeout: 5000 }));
+        await page.click("[data-rx-video-mute]");
+        await step("the video unmutes when the mute control is clicked again", () =>
+          page.waitForFunction((selector) => document.querySelector(`${selector} video`)?.muted === false, shellSelector, { timeout: 5000 }));
+      },
+    },
+    {
+      // The player's rules are added once per document, not once per navigation to a player: a visitor who goes
+      // back and forth would otherwise accumulate a copy of the same 6.5 KB stylesheet per visit, and the rules that
+      // decide the layout would be applied by whichever copy happened to come last.
+      name: "a second client navigation to a video page reuses the player's rules instead of adding another copy",
+      run: async (page) => {
+        await page.goto(url("/bc-plain"));
+        await page.waitForSelector("#to-video");
+        await clientNavigation(page, "#to-video");
+        await step("the first navigation renders the player", () => page.waitForSelector("#video-title", { timeout: 8000 }));
+        const first = await readPlayer(page);
+        assert(first.videoStyles === 1, `the first navigation left ${first.videoStyles} ${videoStyleSelector} element(s), expected 1`);
+        await clientNavigation(page, "#to-plain");
+        await step("the way back renders the plain page", () => page.waitForSelector("#title", { timeout: 8000 }));
+        await clientNavigation(page, "#to-video");
+        await step("the second navigation renders the player", () => page.waitForSelector("#video-title", { timeout: 8000 }));
+        await sleep(page, 300);
+        const second = await readPlayer(page);
+        assert(second.videoStyles === 1, `two navigations to a player left ${second.videoStyles} ${videoStyleSelector} element(s), expected 1`);
+        assert(
+          second.stageOverflow === "hidden" && second.background === "rgb(2, 6, 23)",
+          `the player's rules stopped applying after the second navigation (stage overflow ${second.stageOverflow}, video background ${second.background})`,
+        );
+      },
+    },
+    {
+      // Reduced motion is not the absence of the mark: the page is still loading, so the bar still has to be there.
+      // What goes is the sweep, because the visitor asked the system not to animate.
+      name: "the loading mark still shows, and does not animate, under prefers-reduced-motion",
+      run: async (page) => {
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.goto(url("/bc-plain"));
+        await page.waitForSelector("#to-slow");
+        await clientNavigation(page, "#to-slow");
+        await step("the route container is marked loading under reduced motion", () =>
+          page.waitForFunction(() => document.getElementById("__resux")?.dataset.routeTransition === "loading", null, { timeout: 8000 }));
+        const reduced = await page.evaluate(() => {
+          const root = document.getElementById("__resux");
+          const bar = getComputedStyle(root, "::before");
+          return { content: bar.content, animationName: bar.animationName, transform: bar.transform };
+        });
+        assert(reduced.content === '""', `the mark is not drawn under reduced motion: the route container's ::before content is ${reduced.content}`);
+        assert(reduced.animationName === "none", `the mark still animates under reduced motion (animation-name ${reduced.animationName})`);
+        assert(reduced.transform === "none", `the mark is still transformed under reduced motion (transform ${reduced.transform})`);
+      },
+    },
+    {
+      // Volume is two behaviours on one control: the slider sets the level, and zero mutes. The second matters
+      // because a video at volume 0 that reports itself unmuted is silent with nothing saying why.
+      name: "the volume control sets the video's volume, and mutes it at zero",
+      run: async (page) => {
+        await openPlayer(page);
+        const volume = await page.evaluate((selector) => {
+          const shell = document.querySelector(selector);
+          const video = shell.querySelector("video");
+          const input = shell.querySelector("[data-rx-video-volume]");
+          if (!input) return { error: "the player renders no volume control" };
+          input.value = "0.25";
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          const quarter = { volume: video.volume, muted: video.muted };
+          input.value = "0";
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          return { quarter, zero: { volume: video.volume, muted: video.muted } };
+        }, shellSelector);
+        assert(!volume.error, volume.error);
+        assert(
+          Math.abs(volume.quarter.volume - 0.25) < 0.01 && volume.quarter.muted === false,
+          `the volume control left volume at ${volume.quarter.volume} (muted ${volume.quarter.muted}) instead of 0.25 and unmuted`,
+        );
+        assert(volume.zero.muted === true, `the video reports itself unmuted at volume ${volume.zero.volume}`);
+      },
+    },
+    {
+      // The speed control cycles the rate, so the observable is the rate itself: a button that paints a label and
+      // changes nothing looks right in a screenshot and is useless.
+      name: "the speed control changes the playback rate",
+      run: async (page) => {
+        await openPlayer(page);
+        const speed = await page.evaluate((selector) => {
+          const shell = document.querySelector(selector);
+          const video = shell.querySelector("video");
+          const button = shell.querySelector("[data-rx-video-speed]");
+          if (!button) return { error: "the player renders no speed control" };
+          const before = video.playbackRate;
+          button.click();
+          return { before, after: video.playbackRate };
+        }, shellSelector);
+        assert(!speed.error, speed.error);
+        assert(
+          Number.isFinite(speed.after) && speed.after > 0 && speed.after !== speed.before,
+          `the speed control left the playback rate at ${speed.after}, unchanged from ${speed.before}`,
+        );
+      },
+    },
+    {
+      // Fullscreen is the one control whose effect is outside the player: the browser's own fullscreen element has
+      // to become the shell, and the same control has to bring it back.
+      name: "the fullscreen control puts the player in fullscreen and takes it out again",
+      run: async (page) => {
+        await openPlayer(page);
+        await page.hover(shellSelector);
+        await page.click("[data-rx-video-fullscreen]");
+        await step("the player enters fullscreen", () =>
+          page.waitForFunction((selector) => document.fullscreenElement === document.querySelector(selector), shellSelector, { timeout: 5000 }));
+        await page.hover(shellSelector);
+        await page.click("[data-rx-video-fullscreen]");
+        await step("the player leaves fullscreen", () =>
+          page.waitForFunction(() => document.fullscreenElement === null, null, { timeout: 5000 }));
       },
     },
     {

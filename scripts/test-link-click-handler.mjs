@@ -96,6 +96,32 @@ try {
   check("the cancelling handler completed", cancelled.cancel, "yes");
   check("a cancelled link does not navigate", cancelled.path, "/link-click");
 
+  // The cold case, made deterministic: the runtime module is held back so the click provably lands before it has
+  // executed, which is the state a real visitor is in for the first few hundred milliseconds. Written against the
+  // natural race it would pass or fail with the machine's speed; with the module delayed it tests the bootstrap.
+  const coldPage = await app.browser.newPage();
+  await coldPage.route(/\.m?js(\?|$)/, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.continue();
+  });
+  await coldPage.goto(`http://127.0.0.1:${app.port}/link-click`);
+  await coldPage.waitForSelector("#with-handler");
+  const installedBeforeClick = await coldPage.evaluate(() => Boolean(window.__RESUX_INSTALLED__));
+  check("the runtime has not executed when the cold click lands", installedBeforeClick, false);
+  await coldPage.evaluate(() => { window.__RESUX_CLICK_SENTINEL__ = "alive"; });
+  await coldPage.click("#with-handler");
+  await coldPage.waitForURL(/link-click-second/, { timeout: 15000 }).catch(() => {});
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  const cold = await coldPage.evaluate(() => ({
+    sentinel: window.__RESUX_CLICK_SENTINEL__ ?? null,
+    handler: window.__RESUX_HANDLER_RAN__ ?? null,
+    path: window.location.pathname,
+  }));
+  check("a click before the runtime executes stays client-side", cold.sentinel, "alive");
+  check("its handler ran once the runtime arrived", cold.handler, "yes");
+  check("it reached the second page", cold.path, "/link-click-second");
+  await coldPage.close();
+
   await arm(page);
   const plain = await clickAndWait(page, "#plain", true);
   // The control: a plain link has no handler to wait for, so nothing here asserts the sentinel. On a fresh page the

@@ -61,6 +61,10 @@ Record three outcomes, never two:
 
 One mutation proves nothing: re-adding an import that the code no longer uses. The bundler elides it, the graph stays clean, and the suite passes exactly as it did before. If an import is part of what you changed, the mutation has to make the module resolve it and use it, or the result is a wrong green.
 
+A test can also prove the outcome without pinning the mechanism, and the two look identical from a green suite. A guard that stops a write before it happens leaves no trace in the final state, so an assertion about the final state passes with the guard and without it. Check the mutation, not the assertion: if removing one of two guards changes nothing, one of them is unpinned, dead, or working in a window the fixture cannot reach, and all three are worth knowing before the next person moves it.
+
+The same question applies to the numbers you measure with. A measurement that describes a tree other than the one you tested is the most expensive kind of green, because nothing fails and the result reads as evidence. Three of these landed in one afternoon: a `dist` left over from another branch, so a fix looked present or absent depending on which build the test read; a suite results file left over from an earlier run, which reads exactly like a pass; and a Halal manifest that no longer described the `dist` beside it, which silently weakened every built-output scan while the suite stayed green. Rebuild, clear, or verify the thing that describes the tree before trusting what it says.
+
 Two shapes in your own code are worth refusing before a review does, because both mislead a reader rather than a test:
 
 - **No bare `.sort()` on strings.** A bare sort reads as alphabetical and is not: it orders by code unit. When the order matters, name the comparator, `compareCodeUnits` in `src/core/text.ts`. When it does not, naming it still says which order you got.

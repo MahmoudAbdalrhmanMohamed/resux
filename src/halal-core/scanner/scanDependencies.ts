@@ -6,16 +6,43 @@ export function scanDependencies(appRoot: string): Record<string, string> {
   if (!existsSync(pkgPath)) {
     return {};
   }
-  
+
+  let raw: string;
   try {
-    const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
-    return {
-      ...(pkg.dependencies || {}),
-      ...(pkg.devDependencies || {})
-    };
-  } catch {
-    return {};
+    raw = readFileSync(pkgPath, "utf8");
+  } catch (error) {
+    throw new Error(
+      `[resux-halal-core] Cannot scan ${pkgPath}: the manifest could not be read (${describeError(error)}). `
+      + "Halal Core does not scan a project whose dependencies it cannot see.",
+    );
   }
+
+  let manifest: unknown;
+  try {
+    manifest = JSON.parse(raw);
+  } catch (error) {
+    throw new Error(
+      `[resux-halal-core] Cannot scan ${pkgPath}: the manifest is not valid JSON (${describeError(error)}). `
+      + "Halal Core does not scan a project whose dependencies it cannot see.",
+    );
+  }
+
+  if (manifest === null || typeof manifest !== "object" || Array.isArray(manifest)) {
+    throw new Error(
+      `[resux-halal-core] Cannot scan ${pkgPath}: the manifest does not hold a JSON object. `
+      + "Halal Core does not scan a project whose dependencies it cannot see.",
+    );
+  }
+
+  const pkg = manifest as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+  return {
+    ...(pkg.dependencies || {}),
+    ...(pkg.devDependencies || {}),
+  };
+}
+
+function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 export interface DependencyMetadata {

@@ -51,6 +51,6 @@ describe("a project with no build output", () => {
   it("has nothing to scan in its output, and that is not a failure", async () => {
     const root = await project();
 
-    expect(scanBuiltOutputParts(root)).toEqual({ appTexts: [], dependencyTexts: [] });
+    expect(scanBuiltOutputParts(root)).toEqual({ appTexts: [], dependencyTexts: [], analyzerFindings: [] });
   }, 30_000);
 });

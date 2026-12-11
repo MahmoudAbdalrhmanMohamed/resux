@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { scanContentFiles, type ScanResult } from "./scanContent.js";
+import type { DynamicConstructFinding } from "./dynamicConstructs.js";
 import type { ResuxHalalPolicy } from "../config.js";
 import { withoutFrameworkOwnLiterals } from "./frameworkOwnLines.js";
 
@@ -72,6 +73,8 @@ export interface BuiltOutputScan {
   appTexts: ScanResult[];
   /** Chunks the bundler built only from installed packages. The keyword rules do not run on these. */
   dependencyTexts: ScanResult[];
+  /** Files the analyzers could read but not analyze. Never clean: each one is a review finding naming the file. */
+  analyzerFindings: DynamicConstructFinding[];
 }
 
 const DEPENDENCY_CHUNKS_MANIFEST = path.join("manifest", "dependency-chunks.json");
@@ -125,10 +128,12 @@ function readDependencyChunks(outDir: string | undefined): Map<string, string> {
 export function scanBuiltOutputParts(appRoot: string, outDir?: string): BuiltOutputScan {
   // A project that has not been built has no output to scan, which is not a failure: the source scan already ran.
   if (!existsSync(path.join(appRoot, ".output"))) {
-    return { appTexts: [], dependencyTexts: [] };
+    return { appTexts: [], dependencyTexts: [], analyzerFindings: [] };
   }
   const dependencyChunks = readDependencyChunks(outDir);
   const dependencyTexts: ScanResult[] = [];
+  // The construct check stays off in this pass: only the analyzer failures are collected.
+  const analyzerFindings: DynamicConstructFinding[] = [];
   const all = scanContentFiles(
     path.join(appRoot, ".output"),
     appRoot,
@@ -149,8 +154,9 @@ export function scanBuiltOutputParts(appRoot: string, outDir?: string): BuiltOut
       }
       return withoutFrameworkOwnLiterals(withoutGeneratedNames(withoutAssetEtags(text)));
     },
+    analyzerFindings,
   );
-  return { appTexts: all, dependencyTexts };
+  return { appTexts: all, dependencyTexts, analyzerFindings };
 }
 
 export function scanBuiltOutput(appRoot: string, outDir?: string): ScanResult[] {

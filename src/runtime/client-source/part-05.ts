@@ -391,6 +391,8 @@ async function navigateTo(target,options={}){
     if(transitionToken===routeTransitionToken){setRouteTransition("complete",{path:routePath});completed=true}
   }catch(error){
     setRouteTransition("error",{path:routePath});dispatchManagedEvent(typeof document !== "undefined" ? document : null,"resux:navigation-error",{path:routePath,message:error instanceof Error?error.message:String(error)});
+    // An HTTP error means the server would not render this page as a payload; a full load shows its error page.
+    if(error?.s)location.assign(nextUrl.href);
   }finally{
     styleController?.abort();if(routeStyleNavigationController===styleController)routeStyleNavigationController=null;
     if(!completed&&transitionToken===routeTransitionToken)setRouteTransition("idle",{path:routePath});

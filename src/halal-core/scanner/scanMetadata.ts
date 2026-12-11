@@ -32,7 +32,11 @@ export function scanMetadata(appRoot: string): ScanMetadataResult {
           result.description = descMatch[1];
         }
       } catch {
-        // Ignore errors
+        // A config that exists and cannot be read is not reported from here, because this reader only extracts a title
+        // and a description for the rules to look at. The reader that decides the build's fate is loadProjectPolicy in
+        // ../config.ts, which throws for a config it cannot load (see the comment there), so an unreadable config fails
+        // the build before its metadata could matter. Checked rather than assumed: with the config gitignored so the
+        // content scanner skips it too, scanProject returns no title and no throw, and the build refuses later.
       }
     }
   }

@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { expectAllPass, runClientEngineProbe } from "./helpers/client-engine-probe.js";
 
+// This probe runs the client runtime the tests import straight from src/runtime/client-source, so a mutation there takes
+// effect without a build. That is not true of anything that reads dist: those tests need npm run build first, and a
+// stale dist makes a fix look either present or absent.
+//
 // A client child mounts asynchronously: the payload is captured, the component module is imported, the scope is
 // created. A navigation can swap `globalThis.__RESUX__` while that is in flight, and when the layout is preserved the
 // placeholder node survives the swap, so `placeholder.isConnected` is still true when the old mount resumes. The old
@@ -15,12 +19,14 @@ const probe = `
   const placeholder = document.querySelector("[data-rx-child]");
 
   let release;
+  let staleScopeCalls = 0;
   const gate = new Promise(function (resolve) { release = resolve; });
   const stale = {
     // createScope registers the scope on whatever payload is current when it runs, as the real one does. That is what
     // makes the check after importComponent observable: without it the old mount creates a scope on the new page and
     // the second check can only stop the html, not the orphan record.
     createScope: async function (serialized) {
+      staleScopeCalls += 1;
       const record = { id: serialized.id, moduleId: serialized.moduleId };
       globalThis.__RESUX__.scopes[serialized.id] = record;
       await gate;
@@ -57,9 +63,10 @@ const probe = `
     mounted.length === 1 && pageB.scopes[mounted[0]].moduleId === "m2", JSON.stringify(pageB.scopes));
   t("the old payload owns nothing that mounted",
     Object.keys(pageA.scopes).length === 0, JSON.stringify(pageA.scopes));
-  t("no scope of the old page was recorded on the new payload",
-    Object.keys(pageB.scopes).filter(function (id) { return pageB.scopes[id].moduleId === "m1"; }).length === 0,
-    JSON.stringify(pageB.scopes));
+  // The check after importComponent is what this pins: it stops the stale mount before createScope runs at all. The
+  // final scope map cannot show it, because the placeholder id is the same and the fresh mount overwrites the record,
+  // so the evidence is the call count rather than the end state.
+  t("the stale mount never created a scope on the new payload", staleScopeCalls === 0, String(staleScopeCalls));
 `;
 
 

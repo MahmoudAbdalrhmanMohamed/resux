@@ -252,7 +252,17 @@ function scanEntry(realDirectory: string, file: string, context: ScanContext): v
   if (rawText === null) {
     return;
   }
-  const text = context.textFilter ? context.textFilter(rawText, relativePath) : rawText;
+  let text: string | null;
+  try {
+    text = context.textFilter ? context.textFilter(rawText, relativePath) : rawText;
+  } catch (error) {
+    // A filter that cannot prepare the text used to surface as a bare stack overflow with no file named. The file is
+    // the one thing the operator needs, and a file the scanner could not prepare is not a file it may skip.
+    throw new Error(
+      `[resux-halal-core] Cannot scan ${relativePath}: the text could not be prepared for the scan (${describeError(error)}). `
+      + "Halal Core does not skip a file it could not prepare, because its content would go unscanned.",
+    );
+  }
   if (text === null) {
     return;
   }

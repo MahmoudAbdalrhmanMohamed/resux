@@ -3545,7 +3545,8 @@ export function createServerSetupContext(
   runtimeConfig: RuntimeConfig,
   globalStateRefs: Record<string, Ref<unknown>> = Object.create(null) as Record<string, Ref<unknown>>,
   globalStateKeys: Set<string> = new Set(),
-  requestHeaders: Record<string, string> = {}
+  requestHeaders: Record<string, string> = {},
+  fetchResources: Map<string, AsyncDataResource<unknown>> = new Map()
 ): SetupContext {
   const apiURL = (url: string): string => resolveServerApiURL(url, route, runtimeConfig);
   // The origin this render is being served from. A page that composes its API base from the request host calls an
@@ -3681,12 +3682,20 @@ export function createServerSetupContext(
 
     useFetch<T>(url: string, init?: RequestInit): AsyncDataResource<T> {
       const key = createFetchAsyncDataKey(url, init);
+      // A URL another component in this render already asked for is one document, so the resource is shared rather
+      // than fetched again. The per-component map still records it, because that is what the payload serializes.
+      const shared = fetchResources.get(key) as AsyncDataResource<T> | undefined;
+      if (shared) {
+        setRegistryValue(asyncDataRefs, key, shared as AsyncDataResource<unknown>);
+        return shared;
+      }
       if (hasOwnRegistryKey(asyncDataRefs, key)) {
         return asyncDataRefs[key] as AsyncDataResource<T>;
       }
 
       const pending = createPendingAsyncDataResource<T>();
       setRegistryValue(asyncDataRefs, key, pending.resource as AsyncDataResource<unknown>);
+      fetchResources.set(key, pending.resource as AsyncDataResource<unknown>);
       pending.setCompletion(settleAsyncDataResource(pending.resource, () => fetchJson<T>(url, init), key));
       return pending.resource;
     },
@@ -8467,6 +8476,9 @@ export class AsyncResuxRenderer {
   private readonly styleIds = new Set<string>();
   private readonly renderedDefinitions = new Map<string, ComponentDefinition>();
   private readonly teleportEntries: Array<{ target: string; html: string | null }> = [];
+  // One resource per fetch key for the whole render, shared by every component in it: a document read by three
+  // components is one request, not three.
+  private readonly fetchResources = new Map<string, AsyncDataResource<unknown>>();
   readonly headEntries: HeadEntry[] = [];
   readonly resuxApp: ResuxAppLike;
 
@@ -8517,7 +8529,8 @@ export class AsyncResuxRenderer {
       this.runtimeConfig,
       this.globalStateRefs,
       globalStateKeys,
-      this.requestHeaders
+      this.requestHeaders,
+      this.fetchResources
     );
     const scope = await withActiveResuxApp(this.resuxApp, () => withActiveSetupContext(setupContext, () => definition.script(setupContext)));
     if (this.dev) {

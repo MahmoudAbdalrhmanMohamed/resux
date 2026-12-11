@@ -10,6 +10,7 @@ import vuePlugin from "@vitejs/plugin-vue";
 import ts from "typescript";
 import { describeIslandBrowserGlobalReads } from "./islandBrowserGlobals.js";
 import { normalizeSnapshotEntries } from "../runtime/snapshot.js";
+import { getBuiltinStyleCspHash, getResumeBootstrapCspHashes, getVideoStyleCspHash } from "../runtime/resume-csp.js";
 import { collectH3ExportNames, warnUnsupportedHelperGlobals } from "./serverHelperDiagnostics.js";
 import { build as viteBuild, type Plugin } from "vite";
 import { collectEmittedAssetNames, findUnhashedClientAssets } from "./hashed-assets.js";
@@ -5225,6 +5226,47 @@ function readPerformanceRuntimeConfig(config: ResuxConfig): Record<string, unkno
     : null;
 }
 
+// A policy that pins Resux's inline output by hash stops that output running the moment the text changes, and the
+// build stays green while it happens: the browser blocks the script or style and nothing says why. The hashes are
+// computed by this build, so the build is the place that can see the mismatch. A page emits one of four bootstrap
+// texts, so the message names all of them, and the built-in `<style>` element, which every page carries.
+function assertCspHashesMatchBuiltins(csp: string): void {
+  const scriptSources = cspDirectiveSources(csp, ["script-src-elem", "script-src", "default-src"]);
+  const styleSources = cspDirectiveSources(csp, ["style-src-elem", "style-src", "default-src"]);
+  const pinsHashes = (sources: string[] | null): string[] => {
+    if (sources === null) return [];
+    // With 'unsafe-inline' or a nonce the browser ignores the hashes, so a stale one cannot break anything.
+    if (sources.includes("'unsafe-inline'") || sources.some((source) => source.startsWith("'nonce-"))) return [];
+    return sources.filter((source) => source.startsWith("'sha256-"));
+  };
+
+  const scriptHashes = pinsHashes(scriptSources);
+  const styleHashes = pinsHashes(styleSources);
+  const bootstrapHashes = getResumeBootstrapCspHashes();
+  const styleHash = getBuiltinStyleCspHash();
+
+  // One configured bootstrap hash is enough to match: which of the four a build emits depends on its pages.
+  if (scriptHashes.length > 0 && !scriptHashes.some((hash) => bootstrapHashes.includes(hash))) {
+    throw new Error(
+      "[resux] The configured Content-Security-Policy pins a script-src hash that this build does not emit for the inline "
+      + `resume bootstrap, so the browser would block it and the page would never resume. Configured: ${scriptHashes.join(" ")}. `
+      + `This build emits: ${bootstrapHashes.join(" ")}. `
+      + "The bootstrap text changes with a framework upgrade, so compute these hashes at build time from the installed "
+      + "version instead of copying them.",
+    );
+  }
+  // The built-in style element is in every page, so a policy that pins style hashes at all needs its current hash.
+  if (styleHashes.length > 0 && !styleHashes.includes(styleHash)) {
+    throw new Error(
+      "[resux] The configured Content-Security-Policy pins a style-src hash that this build does not emit for the "
+      + `built-in <style> element every page carries, so the browser would block it and the page would lose its layout `
+      + `rules. Configured: ${styleHashes.join(" ")}. This build emits: ${styleHash} `
+      + `(and ${getVideoStyleCspHash()} on a page that renders a video). The style text changes with a framework `
+      + "upgrade, so compute this hash at build time from the installed version instead of copying it.",
+    );
+  }
+}
+
 function readSecurityContentSecurityPolicy(
   config: ResuxConfig,
   head: Record<string, unknown>,
@@ -5237,6 +5279,7 @@ function readSecurityContentSecurityPolicy(
     : {};
   const configured = firstString(security.contentSecurityPolicy);
   if (configured) {
+    assertCspHashesMatchBuiltins(configured);
     return configured;
   }
 
@@ -5246,7 +5289,10 @@ function readSecurityContentSecurityPolicy(
     const httpEquiv = String(entry["http-equiv"] ?? entry.httpEquiv ?? "").trim().toLowerCase();
     if (httpEquiv !== "content-security-policy") continue;
     const content = firstString(entry.content);
-    if (content) return content;
+    if (content) {
+      assertCspHashesMatchBuiltins(content);
+      return content;
+    }
   }
   return "";
 }

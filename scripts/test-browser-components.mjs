@@ -295,6 +295,88 @@ function checks() {
       },
     },
     {
+      // The skip buttons advertise a number in their own attributes, and the video has to move by it. The clip is a
+      // second long and the buttons skip ten, so the honest observable is the clamp: forward reaches the end, back
+      // reaches the start, and a button wired to nothing leaves the playhead where it was.
+      name: "the skip controls move the playhead to the bound they skip past",
+      run: async (page) => {
+        await page.goto(url("/bc-video"));
+        await page.waitForSelector(`${shellSelector} video`);
+        await step("the video has data to seek in", () =>
+          page.waitForFunction((selector) => document.querySelector(`${selector} video`)?.readyState >= 2, shellSelector, { timeout: 10_000 }));
+        const seekTo = async (ratio) => {
+          await page.evaluate(({ selector, value }) => {
+            const shell = document.querySelector(selector);
+            const input = shell.querySelector("[data-rx-video-seek]");
+            input.value = String(value);
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+          }, { selector: shellSelector, value: ratio });
+          await sleep(page, 250);
+        };
+        const currentTime = () => page.evaluate((selector) => document.querySelector(`${selector} video`).currentTime, shellSelector);
+        const duration = await page.evaluate((selector) => document.querySelector(`${selector} video`).duration, shellSelector);
+        await page.hover(shellSelector);
+        await seekTo(50);
+        await page.click("[data-rx-video-skip-forward-button]");
+        await step("skipping forward past the end lands at the end", async () => {
+          await page.waitForFunction((selector) => {
+            const video = document.querySelector(`${selector} video`);
+            return video && Math.abs(video.currentTime - video.duration) < 0.15;
+          }, shellSelector, { timeout: 5000 });
+        });
+        await page.hover(shellSelector);
+        await seekTo(50);
+        await page.click("[data-rx-video-skip-back-button]");
+        await step("skipping back past the start lands at the start", async () => {
+          await page.waitForFunction((selector) => (document.querySelector(`${selector} video`)?.currentTime ?? 1) < 0.15, shellSelector, { timeout: 5000 });
+        });
+        const ended = await currentTime();
+        assert(ended < 0.15, `skipping back from the middle left the playhead at ${ended} of ${duration}`);
+      },
+    },
+    {
+      // The zones are the stage itself: the left third skips back, the right third skips forward, the middle toggles
+      // playback. The zone elements are decorations with pointer-events: none, so a click over them lands on the stage
+      // and the stage computes the third from the pointer. Driving the elements would test nothing a visitor can do.
+      name: "the stage zones skip and toggle playback",
+      run: async (page) => {
+        await page.goto(url("/bc-video"));
+        await page.waitForSelector(`${shellSelector} video`);
+        await step("the video has data to seek in", () =>
+          page.waitForFunction((selector) => document.querySelector(`${selector} video`)?.readyState >= 2, shellSelector, { timeout: 10_000 }));
+        const seekTo = async (ratio) => {
+          await page.evaluate(({ selector, value }) => {
+            const shell = document.querySelector(selector);
+            const input = shell.querySelector("[data-rx-video-seek]");
+            input.value = String(value);
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+          }, { selector: shellSelector, value: ratio });
+          await sleep(page, 250);
+        };
+        const stageBox = await page.evaluate((selector) => {
+          const stage = document.querySelector(`${selector} [data-rx-video-stage]`);
+          const box = stage.getBoundingClientRect();
+          return { x: box.x, y: box.y, width: box.width, height: box.height };
+        }, shellSelector);
+        const clickAt = (fraction) => page.mouse.click(stageBox.x + stageBox.width * fraction, stageBox.y + stageBox.height / 2);
+        await seekTo(50);
+        await clickAt(0.9);
+        await step("the right third skips forward to the end", () =>
+          page.waitForFunction((selector) => {
+            const video = document.querySelector(`${selector} video`);
+            return video && Math.abs(video.currentTime - video.duration) < 0.15;
+          }, shellSelector, { timeout: 5000 }));
+        await seekTo(50);
+        await clickAt(0.1);
+        await step("the left third skips back to the start", () =>
+          page.waitForFunction((selector) => (document.querySelector(`${selector} video`)?.currentTime ?? 1) < 0.15, shellSelector, { timeout: 5000 }));
+        const pausedBefore = await page.evaluate((selector) => document.querySelector(`${selector} video`).paused, shellSelector);
+        await clickAt(0.5);
+        await step("the middle toggles playback", () =>
+          page.waitForFunction(({ selector, wasPaused }) => document.querySelector(`${selector} video`)?.paused === !wasPaused, { selector: shellSelector, wasPaused: pausedBefore }, { timeout: 5000 }));
+      },
+    },
+    {
       // The first frame of a client navigation is the frame the visitor sees. The player's rules have to be in the
       // document before the player's markup is, or a frame paints the video unstyled: the stylesheet travels in the
       // route payload for exactly this reason.

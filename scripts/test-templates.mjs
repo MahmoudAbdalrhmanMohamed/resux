@@ -324,7 +324,11 @@ async function stopProcessTree(child) {
   }
 
   if (process.platform === "win32") {
-    spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+    // Resolved from SystemRoot rather than by name: a bare "taskkill" is looked up on PATH, and PATH is inherited from
+    // whatever started the run, so a file placed earlier on it could run instead.
+    const systemRoot = process.env.SystemRoot || process.env.windir || "C:\\Windows";
+    const taskkill = path.join(systemRoot, "System32", "taskkill.exe");
+    spawnSync(taskkill, ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
     await waitForProcessExit(child, 5_000);
     return;
   }

@@ -3862,7 +3862,7 @@ function createPendingAsyncDataResource<T>(): {
     value,
     pending,
     error,
-    then<TResult1 = AwaitedAsyncDataResource<T>, TResult2 = never>(
+    then<TResult1 = AwaitedAsyncDataResource<T>, TResult2 = never>( // NOSONAR: thenable by design, awaited by callers
       onfulfilled?: ((value: AwaitedAsyncDataResource<T>) => TResult1 | PromiseLike<TResult1>) | null,
       onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null
     ): PromiseLike<TResult1 | TResult2> {
@@ -10402,18 +10402,21 @@ function normalizePropName(name: string): string {
 function normalizeClientRuntimePackageRegistry(
   input?: ResuxClientPackageImportRegistry,
 ): { importers: string[]; css: Record<string, string[]>; declared: string[]; modes: Record<string, string> } {
+  // Normalized once: the array test below already proves the field is not nullish, so re-reading it through an
+  // optional chain said the same thing twice and left one branch unexercised.
+  const source = input ?? {};
   const importers = [...new Set(
-    (Array.isArray(input?.importers) ? input?.importers : [])
+    (Array.isArray(source.importers) ? source.importers : [])
       .map((entry) => String(entry || "").trim())
       .filter((entry) => entry.length > 0),
   )].sort((left, right) => left.localeCompare(right));
   const declared = [...new Set(
-    (Array.isArray(input?.declared) ? input?.declared : [])
+    (Array.isArray(source.declared) ? source.declared : [])
       .map((entry) => String(entry || "").trim())
       .filter((entry) => entry.length > 0),
   )].sort((left, right) => left.localeCompare(right));
-  const modesSource = input?.modes && typeof input.modes === "object" && !Array.isArray(input.modes)
-    ? input.modes
+  const modesSource = source.modes && typeof source.modes === "object" && !Array.isArray(source.modes)
+    ? source.modes
     : {};
   const modes: Record<string, string> = {};
   for (const [packageName, mode] of Object.entries(modesSource)) {
@@ -10423,8 +10426,8 @@ function normalizeClientRuntimePackageRegistry(
       modes[key] = value;
     }
   }
-  const cssSource = input?.css && typeof input.css === "object" && !Array.isArray(input.css)
-    ? input.css
+  const cssSource = source.css && typeof source.css === "object" && !Array.isArray(source.css)
+    ? source.css
     : {};
   const css: Record<string, string[]> = {};
   for (const [packageName, entries] of Object.entries(cssSource)) {

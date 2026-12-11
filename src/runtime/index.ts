@@ -10533,6 +10533,8 @@ export function getClientRuntimeSource(options: ClientRuntimeSourceOptions = {})
     JSON.stringify([...unsafeTransitionContainerTags]),
     clientRuntimePart08,
     `const BOOLEAN_ATTRIBUTES=new Set(${JSON.stringify([...BOOLEAN_ATTRIBUTES])});`,
+    `const VOID_ELEMENTS=new Set(${JSON.stringify([...VOID_ELEMENTS])});`,
+    `function closingTagFor(name) { return VOID_ELEMENTS.has(String(name).toLowerCase()) ? "" : "</" + name + ">"; }`,
     `function isBooleanAttribute(name) { return BOOLEAN_ATTRIBUTES.has(String(name).toLowerCase()); }`,
     `function isFalseBooleanAttributeValue(name, value) {`
       + ` if (!isBooleanAttribute(name)) return false;`

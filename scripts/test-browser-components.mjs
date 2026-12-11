@@ -255,6 +255,46 @@ function checks() {
       },
     },
     {
+      // A range input that moves while the video does not is a picture of a control. The media has to report a
+      // seekable range first: without one this would be measuring the fixture rather than the player, and that is
+      // exactly how the first version of this check failed.
+      name: "the seek control moves the video to the point it is dragged to",
+      run: async (page) => {
+        await page.goto(url("/bc-video"));
+        await page.waitForSelector(`${shellSelector} video`);
+        await step("the video has data to seek in", () =>
+          page.waitForFunction((selector) => document.querySelector(`${selector} video`)?.readyState >= 2, shellSelector, { timeout: 10_000 }));
+        const media = await page.evaluate((selector) => {
+          const video = document.querySelector(`${selector} video`);
+          return {
+            duration: video.duration,
+            seekableLength: video.seekable.length,
+            seekableEnd: video.seekable.length > 0 ? video.seekable.end(0) : 0,
+          };
+        }, shellSelector);
+        assert(
+          media.seekableLength > 0 && media.seekableEnd > 0.2,
+          `the media reports a seekable range of ${media.seekableEnd}s of ${media.duration}s, so no seek can be observed in this app`,
+        );
+        const dragged = await page.evaluate((selector) => {
+          const shell = document.querySelector(selector);
+          const input = shell.querySelector("[data-rx-video-seek]");
+          if (!input) return { error: "the player renders no seek control" };
+          input.value = "50";
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          return { duration: shell.querySelector("video").duration };
+        }, shellSelector);
+        assert(!dragged.error, dragged.error);
+        await step("the video moves to the point the control was dragged to", () =>
+          page.waitForFunction((selector) => (document.querySelector(`${selector} video`)?.currentTime ?? 0) > 0.2, shellSelector, { timeout: 5000 }));
+        const current = await page.evaluate((selector) => document.querySelector(`${selector} video`).currentTime, shellSelector);
+        assert(
+          current > dragged.duration * 0.3 && current < dragged.duration * 0.7,
+          `dragging the seek control to 50% left the video at ${current} of ${dragged.duration}`,
+        );
+      },
+    },
+    {
       // The first frame of a client navigation is the frame the visitor sees. The player's rules have to be in the
       // document before the player's markup is, or a frame paints the video unstyled: the stylesheet travels in the
       // route payload for exactly this reason.

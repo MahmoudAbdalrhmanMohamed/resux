@@ -9,6 +9,10 @@ import { evaluateRules } from "../src/halal-core/rules/defaultBlockedRules.js";
 // .join("") is caught. One run-time item defeats the fold, and then nothing matched and the file scanned clean: the
 // scanner could not compute the text and reported the absence of a match as the absence of a problem. The construct is
 // now a review finding naming the file.
+//
+// The case that matters is the second shape below, the const one: the inline literal was the case I imagined, and
+// `const parts = [a, "li", ...]; parts.join("")` is how it is actually written. The first version of the fix only
+// handled the inline array and the test caught it with zero findings.
 
 const roots: string[] = [];
 afterEach(async () => {

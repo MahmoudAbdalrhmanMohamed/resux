@@ -5,8 +5,13 @@ import { renderDocument } from "../src/runtime/index.js";
 import { getStaticResumeBootstrapSource } from "../src/runtime/resume.js";
 import { createRuntimeResult } from "./runtime-result-fixture.js";
 
-// The text published in 1.8.7, captured from the installed package. A build with no page that sets resumeAtLoad has
-// to emit exactly this, because its script hash in a strict Content-Security-Policy is computed from it.
+// The bootstrap text this build emits, captured from it. A build with no page that sets resumeAtLoad has to emit
+// exactly this, because a strict Content-Security-Policy pins the script's hash and any change to these bytes moves it.
+//
+// The file was the 1.8.7 text until the link-click block landed. That change is deliberately not gated behind
+// resumeAtLoad, because the block is needed on every page that can navigate, so the text moved for everyone and this
+// fixture moved with it. Its job is unchanged: pin what ships and fail when it drifts, so a CSP break is a decision
+// rather than a surprise.
 const fixture = JSON.parse(
   readFileSync(path.join(process.cwd(), "tests", "fixtures", "resume-bootstrap-1.8.7.json"), "utf8"),
 ) as { deferred: string; plain: string };
@@ -21,8 +26,8 @@ const inlineScript = (html: string) =>
     .filter((match) => !/type="application\/json"/.test(match[1]))
     .map((match) => match[2])[0];
 
-describe("a build with no resumeAtLoad page keeps the 1.8.7 bootstrap", () => {
-  it("is byte-identical to the published 1.8.7 text in both variants", () => {
+describe("the bootstrap text a strict CSP pins", () => {
+  it("is byte-identical to the pinned text in both variants", () => {
     expect(getStaticResumeBootstrapSource(false)).toBe(fixture.plain);
     expect(getStaticResumeBootstrapSource(true)).toBe(fixture.deferred);
   });

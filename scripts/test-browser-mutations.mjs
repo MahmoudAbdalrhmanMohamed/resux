@@ -22,6 +22,7 @@
 //   node scripts/test-browser-mutations.mjs --verify        # only check that every anchor still exists, no browser
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { HARNESS_SETUP_EXIT_CODE } from "./browser-harness.mjs";
 import path from "node:path";
 
 const repoRoot = process.cwd();
@@ -69,6 +70,7 @@ const skipPositive = args.includes("--skip-positive");
 const verifyOnly = args.includes("--verify");
 
 let failed = 0;
+let setupFailures = 0;
 
 function fail(message) {
   failed += 1;
@@ -233,8 +235,20 @@ function positiveControl(selected) {
   return true;
 }
 
+/** The app could not be built for this run: no check ran, so this is not a pass and not a red proof. */
+class SetupFailure extends Error {}
+
 function proveRed(mutation) {
   const result = runCheck(mutation.check);
+  if (result.status === HARNESS_SETUP_EXIT_CODE) {
+    // The harness prints the child command's own output under its header, and that output is the reason the install
+    // died. Passing the header alone would leave the same question the header was added to answer.
+    const lines = result.output.split(/\r?\n/);
+    const at = lines.findIndex((line) => line.startsWith("[browser] setup failed"));
+    const header = at === -1 ? "the harness reported a setup failure" : lines[at];
+    const detail = at === -1 ? "" : lines.slice(at + 1, at + 16).join("\n").trim();
+    throw new SetupFailure(`the app could not be built for this run, so this mutation has no verdict: ${header}${detail ? `\n${detail}` : ""}`);
+  }
   const lines = checkLines(result.output);
   if (lines.length !== 1) {
     const setup = result.output.split(/\r?\n/).find((line) => line.startsWith("[components] failed:")) ?? "";
@@ -276,7 +290,12 @@ for (const [index, mutation] of selected.entries()) {
     proven += 1;
     console.log(`[mutation]   red ok: ${red}`);
   } catch (error) {
-    fail(`${mutation.check}: ${error instanceof Error ? error.message : String(error)}`);
+    if (error instanceof SetupFailure) {
+      setupFailures += 1;
+      console.error(`[mutation] no verdict  ${mutation.check}: ${error.message}`);
+    } else {
+      fail(`${mutation.check}: ${error instanceof Error ? error.message : String(error)}`);
+    }
   } finally {
     restoreActive();
   }
@@ -286,6 +305,10 @@ console.log("");
 if (!controlled) {
   console.error("[mutation] no positive control ran, so these red results are not proofs on their own.");
   process.exit(1);
+}
+if (setupFailures > 0) {
+  console.error(`[mutation] ${setupFailures} mutation(s) never ran because the app could not be built. That is a setup failure, not a check that failed to go red, and not a proof either way.`);
+  process.exit(HARNESS_SETUP_EXIT_CODE);
 }
 if (failed > 0) {
   console.error(`[mutation] ${proven} of ${selected.length} checks were proven to fail without the behaviour they guard; ${failed} problem(s) above.`);

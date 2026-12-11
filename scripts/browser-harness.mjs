@@ -12,6 +12,22 @@ import path from "node:path";
 const repoRoot = process.cwd();
 const distCreate = path.join(repoRoot, "dist", "create.js");
 const npmExecutable = "npm";
+/**
+ * The exit code a browser script leaves when the app it needs could not be built, started or launched. Distinct on
+ * purpose: an install that dies on an upstream registry outage and a check that fails are different events, and a
+ * caller that cannot tell them apart reads the first as the second. scripts/test-browser-mutations.mjs treats this
+ * code as "no verdict" rather than as "the check did not go red".
+ */
+export const HARNESS_SETUP_EXIT_CODE = 78;
+
+/** A failure before any check ran: the app could not be scaffolded, installed, built or started. */
+class HarnessSetupError extends Error {
+  constructor(stage, detail) {
+    super(`${stage} failed, so no check ran`);
+    this.stage = stage;
+    this.detail = detail;
+  }
+}
 const env = {
   ...process.env,
   RESUX_HALAL_REPORT_SIGNING_SECRET: "resux-browser-test-secret-not-for-production-use",
@@ -57,7 +73,7 @@ export async function startBrowserApp(files, readyRoute, options = {}) {
       stdio: "pipe",
     });
     if (create.status !== 0) {
-      throw new Error(`scaffold failed:\n${create.stderr ?? ""}${create.stdout ?? ""}`);
+      throw new HarnessSetupError("scaffold", `${create.stdout ?? ""}${create.stderr ?? ""}`);
     }
     const packageJsonPath = path.join(projectRoot, "package.json");
     const packageJson = JSON.parse(await readFile(packageJsonPath, "utf8"));
@@ -87,12 +103,17 @@ export async function startBrowserApp(files, readyRoute, options = {}) {
     server.stdout.on("data", (chunk) => logs.push(String(chunk)));
     server.stderr.on("data", (chunk) => logs.push(String(chunk)));
     if (!(await waitForHttp(`http://127.0.0.1:${port}/${readyRoute}`, 60_000))) {
-      throw new Error(`server did not start. Logs:\n${logs.join("")}`);
+      throw new HarnessSetupError("start", logs.join(""));
     }
     browser = await chromium.launch({ executablePath: chromePath, args: ["--no-sandbox"] });
     return { port, browser, close };
   } catch (error) {
     await close(true);
+    if (error instanceof HarnessSetupError) {
+      console.error(`[browser] setup failed at ${error.stage}: the app these checks need could not be built, so no check ran and nothing here is a verdict on the code.`);
+      if (error.detail.trim()) console.error(error.detail.trimEnd());
+      process.exit(HARNESS_SETUP_EXIT_CODE);
+    }
     throw error;
   }
 }
@@ -136,10 +157,14 @@ function run(command, args, options) {
 }
 
 function runOrFail(label, command, args, cwd) {
-  const result = run(command, args, { cwd, stdio: "inherit" });
+  // Captured rather than inherited: the reason a nested install died is in the child's stderr, and a caller that only
+  // gets an exit code reports a mutation that never ran as a mutation that did not go red.
+  const result = run(command, args, { cwd, stdio: "pipe" });
+  const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
   if (result.status !== 0) {
-    throw new Error(`${label} failed with code ${result.status ?? "unknown"}.`);
+    throw new HarnessSetupError(label, output);
   }
+  if (output.trim()) process.stdout.write(output);
 }
 
 async function getAvailablePort() {

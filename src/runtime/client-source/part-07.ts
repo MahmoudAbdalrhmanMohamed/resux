@@ -507,7 +507,7 @@ async function handleDelegatedEvent(eventName, event) {
     }
     target.setAttribute(onceMarker, "true");
   }
-  if ((eventName === "submit" || modifiers.includes("prevent")) && !modifiers.includes("passive")) {
+  if (modifiers.includes("prevent") && !modifiers.includes("passive")) {
     event.preventDefault();
   }
   if (modifiers.includes("stop")) {

@@ -4,6 +4,12 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [1.11.0] - unreleased
+
+### Changed
+
+- fonts: an italic or oblique face is no longer preloaded by default, including in a family whose strategy is `preload`. The browser only fetches an italic face when italic text renders, so preloading it put a file most pages never use on the critical path. If a page does show italic text above the fold, ask for the preload back on the face (`faces: [{ src: "...-italic.woff2", style: "italic", preload: true }]`) or on the family (`preload: true`). The `@font-face` rule is unchanged, so italic text still renders from the local file either way. This is a change to the head a self-hosted italic face produces, not a bug fix: check your own font config before upgrading if you rely on the old default.
+
 ## [1.10.3] - 2026-12-11
 
 ### Fixed

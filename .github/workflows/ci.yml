@@ -214,7 +214,7 @@ jobs:
   browser:
     name: Browser resumability
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     permissions:
       contents: read
     env:
@@ -238,6 +238,12 @@ jobs:
       # guarded nothing after that.
       - name: Verify component behaviour in Chrome
         run: npm run test:browser:components
+      # A check that passes on the working build and on a build without the behaviour it guards advertises coverage
+      # that does not exist, and this is the only way to find out: every component check was run against a build with
+      # its behaviour removed before it was allowed to guard one that has it. The script edits the packed artifact in
+      # place, restores it after each mutation, and refuses to run without a build, so it runs here on the build above.
+      - name: Verify every component check fails without the behaviour it guards
+        run: npm run test:browser:mutations
       # A browser failure is often a scan verdict on a bundle nobody kept, which leaves nothing to diagnose from. The
       # harness keeps the app it built when a check fails, so publish those build outputs with the failing run.
       - name: Upload the browser build output when it fails

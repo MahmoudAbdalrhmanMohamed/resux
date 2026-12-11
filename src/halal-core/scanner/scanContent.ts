@@ -125,7 +125,10 @@ interface ScanContext {
   results: ScanResult[];
   allowEntries: Map<string, DataAllowEntry>;
   allowOutcome: DataAllowOutcome;
+  // Turns the dynamic-construct check on and collects what it finds. Left undefined, the check does not run.
   dynamicFindings?: DynamicConstructFinding[];
+  // Carries only "this file could not be analyzed", so a caller can record that without turning the construct check on.
+  analyzerFindings?: DynamicConstructFinding[];
   textFilter?: (text: string, relativePath: string) => string | null;
 }
 
@@ -137,6 +140,7 @@ export function scanContentFiles(
   allowOutcome: DataAllowOutcome = { applied: [], rejected: [] },
   dynamicFindings?: DynamicConstructFinding[],
   textFilter?: (text: string, relativePath: string) => string | null,
+  analyzerFindings?: DynamicConstructFinding[],
 ): ScanResult[] {
   const results: ScanResult[] = [];
   const roots = resolveScanRoots(dir, appRoot);
@@ -152,6 +156,7 @@ export function scanContentFiles(
     allowEntries,
     allowOutcome,
     dynamicFindings,
+    analyzerFindings,
     textFilter,
   };
 
@@ -257,9 +262,12 @@ function scanEntry(realDirectory: string, file: string, context: ScanContext): v
   // Words the code builds at run time from literals ("ca" + "sino", atob("...")).
   // A file an analyzer cannot read is not clean: it becomes a review finding naming the file, the same as a construct
   // the scanner cannot compute. With nowhere to record it, the analyzer refuses instead of passing the file.
-  const analyzerFailure = context.dynamicFindings
+  // A caller that collects construct findings takes the analyzer failures in the same list; a caller that only wants
+  // the analyzer failures, as the built-output scan does, passes that sink alone.
+  const analyzerSink = context.analyzerFindings ?? context.dynamicFindings;
+  const analyzerFailure = analyzerSink
     ? (message: string): void => {
-      context.dynamicFindings?.push({
+      analyzerSink.push({
         file: relativePath,
         construct: "source the analyzer could not read",
         snippet: message,

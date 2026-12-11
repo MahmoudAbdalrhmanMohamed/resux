@@ -276,7 +276,7 @@ export async function enforceBuiltOutputGuard(appRoot: string, outDir?: string):
     return;
   }
 
-  const { appTexts: outputTexts, dependencyTexts } = scanBuiltOutputParts(appRoot, outDir);
+  const { appTexts: outputTexts, dependencyTexts, analyzerFindings } = scanBuiltOutputParts(appRoot, outDir);
   if (outputTexts.length === 0 && dependencyTexts.length === 0) {
     return;
   }
@@ -293,6 +293,8 @@ export async function enforceBuiltOutputGuard(appRoot: string, outDir?: string):
     contentTexts: outputTexts,
     // Dependency-only chunks skip the keyword rules but not the domain check.
     endpoints: scanDomains(dependencyTexts),
+    // A file the analyzers could read but not analyze is never clean: it becomes a review finding naming the file.
+    dynamicFindings: analyzerFindings,
     allowedData: { applied: [], rejected: [] },
   };
   const report = evaluateRules(scanned, withBuiltOutputReviewPolicy(policy));

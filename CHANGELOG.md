@@ -12,6 +12,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 - runtime: a link click with a click handler no longer reloads the page. Before, the browser had already started the navigation when the handler ran, so a same-page `<a>` under a `@click` did a full document load and the handler either ran too late to matter or did not finish at all. Two things are fixed: the inline resume bootstrap now cancels the click synchronously during dispatch, before any `await`, for a link with a handler, for a link nested inside a clickable ancestor, and when the handler calls `event.preventDefault()` itself; and the runtime then decides the navigation and performs it programmatically after it has awaited. Two consequences for a consumer: the bootstrap text changed, so a Content-Security-Policy that pins its hash must recompute that hash (see the CSP page in the docs), and a click that used to end in a full page load now stays in the running page.
 
+### Fixed
+
+- security: a build now refuses a Content-Security-Policy that pins a `script-src` or `style-src` hash the build does not emit for Resux's inline resume bootstrap or its built-in `<style>` element, and the error names the hash to use. Before, the policy stayed as configured and the build stayed green: the browser blocked the inline script or style, the page never resumed, and nothing in the build or the page said why. The configured hash goes stale whenever the bootstrap or style text changes, which a framework upgrade does. The check reads the policy from `resux:security` and from a `<meta http-equiv="content-security-policy">` in `app.head`, and it leaves a policy alone when it pins no hash or allows `'unsafe-inline'` or a nonce.
+
 ## [1.10.3] - 2026-12-11
 
 ### Fixed

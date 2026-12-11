@@ -57,6 +57,11 @@ export interface ResuxHalalPolicy {
   halalAI?: HalalAIConfig;
 }
 
+// Declared in ResuxHalalPolicy and read by nothing. A project that sets one believes it tightened the scan, so the
+// setting is rejected instead of silently doing nothing: the author sees it at build time, and the field stays in the
+// type until it is either implemented or removed.
+const UNIMPLEMENTED_FIELDS = ["stricterRules", "additionalBlockedCategories", "internalTeamNotes"];
+
 const FORBIDDEN_FIELDS = [
   "enabled",
   "mode",
@@ -76,6 +81,14 @@ export function validatePolicyConfig(config: Record<string, any>): ResuxHalalPol
     if (field in config) {
       throw new Error(
         `[resux-halal-core] Invalid configuration field "${field}". You are not permitted to disable, bypass, or weaken the core safety and halal guidelines of ResuxJS.`
+      );
+    }
+  }
+
+  for (const field of UNIMPLEMENTED_FIELDS) {
+    if (config[field] !== undefined) {
+      throw new Error(
+        `[resux-halal-core] Unsupported configuration field "${field}". It is declared in the policy type but no rule reads it, so setting it would not change the scan. Remove it, or use "halalAI.categories" to set a category action.`
       );
     }
   }

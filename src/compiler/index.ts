@@ -26,6 +26,7 @@ import { writeUnscannedMarker } from "../halal-core/report/unscannedMarker.js";
 // have to be registered in the compiler's own process as well as in the server runtime.
 import "../icons/node-sources.js";
 import { DEFAULT_CUSTOM_COLLECTIONS_DIR } from "../icons/constants.js";
+import { trimSupportFileSuffixes } from "../core/text.js";
 import { resolveIconSync } from "../icons/resolver.js";
 import type { ResuxIconsConfig } from "../icons/types.js";
 import { isPathWithinBoundary } from "../security/path-boundary.js";
@@ -5572,7 +5573,7 @@ function supportFileMode(file: string): "all" | "server" | "client" {
 
 function supportFileBaseName(file: string): string {
   const extensionStripped = path.basename(file).replace(/\.[cm]?[tj]s$/, "");
-  return extensionStripped.replace(/(?:\.global|\.client|\.server)+$/, "");
+  return trimSupportFileSuffixes(extensionStripped);
 }
 
 // A plugin is a function the runtime calls with the app. An object export (the shape people reach for first,

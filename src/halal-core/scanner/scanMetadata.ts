@@ -31,8 +31,12 @@ export function scanMetadata(appRoot: string): ScanMetadataResult {
         if (descMatch && descMatch[1]) {
           result.description = descMatch[1];
         }
-      } catch {
-        // Ignore errors
+      } catch (error) {
+        // A metadata file that exists and cannot be read leaves the metadata rules judging nothing, so it fails the
+        // scan the way an unreadable source file does, naming the file.
+        throw new Error(
+          `Cannot scan ${path.relative(appRoot, file) || file}: ${error instanceof Error ? error.message : String(error)}`,
+        );
       }
     }
   }

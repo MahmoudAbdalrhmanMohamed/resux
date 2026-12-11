@@ -340,6 +340,9 @@ function isManagedMediaAssetPath(pathname){
   return !!p&&(p.startsWith("/__resux/image")||p.startsWith("/__resux/video")||p.startsWith("/_resux/generated/images/")||p.startsWith("/_resux/generated/videos/")||p.startsWith("/media-test/videos/")||p.startsWith("/media-test/images/")||MEDIA_STATIC_EXTENSION_RE.test(p));
 }
 
+// "Route payload request failed: 404" from fetchRoutePayloadUncached: the server refused the payload.
+const ROUTE_PAYLOAD_HTTP_FAILURE_PATTERN=/^Route payload request failed: \d{3}$/;
+
 async function navigateTo(target,options={}){
   const nextUrl=new URL(target,location.href),routePath=normalizeRoutePayloadKey(nextUrl.pathname+nextUrl.search);
   if(!isRouterManagedPagePath(nextUrl.pathname)){location.assign(nextUrl.href);return}
@@ -390,7 +393,15 @@ async function navigateTo(target,options={}){
     else if(!options.preserveScroll&&typeof scrollTo==="function")scrollTo(0,0);
     if(transitionToken===routeTransitionToken){setRouteTransition("complete",{path:routePath});completed=true}
   }catch(error){
-    setRouteTransition("error",{path:routePath});dispatchManagedEvent(typeof document !== "undefined" ? document : null,"resux:navigation-error",{path:routePath,message:error instanceof Error?error.message:String(error)});
+    const message=error instanceof Error?error.message:String(error);
+    setRouteTransition("error",{path:routePath});dispatchManagedEvent(typeof document !== "undefined" ? document : null,"resux:navigation-error",{path:routePath,message});
+    // A route payload request that answers with an HTTP error is a page the server would not render as
+    // a payload: a 404 for a stale link, a 500 for a page that throws. A full load of the same URL
+    // renders the server's error page, so fall back to one rather than leaving the reader on the old
+    // page with no sign that the click did nothing.
+    if(ROUTE_PAYLOAD_HTTP_FAILURE_PATTERN.test(message)&&typeof location!=="undefined"&&typeof location.assign==="function"){
+      location.assign(nextUrl.href);return;
+    }
   }finally{
     styleController?.abort();if(routeStyleNavigationController===styleController)routeStyleNavigationController=null;
     if(!completed&&transitionToken===routeTransitionToken)setRouteTransition("idle",{path:routePath});

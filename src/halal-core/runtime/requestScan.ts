@@ -123,6 +123,10 @@ function requestDeclaredBody(event: EventHandlerEvent): boolean {
   return typeof headers["transfer-encoding"] === "string" && headers["transfer-encoding"].length > 0;
 }
 
+// Returns "" when the value cannot be serialized, which reads here as "nothing to inspect". That is unreachable
+// through the public reader: readBody yields a string or the output of JSON.parse, and a JSON.parse result always
+// serializes. The declared-body check above is what keeps this honest if that ever stops being true, because a body
+// that was sent and produced nothing readable is refused rather than passed on.
 function safeSerialize(value: unknown): string {
   try {
     return JSON.stringify(value) ?? "";

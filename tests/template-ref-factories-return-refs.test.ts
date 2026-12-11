@@ -79,7 +79,7 @@ describe("useResuxImage is a builder, not a ref", () => {
 
   it("compiles the local as itself, not as .value", () => {
     const component = compileVueSource(source, { file: "Image.vue", id: "i0", name: "Image" });
-    const expressions = [...component.serverSource.matchAll(/"(__rx_expr_\d+)": function[\s\S]*?return \(([^\n]*)\);\n        \},/g)].map((m) => m[2]);
+    const expressions = [...component.serverSource.matchAll(/"(__rx_expr_\d+)": function[\s\S]*?return \(([^\n]*)\);\n {8}\},/g)].map((m) => m[2]);
     expect(expressions.join("\n")).not.toContain("image.value");
     expect(expressions.join("\n")).toContain("image('/a.jpg'");
   });

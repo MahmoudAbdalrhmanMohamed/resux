@@ -56,24 +56,36 @@ export interface DependencyMetadata {
  * keywords, so the keyword rules can judge what a package says it is, not only
  * what it is called. Packages that are not installed are skipped.
  */
-export function scanDependencyMetadata(appRoot: string): DependencyMetadata[] {
+export function scanDependencyMetadata(
+  appRoot: string,
+  onUnreadableManifest?: (finding: { file: string; construct: string; snippet: string }) => void,
+): DependencyMetadata[] {
   const names = Object.keys(scanDependencies(appRoot));
   const found: DependencyMetadata[] = [];
   for (const name of names) {
-    try {
-      const pkgPath = path.join(appRoot, "node_modules", name, "package.json");
-      if (!existsSync(pkgPath)) {
-        continue;
-      }
-      const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
-      found.push({
-        name,
-        description: typeof pkg.description === "string" ? pkg.description : "",
-        keywords: Array.isArray(pkg.keywords) ? pkg.keywords.filter((k: unknown) => typeof k === "string") : [],
-      });
-    } catch {
-      // An unreadable package manifest is skipped, not fatal.
+    const pkgPath = path.join(appRoot, "node_modules", name, "package.json");
+    // Not installed is not the same as installed and unreadable: there is nothing to judge, so it is skipped.
+    if (!existsSync(pkgPath)) {
+      continue;
     }
+    let pkg: { description?: unknown; keywords?: unknown };
+    try {
+      pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+    } catch (error) {
+      // The failure is in a third-party install, not in the project, so it does not stop the build. It does mean this
+      // package would be judged by its name alone, which a person has to see.
+      onUnreadableManifest?.({
+        file: path.posix.join("node_modules", name, "package.json"),
+        construct: "dependency manifest the scanner could not read",
+        snippet: describeError(error),
+      });
+      continue;
+    }
+    found.push({
+      name,
+      description: typeof pkg.description === "string" ? pkg.description : "",
+      keywords: Array.isArray(pkg.keywords) ? pkg.keywords.filter((k: unknown) => typeof k === "string") : [],
+    });
   }
   return found;
 }

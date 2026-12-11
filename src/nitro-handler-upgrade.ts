@@ -17,9 +17,12 @@ export async function upgradeLegacyNitroHandler(file: string, current: string): 
   return true;
 }
 
+// Both paths in full: the Halal guard's entry is part of what a config has to keep, and a helper that assembles the
+// path from a directory and a basename leaves no string in the file that says so.
 const GENERATED_PLUGINS_HELPER = `function getResuxGeneratedPlugins(): string[] {
-  const files = ["resux-halal-guard.ts", "resux-public-range.ts"].map((name) => path.resolve(".resux-nitro/plugins", name));
-  return files.filter((file) => existsSync(file));
+  return [".resux-nitro/plugins/resux-halal-guard.ts", ".resux-nitro/plugins/resux-public-range.ts"]
+    .map((file) => path.resolve(file))
+    .filter((file) => existsSync(file));
 }`;
 
 // The helper this function wrote before ranged requests existed. A project scaffolded then still carries it, and it

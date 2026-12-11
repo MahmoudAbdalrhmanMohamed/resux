@@ -1333,7 +1333,7 @@ function stableChildJson(value) {
   return JSON.stringify(value, (name, item) => {
     if (item && typeof item === "object" && !Array.isArray(item)) {
       const sorted = {};
-      for (const prop of Object.keys(item).sort()) sorted[prop] = item[prop];
+      for (const prop of Object.keys(item).sort(compareCodeUnits)) sorted[prop] = item[prop];
       return sorted;
     }
     return item;

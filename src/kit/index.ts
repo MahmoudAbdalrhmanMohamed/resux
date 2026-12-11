@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import type {
   PagesExtender,
   ResuxComponentInput,
@@ -25,10 +24,49 @@ export interface ResuxModuleDefinition<TOptions = Record<string, unknown>> {
   setup: (options: TOptions, resux: ResuxModuleContext) => void | Promise<void>;
 }
 
-const kitContextStorage = new AsyncLocalStorage<ResuxModuleContext>();
+// Constructed on first use rather than at import time. A client component that reaches this module only needs
+// defineResuxModule, and a static `import { AsyncLocalStorage } from "node:async_hooks"` puts a Node builtin in the
+// browser graph, where the bundler externalizes it and the console fills with "externalized for browser compatibility".
+// process.getBuiltinModule is Node-only, so in a browser bundle this returns null and the context helpers run without a
+// store instead of dragging the builtin in. src/runtime/index.ts reads async_hooks the same way.
+type KitContextStorage = {
+  run: <T>(context: ResuxModuleContext, callback: () => T) => T;
+  getStore: () => ResuxModuleContext | undefined;
+};
+
+let kitContextStorage: KitContextStorage | null | undefined;
+
+function createKitContextStorage(): KitContextStorage | null {
+  const maybeProcess = typeof process !== "undefined"
+    ? process as typeof process & { getBuiltinModule?: (id: string) => unknown }
+    : undefined;
+  const getBuiltinModule = maybeProcess?.getBuiltinModule;
+  if (typeof getBuiltinModule !== "function") {
+    return null;
+  }
+  try {
+    const asyncHooks = getBuiltinModule.call(maybeProcess, "node:async_hooks") as {
+      AsyncLocalStorage?: new () => KitContextStorage;
+    } | undefined;
+    const AsyncLocalStorage = asyncHooks?.AsyncLocalStorage;
+    return AsyncLocalStorage ? new AsyncLocalStorage() : null;
+  } catch {
+    return null;
+  }
+}
+
+function getKitContextStorage(): KitContextStorage | null {
+  if (kitContextStorage === undefined) {
+    kitContextStorage = createKitContextStorage();
+  }
+  return kitContextStorage;
+}
 
 export function withResuxKitContext<T>(context: ResuxModuleContext, run: () => Promise<T> | T): Promise<T> | T {
-  return kitContextStorage.run(context, run);
+  const storage = getKitContextStorage();
+  // Without a store the context cannot be carried, so the work still runs: refusing here would break a browser surface
+  // that only uses the definition helpers.
+  return storage ? storage.run(context, run) : run();
 }
 
 export function defineResuxModule<TOptions = Record<string, unknown>>(module: ResuxModuleDefinition<TOptions>): ResuxModuleDefinition<TOptions> {
@@ -104,7 +142,7 @@ export function addPrerenderRoutes(route: string | string[]): void {
 }
 
 function useContext(api: string): ResuxModuleContext {
-  const context = kitContextStorage.getStore();
+  const context = getKitContextStorage()?.getStore();
   if (!context) {
     throw new Error(`Resux Kit "${api}" was called outside of a module setup context.`);
   }

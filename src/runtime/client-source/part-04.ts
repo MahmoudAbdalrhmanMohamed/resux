@@ -60,14 +60,18 @@ function installResux() {
     return;
   }
   globalThis.__RESUX_INSTALLED__ = true;
-  document.addEventListener("click", (event) => {
+  const handleClickEvent = (event) => {
     const hasClickHandler = Boolean(event.target && event.target.closest && event.target.closest("[data-rx-on-click]"));
     if (hasClickHandler) {
       handleLinkClickWithHandler(event);
       return;
     }
     handleNavigationClick(event);
-  });
+  };
+  // The resume bootstrap handles the first click before this runtime exists, and it cannot navigate on its own. It
+  // calls this with the event it already blocked, so the handler and the navigation happen once, here.
+  globalThis.__RESUX_HANDLE_CLICK__ = handleClickEvent;
+  document.addEventListener("click", handleClickEvent);
   document.addEventListener("pointerover", (event) => {
     void prefetchNavigationTarget(event);
   });

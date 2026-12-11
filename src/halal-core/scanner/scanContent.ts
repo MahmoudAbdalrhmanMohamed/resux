@@ -212,8 +212,18 @@ function resolveDirectory(currentDir: string, context: ScanContext): string | nu
   let realDirectory: string;
   try {
     realDirectory = realpathSync(currentDir);
-  } catch {
-    return null;
+  } catch (error) {
+    // Two different things used to land here as one null: a directory that resolves cleanly to somewhere outside the
+    // project, which is a legitimate skip, and a directory that cannot be resolved at all, whose contents would go
+    // unscanned. Only the second is a read failure, and it is the one that must not read as clean. A directory that
+    // was listed and is gone by the time it is resolved is neither: there is nothing left inside it to inspect.
+    if (!existsSync(currentDir)) {
+      return null;
+    }
+    throw new Error(
+      `[resux-halal-core] Cannot scan ${currentDir}: the directory exists but could not be resolved (${describeError(error)}). `
+      + "Halal Core does not skip a directory it could not resolve, because every file inside it would go unscanned.",
+    );
   }
 
   if (!isPathInside(context.realRoot, realDirectory)

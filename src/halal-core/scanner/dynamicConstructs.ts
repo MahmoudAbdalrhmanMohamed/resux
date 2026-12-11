@@ -149,6 +149,25 @@ function findInSource(file: string, code: string, kind: ts.ScriptKind): DynamicC
           add(node, "import(`data:...`)");
         }
       }
+      // ["ca", "sino"].join("") is folded and scanned. The same call with one run-time element is text the scanner
+      // cannot compute: the fold gives up, nothing matches, and the file reads clean. Flag the construct instead, so
+      // an unfoldable join is a review finding rather than an absence of evidence.
+      if (ts.isPropertyAccessExpression(expression) && expression.name.text === "join") {
+        // The array is usually in a const one line up: `const parts = [a, "li"]; return parts.join("")`.
+        const receiver = expression.expression;
+        const array = ts.isArrayLiteralExpression(receiver)
+          ? receiver
+          : ts.isIdentifier(receiver) && consts.has(receiver.text) && !ambiguous.has(receiver.text)
+            ? consts.get(receiver.text)
+            : undefined;
+        if (
+          array &&
+          ts.isArrayLiteralExpression(array) &&
+          array.elements.some((element) => !ts.isExpression(element) || !isFoldable(element, 0))
+        ) {
+          add(node, "an array joined into text with a value the scanner cannot compute");
+        }
+      }
       if (ts.isIdentifier(expression) && expression.text === "atob" && isRunTimeDecode(node.arguments[0])) {
         add(node, "atob() on a value the scanner cannot compute");
       }

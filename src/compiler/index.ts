@@ -6434,6 +6434,14 @@ function transpileConfigSupportModule(file: string): string {
   }).outputText;
 }
 
+function isMissingPathError(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
+}
+
+function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 function safeModuleFileName(file: string): string {
   return normalizePath(path.resolve(file)).replace(/[^A-Za-z0-9_-]+/g, "_");
 }
@@ -6468,8 +6476,17 @@ async function discoverVueFiles(dir: string): Promise<string[]> {
     }
 
     return files.sort(compareStrings);
-  } catch {
-    return [];
+  } catch (error) {
+    // A folder that is not there is a project without it, which is fine: a project with no layouts has no layouts.
+    // A folder that is there and cannot be read would compile to no pages, and the app would build and serve 404 for
+    // every route with nothing said, so it fails the build naming the folder.
+    if (isMissingPathError(error)) {
+      return [];
+    }
+    throw new Error(
+      `[resux] Cannot read ${dir}: the page scan could not list it (${describeError(error)}). `
+      + "A folder that cannot be read would build an app with no routes, so the build stops here.",
+    );
   }
 }
 
@@ -7451,8 +7468,16 @@ async function discoverServerFiles(dir: string, routePrefix: string): Promise<Ar
     }
 
     return files.sort((a, b) => a.path.localeCompare(b.path) || (a.method ?? "").localeCompare(b.method ?? ""));
-  } catch {
-    return [];
+  } catch (error) {
+    // Same rule as the page scan: a missing folder has no server routes, an unreadable one would build a server that
+    // answers 404 for every API route it was supposed to have.
+    if (isMissingPathError(error)) {
+      return [];
+    }
+    throw new Error(
+      `[resux] Cannot read ${dir}: the server route scan could not list it (${describeError(error)}). `
+      + "A folder that cannot be read would build a server with no routes, so the build stops here.",
+    );
   }
 }
 

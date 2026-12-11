@@ -53,7 +53,11 @@ function decodeReadable(base64: string): string | null {
   return printable / decoded.length >= 0.95 ? decoded : null;
 }
 
-export function neutralizeBlobs(text: string): string {
+/**
+ * `onUndecodable` is called for each blob whose decoded bytes are not text, because those bytes are content the scan
+ * never read. The caller decides what to do with that; the scanner records it as a review finding naming the file.
+ */
+export function neutralizeBlobs(text: string, onUndecodable?: (detail: string) => void): string {
   // A short document can still hold a short text data URI, so only skip text
   // that is too short for a blob and has no data: URI in it.
   if (text.length < MIN_RUN && !text.toLowerCase().includes("data:")) return text;
@@ -75,6 +79,7 @@ export function neutralizeBlobs(text: string): string {
           if (isText) {
             const decoded = decodeReadable(text.slice(payloadStart, end));
             if (decoded) decodedParts.push(decoded);
+            else onUndecodable?.("a text data URI whose decoded bytes are not text");
           }
           pieces.push(text.slice(cursor, i), "data:[embedded data]");
           cursor = end;
@@ -88,6 +93,8 @@ export function neutralizeBlobs(text: string): string {
       if (end - i >= MIN_RUN) {
         const run = text.slice(i, end);
         if (looksLikeBase64Binary(run)) {
+          // A run outside a data: URI is judged by what it is: decoded when it reads as text, dropped when it is
+          // binary. Only a data URI that declares itself text and then cannot be read as text is uninspected content.
           const decoded = decodeReadable(run);
           if (decoded) decodedParts.push(decoded);
           pieces.push(text.slice(cursor, i), "[embedded data]");

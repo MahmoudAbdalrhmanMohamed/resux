@@ -290,15 +290,27 @@ function scanEntry(realDirectory: string, file: string, context: ScanContext): v
   if (text === null) {
     return;
   }
-  for (const chunk of splitIntoChunks(neutralizeBlobs(text))) {
+  const analyzerSink = context.analyzerFindings ?? context.dynamicFindings;
+  // A blob whose decoded bytes are not text is content the scan never read. It is recorded once per file, naming the
+  // file, because a clean verdict for a file the scanner could not read is the failure this whole scanner exists to
+  // prevent. A caller with no sink to record it in gets the old behaviour rather than a throw.
+  const undecodableBlobs: string[] = [];
+  for (const chunk of splitIntoChunks(neutralizeBlobs(text, (detail) => undecodableBlobs.push(detail)))) {
     context.results.push({ file: relativePath, text: chunk });
+  }
+  if (analyzerSink && undecodableBlobs.length > 0) {
+    const unique = [...new Set(undecodableBlobs)];
+    analyzerSink.push({
+      file: relativePath,
+      construct: `embedded data the scanner could not read (${undecodableBlobs.length} in this file)`,
+      snippet: unique.join("; "),
+    });
   }
   // Words the code builds at run time from literals ("ca" + "sino", atob("...")).
   // A file an analyzer cannot read is not clean: it becomes a review finding naming the file, the same as a construct
   // the scanner cannot compute. With nowhere to record it, the analyzer refuses instead of passing the file.
   // A caller that collects construct findings takes the analyzer failures in the same list; a caller that only wants
   // the analyzer failures, as the built-output scan does, passes that sink alone.
-  const analyzerSink = context.analyzerFindings ?? context.dynamicFindings;
   const analyzerFailure = analyzerSink
     ? (message: string): void => {
       analyzerSink.push({

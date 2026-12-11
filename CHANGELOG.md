@@ -4,6 +4,24 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [1.10.3] - 2026-12-11
+
+### Fixed
+
+- halal: a file or folder the content scan cannot read now fails the build naming the path, instead of being dropped from the scan so the project passed with that content unscanned. That covers an unreadable folder, which matters most because every file inside it would go unscanned, an unreadable entry, an unreadable file, and a first-bytes read that could not be made, which used to be read as "this file is binary, leave it out".
+- halal: a scan directory or a project root that is not there now fails the scan naming it, instead of returning no files and a clean verdict for a project that was never read. A project that has not been built is still not a failure: the built-output pass checks for `.output` itself and reports nothing to scan.
+- halal: a project `package.json` the scanner cannot use fails the scan naming the file: unreadable, not valid JSON, or not a JSON object. Before, the project was scanned as one with no dependencies, so its dependency rules had nothing to judge.
+- halal: a file the analyzers can read but cannot analyze is now a review finding naming the file, instead of disappearing. The constant folder and the dynamic-construct check each swallowed a parser failure, so a construct or an assembled string in that file went unseen. A caller that records no findings still gets the throw, so the failure is never silent.
+- halal: the built-output pass reports analyzer failures too. It runs with the construct check off and used to discard the analyzer's failures, so a built file that could not be analyzed passed silently. Those findings now travel in their own `analyzerFindings` field, kept apart from the split between project text and dependency text, and they reach the verdict.
+- halal: a built-output file whose text cannot be prepared for the scan now fails with the file named, instead of surfacing as a bare stack overflow with no path.
+- halal: an installed dependency whose own `package.json` cannot be read is a review finding naming `node_modules/<name>/package.json`, instead of that package being judged by its name alone. A dependency that is not installed is still skipped.
+
+### Tests
+
+- halal: the unreadable file, folder and entry cases, a first-bytes failure, and a missing scan directory and project root. The permission cases run on POSIX only, because Windows does not deny a read on `chmod 000`; the entry-disappears case runs everywhere.
+- halal: an analyzer failure in the constant folder and in the dynamic-construct check, and the same failure reaching the built-output verdict through the separate sink.
+- halal: a built-output text filter that fails, a project manifest that is unreadable, invalid or not an object, and a dependency manifest that cannot be read, with a control proving a dependency that is not installed is still skipped.
+
 ## [1.10.2] - 2026-12-10
 
 ### Fixed

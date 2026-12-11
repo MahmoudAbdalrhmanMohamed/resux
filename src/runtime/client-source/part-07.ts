@@ -1036,16 +1036,12 @@ async function mountClientChild(placeholder) {
   pendingClientChildren.delete(id);
   const payload = globalThis.__RESUX__;
   if (!placeholder.isConnected || !payload || !payload.modules || !payload.scopes) return;
-  // A navigation can swap the payload while the import or the scope creation is in flight. A preserved layout keeps
-  // the placeholder connected, so isConnected alone is not enough: the old mount would inject the previous component
-  // into the new page and record its scope there. Identity of the payload is the test. The placeholder is handed to
-  // the new payload instead, with the module the new page's own component map gives that tag, and it is left empty
-  // when the new page has no such tag, because mounting the old page's component there is the leak itself.
-  const abandoned = () => {
+  // A swapped payload makes the mount stale; re-hand the placeholder, or drop it.
+  const stale = () => {
     if (globalThis.__RESUX__ === payload) return false;
-    const nextModuleId = clientBlockComponentModuleId(entry.tag);
-    if (nextModuleId && placeholder.isConnected) {
-      pendingClientChildren.set(id, { ...entry, moduleId: nextModuleId });
+    const nextId = clientBlockComponentModuleId(entry.tag);
+    if (nextId && placeholder.isConnected) {
+      pendingClientChildren.set(id, { ...entry, moduleId: nextId });
       const host = placeholder.parentNode;
       void mountClientChildren(host && host.nodeType === 1 ? host : document);
     }
@@ -1053,10 +1049,10 @@ async function mountClientChild(placeholder) {
   };
   try {
     const component = await importComponent(entry.moduleId, payload.modules, devImportRevision);
-    if (abandoned()) return;
+    if (stale()) return;
     const serialized = { id, moduleId: entry.moduleId, props: serializeProps(entry.props), state: {}, globalStateKeys: [], asyncData: {} };
     const record = await component.createScope(serialized, payload.route);
-    if (abandoned() || !placeholder.isConnected) return;
+    if (stale() || !placeholder.isConnected) return;
     if (entry.provider) clientSlotProviders.set(id, entry.provider);
     const rootAttrs = clientFallthroughAttrs(component, entry.fallthrough, entry.parentScopeId, entry.parentStyleScopeId).concat(entry.rootAttrs);
     const html = rootAttrs.length > 0 ? component.injectRootAttrs(component.renderHtml(record), rootAttrs) : component.renderHtml(record);

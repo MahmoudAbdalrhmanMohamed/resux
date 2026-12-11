@@ -244,7 +244,8 @@ describe("resux reactivity", () => {
     let runs = 0;
 
     effect(() => {
-      holder.value;
+      // Read the ref so the effect tracks it; the value itself is not used.
+      void holder.value;
       runs++;
     });
 

@@ -36,6 +36,29 @@ npm run verify:deploy-targets
 
 GitHub Actions runs the authoritative cross-platform, compatibility, template, deployment, and packaging matrices.
 
+## Mutation checks
+
+A mutation check asks whether the test suite would notice if a piece of code were wrong. Break the code on purpose, run the tests, and record what failed. Two different outcomes get confused when this is done carelessly, and only one of them is a finding:
+
+- **no test can see it** — a test runs the mutated line and still passes. That is a coverage gap worth fixing.
+- **no test ran it** — nothing in the suite reaches the mutated line, so the mutation is invisible for a reason that has nothing to do with coverage.
+
+Always establish which one you have with a positive control on the same run, before writing the mutation up. Put a throw or a sentinel return at the top of the target function and confirm the test output changes. If it does not change, the suite never reaches that function on that path, and the mutation result says nothing.
+
+Read the test count, not only the exit code. A control that breaks the file's syntax makes the run fail with no tests executed, which looks exactly like a control that fired. If the output does not say how many tests ran, the run proves nothing either way.
+
+The failure mode is real and it is easy to miss. In `src/runtime/index.ts`, `mergeClassNames` is reached when a `ResuxImg` renders without `width` and `height`, and it is not reached when the image is rendered with them. A mutation of that function looks harmless against a fixture that passes `width` and `height`, because the mutated code never runs. The same render emits `class="hero fade"`, which reads like evidence that the merge was exercised. It is not: the attribute is assembled further down the same path, so the output alone tells you nothing about which code produced it.
+
+A browser test reads `dist`, because the app it drives is built from the packed package. A source change that has not been built is invisible to it, and a stale `dist` can make a fix look either present or absent. Run `npm run build` before any browser run and say which build you measured.
+
+A suite result is only about the tree it ran on. Starting other work in the same checkout while the suite is running changes the files underneath it, and the result then describes a tree that never existed. Kill the run and start again rather than keeping a green that was measured across two branches.
+
+Record three outcomes, never two:
+
+- **caught** — name the exact test that fails.
+- **redundant** — the mutation changes no observable output, and say what produces the behaviour instead. Prove the mutated line executed first.
+- **hole** — a test runs the line, the mutation changes observable output, and nothing fails.
+
 ## Pull requests
 
 Keep pull requests focused and include:

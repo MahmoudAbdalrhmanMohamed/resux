@@ -23,7 +23,9 @@ describe("resume-first interaction bootstrap", () => {
   it("preserves synchronous prevent and stop semantics before the runtime arrives", () => {
     const source = getResumeBootstrapSource({ eventNames: ["submit"] });
 
-    expect(source).toContain('name==="submit" || mods.includes("prevent")');
+    // The condition now also blocks a same-origin link click, so the runtime can decide and perform the navigation
+    // after the handler instead of the browser committing a native one.
+    expect(source).toContain('name==="submit"||mods.includes("prevent")||linkClick');
     expect(source).toContain('mods.includes("passive")');
     expect(source).toContain('mods.includes("stop")');
     expect(source).toContain("const useCapture=__rxCapture(name);");

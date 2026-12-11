@@ -261,30 +261,45 @@ function isManagedMediaDebugEnabled(){
 }
 function logManagedMediaDebug(eventName,detail={}){if(isManagedMediaDebugEnabled()&&typeof console!=="undefined"&&typeof console.debug==="function")console.debug("[resux:media]",eventName,detail)}
 function warnManagedMediaDebug(eventName,detail={}){if(isManagedMediaDebugEnabled()&&typeof console!=="undefined"&&typeof console.warn==="function")console.warn("[resux:media]",eventName,detail)}
-function handleNavigationClick(event){
-  if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return false;
+// Decides what a click on a link means, with no side effects: the caller prevents the native navigation and performs
+// the result. Splitting it this way is what lets the click listener block the browser synchronously and still let a
+// click handler run first.
+function resolveNavigationClick(event){
+  if((event.defaultPrevented&&!event.__resuxNavigationBlocked)||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return null;
   const anchor=event.target?.closest?.("a[href]");
-  if(!anchor)return false;
+  if(!anchor)return null;
   const actionTarget=event.target?.closest?.("[data-rx-on-click]");
-  if(actionTarget&&readEventModifiers(actionTarget,"click").includes("prevent"))return false;
+  if(actionTarget&&readEventModifiers(actionTarget,"click").includes("prevent"))return null;
   const resolution=resolveSameOriginAnchorTarget(anchor),target=resolution.url;
-  if(!target){logManagedMediaDebug("router-ignore",{reason:resolution.reason,href:anchor.getAttribute("href")||""});return false}
+  if(!target){logManagedMediaDebug("router-ignore",{reason:resolution.reason,href:anchor.getAttribute("href")||""});return null}
   if(isManagedMediaAssetPath(target.pathname)){
-    if(shouldBlockManagedMediaLinkNavigation(anchor,event.target)){warnManagedMediaDebug("router-block-media-navigation",{href:target.href});event.preventDefault();return true}
-    logManagedMediaDebug("router-ignore",{reason:"media-static-path",href:target.href});return false;
+    if(shouldBlockManagedMediaLinkNavigation(anchor,event.target)){warnManagedMediaDebug("router-block-media-navigation",{href:target.href});return{blockOnly:true}}
+    logManagedMediaDebug("router-ignore",{reason:"media-static-path",href:target.href});return null;
   }
-  if(!isRouterManagedPagePath(target.pathname)){logManagedMediaDebug("router-ignore",{reason:"non-page-route",href:target.href});return false}
-  if(shouldIgnoreNavigationTarget(event.target,anchor)){logManagedMediaDebug("router-ignore",{reason:"ignored-event-target",href:target.href});return false}
+  if(!isRouterManagedPagePath(target.pathname)){logManagedMediaDebug("router-ignore",{reason:"non-page-route",href:target.href});return null}
+  if(shouldIgnoreNavigationTarget(event.target,anchor)){logManagedMediaDebug("router-ignore",{reason:"ignored-event-target",href:target.href});return null}
   const nextPath=target.pathname+target.search,currentPath=location.pathname+location.search;
   if(nextPath===currentPath){
-    if(!target.hash||target.hash===location.hash){event.preventDefault();return true}
-    return false;
+    if(!target.hash||target.hash===location.hash)return{blockOnly:true};
+    return null;
   }
   const vtAttr = anchor.getAttribute("data-view-transition") ?? anchor.getAttribute("view-transition");
-  const viewTransition = vtAttr !== null ? vtAttr !== "false" : undefined;
-  event.preventDefault();logManagedMediaDebug("router-navigation-start",{href:target.href,nextPath});
-  void navigateTo(nextPath + target.hash, { ...(viewTransition !== undefined ? { viewTransition } : {}) });
+  return{href:target.href,to:nextPath + target.hash,viewTransition: vtAttr !== null ? vtAttr !== "false" : undefined};
+}
+
+// Prevents the browser's own navigation and performs the one resolveNavigationClick decided on.
+function performNavigationClick(event,resolution){
+  if(!resolution)return false;
+  event.preventDefault();
+  if(resolution.blockOnly)return true;
+  logManagedMediaDebug("router-navigation-start",{href:resolution.href,to:resolution.to});
+  void navigateTo(resolution.to, { ...(resolution.viewTransition !== undefined ? { viewTransition: resolution.viewTransition } : {}) });
   return true;
+}
+
+// The listener's own path for a click with no handler on it: nothing has to run first, so decide and go.
+function handleNavigationClick(event){
+  return performNavigationClick(event,resolveNavigationClick(event));
 }
 function shouldIgnoreNavigationTarget(eventTarget,anchor){
   const ignored=eventTarget?.closest?.(ROUTER_IGNORED_EVENT_TARGET_SELECTOR);

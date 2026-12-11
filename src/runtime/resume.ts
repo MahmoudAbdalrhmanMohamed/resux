@@ -531,18 +531,25 @@ for(const name of __rxEvents){
       && __rxFindInteractionBoundary(event.target)
     ) return;
     const target=__rxFindTarget(event.target,"data-rx-on-"+name);
-    if(!target) return;
-    const mods=__rxMods(target,name);
-    if(!__rxMatches(event,mods,name,target)) return;
-    if((name==="submit" || mods.includes("prevent")) && !mods.includes("passive") && event.cancelable){
+    // A same-origin link click is blocked here, synchronously: this bootstrap loads the runtime with an await, and the
+    // browser commits the native navigation before that resolves. The runtime then decides and performs the navigation,
+    // and reads the mark below as its own block rather than as a handler cancelling.
+    const link=name==="click"&&event.target&&event.target.closest?event.target.closest("a[href]"):null;
+    const linkClick=Boolean(link&&link.origin===location.origin);
+    if(!target&&!linkClick) return;
+    const mods=target?__rxMods(target,name):[];
+    if(target&&!__rxMatches(event,mods,name,target)) return;
+    if((name==="submit"||mods.includes("prevent")||linkClick)&&!mods.includes("passive")&&event.cancelable){
       event.preventDefault();
+      if(linkClick) event.__resuxNavigationBlocked=true;
     }
     if(mods.includes("stop")) event.stopPropagation();
     void __rxLoad().then(()=>{
-      const dispatch=globalThis.__RESUX_DISPATCH_RESUMED_EVENT__;
-      const result=typeof dispatch==="function" ? dispatch(name,event) : undefined;
       __rxCleanup();
-      return result;
+      const handleClick=globalThis.__RESUX_HANDLE_CLICK__;
+      if(linkClick&&typeof handleClick==="function") return handleClick(event);
+      const dispatch=globalThis.__RESUX_DISPATCH_RESUMED_EVENT__;
+      return typeof dispatch==="function" ? dispatch(name,event) : undefined;
     }).catch(()=>{});
   };
   const useCapture=__rxCapture(name);

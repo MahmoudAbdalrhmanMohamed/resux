@@ -24,6 +24,27 @@ async function activateDeferredClientTarget(target) {
   return false;
 }
 
+// A link that also carries a click handler runs the handler first and the navigation after it, but the browser's own
+// navigation has to be blocked before the first await: a delegated handler awaits the scope resume, and by the time it
+// returns Chrome has committed the native navigation. So the click listener decides the navigation synchronously,
+// prevents the native one, and performs the client navigation once the handler has run. The handler keeps its say:
+// calling event.preventDefault() marks the click cancelled, which is checked before the navigation is performed.
+function handleLinkClickWithHandler(event) {
+  const resolution = resolveNavigationClick(event);
+  let cancelledByHandler = false;
+  if (resolution) {
+    const nativePreventDefault = event.preventDefault;
+    event.preventDefault = function () {
+      cancelledByHandler = true;
+      nativePreventDefault.call(this);
+    };
+    nativePreventDefault.call(event);
+  }
+  void handleDelegatedEvent("click", event).then(() => {
+    if (!cancelledByHandler) performNavigationClick(event, resolution);
+  });
+}
+
 function installResux() {
   globalThis.__RESUX_DISPATCH_RESUMED_EVENT__ = (eventName, event) => handleDelegatedEvent(eventName, event);
   globalThis.__RESUX_ACTIVATE_DEFERRED_TARGET__ = (target) => activateDeferredClientTarget(target);
@@ -39,12 +60,18 @@ function installResux() {
     return;
   }
   globalThis.__RESUX_INSTALLED__ = true;
-  document.addEventListener("click", (event) => {
-    if (handleNavigationClick(event)) {
+  const handleClickEvent = (event) => {
+    const hasClickHandler = Boolean(event.target && event.target.closest && event.target.closest("[data-rx-on-click]"));
+    if (hasClickHandler) {
+      handleLinkClickWithHandler(event);
       return;
     }
-    void handleDelegatedEvent("click", event);
-  });
+    handleNavigationClick(event);
+  };
+  // The resume bootstrap handles the first click before this runtime exists, and it cannot navigate on its own. It
+  // calls this with the event it already blocked, so the handler and the navigation happen once, here.
+  globalThis.__RESUX_HANDLE_CLICK__ = handleClickEvent;
+  document.addEventListener("click", handleClickEvent);
   document.addEventListener("pointerover", (event) => {
     void prefetchNavigationTarget(event);
   });

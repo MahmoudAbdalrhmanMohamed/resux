@@ -17,17 +17,27 @@ export async function upgradeLegacyNitroHandler(file: string, current: string): 
   return true;
 }
 
-// Registers the generated Halal guard plugin in a config that still lists only server/plugins.
+const GENERATED_PLUGINS_HELPER = `function getResuxGeneratedPlugins(): string[] {
+  const files = ["resux-halal-guard.ts", "resux-public-range.ts"].map((name) => path.resolve(".resux-nitro/plugins", name));
+  return files.filter((file) => existsSync(file));
+}`;
+
+// The helper this function wrote before ranged requests existed. A project scaffolded then still carries it, and it
+// lists one plugin, so it is replaced rather than left behind: the range plugin would never be registered otherwise.
+const LEGACY_GENERATED_PLUGINS_HELPER = `function getResuxGeneratedPlugins(): string[] {
+  const file = path.resolve(".resux-nitro/plugins/resux-halal-guard.ts");
+  return existsSync(file) ? [file] : [];
+}`;
+
+// Registers the framework's generated plugins in a config that still lists only server/plugins.
 export function withResuxGeneratedPlugins(source: string): string {
+  if (source.includes(LEGACY_GENERATED_PLUGINS_HELPER)) {
+    return source.replace(LEGACY_GENERATED_PLUGINS_HELPER, GENERATED_PLUGINS_HELPER);
+  }
   if (source.includes("getResuxGeneratedPlugins") || !/^\s*plugins:\s*getServerPlugins\(\),/m.test(source)) {
     return source;
   }
-  const helper = `function getResuxGeneratedPlugins(): string[] {
-  const file = path.resolve(".resux-nitro/plugins/resux-halal-guard.ts");
-  return existsSync(file) ? [file] : [];
-}
-
-`;
+  const helper = `${GENERATED_PLUGINS_HELPER}\n\n`;
   const withPlugins = source.replace(/^(\s*)plugins:\s*getServerPlugins\(\),/m, "$1plugins: [...getResuxGeneratedPlugins(), ...getServerPlugins()],");
   return withPlugins.replace(/^export\s+default\s/m, `${helper}export default `);
 }

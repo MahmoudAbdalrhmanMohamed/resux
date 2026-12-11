@@ -2065,6 +2065,8 @@ async function ensureNitroBuildFiles(appRoot: string, options: { updatePrerender
   }
   // Framework-owned: checks the Halal report when the production server boots, not on the first request.
   await writeDeploymentFile(appRoot, NITRO_HALAL_GUARD_PLUGIN_FILE, createNitroHalalGuardPlugin(), true);
+  // Framework-owned: answers ranged requests for public files, which nitro serves whole.
+  await writeDeploymentFile(appRoot, NITRO_PUBLIC_RANGE_PLUGIN_FILE, createNitroPublicRangePlugin(), true);
 
   const resolvedBuildDir = normalizeResuxGeneratedPath(await resolveConfiguredBuildDir(appRoot));
   const outDir = path.resolve(appRoot, resolvedBuildDir);
@@ -2821,8 +2823,8 @@ function getServerPlugins(): string[] {
 }
 
 function getResuxGeneratedPlugins(): string[] {
-  const file = path.resolve(".resux-nitro/plugins/resux-halal-guard.ts");
-  return existsSync(file) ? [file] : [];
+  const files = ["resux-halal-guard.ts", "resux-public-range.ts"].map((name) => path.resolve(".resux-nitro/plugins", name));
+  return files.filter((file) => existsSync(file));
 }
 
 export default defineNitroConfig({
@@ -2937,6 +2939,23 @@ ${routePayloadRule}    "/__resux/dev-events": {
 }
 
 const NITRO_HALAL_GUARD_PLUGIN_FILE = ".resux-nitro/plugins/resux-halal-guard.ts";
+const NITRO_PUBLIC_RANGE_PLUGIN_FILE = ".resux-nitro/plugins/resux-public-range.ts";
+
+function createNitroPublicRangePlugin(): string {
+  return `import { defineNitroPlugin } from "nitropack/runtime/plugin";
+import { servePublicAssetRange } from "resuxjs/node";
+
+// Nitro serves public files whole and ignores Range, so a media element cannot seek in anything a Resux app serves
+// from public/. This hook answers the requests that ask for a range, before the static middleware, and returns for
+// everything else: no Range header, a range this server cannot honour precisely, or a path that is not a public file
+// all fall through to nitro exactly as before, with its mime handling, caching, route rules and .gz variants.
+export default defineNitroPlugin((nitroApp) => {
+  nitroApp.hooks.hook("request", (event) => {
+    servePublicAssetRange(event);
+  });
+});
+`;
+}
 
 function createNitroHalalGuardPlugin(): string {
   return `import { defineNitroPlugin } from "nitropack/runtime/plugin";

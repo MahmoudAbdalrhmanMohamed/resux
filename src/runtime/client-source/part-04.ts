@@ -24,17 +24,25 @@ async function activateDeferredClientTarget(target) {
   return false;
 }
 
-// A click on a link that also carries a click handler runs the handler first, then decides about
-// navigation. docs/guide/components.md promises the handler runs on a component tag's DOM event, and
-// the router already treats a click action marked .prevent as "do not navigate" (part-05.ts:269).
-// Navigation used to run first and return, so the handler never ran at all: the only way to keep the
-// handler was .prevent, which also turned the router off for that link.
-async function dispatchClickThenNavigate(event) {
-  const target = event.target && event.target.closest ? event.target.closest("[data-rx-on-click]") : null;
-  if (target) {
-    await handleDelegatedEvent("click", event);
+// A link that also carries a click handler runs the handler first and the navigation after it, but the browser's own
+// navigation has to be blocked before the first await: a delegated handler awaits the scope resume, and by the time it
+// returns Chrome has committed the native navigation. So the click listener decides the navigation synchronously,
+// prevents the native one, and performs the client navigation once the handler has run. The handler keeps its say:
+// calling event.preventDefault() marks the click cancelled, which is checked before the navigation is performed.
+function handleLinkClickWithHandler(event) {
+  const resolution = resolveNavigationClick(event);
+  let cancelledByHandler = false;
+  if (resolution) {
+    const nativePreventDefault = event.preventDefault;
+    event.preventDefault = function () {
+      cancelledByHandler = true;
+      nativePreventDefault.call(this);
+    };
+    nativePreventDefault.call(event);
   }
-  handleNavigationClick(event);
+  void handleDelegatedEvent("click", event).then(() => {
+    if (!cancelledByHandler) performNavigationClick(event, resolution);
+  });
 }
 
 function installResux() {
@@ -53,7 +61,12 @@ function installResux() {
   }
   globalThis.__RESUX_INSTALLED__ = true;
   document.addEventListener("click", (event) => {
-    void dispatchClickThenNavigate(event);
+    const hasClickHandler = Boolean(event.target && event.target.closest && event.target.closest("[data-rx-on-click]"));
+    if (hasClickHandler) {
+      handleLinkClickWithHandler(event);
+      return;
+    }
+    handleNavigationClick(event);
   });
   document.addEventListener("pointerover", (event) => {
     void prefetchNavigationTarget(event);

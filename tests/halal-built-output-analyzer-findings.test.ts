@@ -97,6 +97,64 @@ describe("a file in the built output the analyzers cannot read", () => {
   }, 30_000);
 });
 
+// The guard returns early when the built output produced no text at all and no dependency text, on the reasoning that
+// any file producing an analyzer finding also produces a scan result. That reasoning is what keeps a finding from being
+// swallowed, so it is pinned here rather than remembered: a file with no text sits next to the file the analyzer fails
+// on, and the finding still has to reach the verdict.
+describe("the built-output guard's empty-output early return", () => {
+  it("still fails the build when the file the analyzer fails on is the only file in the output", async () => {
+    const root = await builtProject();
+
+    const codes: number[] = [];
+    const errors: string[] = [];
+    vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
+      codes.push(code ?? 0);
+      throw new Error(`exit ${code ?? 0}`);
+    }) as never);
+    vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    });
+
+    try {
+      await enforceBuiltOutputGuard(root);
+    } catch (error) {
+      if (!/^exit /.test((error as Error).message)) throw error;
+    }
+
+    expect(codes).toEqual([1]);
+    expect(errors.join("\n")).toContain(".output/server/index.mjs");
+  }, 30_000);
+
+  it("still fails the build for an analyzer failure when the output also holds a file with no text", async () => {
+    const root = await builtProject();
+    await writeFile(path.join(root, ".output", "server", "empty.mjs"), "");
+
+    const scan = scanBuiltOutputParts(root);
+    // The analyzer fails on every file in this harness, so both are recorded; what matters is that the file with no
+    // text did not take the finding for the file with text with it.
+    expect(scan.analyzerFindings.map((finding) => finding.file)).toContain(".output/server/index.mjs");
+
+    const codes: number[] = [];
+    const errors: string[] = [];
+    vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
+      codes.push(code ?? 0);
+      throw new Error(`exit ${code ?? 0}`);
+    }) as never);
+    vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    });
+
+    try {
+      await enforceBuiltOutputGuard(root);
+    } catch (error) {
+      if (!/^exit /.test((error as Error).message)) throw error;
+    }
+
+    expect(codes).toEqual([1]);
+    expect(errors.join("\n")).toContain(".output/server/index.mjs");
+  }, 30_000);
+});
+
 describe("the built-output guard", () => {
   it("stops the build for the review the analyzer failure needs, naming the file and printing the evidence hash", async () => {
     const root = await builtProject();

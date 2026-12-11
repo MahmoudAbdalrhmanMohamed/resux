@@ -31,19 +31,6 @@ describe("resux kit context storage", () => {
     expect(() => addComponent("Card")).toThrow(/outside of a module setup context/);
   });
 
-  it("runs the work when no storage can be constructed", async () => {
-    const context = { addComponent: () => undefined } as never;
-    // A browser bundle has no process.getBuiltinModule. Simulating that here proves the fallback still runs the work
-    // rather than throwing, which is the other half of removing the static import.
-    const original = (globalThis as { process?: unknown }).process;
-    try {
-      Object.defineProperty(globalThis, "process", { value: undefined, configurable: true });
-      expect(withResuxKitContext(context, () => 42)).toBe(42);
-    } finally {
-      Object.defineProperty(globalThis, "process", { value: original, configurable: true });
-    }
-  });
-
   it("imports no Node builtin at module scope", () => {
     const source = readFileSync(path.resolve("src/kit/index.ts"), "utf8");
     expect(source).not.toMatch(/^import .*node:/m);

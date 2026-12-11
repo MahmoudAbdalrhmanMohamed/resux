@@ -39,19 +39,27 @@ describe("trimSupportFileSuffixes", () => {
   });
 
   it("scans in one pass, so a long run does not cost quadratically", () => {
+    // Measured in CPU time, not wall clock. Wall clock on a busy machine counts the scheduler's decisions as if they
+    // were this function's work: this assertion read 38.58 against a ceiling of 20 on a loaded CI runner while the
+    // function itself was doing the same number of operations. process.cpuUsage() counts only the time this process
+    // spent on a core, so another job competing for the machine cannot inflate it.
+    const cpuMicros = (): number => {
+      const usage = process.cpuUsage();
+      return usage.user + usage.system;
+    };
     const timed = (repetitions: number): number => {
       // The trailing "x" is what makes the old pattern quadratic: with the run reaching the end of the string the first
       // position matches and the anchor succeeds, so only a run followed by another character costs at every position.
       const value = `auth${".global".repeat(repetitions)}x`;
-      const started = performance.now();
+      const started = cpuMicros();
       for (let index = 0; index < 200; index += 1) {
         trimSupportFileSuffixes(value);
       }
-      return performance.now() - started;
+      return cpuMicros() - started;
     };
 
     timed(500); // warm-up
-    const small = Math.max(timed(500), 0.05);
+    const small = Math.max(timed(500), 1);
     const big = timed(4000);
 
     // Linear work would put the ratio near 8. The pattern sat at roughly the square of the size step, so 20 sits in the
@@ -61,8 +69,10 @@ describe("trimSupportFileSuffixes", () => {
 
   it("strips a run far longer than any filename without stalling", () => {
     const value = `auth${".server".repeat(20_000)}`;
-    const started = performance.now();
+    const usage = process.cpuUsage();
     expect(trimSupportFileSuffixes(value)).toBe("auth");
-    expect(performance.now() - started).toBeLessThan(50);
+    const spent = process.cpuUsage(usage);
+    // CPU time for the same reason as above: this asserts the work, not the machine's mood.
+    expect((spent.user + spent.system) / 1000).toBeLessThan(50);
   });
 });

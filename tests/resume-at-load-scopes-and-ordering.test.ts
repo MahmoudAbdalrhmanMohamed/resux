@@ -228,6 +228,22 @@ export default createClientComponent({ id: "cart-page", name: "CartPage", file: 
   return { window, mounted, mountedRightAfterBootstrap, label };
 }
 
+// The cases below assume two things about happy-dom that are easy to get wrong and expensive to debug: its document
+// flips from "interactive" to "complete" a few milliseconds after the window exists, and it never dispatches
+// DOMContentLoaded. Both are measured here, so a happy-dom upgrade that changes either fails this case instead of
+// turning the cases below into flakes.
+describe("what happy-dom does with the document lifecycle", () => {
+  it("reaches complete on its own and never dispatches DOMContentLoaded", async () => {
+    const window = new Window({ url: "http://localhost/cart" });
+    const seen: string[] = [];
+    window.document.addEventListener("DOMContentLoaded", () => seen.push("domcontentloaded"));
+    window.addEventListener("load", () => seen.push("load"));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(window.document.readyState).toBe("complete");
+    expect(seen).not.toContain("domcontentloaded");
+  }, 30000);
+});
+
 describe("resumeAtLoad resumes every page scope, at DOMContentLoaded", () => {
   it("mounts two page scopes with no interaction when the page opted in", async () => {
     const page = await loadPage({ resumeAtLoad: true });
@@ -237,12 +253,15 @@ describe("resumeAtLoad resumes every page scope, at DOMContentLoaded", () => {
   }, 30000);
 
   it("does not mount during the bootstrap import", async () => {
-    const page = await loadPage({ resumeAtLoad: true });
-    // Whatever path runs later, the bootstrap itself must not resume the page on the way in. happy-dom has no
-    // parse lifecycle to wait for: its document reports readyState "complete" about a millisecond after the
-    // window is constructed and it never dispatches DOMContentLoaded, so the mount that follows comes from the
-    // shortcut.
+    // readyState is pinned to "loading", because the alternative is a race: happy-dom flips its document to
+    // "complete" a few milliseconds after the window is constructed, so an unpinned case boots through the shortcut
+    // on a loaded machine and registers a listener on an idle one, and the assertion then depends on which side of
+    // that flip the bootstrap import landed. happy-dom never dispatches DOMContentLoaded itself (measured), so the
+    // event below is the test's, and nothing can mount before it.
+    const page = await loadPage({ resumeAtLoad: true }, { readyState: "loading" });
+    // Whatever path runs later, the bootstrap itself must not resume the page on the way in.
     expect(page.mountedRightAfterBootstrap).toEqual([]);
+    page.window.document.dispatchEvent(new page.window.Event("DOMContentLoaded"));
     await waitFor(() => page.mounted.length === 2);
     expect([...page.mounted].sort()).toEqual(["cart-line", "cart-total"]);
   }, 30000);
@@ -252,7 +271,9 @@ describe("resumeAtLoad resumes every page scope, at DOMContentLoaded", () => {
   // The load event is still swallowed in both: a marked page must never wait for it.
   it("mounts without any load event when the document has already finished loading", async () => {
     const page = await loadPage({ resumeAtLoad: true }, { readyState: "complete", blockLoad: true });
-    await waitFor(() => page.mounted.length === 2, 3000);
+    // Ten seconds, not three: the mount is two dynamic imports plus two scope creations, and a machine running the
+    // rest of the suite alongside it can take longer than three seconds without anything being wrong.
+    await waitFor(() => page.mounted.length === 2, 10000);
     expect([...page.mounted].sort()).toEqual(["cart-line", "cart-total"]);
   }, 30000);
 

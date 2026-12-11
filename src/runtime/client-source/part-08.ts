@@ -239,7 +239,9 @@ function renderElement(node, scope, locals, styleScopeId, scopeId, moduleId) {
   } else {
     children = node.children.map((child) => renderNode(child, scope, locals, styleScopeId, scopeId, moduleId)).join("");
   }
-  return "<" + tag + attrText + ">" + (tag === "select" ? markSelectedOption(children, attrText) : children) + "</" + tag + ">";
+  // A void element has no closing tag: the parser turns a stray </br> into a second <br>, so emitting one would
+  // duplicate an image fetch, a form field or a layout rule. Same rule and same tag list as the server render.
+  return "<" + tag + attrText + ">" + (tag === "select" ? markSelectedOption(children, attrText) : children) + closingTagFor(tag);
 }
 
 // A link a client component renders carries the same active class and marker the server render

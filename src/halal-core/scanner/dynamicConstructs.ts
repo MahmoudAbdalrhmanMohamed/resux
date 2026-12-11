@@ -93,6 +93,95 @@ function findInSource(file: string, code: string, kind: ts.ScriptKind): DynamicC
   };
   collectConsts(sourceFile);
 
+  // Names the scan can type as numbers, so a join over them is not text. A pixel loop writes [d[i], d[i + 1], d[i + 2]]
+  // .join(","), and flagging that as text the scanner cannot compute makes an ordinary image routine require a signed
+  // review. The list is deliberately narrow: a typed array, a number array, a number-typed variable. Anything else,
+  // including a value the scan cannot type at all, keeps the finding.
+  const NUMERIC_TYPE_PATTERN = /^(?:number|bigint|Number|Buffer|DataView|(?:Big|Little)?(?:U?int(?:8|16|32)|Float(?:32|64)|BigInt64|BigUint64)Array|number\[\]|Array<number>|readonly number\[\])$/;
+  const NUMERIC_CONSTRUCTORS = new Set([
+    "Uint8Array", "Uint8ClampedArray", "Int8Array", "Uint16Array", "Int16Array", "Uint32Array", "Int32Array",
+    "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array", "ArrayBuffer", "DataView",
+  ]);
+  // Values that are a byte buffer by construction, in code with no types to say so: `new Uint8Array(...)`,
+  // `Buffer.from(...)`, and the `.data` of a getImageData call, which is a Uint8ClampedArray by specification.
+  const isNumericArraySource = (node: ts.Expression): boolean => {
+    if (ts.isNewExpression(node)) {
+      const ctor = node.expression;
+      return ts.isIdentifier(ctor) && NUMERIC_CONSTRUCTORS.has(ctor.text);
+    }
+    if (ts.isCallExpression(node)) {
+      const callee = node.expression;
+      if (ts.isPropertyAccessExpression(callee)) {
+        const method = callee.name.text;
+        if (method === "getImageData") return true;
+        if (ts.isIdentifier(callee.expression) && callee.expression.text === "Buffer") {
+          return method === "from" || method === "alloc" || method === "allocUnsafe";
+        }
+      }
+      return false;
+    }
+    if (ts.isPropertyAccessExpression(node) && node.name.text === "data") {
+      return isNumericArraySource(node.expression);
+    }
+    return false;
+  };
+
+  const numericNames = new Set<string>();
+  const collectNumericNames = (node: ts.Node): void => {
+    const typedName = (name: ts.Node, type: ts.TypeNode | undefined): void => {
+      if (!ts.isIdentifier(name) || !type) return;
+      if (NUMERIC_TYPE_PATTERN.test(type.getText(sourceFile).trim())) {
+        numericNames.add(name.text);
+      }
+    };
+    if (ts.isVariableDeclaration(node)) {
+      typedName(node.name, node.type);
+      if (!node.type && node.initializer && ts.isExpression(node.initializer) && isNumericArraySource(node.initializer)) {
+        numericNames.add((node.name as ts.Identifier).text);
+      }
+    }
+    if (ts.isParameter(node)) {
+      typedName(node.name, node.type);
+    }
+    ts.forEachChild(node, collectNumericNames);
+  };
+  collectNumericNames(sourceFile);
+
+  const isProvablyNumeric = (node: ts.Expression, depth: number): boolean => {
+    if (depth > 8) return false;
+    if (ts.isNumericLiteral(node) || ts.isBigIntLiteral(node)) return true;
+    if (ts.isParenthesizedExpression(node)) return isProvablyNumeric(node.expression, depth + 1);
+    if (ts.isPrefixUnaryExpression(node)) return isProvablyNumeric(node.operand, depth + 1);
+    if (ts.isIdentifier(node)) return numericNames.has(node.text);
+    if (ts.isElementAccessExpression(node)) {
+      return ts.isIdentifier(node.expression) && numericNames.has(node.expression.text);
+    }
+    if (ts.isBinaryExpression(node)) {
+      return isProvablyNumeric(node.left, depth + 1) && isProvablyNumeric(node.right, depth + 1);
+    }
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "Number") {
+      return true;
+    }
+    return false;
+  };
+
+  // A const initialised from a numeric expression is numeric too: `const a = values[0]` where values is number[].
+  // This runs after isProvablyNumeric exists, and only ever adds names, so it cannot widen the rule by accident.
+  const collectNumericInitialisers = (node: ts.Node): void => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      !node.type &&
+      node.initializer &&
+      ts.isExpression(node.initializer) &&
+      isProvablyNumeric(node.initializer, 0)
+    ) {
+      numericNames.add(node.name.text);
+    }
+    ts.forEachChild(node, collectNumericInitialisers);
+  };
+  collectNumericInitialisers(sourceFile);
+
   const isFoldable = (node: ts.Expression, depth: number): boolean => {
     if (depth > 12) {
       return false;
@@ -163,7 +252,9 @@ function findInSource(file: string, code: string, kind: ts.ScriptKind): DynamicC
         if (
           array &&
           ts.isArrayLiteralExpression(array) &&
-          array.elements.some((element) => !ts.isExpression(element) || !isFoldable(element, 0))
+          array.elements.some((element) => ts.isExpression(element)
+            ? !isFoldable(element, 0) && !isProvablyNumeric(element, 0)
+            : true)
         ) {
           add(node, "an array joined into text with a value the scanner cannot compute");
         }

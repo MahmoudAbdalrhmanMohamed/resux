@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { expectAllPass, runClientEngineProbe } from "./helpers/client-engine-probe.js";
 import { clientRuntimePart02 } from "../src/runtime/client-source/part-02.js";
 import { clientRuntimePart03 } from "../src/runtime/client-source/part-03.js";
 import { clientRuntimePart07 } from "../src/runtime/client-source/part-07.js";
@@ -7,10 +8,9 @@ import { clientRuntimePart07 } from "../src/runtime/client-source/part-07.js";
 // signature's extra modifiers, and a package cache key's CSS list. All three need code-unit order and
 // must not become localeCompare, which would make those values depend on the host's ICU data.
 //
-// This guard is static on purpose. The image signature is hashed into a URL and the cache key is internal,
-// so a behavioural assertion would only restate the digest; what has to stay true is that each site names
-// its comparator and that the comparator is code-unit order. Swapping any site back to a bare sort, or the
-// helper for localeCompare, fails here.
+// The last case is the one that would catch a later "localeCompare reads better" change: it calls the real
+// image signature builder with two extra modifiers whose code-unit order (B before a) is the opposite of
+// their locale order (a before B), so the signature text itself changes if the comparator does.
 describe("client runtime sorts", () => {
   it("states the comparator at each site", () => {
     expect(clientRuntimePart07).toContain("Object.keys(item).sort(compareCodeUnits)");
@@ -32,5 +32,14 @@ describe("client runtime sorts", () => {
     expect(clientRuntimePart02).toContain("function compareCodeUnits(a, b) {");
     expect(clientRuntimePart02).toContain("if (a < b) return -1;");
     expect(clientRuntimePart02).toContain("if (a > b) return 1;");
+  });
+
+  it("orders image modifiers by code unit, which is not locale order", async () => {
+    const results = await runClientEngineProbe(`
+      const signature = createClientImageTransformSignature("/hero.png", undefined, undefined, { B: "2", a: "1" });
+      t("code-unit order", signature === "src=/hero.png&B=2&a=1", signature);
+      t("not locale order", signature !== "src=/hero.png&a=1&B=2", signature);
+    `);
+    expectAllPass(results);
   });
 });

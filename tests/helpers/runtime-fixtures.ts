@@ -247,42 +247,73 @@ export function managedTeleportCommentRecords(root: Node): ManagedTeleportCommen
 
 
 
-export async function waitForText(window: Window, expected: string): Promise<void> {
-  for (let attempt = 0; attempt < 150; attempt++) {
+// Every wait in this file throws when it runs out. A wait that returned quietly turned a lost race into a value
+// mismatch one line later in whichever suite lost it, which reads like a broken setup rather than a timeout. The
+// message names what was waited for, how long, and the value it saw instead, so a timeout reads as a timeout.
+const WAIT_ATTEMPTS = 150;
+const WAIT_INTERVAL_MS = 10;
+const WAIT_TIMEOUT_MS = WAIT_ATTEMPTS * WAIT_INTERVAL_MS;
+
+export async function waitForText(
+  window: Window,
+  expected: string,
+  label = "[data-rx-text='s0:b0']",
+  timeoutMs = WAIT_TIMEOUT_MS,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (let attempt = 0; attempt < WAIT_ATTEMPTS && Date.now() < deadline; attempt++) {
     if (window.document.querySelector("[data-rx-text='s0:b0']")?.textContent === expected) {
       return;
     }
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => setTimeout(resolve, WAIT_INTERVAL_MS));
   }
+  const actual = window.document.querySelector("[data-rx-text='s0:b0']")?.textContent;
+  throw new Error(
+    `waitForText timed out after ${timeoutMs}ms waiting for ${label} to be ${JSON.stringify(expected)}; `
+    + `it was ${actual === undefined || actual === null ? String(actual) : JSON.stringify(actual)}.`,
+  );
 }
 
-export async function waitForHtml(window: Window, expected: string): Promise<void> {
-  for (let attempt = 0; attempt < 150; attempt++) {
+export async function waitForHtml(
+  window: Window,
+  expected: string,
+  label = "the page body",
+): Promise<void> {
+  for (let attempt = 0; attempt < WAIT_ATTEMPTS; attempt++) {
     if (window.document.body.innerHTML.includes(expected)) {
       return;
     }
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => setTimeout(resolve, WAIT_INTERVAL_MS));
   }
+  const html = window.document.body.innerHTML;
+  throw new Error(
+    `waitForHtml timed out after ${WAIT_TIMEOUT_MS}ms waiting for ${label} to contain ${JSON.stringify(expected)}; `
+    + `the body was ${html.length} characters and did not.`,
+  );
 }
 
-export async function waitForSignal(): Promise<void> {
-  for (let attempt = 0; attempt < 150; attempt++) {
+export async function waitForSignal(label = "globalThis.__RESUX_TEST_SIGNAL__"): Promise<void> {
+  for (let attempt = 0; attempt < WAIT_ATTEMPTS; attempt++) {
     if ((globalThis as any).__RESUX_TEST_SIGNAL__) {
       return;
     }
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => setTimeout(resolve, WAIT_INTERVAL_MS));
   }
+  throw new Error(`waitForSignal timed out after ${WAIT_TIMEOUT_MS}ms waiting for ${label} to be set.`);
 }
 
 export async function waitForCondition(
   predicate: () => boolean,
   timeoutMs = 5000,
+  label?: string,
 ): Promise<void> {
   const startedAt = Date.now();
   while (Date.now() - startedAt < timeoutMs) {
     if (predicate()) {
       return;
     }
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => setTimeout(resolve, WAIT_INTERVAL_MS));
   }
+  const source = label ?? predicate.toString().replace(/\s+/g, " ").slice(0, 200);
+  throw new Error(`waitForCondition timed out after ${timeoutMs}ms waiting for ${source}.`);
 }

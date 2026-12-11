@@ -107,6 +107,17 @@ async function clientNavigation(page, selector) {
   assert(after === documentId, `following ${selector} reloaded the document instead of navigating on the client`);
 }
 
+/**
+ * Opens the player page and waits until its element has data, which is what every control check needs first: a
+ * control driven before the element has metadata acts on a video that cannot do anything yet.
+ */
+async function openPlayer(page) {
+  await page.goto(url("/bc-video"));
+  await page.waitForSelector(`${shellSelector} video`);
+  await step("the video loads metadata", () =>
+    page.waitForFunction((selector) => document.querySelector(`${selector} video`)?.readyState >= 1, shellSelector, { timeout: 10_000 }));
+}
+
 /** Reads the player's state as the browser sees it, not as the markup claims it. */
 const readPlayer = (page) =>
   page.evaluate((selectors) => {
@@ -410,7 +421,7 @@ function checks() {
               paused: video.paused,
               muted: video.muted,
               toggleLabel: toggle ? toggle.getAttribute("aria-label") : null,
-              controlsReady: shell.getAttribute("data-rx-video-controls-ready"),
+              controlsReady: shell.dataset.rxVideoControlsReady,
             };
           }, shellSelector);
         const start = await state();
@@ -474,7 +485,7 @@ function checks() {
         await page.waitForSelector("#to-slow");
         await clientNavigation(page, "#to-slow");
         await step("the route container is marked loading under reduced motion", () =>
-          page.waitForFunction(() => document.getElementById("__resux")?.getAttribute("data-route-transition") === "loading", null, { timeout: 8000 }));
+          page.waitForFunction(() => document.getElementById("__resux")?.dataset.routeTransition === "loading", null, { timeout: 8000 }));
         const reduced = await page.evaluate(() => {
           const root = document.getElementById("__resux");
           const bar = getComputedStyle(root, "::before");
@@ -490,10 +501,7 @@ function checks() {
       // because a video at volume 0 that reports itself unmuted is silent with nothing saying why.
       name: "the volume control sets the video's volume, and mutes it at zero",
       run: async (page) => {
-        await page.goto(url("/bc-video"));
-        await page.waitForSelector(`${shellSelector} video`);
-        await step("the video loads metadata", () =>
-          page.waitForFunction((selector) => document.querySelector(`${selector} video`)?.readyState >= 1, shellSelector, { timeout: 10_000 }));
+        await openPlayer(page);
         const volume = await page.evaluate((selector) => {
           const shell = document.querySelector(selector);
           const video = shell.querySelector("video");
@@ -519,10 +527,7 @@ function checks() {
       // changes nothing looks right in a screenshot and is useless.
       name: "the speed control changes the playback rate",
       run: async (page) => {
-        await page.goto(url("/bc-video"));
-        await page.waitForSelector(`${shellSelector} video`);
-        await step("the video loads metadata", () =>
-          page.waitForFunction((selector) => document.querySelector(`${selector} video`)?.readyState >= 1, shellSelector, { timeout: 10_000 }));
+        await openPlayer(page);
         const speed = await page.evaluate((selector) => {
           const shell = document.querySelector(selector);
           const video = shell.querySelector("video");
@@ -544,8 +549,7 @@ function checks() {
       // to become the shell, and the same control has to bring it back.
       name: "the fullscreen control puts the player in fullscreen and takes it out again",
       run: async (page) => {
-        await page.goto(url("/bc-video"));
-        await page.waitForSelector(`${shellSelector} video`);
+        await openPlayer(page);
         await page.hover(shellSelector);
         await page.click("[data-rx-video-fullscreen]");
         await step("the player enters fullscreen", () =>

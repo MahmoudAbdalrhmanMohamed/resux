@@ -697,6 +697,19 @@ export const clientEnhancements = ["interaction-keyboard-demo"];
     expect(target.getAttribute("data-resux-enhancement-status")).toBe("active");
   });
 
+  it("emits an empty package registry when none is supplied", () => {
+    // The absent case: nothing has ever exercised it, and the branch that reads it is the one the duplicate-chain
+    // cleanup rewrote. A registry with no fields must produce empty structures, and must match no options at all.
+    const withUndefined = getClientRuntimeSource({ packageRegistry: undefined });
+    const withNone = getClientRuntimeSource();
+
+    expect(withUndefined).toBe(withNone);
+    expect(withUndefined).toContain("const resuxPackageCssImports = {};");
+    expect(withUndefined).toContain("const resuxDeclaredPackages = new Set([]);");
+    expect(withUndefined).toContain("const resuxPackageModes = {};");
+    expect(withUndefined).toContain("const resuxPackageImporters = {\n\n};");
+  });
+
   it("emits package loading/loaded/css events when a client package enhancement resolves", async () => {
     const tempDir = path.join(os.tmpdir(), `resux-enhancement-package-events-${Date.now()}`);
     await mkdir(tempDir, { recursive: true });

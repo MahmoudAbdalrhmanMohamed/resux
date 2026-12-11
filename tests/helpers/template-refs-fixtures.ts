@@ -84,7 +84,7 @@ export function registeredExpressions(component: { expressions?: { id: string; t
         // semantics to avoid evaluating it would test the reimplementation instead.
         const keys = Object.keys({ unref, ...scopeValues });
         const vals = keys.map((k) => (k === "unref" ? unref : scope[k]));
-        return new Function(...keys, `return (${expr.transformed});`)(...vals);
+        return new Function(...keys, `return (${expr.transformed});`)(...vals); // NOSONAR: running the compiled expression is the behaviour under test
       }
     ])
   );

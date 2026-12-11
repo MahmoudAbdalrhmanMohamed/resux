@@ -140,13 +140,27 @@ async function loadClientRuntimeSources() {
     { label: "client-runtime", exported: "getClientRuntimeSource" },
     { label: "media-runtime", exported: "getClientRuntimeMediaSource" },
   ];
-  return sources.map(({ label, exported }) => {
+  const loaded = sources.map(({ label, exported }) => {
     if (typeof mod[exported] !== "function") {
       console.error(`check-runtime-regexes: dist/runtime/index.js does not export ${exported}().`);
       process.exit(1);
     }
     return { label, source: mod[exported]() };
   });
+  // The server runtime is a real module, not a string in a template literal, so the static step already sees it
+  // through eslint. The sweep does not: it reads only the client sources, which left every server-side pattern
+  // measured by reading alone. Reading the built file closes that without a second list to keep in step, because
+  // the build is the same dist the stamp already certifies.
+  const serverRuntimeFile = path.join(repoRoot, "dist", "runtime", "index.js");
+  let serverRuntimeSource;
+  try {
+    serverRuntimeSource = readFileSync(serverRuntimeFile, "utf8");
+  } catch (error) {
+    console.error(`check-runtime-regexes: cannot read ${serverRuntimeFile}. Run \`npm run build\` first.`);
+    console.error(String(error?.message || error));
+    process.exit(1);
+  }
+  return [...loaded, { label: "server-runtime", source: serverRuntimeSource }];
 }
 
 // Every regex literal in the concatenated runtime, read from its syntax tree rather than from its

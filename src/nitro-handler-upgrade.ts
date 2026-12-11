@@ -17,18 +17,52 @@ export async function upgradeLegacyNitroHandler(file: string, current: string): 
   return true;
 }
 
-// Registers the generated Halal guard plugin in a config that still lists only server/plugins.
-export function withResuxGeneratedPlugins(source: string): string {
-  if (source.includes("getResuxGeneratedPlugins") || !/^\s*plugins:\s*getServerPlugins\(\),/m.test(source)) {
-    return source;
-  }
-  const helper = `function getResuxGeneratedPlugins(): string[] {
+// Both paths in full: the Halal guard's entry is part of what a config has to keep, and a helper that assembles the
+// path from a directory and a basename leaves no string in the file that says so.
+const GENERATED_PLUGINS_HELPER = `function getResuxGeneratedPlugins(): string[] {
+  return [".resux-nitro/plugins/resux-halal-guard.ts", ".resux-nitro/plugins/resux-public-range.ts"]
+    .map((file) => path.resolve(file))
+    .filter((file) => existsSync(file));
+}`;
+
+// The helper this function wrote before ranged requests existed. A project scaffolded then still carries it, and it
+// lists one plugin, so it is replaced rather than left behind: the range plugin would never be registered otherwise.
+const LEGACY_GENERATED_PLUGINS_HELPER = `function getResuxGeneratedPlugins(): string[] {
   const file = path.resolve(".resux-nitro/plugins/resux-halal-guard.ts");
   return existsSync(file) ? [file] : [];
-}
+}`;
 
-`;
-  const withPlugins = source.replace(/^(\s*)plugins:\s*getServerPlugins\(\),/m, "$1plugins: [...getResuxGeneratedPlugins(), ...getServerPlugins()],");
+// Registers the framework's generated plugins in a config that still lists only server/plugins.
+//
+// This edits a file the user owns, so it only ever replaces text it wrote itself: an exact match for the helper this
+// function generated before, or an exact match for the one it generates now. A config that registers the helper but
+// not in either shape has been edited, and it is left alone and named out loud rather than matched loosely, because
+// the cost of guessing is a silently unregistered plugin and a feature that looks broken for no visible reason.
+export function withResuxGeneratedPlugins(
+  source: string,
+  warn: (message: string) => void = (message) => console.warn(message),
+): string {
+  if (source.includes(GENERATED_PLUGINS_HELPER)) {
+    return source;
+  }
+  if (source.includes(LEGACY_GENERATED_PLUGINS_HELPER)) {
+    return source.replace(LEGACY_GENERATED_PLUGINS_HELPER, GENERATED_PLUGINS_HELPER);
+  }
+  if (source.includes("getResuxGeneratedPlugins")) {
+    warn(
+      "nitro.config.ts registers getResuxGeneratedPlugins in a shape this build does not recognise, so it was left as it is. "
+      + "The public-asset range plugin is not registered and ranged requests will be served whole. "
+      + "Add \"resux-public-range.ts\" to that helper to restore it.",
+    );
+    return source;
+  }
+  // A line match rather than a regular expression: the same question, answered without a pattern that can backtrack.
+  const pluginsLine = source.split(/\r?\n/).find((line) => line.trim() === "plugins: getServerPlugins(),");
+  if (!pluginsLine) {
+    return source;
+  }
+  const helper = `${GENERATED_PLUGINS_HELPER}\n\n`;
+  const withPlugins = source.replace(pluginsLine, "plugins: [...getResuxGeneratedPlugins(), ...getServerPlugins()],");
   return withPlugins.replace(/^export\s+default\s/m, `${helper}export default `);
 }
 

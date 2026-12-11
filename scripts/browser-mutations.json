@@ -181,5 +181,41 @@
         "replace": "        swallowManagedControlEvent(event);"
       }
     ]
+  },
+  {
+    "check": "the seek control moves the video to the point it is dragged to",
+    "guard": "the seek control moves the playhead to where it is dragged",
+    "removes": "the seek control's write to the element, so the slider moves and the video stays where it was",
+    "edits": [
+      {
+        "file": "dist/runtime/client-source/part-media.js",
+        "find": "video.currentTime = Math.min(duration, Math.max(0, duration * ratio));",
+        "replace": "/* mutated: the seek control does not move the video. */"
+      }
+    ]
+  },
+  {
+    "check": "the skip controls move the playhead to the bound they skip past",
+    "guard": "the skip buttons move the playhead by the seconds they advertise",
+    "removes": "the skip write to the element, so the buttons paint their labels over a playhead that does not move",
+    "edits": [
+      {
+        "file": "dist/runtime/client-source/part-media.js",
+        "find": "video.currentTime = next;",
+        "replace": "/* mutated: skip does not move the playhead. */"
+      }
+    ]
+  },
+  {
+    "check": "the stage zones skip and toggle playback",
+    "guard": "the stage thirds skip and toggle playback the way a click on the stage should",
+    "removes": "the middle third's toggle, so the centre of the stage does nothing",
+    "edits": [
+      {
+        "file": "dist/runtime/client-source/part-media.js",
+        "find": "      centerClickTimer = setTimeout(() => {\n        centerClickTimer = 0;\n        const wasPaused = Boolean(video.paused);\n        toggleManagedVideoPlayback(video);",
+        "replace": "      centerClickTimer = setTimeout(() => {\n        centerClickTimer = 0;\n        const wasPaused = Boolean(video.paused);\n        /* mutated: the middle of the stage does not toggle playback. */"
+      }
+    ]
   }
 ]

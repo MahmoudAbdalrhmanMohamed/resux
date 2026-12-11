@@ -140,6 +140,37 @@ const readPlayer = (page) =>
     };
   }, { shell: shellSelector, style: videoStyleSelector });
 
+/** Opens the player page and waits until the media has data: every check that moves the playhead needs that first. */
+async function openPlayablePlayer(page) {
+  await page.goto(url("/bc-video"));
+  await page.waitForSelector(`${shellSelector} video`);
+  await step("the video has data to seek in", () =>
+    page.waitForFunction((selector) => document.querySelector(`${selector} video`)?.readyState >= 2, shellSelector, { timeout: 10_000 }));
+}
+
+/** Drags the seek control to a percentage of the duration, the way a visitor moves the playhead. */
+async function seekTo(page, percent) {
+  await page.evaluate(({ selector, value }) => {
+    const input = document.querySelector(selector)?.querySelector("[data-rx-video-seek]");
+    if (!input) throw new Error("the player renders no seek control");
+    input.value = String(value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }, { selector: shellSelector, value: percent });
+  await sleep(page, 250);
+}
+
+/** The playhead in seconds, read from the element rather than from the label the player paints beside it. */
+const playhead = (page) => page.evaluate((selector) => document.querySelector(`${selector} video`).currentTime, shellSelector);
+
+/** Waits for the playhead to reach one end of the clip, which is what skipping past it leaves behind. */
+async function waitForPlayheadAt(page, bound) {
+  await page.waitForFunction(({ selector, at }) => {
+    const video = document.querySelector(`${selector} video`);
+    if (!video) return false;
+    return at === "end" ? Math.abs(video.currentTime - video.duration) < 0.15 : video.currentTime < 0.15;
+  }, { selector: shellSelector, at: bound }, { timeout: 5000 });
+}
+
 /** Reads the loading mark, and the bar that is actually drawing, from the attribute and the pseudo-element. */
 const readLoading = (page) =>
   page.evaluate(() => {
@@ -252,6 +283,79 @@ function checks() {
         }, { shell: shellSelector });
         assert(typeof played === "number", String(played));
         assert(played > 0, `playback did not advance: currentTime ${played} after 400ms`);
+      },
+    },
+    {
+      // A range input that moves while the video does not is a picture of a control. The media has to report a
+      // seekable range first: without one this would be measuring the fixture rather than the player, and that is
+      // exactly how the first version of this check failed.
+      name: "the seek control moves the video to the point it is dragged to",
+      run: async (page) => {
+        await openPlayablePlayer(page);
+        const media = await page.evaluate((selector) => {
+          const video = document.querySelector(`${selector} video`);
+          return {
+            duration: video.duration,
+            seekableLength: video.seekable.length,
+            seekableEnd: video.seekable.length > 0 ? video.seekable.end(0) : 0,
+          };
+        }, shellSelector);
+        assert(
+          media.seekableLength > 0 && media.seekableEnd > 0.2,
+          `the media reports a seekable range of ${media.seekableEnd}s of ${media.duration}s, so no seek can be observed in this app`,
+        );
+        await seekTo(page, 50);
+        await step("the video moves to the point the control was dragged to", () =>
+          page.waitForFunction((selector) => (document.querySelector(`${selector} video`)?.currentTime ?? 0) > 0.2, shellSelector, { timeout: 5000 }));
+        const current = await playhead(page);
+        assert(
+          current > media.duration * 0.3 && current < media.duration * 0.7,
+          `dragging the seek control to 50% left the video at ${current} of ${media.duration}`,
+        );
+      },
+    },
+    {
+      // The skip buttons advertise a number in their own attributes, and the video has to move by it. The clip is a
+      // second long and the buttons skip ten, so the honest observable is the clamp: forward reaches the end, back
+      // reaches the start, and a button wired to nothing leaves the playhead where it was.
+      name: "the skip controls move the playhead to the bound they skip past",
+      run: async (page) => {
+        await openPlayablePlayer(page);
+        const duration = await page.evaluate((selector) => document.querySelector(`${selector} video`).duration, shellSelector);
+        await page.hover(shellSelector);
+        await seekTo(page, 50);
+        await page.click("[data-rx-video-skip-forward-button]");
+        await step("skipping forward past the end lands at the end", () => waitForPlayheadAt(page, "end"));
+        await page.hover(shellSelector);
+        await seekTo(page, 50);
+        await page.click("[data-rx-video-skip-back-button]");
+        await step("skipping back past the start lands at the start", () => waitForPlayheadAt(page, "start"));
+        const ended = await playhead(page);
+        assert(ended < 0.15, `skipping back from the middle left the playhead at ${ended} of ${duration}`);
+      },
+    },
+    {
+      // The zones are the stage itself: the left third skips back, the right third skips forward, the middle toggles
+      // playback. The zone elements are decorations with pointer-events: none, so a click over them lands on the stage
+      // and the stage computes the third from the pointer. Driving the elements would test nothing a visitor can do.
+      name: "the stage zones skip and toggle playback",
+      run: async (page) => {
+        await openPlayablePlayer(page);
+        const stageBox = await page.evaluate((selector) => {
+          const box = document.querySelector(`${selector} [data-rx-video-stage]`).getBoundingClientRect();
+          return { x: box.x, y: box.y, width: box.width, height: box.height };
+        }, shellSelector);
+        const clickAt = (fraction) => page.mouse.click(stageBox.x + stageBox.width * fraction, stageBox.y + stageBox.height / 2);
+        await seekTo(page, 50);
+        await clickAt(0.9);
+        await step("the right third skips forward to the end", () => waitForPlayheadAt(page, "end"));
+        await seekTo(page, 50);
+        await clickAt(0.1);
+        await step("the left third skips back to the start", () => waitForPlayheadAt(page, "start"));
+        const pausedBefore = await page.evaluate((selector) => document.querySelector(`${selector} video`).paused, shellSelector);
+        await clickAt(0.5);
+        await step("the middle toggles playback", () =>
+          page.waitForFunction(({ selector, wasPaused }) => document.querySelector(`${selector} video`)?.paused === !wasPaused, { selector: shellSelector, wasPaused: pausedBefore }, { timeout: 5000 }));
       },
     },
     {

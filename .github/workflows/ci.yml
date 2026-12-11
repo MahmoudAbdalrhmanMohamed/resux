@@ -248,6 +248,12 @@ jobs:
       # place, restores it after each mutation, and refuses to run without a build, so it runs here on the build above.
       - name: Verify every component check fails without the behaviour it guards
         run: npm run test:browser:mutations
+      # Nothing a Resux app served from public/ was seekable before the range plugin: nitro answers the whole file and
+      # ignores Range, so a media element had nothing to seek into. This builds two apps, one with the plugin registered
+      # and one without, and requires that a ranged request comes back as identity bytes (never a slice of the gzip copy
+      # the build writes) and that a request without a range is byte-identical to what nitro served before.
+      - name: Verify ranged requests for public assets
+        run: npm run test:public-range
       # A browser failure is often a scan verdict on a bundle nobody kept, which leaves nothing to diagnose from. The
       # harness keeps the app it built when a check fails, so publish those build outputs with the failing run.
       - name: Upload the browser build output when it fails

@@ -46,7 +46,12 @@ function shapesFor(patternBody) {
     representatives.push(character);
   }
   const unique = [...new Set(representatives)];
-  for (const character of unique.slice(0, 3)) push(`${character}-run-fail`, (n) => character.repeat(n) + "x");
+  // The failing suffix has to be a character the run cannot absorb. Using "x" for every run meant a run of x's
+  // against /x+$/ matched at position 0, so the trailing-anchor class was measured as linear and passed.
+  for (const character of unique.slice(0, 3)) {
+    const suffix = character === "x" ? "y" : "x";
+    push(`${character}-run-fail`, (n) => character.repeat(n) + suffix);
+  }
   for (const character of unique.slice(0, 2)) push(`${character}-run`, (n) => character.repeat(n));
   push("space-run-fail", (n) => " ".repeat(n) + "x");
   push("digit-run-fail", (n) => "1".repeat(n) + "x");

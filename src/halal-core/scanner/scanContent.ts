@@ -163,17 +163,31 @@ function resolveScanRoots(
   dir: string,
   appRoot: string,
 ): { realRoot: string; realStart: string } | null {
-  if (!existsSync(dir) || !existsSync(appRoot)) {
-    return null;
+  // A root that is not there used to return no files, and a scan with no files passes every rule. The scanner says
+  // so instead: a caller that means "there is nothing to scan here" checks first, as the built-output scan does for
+  // a project with no .output.
+  for (const [label, target] of [["scan directory", dir], ["project root", appRoot]] as const) {
+    if (!existsSync(target)) {
+      throw new Error(
+        `[resux-halal-core] Cannot scan ${target}: the ${label} does not exist. `
+        + "Halal Core does not report a project it could not read as clean.",
+      );
+    }
   }
 
+  let realRoot: string;
+  let realStart: string;
   try {
-    const realRoot = realpathSync(appRoot);
-    const realStart = realpathSync(dir);
-    return isPathInside(realRoot, realStart) ? { realRoot, realStart } : null;
-  } catch {
-    return null;
+    realRoot = realpathSync(appRoot);
+    realStart = realpathSync(dir);
+  } catch (error) {
+    throw new Error(
+      `[resux-halal-core] Cannot scan ${dir}: the scan root could not be resolved (${describeError(error)}). `
+      + "Halal Core does not report a project it could not read as clean.",
+    );
   }
+  // A scan directory outside the project is the caller's own scope, not a read failure: it scans nothing.
+  return isPathInside(realRoot, realStart) ? { realRoot, realStart } : null;
 }
 
 function traverseDirectory(currentDir: string, context: ScanContext): void {

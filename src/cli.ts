@@ -3722,6 +3722,11 @@ async function handleRequest(
       return;
     }
 
+    if (requestUrl.pathname === "/__resux/error") {
+      await serveErrorPayload(request, response, options);
+      return;
+    }
+
     if (requestUrl.pathname === "/__resux/image") {
       await serveResuxImage(request, response, requestUrl, requestOrigin, options);
       return;
@@ -4052,6 +4057,79 @@ async function serveErrorDocument(
     "cache-control": "no-store, no-cache, must-revalidate",
   });
   response.end(createPlainErrorBody(errorPayload, options.dev));
+}
+
+// The browser can render the app's error page in place instead of navigating, so it asks for the same page the
+// server would send on a failed request, as a payload rather than a document. The URL does not change: the reader
+// stays where they were and the error page replaces the page they were on.
+async function readRequestJson(request: IncomingMessage): Promise<Record<string, unknown>> {
+  if (request.method !== "POST") return {};
+  try {
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(Buffer.from(chunk));
+    const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+async function serveErrorPayload(
+  request: IncomingMessage,
+  response: ServerResponse,
+  options: {
+    appRoot: string;
+    outDir: string;
+    dev: boolean;
+    buildOptions: BuildOptions;
+    vite?: ViteDevServer;
+  },
+): Promise<void> {
+  const record = await readRequestJson(request);
+  const statusCode = Number(record.statusCode) || 500;
+  const message = typeof record.message === "string" ? record.message : undefined;
+  if (options.dev) {
+    await ensureDevBuild(options.appRoot, options.outDir, options.buildOptions, options.vite);
+  }
+  try {
+    const manifest = await importManifest(options.outDir, options.dev);
+    if (!manifest.errorComponent) {
+      response.writeHead(404, { "content-type": "application/json; charset=utf-8" });
+      response.end(JSON.stringify({ error: "This app has no error page." }));
+      return;
+    }
+    const errorPayload = createErrorPayload(
+      message ? new Error(message) : createError({ statusCode, message }),
+      statusCode,
+      resolveErrorStatusMessage(statusCode),
+      options.dev,
+    );
+    const rendered = await renderApp({
+      app: manifest.app,
+      page: manifest.errorComponent,
+      pageProps: { error: errorPayload },
+      error: errorPayload,
+      dev: options.dev,
+      route: { path: statusCode === 404 ? "/404" : "/500", params: {}, query: {} },
+      components: manifest.components,
+      layouts: manifest.layouts,
+      modules: manifest.modules,
+      vueIslands: manifest.vueIslands,
+      vueIslandRenderers: manifest.vueIslandRenderers,
+      vueIslandCss: manifest.vueIslandCss,
+      runtimeConfig: manifest.runtimeConfig,
+      appHead: manifest.appHead,
+      plugins: resolveManifestPlugins(manifest),
+    });
+    response.writeHead(200, {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+    });
+    response.end(JSON.stringify({ html: rendered.html, head: rendered.head, payload: rendered.payload, statusCode }));
+  } catch {
+    response.writeHead(500, { "content-type": "application/json; charset=utf-8" });
+    response.end(JSON.stringify({ error: "The error page could not be rendered." }));
+  }
 }
 
 async function serveHealthCheck(

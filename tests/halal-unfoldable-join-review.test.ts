@@ -67,4 +67,33 @@ describe("an array joined with a value the scanner cannot compute", () => {
 
     expect(findings.length).toBe(0);
   }, 30_000);
+
+  // The false positive that made the showcase unbuildable: a pixel loop joining typed-array elements. Nothing there can
+  // carry text, and requiring a signed review for it teaches people to approve without reading, which is worse than the
+  // gap the rule closes.
+  it("stays quiet when the joined values are provably numbers", async () => {
+    const pixelLoop = await statusFor(
+      "export function pixel(d: Uint8Array, i: number) { return [d[i], d[i + 1], d[i + 2]].join(','); }\n",
+    );
+    expect(pixelLoop.findings).toEqual([]);
+    expect(pixelLoop.report.status).not.toBe("review_required");
+
+    const numericArray = await statusFor(
+      "export function pair(values: number[]) { const a = values[0]; return [a, 7, 255].join(''); }\n",
+    );
+    expect(numericArray.findings).toEqual([]);
+
+    // The shape that made the showcase unbuildable, in plain JavaScript with no types: getImageData(...).data is a
+    // Uint8ClampedArray by specification, so the join over three of its elements cannot carry text.
+    const imageData = await statusFor(
+      "export function key(ctx) { const d = ctx.getImageData(0, 0, 4, 4).data; const k = [d[0], d[1], d[2]].join(','); return k; }\n",
+    );
+    expect(imageData.findings).toEqual([]);
+
+    const untyped = await statusFor(
+      "export function shape(values: Uint8Array) { const copy = Array.from(values); return [copy[0], 'x'].join(''); }\n",
+    );
+    // Array.from is not a typed array, so the scan cannot type it: this one still asks.
+    expect(untyped.findings.length).toBeGreaterThan(0);
+  }, 30_000);
 });

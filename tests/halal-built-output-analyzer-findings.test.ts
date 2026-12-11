@@ -35,12 +35,17 @@ afterEach(async () => {
   }
 });
 
+// The text is deliberately ordinary: nothing in it trips a keyword rule, so the only thing that can make this build
+// fail is the analyzer failure being carried into the verdict. That is what makes the guard test discriminating.
+const BENIGN_SOURCE = 'const greeting = "hello" + " " + "world";\nrender(greeting);\n';
+
 async function builtProject(): Promise<string> {
   const root = await mkdtemp(path.join(os.tmpdir(), "resux-output-analyzer-"));
   roots.push(root);
   const server = path.join(root, ".output", "server");
   await mkdir(server, { recursive: true });
-  await writeFile(path.join(server, "index.mjs"), 'const w = "ca" + "sino"; render(w);\n');
+  await writeFile(path.join(server, "index.mjs"), BENIGN_SOURCE);
+  await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "probe-app", version: "0.0.0" }));
   return root;
 }
 
@@ -93,9 +98,8 @@ describe("a file in the built output the analyzers cannot read", () => {
 });
 
 describe("the built-output guard", () => {
-  it("stops the build and names the file the analyzers could not read", async () => {
+  it("stops the build for the review the analyzer failure needs, naming the file and printing the evidence hash", async () => {
     const root = await builtProject();
-    await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "probe-app", version: "0.0.0" }));
 
     const codes: number[] = [];
     const errors: string[] = [];
@@ -113,7 +117,10 @@ describe("the built-output guard", () => {
       if (!/^exit /.test((error as Error).message)) throw error;
     }
 
+    const printed = errors.join("\n");
     expect(codes).toEqual([1]);
-    expect(errors.join("\n")).toContain(".output/server/index.mjs");
+    expect(printed).toContain(".output/server/index.mjs");
+    expect(printed).toContain("review_required");
+    expect(printed).toMatch(/evidence hash \S{8,}/);
   }, 30_000);
 });

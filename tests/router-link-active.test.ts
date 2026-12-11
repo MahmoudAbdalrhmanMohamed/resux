@@ -99,6 +99,14 @@ describe("active links on the server render", () => {
     expect(html).toContain('class="nav-link resux-link-active"');
   });
 
+  it("does not repeat the active class when the template already writes it", async () => {
+    const html = await renderLinks("/about", [
+      linkNode("/about", "About", [{ kind: "static", name: "class", value: "resux-link-active nav-link" }])
+    ]);
+
+    expect(html).toContain('class="resux-link-active nav-link"');
+  });
+
   it("takes the class name from active-class", async () => {
     const html = await renderLinks("/about", [
       linkNode("/about", "About", [{ kind: "static", name: "active-class", value: "is-active" }]),

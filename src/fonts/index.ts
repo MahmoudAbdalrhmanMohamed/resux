@@ -638,7 +638,12 @@ function buildCustomFontStyles(
       const rule = `@font-face { ${declarations.join("; ")}; }`;
       (strategy === "lazy" ? lazyRules : initialRules).push(rule);
 
-      const shouldPreload = face.preload ?? family.preload ?? strategy === "preload";
+      // An italic (or oblique) file is only fetched when italic text renders, so preloading it by
+      // default spends critical-path budget on a file most pages never ask for. A face or family that
+      // says preload: true still gets it.
+      const italicFace = style === "italic" || style === "oblique";
+      const requestedPreload = face.preload ?? family.preload;
+      const shouldPreload = requestedPreload ?? (strategy === "preload" && !italicFace);
       if (!shouldPreload || strategy === "lazy") continue;
       const preferred = sources[0];
       if (!preferred || preloaded.has(preferred.url)) continue;

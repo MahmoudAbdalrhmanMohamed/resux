@@ -8,6 +8,12 @@ import { resolveNpmCommand } from "../scripts/lib/resolve-npm.mjs";
 // absolute path npm records for itself, then the npm beside the running node, and only then a bare name.
 
 describe("resolveNpmCommand", () => {
+  // The fallback looks for npm's shim beside the running node, and that shim's name is platform-specific. Derive the
+  // expected path with the same rule so this case tests the fallback rather than one platform's spelling of it.
+  const npmShimName = process.platform === "win32" ? "npm.cmd" : "npm";
+  const nodePath = process.platform === "win32" ? "C:\\Program Files\\nodejs\\node.exe" : "/usr/bin/node";
+  const besideNode = path.join(path.dirname(nodePath), npmShimName);
+
   const tempDir = mkdtempSync(path.join(os.tmpdir(), "resux-npm-"));
   const cliPath = path.join(tempDir, "npm-cli.js");
   const shimPath = path.join(tempDir, "npm");
@@ -29,12 +35,10 @@ describe("resolveNpmCommand", () => {
   });
 
   it("falls back to the npm beside the running node", () => {
-    const besideNode = path.join("/usr/bin", "npm");
-    expect(resolveNpmCommand({}, "/usr/bin/node", (p) => p === besideNode)).toEqual({ command: besideNode, args: [] });
+    expect(resolveNpmCommand({}, nodePath, (p) => p === besideNode)).toEqual({ command: besideNode, args: [] });
   });
 
   it("ignores a relative npm_execpath", () => {
-    const besideNode = path.join("/usr/bin", "npm");
-    expect(resolveNpmCommand({ npm_execpath: "npm" }, "/usr/bin/node", (p) => p === besideNode).command).toBe(besideNode);
+    expect(resolveNpmCommand({ npm_execpath: "npm" }, nodePath, (p) => p === besideNode).command).toBe(besideNode);
   });
 });

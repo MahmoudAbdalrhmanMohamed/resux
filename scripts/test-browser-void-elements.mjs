@@ -44,8 +44,11 @@ try {
   }
   if (!(await page.locator("br.v-br").count())) throw new Error("the conditional block never rendered");
 
+  // br is the discriminating assertion: the parser rewrites a stray </br> into another <br>, so a renderer that emits
+  // a closing tag for it shows two. img stays in the fixture as the control for the opposite case - the parser ignores
+  // a stray </img>, so its count cannot fail and proves nothing about this fix.
   check("one br created by the client", await page.locator("br").count(), 1);
-  check("one img created by the client", await page.locator("img").count(), 1);
+  check("one img created by the client (control, cannot discriminate)", await page.locator("img").count(), 1);
   check("the control div renders once", await page.locator(".e-div").count(), 1);
   check("the control span renders once", await page.locator(".e-span").count(), 1);
   check("the void host markup carries no stray closing tag", await page.evaluate(() => document.getElementById("void-host")?.innerHTML ?? ""), '<span data-rx-block="s2:b0"><br class="v-br"></span><span data-rx-block="s2:b1"><img class="v-img" src="/__resux/px.svg" alt="i"></span>');

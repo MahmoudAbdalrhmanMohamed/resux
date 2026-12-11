@@ -23,11 +23,13 @@ vi.mock("../src/halal-core/scanner/frameworkOwnLines.js", async (importOriginal)
 });
 
 const { scanBuiltOutputParts, withBuiltOutputReviewPolicy } = await import("../src/halal-core/scanner/scanBuiltOutput.js");
+const { enforceBuiltOutputGuard } = await import("../src/halal-core/enforce.js");
 const { evaluateRules } = await import("../src/halal-core/rules/defaultBlockedRules.js");
 
 const roots: string[] = [];
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const root of roots.splice(0)) {
     await rm(root, { recursive: true, force: true });
   }
@@ -87,5 +89,31 @@ describe("a file in the built output the analyzers cannot read", () => {
     const scan = scanBuiltOutputParts(root);
     // Only the analyzer failure is recorded; a construct the check would otherwise flag is not looked for here.
     expect(scan.analyzerFindings.every((finding) => finding.construct === "source the analyzer could not read")).toBe(true);
+  }, 30_000);
+});
+
+describe("the built-output guard", () => {
+  it("stops the build and names the file the analyzers could not read", async () => {
+    const root = await builtProject();
+    await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "probe-app", version: "0.0.0" }));
+
+    const codes: number[] = [];
+    const errors: string[] = [];
+    vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
+      codes.push(code ?? 0);
+      throw new Error(`exit ${code ?? 0}`);
+    }) as never);
+    vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    });
+
+    try {
+      await enforceBuiltOutputGuard(root);
+    } catch (error) {
+      if (!/^exit /.test((error as Error).message)) throw error;
+    }
+
+    expect(codes).toEqual([1]);
+    expect(errors.join("\n")).toContain(".output/server/index.mjs");
   }, 30_000);
 });

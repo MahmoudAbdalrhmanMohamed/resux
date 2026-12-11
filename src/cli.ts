@@ -2560,6 +2560,11 @@ Nitro reads \`NITRO_PRESET\` for provider-specific output. For example:
 NITRO_PRESET=vercel npx nitro build
 \`\`\`
 
+\`resux build\` keeps two entries in \`nitro.config.ts\` current: the generated plugins list, which registers the
+framework's own Nitro plugins (the Halal report guard and the public-asset range handler), and the \`.resux/public\` and
+\`.resux/client\` public asset entries. It only rewrites the shapes it wrote itself. If you edit either one, the build
+leaves your version alone and, when the range plugin is no longer registered, warns that ranged requests for files in
+\`public/\` will be served whole.
 The generated Nitro handler wraps the Resux Node request handler. \`resux build\` runs Nitro from the project root so \`.output\` can be started with Node.
 `
       : "";

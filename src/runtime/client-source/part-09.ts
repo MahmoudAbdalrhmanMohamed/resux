@@ -1506,6 +1506,38 @@ function normalizeAsyncDataError(error) {
   };
 }
 
+const unserializableCollectionTags = new Set(["[object Map]", "[object Set]", "[object WeakMap]", "[object WeakSet]"]);
+
+// JSON.stringify turns a Map, Set, WeakMap or WeakSet into {} without complaining, so a collection created in the
+// browser would reach the resume payload as an empty object and the data would be gone with no warning. Same rule
+// and same message as the server copy in src/runtime/index.ts.
+function findUnserializableCollection(value, path, seen) {
+  if (!value || typeof value !== "object") return undefined;
+  const tag = Object.prototype.toString.call(value);
+  if (unserializableCollectionTags.has(tag)) {
+    return tag.slice(8, -1) + " at " + path;
+  }
+  if (seen.has(value)) return undefined;
+  seen.add(value);
+  const toJSON = value.toJSON;
+  if (typeof toJSON === "function") {
+    const result = toJSON.call(value);
+    return result === value ? undefined : findUnserializableCollection(result, path, seen);
+  }
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index += 1) {
+      const found = findUnserializableCollection(value[index], path + "[" + index + "]", seen);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  for (const key of Object.keys(value)) {
+    const found = findUnserializableCollection(value[key], path + "." + key, seen);
+    if (found) return found;
+  }
+  return undefined;
+}
+
 function assertJsonSerializable(value, label) {
   // undefined is not a serialisation failure: JSON has no undefined, so a value that was never set is simply
   // absent from the payload. Rejecting it made a factory-less useState(key) and a handler that returns nothing
@@ -1520,6 +1552,10 @@ function assertJsonSerializable(value, label) {
     JSON.stringify(value);
   } catch {
     throw new Error(label + " must be JSON serializable.");
+  }
+  const collection = findUnserializableCollection(value, "$", new Set());
+  if (collection) {
+    throw new Error(label + " must be JSON serializable: it holds a " + collection + ". Use a plain object or array.");
   }
 }
 

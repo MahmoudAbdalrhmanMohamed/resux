@@ -70,6 +70,10 @@ Two shapes in your own code are worth refusing before a review does, because bot
 - **No bare `.sort()` on strings.** A bare sort reads as alphabetical and is not: it orders by code unit. When the order matters, name the comparator, `compareCodeUnits` in `src/core/text.ts`. When it does not, naming it still says which order you got.
 - **No conditional whose branches are the same expression.** It reads as two cases and is one, and the next change to one branch silently changes both.
 
+The generated browser runtime is measured before minification, so a comment or a verbose identifier in
+`src/runtime/client-source/**` is runtime bytes: explain a rule where it is reviewed, and keep the source
+comment to one line.
+
 ## Pull requests
 
 Keep pull requests focused and include:

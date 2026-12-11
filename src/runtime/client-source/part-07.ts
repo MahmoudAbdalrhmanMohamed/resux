@@ -507,9 +507,6 @@ async function handleDelegatedEvent(eventName, event) {
     }
     target.setAttribute(onceMarker, "true");
   }
-  // Only an explicit .prevent stops the browser's own behaviour. A bare @submit used to prevent the native submit as
-  // well, which made every documented @submit.prevent redundant and left a form with no no-JS path: the author asked
-  // for a handler, not for the submit to be cancelled.
   if (modifiers.includes("prevent") && !modifiers.includes("passive")) {
     event.preventDefault();
   }

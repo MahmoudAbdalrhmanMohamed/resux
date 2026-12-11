@@ -392,6 +392,100 @@ function checks() {
       },
     },
     {
+      // A player whose buttons do nothing is a player that renders. The toggle has to reach the element and change
+      // what it is doing, and the button's own accessible name has to follow, or a screen reader announces "Play"
+      // over a playing video.
+      name: "the player's custom controls play, pause and mute the video",
+      run: async (page) => {
+        await page.goto(url("/bc-video"));
+        await page.waitForSelector(`${shellSelector} video`);
+        await step("the player's video loads metadata", () =>
+          page.waitForFunction((selector) => document.querySelector(`${selector} video`)?.readyState >= 1, shellSelector, { timeout: 10_000 }));
+        const state = () =>
+          page.evaluate((selector) => {
+            const shell = document.querySelector(selector);
+            const video = shell.querySelector("video");
+            const toggle = shell.querySelector("[data-rx-video-toggle]");
+            return {
+              paused: video.paused,
+              muted: video.muted,
+              toggleLabel: toggle ? toggle.getAttribute("aria-label") : null,
+              controlsReady: shell.getAttribute("data-rx-video-controls-ready"),
+            };
+          }, shellSelector);
+        const start = await state();
+        assert(start.controlsReady === "true", `the player's custom controls are not ready (data-rx-video-controls-ready=${start.controlsReady})`);
+        assert(start.paused === true, "the player started playing before any control was touched");
+        // The controls hide while the video plays, so the pointer has to be over the player before the button is
+        // clickable: that is how a visitor reaches it too.
+        await page.hover(shellSelector);
+        await page.click("[data-rx-video-toggle]");
+        await step("the video plays after the toggle is clicked", () =>
+          page.waitForFunction((selector) => document.querySelector(`${selector} video`)?.paused === false, shellSelector, { timeout: 5000 }));
+        const playing = await state();
+        assert(playing.toggleLabel === "Pause video", `the toggle still announces ${JSON.stringify(playing.toggleLabel)} while the video plays`);
+        await page.hover(shellSelector);
+        await page.click("[data-rx-video-toggle]");
+        await step("the video pauses after the toggle is clicked again", () =>
+          page.waitForFunction((selector) => document.querySelector(`${selector} video`)?.paused === true, shellSelector, { timeout: 5000 }));
+        const paused = await state();
+        assert(paused.toggleLabel === "Play video", `the toggle announces ${JSON.stringify(paused.toggleLabel)} while the video is paused`);
+        await page.hover(shellSelector);
+        await page.click("[data-rx-video-mute]");
+        await step("the video mutes when the mute control is clicked", () =>
+          page.waitForFunction((selector) => document.querySelector(`${selector} video`)?.muted === true, shellSelector, { timeout: 5000 }));
+        await page.click("[data-rx-video-mute]");
+        await step("the video unmutes when the mute control is clicked again", () =>
+          page.waitForFunction((selector) => document.querySelector(`${selector} video`)?.muted === false, shellSelector, { timeout: 5000 }));
+      },
+    },
+    {
+      // The player's rules are added once per document, not once per navigation to a player: a visitor who goes
+      // back and forth would otherwise accumulate a copy of the same 6.5 KB stylesheet per visit, and the rules that
+      // decide the layout would be applied by whichever copy happened to come last.
+      name: "a second client navigation to a video page reuses the player's rules instead of adding another copy",
+      run: async (page) => {
+        await page.goto(url("/bc-plain"));
+        await page.waitForSelector("#to-video");
+        await clientNavigation(page, "#to-video");
+        await step("the first navigation renders the player", () => page.waitForSelector("#video-title", { timeout: 8000 }));
+        const first = await readPlayer(page);
+        assert(first.videoStyles === 1, `the first navigation left ${first.videoStyles} ${videoStyleSelector} element(s), expected 1`);
+        await clientNavigation(page, "#to-plain");
+        await step("the way back renders the plain page", () => page.waitForSelector("#title", { timeout: 8000 }));
+        await clientNavigation(page, "#to-video");
+        await step("the second navigation renders the player", () => page.waitForSelector("#video-title", { timeout: 8000 }));
+        await sleep(page, 300);
+        const second = await readPlayer(page);
+        assert(second.videoStyles === 1, `two navigations to a player left ${second.videoStyles} ${videoStyleSelector} element(s), expected 1`);
+        assert(
+          second.stageOverflow === "hidden" && second.background === "rgb(2, 6, 23)",
+          `the player's rules stopped applying after the second navigation (stage overflow ${second.stageOverflow}, video background ${second.background})`,
+        );
+      },
+    },
+    {
+      // Reduced motion is not the absence of the mark: the page is still loading, so the bar still has to be there.
+      // What goes is the sweep, because the visitor asked the system not to animate.
+      name: "the loading mark still shows, and does not animate, under prefers-reduced-motion",
+      run: async (page) => {
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.goto(url("/bc-plain"));
+        await page.waitForSelector("#to-slow");
+        await clientNavigation(page, "#to-slow");
+        await step("the route container is marked loading under reduced motion", () =>
+          page.waitForFunction(() => document.getElementById("__resux")?.getAttribute("data-route-transition") === "loading", null, { timeout: 8000 }));
+        const reduced = await page.evaluate(() => {
+          const root = document.getElementById("__resux");
+          const bar = getComputedStyle(root, "::before");
+          return { content: bar.content, animationName: bar.animationName, transform: bar.transform };
+        });
+        assert(reduced.content === '""', `the mark is not drawn under reduced motion: the route container's ::before content is ${reduced.content}`);
+        assert(reduced.animationName === "none", `the mark still animates under reduced motion (animation-name ${reduced.animationName})`);
+        assert(reduced.transform === "none", `the mark is still transformed under reduced motion (transform ${reduced.transform})`);
+      },
+    },
+    {
       // The compiler's shape test says the handler body carries `unref(studio).label`. It does not say the handler can
       // reach `unref`: that comes from the destructure at the top of the setup, and only because the handler is
       // emitted inside the setup, after it. A handler hoisted to module scope keeps every compile-level assertion

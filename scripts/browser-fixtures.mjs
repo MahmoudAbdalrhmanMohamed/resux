@@ -46,6 +46,7 @@ const warm = ref(0)
     <h1 id="video-title">video</h1>
     <button id="warm" @click="warm++">{{ warm }}</button>
     <div id="player"><ResuxVideo src="/fixtures/clip.mp4" controls /></div>
+    <a id="to-plain" href="/bc-plain">plain</a>
   </main>
 </template>
 `,

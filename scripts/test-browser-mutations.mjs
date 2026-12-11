@@ -12,6 +12,8 @@
 // `dist` makes a fix look present or absent. So run `npm run build` first; this script refuses to run without a
 // build and prints the build it measured. Each mutation is restored from memory immediately after its check, and
 // `npm run build` puts `dist` back if this process is killed mid-mutation.
+// It also refuses when `src` is newer than the build it is about to mutate: that is a stale `dist`, and a proof
+// against a stale build says nothing about the code anyone is reviewing.
 //
 // Usage:
 //   node scripts/test-browser-mutations.mjs                 # every mutation, with the positive control
@@ -19,7 +21,7 @@
 //   node scripts/test-browser-mutations.mjs --skip-positive # skip the control run (when proving one mutation)
 //   node scripts/test-browser-mutations.mjs --verify        # only check that every anchor still exists, no browser
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const repoRoot = process.cwd();
@@ -139,6 +141,42 @@ const mutations = [
       },
     ],
   },
+  {
+    check: "the player's custom controls play, pause and mute the video",
+    guard: "the player's own buttons reach the element and change what it does",
+    removes: "the toggle button's call that starts and stops playback, so the button renders and does nothing",
+    edits: [
+      {
+        file: "dist/runtime/client-source/part-media.js",
+        find: "        swallowManagedControlEvent(event);\n        const wasPaused = Boolean(video.paused);\n        toggleManagedVideoPlayback(video);",
+        replace: "        swallowManagedControlEvent(event);\n        const wasPaused = Boolean(video.paused);",
+      },
+    ],
+  },
+  {
+    check: "a second client navigation to a video page reuses the player's rules instead of adding another copy",
+    guard: "the player's rules are added once per document, not once per navigation",
+    removes: "the test for a stylesheet already in the document, so every navigation to a player adds another copy",
+    edits: [
+      {
+        file: "dist/runtime/client-source/part-05.js",
+        find: 'if(document.querySelector(\'style[data-rx-video-css="true"]\'))return;',
+        replace: "/* mutated: the player's stylesheet is added on every navigation. */",
+      },
+    ],
+  },
+  {
+    check: "the loading mark still shows, and does not animate, under prefers-reduced-motion",
+    guard: "a visitor who asked for reduced motion still sees the mark, without the sweep",
+    removes: "the reduced-motion rule's animation:none, so the mark sweeps anyway",
+    edits: [
+      {
+        file: "dist/runtime/index.js",
+        find: '@media (prefers-reduced-motion: reduce) {\n  html:not([data-rx-loading-element]) [data-route-transition="loading"]::before {\n    animation: none;',
+        replace: '@media (prefers-reduced-motion: reduce) {\n  html:not([data-rx-loading-element]) [data-route-transition="loading"]::before {\n    animation: resux-loading-sweep 1.2s ease-in-out infinite;',
+      },
+    ],
+  },
 ];
 
 const args = process.argv.slice(2);
@@ -167,6 +205,38 @@ function requireBuild() {
     console.error("[mutation] Missing dist/create.js. Run `npm run build` before this script: it mutates the build the harness packs, and a stale build makes a fix look present or absent.");
     process.exit(1);
   }
+}
+
+/** Newest modification time under a file or directory, in milliseconds. */
+function newestMtime(target) {
+  const stat = statSync(target, { throwIfNoEntry: false });
+  if (!stat) return 0;
+  if (!stat.isDirectory()) return stat.mtimeMs;
+  let newest = 0;
+  for (const entry of readdirSync(target, { withFileTypes: true })) {
+    const child = path.join(target, entry.name);
+    newest = Math.max(newest, entry.isDirectory() ? newestMtime(child) : (statSync(child, { throwIfNoEntry: false })?.mtimeMs ?? 0));
+  }
+  return newest;
+}
+
+/**
+ * Refuses when the build this script is about to mutate is older than the source it claims to be built from. A
+ * browser check measured against a stale dist is the failure that costs a day: the fix looks absent, or present,
+ * for a reason nobody can see. Modification times are a cheap proxy for that, and a false refusal only costs a
+ * rebuild, so it errs that way.
+ */
+function requireFreshBuild() {
+  const inputs = ["src", "tsdown.config.ts", "package.json"].map((input) => path.join(repoRoot, input));
+  const newestInput = Math.max(...inputs.map(newestMtime));
+  const outputs = ["dist/create.js", "dist/runtime/index.js", "dist/compiler/implementation.js", "dist/runtime/client-source/part-05.js"]
+    .map((output) => path.join(repoRoot, output));
+  const oldestOutput = Math.min(...outputs.map((output) => statSync(output, { throwIfNoEntry: false })?.mtimeMs ?? Infinity));
+  if (newestInput > oldestOutput) {
+    console.error("[mutation] dist is older than src: a source change has not been built, and a proof against this build would describe code nobody is reviewing. Run npm run build and run this again.");
+    process.exit(1);
+  }
+  return oldestOutput;
 }
 
 function buildIdentity() {
@@ -287,7 +357,8 @@ if (selected.length === 0) {
 }
 
 requireBuild();
-console.log(`[mutation] measuring ${buildIdentity()}`);
+const buildTime = requireFreshBuild();
+console.log(`[mutation] measuring ${buildIdentity()}, written ${new Date(buildTime).toISOString()}`);
 verifyAnchors(selected);
 if (verifyOnly) process.exit(0);
 

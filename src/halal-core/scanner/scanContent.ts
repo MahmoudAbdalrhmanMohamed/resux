@@ -13,6 +13,7 @@ import { neutralizeBlobs } from "./neutralizeBlobs.js";
 import { foldDerivedStrings } from "./foldConstants.js";
 import { findDynamicConstructs, type DynamicConstructFinding } from "./dynamicConstructs.js";
 import { isAllowedDataFile, type DataAllowEntry, type DataAllowOutcome } from "./dataAllowlist.js";
+import { compareCodeUnits } from "../../core/text.js";
 
 const IGNORE_DIRS = new Set([
   "node_modules",
@@ -661,10 +662,4 @@ function matchGlobSegment(value: string, pattern: string): boolean {
     patternIndex += 1;
   }
   return patternIndex === pattern.length;
-}
-
-function compareCodeUnits(left: string, right: string): number {
-  if (left < right) return -1;
-  if (left > right) return 1;
-  return 0;
 }

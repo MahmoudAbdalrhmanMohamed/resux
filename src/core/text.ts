@@ -79,3 +79,19 @@ export function trimLeadingSlashes(value: string): string {
 export function trimSurroundingSlashes(value: string): string {
   return trimTrailingSlashes(trimLeadingSlashes(value));
 }
+
+/**
+ * Orders strings by UTF-16 code unit, which is what a bare `.sort()` does and what a reader does not expect.
+ *
+ * Two copies of this lived in the halal scanners, one in `scanner/scanContent.ts` for directory listings and one in
+ * `runtime/serializeRuntimeContent.ts` for serialized keys. They were identical, and a bare `.sort()` next to either
+ * would have read as alphabetical while ordering by code unit, so it lives here once and both callers import it.
+ *
+ * The client runtime carries its own copy (`client-source/part-02.ts`): that file is emitted browser source
+ * concatenated from parts and cannot import a Node module, so the two are not the same duplication.
+ */
+export function compareCodeUnits(left: string, right: string): number {
+  if (left < right) return -1;
+  if (left > right) return 1;
+  return 0;
+}

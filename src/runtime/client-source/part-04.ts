@@ -24,6 +24,19 @@ async function activateDeferredClientTarget(target) {
   return false;
 }
 
+// A click on a link that also carries a click handler runs the handler first, then decides about
+// navigation. docs/guide/components.md promises the handler runs on a component tag's DOM event, and
+// the router already treats a click action marked .prevent as "do not navigate" (part-05.ts:269).
+// Navigation used to run first and return, so the handler never ran at all: the only way to keep the
+// handler was .prevent, which also turned the router off for that link.
+async function dispatchClickThenNavigate(event) {
+  const target = event.target && event.target.closest ? event.target.closest("[data-rx-on-click]") : null;
+  if (target) {
+    await handleDelegatedEvent("click", event);
+  }
+  handleNavigationClick(event);
+}
+
 function installResux() {
   globalThis.__RESUX_DISPATCH_RESUMED_EVENT__ = (eventName, event) => handleDelegatedEvent(eventName, event);
   globalThis.__RESUX_ACTIVATE_DEFERRED_TARGET__ = (target) => activateDeferredClientTarget(target);
@@ -40,10 +53,7 @@ function installResux() {
   }
   globalThis.__RESUX_INSTALLED__ = true;
   document.addEventListener("click", (event) => {
-    if (handleNavigationClick(event)) {
-      return;
-    }
-    void handleDelegatedEvent("click", event);
+    void dispatchClickThenNavigate(event);
   });
   document.addEventListener("pointerover", (event) => {
     void prefetchNavigationTarget(event);

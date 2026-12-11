@@ -59,7 +59,20 @@ function showError(input) {
   const error = createError(input);
   useActiveResuxError().value = error;
   dispatchRuntimeErrorEvent("resux:app-error", error);
+  // A live page shows the error page in place, on the URL it is already on.
+  if (typeof document !== "undefined" && typeof fetch === "function") void errorPage(error);
   throw error;
+}
+
+async function errorPage(error) {
+  try {
+    const result = await (await fetch("/__resux/error", { method: "POST", body: JSON.stringify(error) })).json();
+    const root = document.getElementById("__resux");
+    if (!root || !result.html) return;
+    replaceRouteHtml(root, result.html, false);
+    globalThis.__RESUX__ = mergeClientGlobalState(result.payload);
+    applyHead(result.head);
+  } catch {}
 }
 
 function clearError(redirect) {

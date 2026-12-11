@@ -114,8 +114,8 @@ function requestDeclaredBody(event: EventHandlerEvent): boolean {
   if (!headers) {
     return false;
   }
-  const contentLength = headers["content-length"];
-  const length = typeof contentLength === "string" ? Number(contentLength) : Number(contentLength);
+  // Number() reads a header string and a number alike, so there is one branch here and not two.
+  const length = Number(headers["content-length"]);
   if (Number.isFinite(length) && length > 0) {
     return true;
   }

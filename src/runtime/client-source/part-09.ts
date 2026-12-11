@@ -1507,7 +1507,13 @@ function normalizeAsyncDataError(error) {
 }
 
 function assertJsonSerializable(value, label) {
-  if (value === undefined || typeof value === "function" || typeof value === "symbol" || typeof value === "bigint") {
+  // undefined is not a serialisation failure: JSON has no undefined, so a value that was never set is simply
+  // absent from the payload. Rejecting it made a factory-less useState(key) and a handler that returns nothing
+  // report an error the server never reported for the same component. Same rule as the server copy.
+  if (value === undefined) {
+    return;
+  }
+  if (typeof value === "function" || typeof value === "symbol" || typeof value === "bigint") {
     throw new Error(label + " must be JSON serializable.");
   }
   try {

@@ -192,6 +192,7 @@
     "lint": "eslint src tests scripts",
     "build": "rm -rf dist && tsc -b --force && tsdown && node scripts/prepare-compiler-entry.mjs && node scripts/record-halal-runs.mjs && node scripts/stamp-runtime-build.mjs",
     "test": "vitest run",
+    "test:chunks": "node scripts/run-suite-chunks.mjs",
     "test:types": "npm run typecheck && tsc -p tests/types/tsconfig.json",
     "test:e2e": "vitest run tests/runtime-ssr-core.test.ts tests/runtime-ssr-teleport.test.ts tests/runtime-ssr-media.test.ts tests/runtime-server-event-helpers.test.ts tests/runtime-client-core.test.ts tests/runtime-client-enhancements.test.ts tests/runtime-client-teleport.test.ts tests/runtime-client-media.test.ts tests/runtime-client-router.test.ts",
     "test:fixtures": "node scripts/test-fixtures.mjs",

@@ -16,3 +16,5 @@ docs
 *.tgz
 
 .agents/
+# Chunked suite runner output: results file and per-chunk logs
+.suite-chunks/

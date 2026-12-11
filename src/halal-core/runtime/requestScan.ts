@@ -92,6 +92,10 @@ export async function readHalalBody<T = unknown>(
   return body;
 }
 
+// An empty string here is not a fail-open: readHalalBody reads the body with readBody, which returns either the
+// result of JSON.parse or the raw string, and both serialize. A body that cannot be serialized would need a reader
+// other than readBody to reach this, and if one is ever added the empty string becomes a body that was never
+// inspected, so the catch is the place to look first.
 function safeSerialize(value: unknown): string {
   try {
     return JSON.stringify(value) ?? "";

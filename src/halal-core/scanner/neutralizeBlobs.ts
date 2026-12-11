@@ -37,6 +37,10 @@ function looksLikeBase64Binary(run: string): boolean {
   return /[A-Z]/.test(run) && /[a-z]/.test(run) && /[0-9]/.test(run);
 }
 
+// Null here is not a fail-open, and it should not be turned into a throw. Buffer.from never throws for a string
+// (measured: invalid base64 decodes to fewer bytes, it does not fail), so the catch cannot fire from either call site,
+// and the null path means "this decodes to nothing, or to bytes that are not text". That is the same rule the scanner
+// applies to a binary file, not a judgment it could not make.
 function decodeReadable(base64: string): string | null {
   let decoded: string;
   try {

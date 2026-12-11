@@ -47,6 +47,9 @@ const LEET_TOKEN =
   /(?<![A-Za-z0-9@$!|])(?=[A-Za-z0-9@$!|]*[0-9@$!|])[A-Za-z0-9@$!|]{3,}/g;
 
 export function decodeEntities(text: string): string {
+  // Returning the entity as written when it cannot be decoded is not a fail-open: String.fromCodePoint throws only
+  // for a code point that cannot represent a character at all (above 0x10FFFF, at or below zero, non-finite), so there
+  // is no character being hidden, and the raw form is still scanned as literal text. Same for the escape decoder below.
   let current = text;
   for (let pass = 0; pass < 2; pass += 1) {
     const next = current.replace(/&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([a-zA-Z]{2,8}));?/g, (whole, dec, hex, name) => {

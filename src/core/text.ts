@@ -38,6 +38,28 @@ export function trimTrailingDots(value: string): string {
   return trimTrailingRun(value, (code) => code === DOT);
 }
 
+const SUPPORT_FILE_SUFFIX = 7; // ".global", ".client" and ".server" are all seven characters.
+
+/**
+ * Strips a repeated run of `.global`, `.client` and `.server` from the end of a support-file base name, so
+ * `auth.global.client` reads `auth`. Written as a backward scan for the same reason as the trims above: the pattern it
+ * replaces was not anchored at the start, so at every position the engine consumed the whole remaining run and then
+ * failed the anchor. A basename is capped by the filesystem, so this is class consistency rather than a speed a project
+ * would notice, and nothing here should be reported as one.
+ */
+export function trimSupportFileSuffixes(value: string): string {
+  let end = value.length;
+  while (end >= SUPPORT_FILE_SUFFIX) {
+    const start = end - SUPPORT_FILE_SUFFIX;
+    const suffix = value.slice(start, end);
+    if (suffix !== ".global" && suffix !== ".client" && suffix !== ".server") {
+      break;
+    }
+    end = start;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 function trimLeadingRun(
   value: string,
   isRunCharacter: (code: number) => boolean,

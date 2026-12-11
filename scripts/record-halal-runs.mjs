@@ -7,12 +7,12 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const halalCore = path.join(rootDir, "dist", "halal-core");
-const { recordFrameworkRuns, FRAMEWORK_RUNS_MANIFEST } = await import(
+const { recordFrameworkRuns, FRAMEWORK_RUNS_MANIFEST, MANIFEST_VERSION } = await import(
   pathToFileURL(path.join(halalCore, "scanner", "frameworkOwnLines.js")).href
 );
 
-const { runs, files } = recordFrameworkRuns(halalCore);
+const { runs, files, sources } = recordFrameworkRuns(halalCore);
 const target = path.join(halalCore, "scanner", FRAMEWORK_RUNS_MANIFEST);
 await mkdir(path.dirname(target), { recursive: true });
-await writeFile(target, `${JSON.stringify({ version: 1, files, runs })}\n`);
+await writeFile(target, `${JSON.stringify({ version: MANIFEST_VERSION, files, runs, sources })}\n`);
 console.log(`[record-halal-runs] ${runs.length} runs from ${files} files -> ${path.relative(rootDir, target)}`);

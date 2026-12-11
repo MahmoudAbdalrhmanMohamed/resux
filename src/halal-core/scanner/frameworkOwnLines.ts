@@ -9,6 +9,8 @@ const RUN_LENGTH = 3;
 const LONG_LITERAL_LENGTH = 40;
 const HASH_LENGTH = 16;
 export const FRAMEWORK_RUNS_MANIFEST = "framework-runs.json";
+// Version 2 carries a fingerprint of the files it was recorded from; a version 1 manifest cannot be checked.
+export const MANIFEST_VERSION = 2;
 const MAX_FRAMEWORK_FILE_BYTES = 8_000_000;
 
 let cachedRuns: Set<string> | null = null;
@@ -203,14 +205,36 @@ function collectJavaScriptFiles(directory: string, found: string[]): void {
  * Hashes of every run of literals, names and comments in the JavaScript under `dist/halal-core`. The package
  * build calls this once (scripts/record-halal-runs.mjs) and ships the result as `framework-runs.json`.
  */
-export function recordFrameworkRuns(distHalalCore: string): { runs: string[]; files: number } {
+export function recordFrameworkRuns(distHalalCore: string): { runs: string[]; files: number; sources: string } {
   const runs = new Set<string>();
   const files: string[] = [];
   collectJavaScriptFiles(distHalalCore, files);
   for (const file of files) {
     forEachRun(lexLiterals(readFileSync(file, "utf8")), (hash) => runs.add(hash));
   }
-  return { runs: [...runs].sort((left, right) => left.localeCompare(right)), files: files.length };
+  return {
+    runs: [...runs].sort((left, right) => left.localeCompare(right)),
+    files: files.length,
+    sources: fingerprintFrameworkSources(distHalalCore, files),
+  };
+}
+
+/**
+ * The manifest describes a set of files. If those files change and the manifest does not, the exclusion matches text
+ * that is no longer there and stops matching text that is, which weakens every built-output scan silently: nothing
+ * fails, the scan just sees more. `npx tsc -b` alone does exactly that, because it rewrites dist and does not run the
+ * recording step. So the manifest carries a fingerprint of the files it was recorded from, and loading it compares the
+ * two and refuses on a mismatch instead of trusting it.
+ */
+export function fingerprintFrameworkSources(distHalalCore: string, files: string[]): string {
+  const hash = createHash("sha256");
+  for (const file of [...files].sort((left, right) => left.localeCompare(right))) {
+    hash.update(path.relative(distHalalCore, file).split(path.sep).join("/"));
+    hash.update("\u0000");
+    hash.update(createHash("sha256").update(readFileSync(file)).digest("hex"));
+    hash.update("\n");
+  }
+  return hash.digest("hex");
 }
 
 export function frameworkRunsManifestPath(): string | null {
@@ -229,14 +253,26 @@ export function getFrameworkOwnLiteralRuns(manifestPath: string | null = framewo
   }
   let runs = new Set<string>();
   if (manifestPath && existsSync(manifestPath)) {
-    try {
-      const parsed = JSON.parse(readFileSync(manifestPath, "utf8")) as { runs?: unknown };
-      if (Array.isArray(parsed.runs)) {
-        runs = new Set(parsed.runs.filter((entry): entry is string => typeof entry === "string"));
-      }
-    } catch {
-      runs = new Set<string>();
+    const parsed = JSON.parse(readFileSync(manifestPath, "utf8")) as { version?: unknown; runs?: unknown; sources?: unknown };
+    if (parsed.version !== MANIFEST_VERSION || typeof parsed.sources !== "string" || !Array.isArray(parsed.runs)) {
+      throw new Error(
+        `[resux-halal-core] The framework's Halal run manifest at ${manifestPath} is not one this version can trust. `
+        + "Rebuild with npm run build, which records it from the dist it ships.",
+      );
     }
+    const distHalalCore = path.dirname(path.dirname(manifestPath));
+    const files: string[] = [];
+    collectJavaScriptFiles(distHalalCore, files);
+    const actual = fingerprintFrameworkSources(distHalalCore, files);
+    if (actual !== parsed.sources) {
+      throw new Error(
+        `[resux-halal-core] The framework's Halal run manifest at ${manifestPath} describes different files from the ones `
+        + "in dist, so it would leave out framework text it never saw and scan text it did. Nothing was scanned on a "
+        + "manifest that no longer matches the code. Rebuild with npm run build, which records it from the dist it ships. "
+        + "Running npx tsc -b on its own rewrites dist without recording it.",
+      );
+    }
+    runs = new Set(parsed.runs.filter((entry): entry is string => typeof entry === "string"));
   }
   cachedRuns = runs;
   cachedManifestPath = manifestPath;

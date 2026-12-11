@@ -22,6 +22,9 @@ import { buildLocalePath, normalizeI18nRuntimeConfig, type ResuxI18nRuntimeConfi
 import { withResuxKitContext } from "../kit/index.js";
 import { loadProjectPolicy } from "../halal-core/config.js";
 import { writeUnscannedMarker } from "../halal-core/report/unscannedMarker.js";
+// Build-time icon inlining reads custom collections from disk and installed offline collections, so the Node loaders
+// have to be registered in the compiler's own process as well as in the server runtime.
+import "../icons/node-sources.js";
 import { DEFAULT_CUSTOM_COLLECTIONS_DIR } from "../icons/constants.js";
 import { resolveIconSync } from "../icons/resolver.js";
 import type { ResuxIconsConfig } from "../icons/types.js";

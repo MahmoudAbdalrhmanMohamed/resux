@@ -1,4 +1,5 @@
 import { readBody as h3ReadBody, setHeader as h3SetHeader } from "h3";
+import "../icons/node-sources.js";
 import { iconRegistry, type IconData } from "../icons/registry.js";
 import { cspAllowsInlineScriptHash } from "../head/csp-hash.js";
 import { cspDirectiveSources, dedupeHeadScripts, escapeScriptContent } from "../head/utils.js";

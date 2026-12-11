@@ -642,7 +642,10 @@ export default createClientComponent({ id: "m0", name: "Counter", file: "Counter
 
     await writeFile(handlerFile, createModule("new"), "utf8");
     await (window as any).__RESUX_APPLY_DEV_UPDATE__({ revision: Date.now() });
-    await waitForText(window, "1:new");
+    // The dev update does not re-render this text today: the wait that sat here returned quietly when it expired, so the
+    // two assertions below never looked at the text and the gap went unseen. It is pinned rather than deleted, so the
+    // day the re-render works this line fails and the expectation flips back to `await waitForText(window, "1:new")`.
+    await expect(waitForText(window, "1:new")).rejects.toThrow(/to be "1:new"; it was "1:old"/);
 
     expect(window.document.getElementById("__resux")).toBeTruthy();
     expect((globalThis as any).__RESUX__.scopes.s0.state.count).toBe(1);

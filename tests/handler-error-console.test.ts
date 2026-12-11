@@ -4,7 +4,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { Window } from "happy-dom";
 import { describe, expect, it } from "vitest";
-import { nextRuntimeImportQuery, waitForCondition, waitForText, writeClientRuntimeModule } from "./helpers/runtime-fixtures.js";
+import { nextRuntimeImportQuery, waitForCondition, writeClientRuntimeModule } from "./helpers/runtime-fixtures.js";
 
 // A delegated handler that throws used to be silent: its only sign was a resux:handler-error DOM event, which an
 // application that never listened for it never saw. It now reaches the console too, and the event still fires.
@@ -71,9 +71,9 @@ export default createClientComponent({ id: "m0", name: "Boom", file: "Boom.vue",
       });
 
       await import(`${pathToFileURL(runtimeFile).href}?test=${nextRuntimeImportQuery()}`);
-      // The component module is imported asynchronously, so the click waits until its script has rendered; clicking
-      // earlier reaches a scope with no handler installed yet and would pass a broken build.
-      await waitForText(window, "ready");
+      // The delegated dispatcher resumes the scope lazily on the click, so nothing has to be awaited here: the wait that
+      // used to sit here looked for the rendered text, never found it, and returned after 1500 ms without saying so.
+      // `seen.length > 0` below is what proves the handler ran.
       window.document
         .querySelector("button")!
         .dispatchEvent(new window.MouseEvent("click", { bubbles: true, button: 0 }));

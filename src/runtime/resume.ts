@@ -534,15 +534,40 @@ for(const name of __rxEvents){
     if(!target) return;
     const mods=__rxMods(target,name);
     if(!__rxMatches(event,mods,name,target)) return;
-    if((name==="submit" || mods.includes("prevent")) && !mods.includes("passive") && event.cancelable){
+    // A click on a link that also carries a handler has to be blocked here, synchronously: this bootstrap loads the
+    // runtime with an await, and by the time the runtime's dispatcher runs the browser has already committed the native
+    // navigation, so the handler ran on a page that was about to be replaced. The runtime then decides the navigation
+    // and performs it, and a handler that cancels still cancels through its own preventDefault.
+    // Any same-origin link click is blocked here and handed to the runtime, not only a link with a handler: this
+    // bootstrap loads the runtime with an await, and by the time it runs the browser has already committed the native
+    // navigation. A link to another origin is left alone, because the runtime would not navigate it either.
+    const clickLink = name === "click" && event.target && event.target.closest ? event.target.closest("a[href]") : null;
+    let clickOnLink = false;
+    if (clickLink) {
+      try {
+        clickOnLink = new URL(clickLink.href, location.href).origin === location.origin;
+      } catch {
+        clickOnLink = false;
+      }
+    }
+    if((name==="submit" || mods.includes("prevent") || clickOnLink) && !mods.includes("passive") && event.cancelable){
       event.preventDefault();
+      // Marks the block as the runtime's, not the author's: the runtime's click handler reads defaultPrevented as "the
+      // handler cancelled" and would otherwise refuse to navigate on the very click it blocked itself.
+      if(clickOnLink) event.__resuxNavigationBlocked = true;
     }
     if(mods.includes("stop")) event.stopPropagation();
     void __rxLoad().then(()=>{
-      const dispatch=globalThis.__RESUX_DISPATCH_RESUMED_EVENT__;
-      const result=typeof dispatch==="function" ? dispatch(name,event) : undefined;
       __rxCleanup();
-      return result;
+      // The runtime owns this click: it runs the handler and then performs the navigation it decided on, which this
+      // bootstrap cannot do. Dispatching the event here as well would run the handler twice.
+      const handleClick=globalThis.__RESUX_HANDLE_CLICK__;
+      if(clickOnLink && typeof handleClick==="function"){
+        handleClick(event);
+        return undefined;
+      }
+      const dispatch=globalThis.__RESUX_DISPATCH_RESUMED_EVENT__;
+      return typeof dispatch==="function" ? dispatch(name,event) : undefined;
     }).catch(()=>{});
   };
   const useCapture=__rxCapture(name);

@@ -196,7 +196,7 @@
     "test:fixtures": "node scripts/test-fixtures.mjs",
     "test:templates": "node scripts/test-templates.mjs",
     "test:site-types": "node scripts/test-site-types.mjs",
-    "test:browser": "node scripts/test-browser.mjs && node scripts/test-theme-browser.mjs && node scripts/test-theme-tailwind.mjs && node scripts/test-theme-csp.mjs && node scripts/test-strict-csp.mjs && node scripts/test-strict-csp-inline-hash.mjs && node scripts/test-browser-checkbox-radio-model.mjs && node scripts/test-browser-select-model.mjs && node scripts/test-browser-form-raw-text.mjs && node scripts/test-browser-void-elements.mjs && node scripts/test-nitro-event-contract.mjs",
+    "test:browser": "node scripts/test-browser.mjs && node scripts/test-theme-browser.mjs && node scripts/test-theme-tailwind.mjs && node scripts/test-theme-csp.mjs && node scripts/test-strict-csp.mjs && node scripts/test-strict-csp-inline-hash.mjs && node scripts/test-browser-checkbox-radio-model.mjs && node scripts/test-browser-select-model.mjs && node scripts/test-browser-form-raw-text.mjs && node scripts/test-browser-void-elements.mjs && node scripts/test-link-click-handler.mjs && node scripts/test-nitro-event-contract.mjs",
     "test:browser:components": "node scripts/test-browser-components.mjs",
     "test:browser:mutations": "node scripts/test-browser-mutations.mjs",
     "bench": "node scripts/benchmark.mjs",

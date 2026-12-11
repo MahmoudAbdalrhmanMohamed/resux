@@ -265,7 +265,7 @@ function warnManagedMediaDebug(eventName,detail={}){if(isManagedMediaDebugEnable
 // the result. Splitting it this way is what lets the click listener block the browser synchronously and still let a
 // click handler run first.
 function resolveNavigationClick(event){
-  if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return null;
+  if((event.defaultPrevented&&!event.__resuxNavigationBlocked)||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return null;
   const anchor=event.target?.closest?.("a[href]");
   if(!anchor)return null;
   const actionTarget=event.target?.closest?.("[data-rx-on-click]");

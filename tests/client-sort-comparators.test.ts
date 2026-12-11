@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { getClientRuntimeSource } from "resuxjs/runtime";
 import { expectAllPass, runClientEngineProbe } from "./helpers/client-engine-probe.js";
 import { clientRuntimePart02 } from "../src/runtime/client-source/part-02.js";
 import { clientRuntimePart03 } from "../src/runtime/client-source/part-03.js";
@@ -41,5 +42,12 @@ describe("client runtime sorts", () => {
       t("not locale order", signature !== "src=/hero.png&a=1&B=2", signature);
     `);
     expectAllPass(results);
+  });
+
+  it("holds in the shipped client text, not only in the parts", () => {
+    const shipped = getClientRuntimeSource();
+    expect(shipped).toContain("function compareCodeUnits(a, b)");
+    expect(shipped).toContain("Object.keys(item).sort(compareCodeUnits)");
+    expect(shipped).not.toMatch(/\.sort\(\)/);
   });
 });

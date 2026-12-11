@@ -1,9 +1,6 @@
 // Client runtime source, part 2 of 9. Concatenated by getClientRuntimeSource() in ../index.ts.
 export const clientRuntimePart02 = String.raw`
-// Code-unit order, written out instead of left implicit. The default array sort compares strings by
-// code unit too, so this keeps every current ordering exactly; it is explicit so the intent sits in
-// the code, and it is not localeCompare, because that would make serialized props and cache keys
-// depend on the host's ICU data.
+// Code-unit order, written out. Not localeCompare: that would make these keys depend on the host's ICU data.
 function compareCodeUnits(a, b) {
   if (a < b) return -1;
   if (a > b) return 1;

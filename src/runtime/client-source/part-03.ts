@@ -613,7 +613,7 @@ function createClientImageTransformSignature(source, originalSource, normalizedF
 
   const extraKeys = Object.keys(modifiers)
     .filter((key) => !["width", "height", "quality", "fit", "format", "cache"].includes(key))
-    .sort();
+    .sort(compareCodeUnits);
   for (const key of extraKeys) {
     const value = modifiers[key];
     if (value === undefined || value === null || value === false) {

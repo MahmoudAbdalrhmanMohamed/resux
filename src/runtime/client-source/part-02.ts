@@ -1,5 +1,14 @@
 // Client runtime source, part 2 of 9. Concatenated by getClientRuntimeSource() in ../index.ts.
 export const clientRuntimePart02 = String.raw`
+// Code-unit order, written out instead of left implicit. The default array sort compares strings by
+// code unit too, so this keeps every current ordering exactly; it is explicit so the intent sits in
+// the code, and it is not localeCompare, because that would make serialized props and cache keys
+// depend on the host's ICU data.
+function compareCodeUnits(a, b) {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
+}
 const ROUTER_IGNORED_EVENT_TARGET_SELECTOR = "video,source,img,picture,audio,[data-rx-video-controls],[data-rx-video-zone],[data-resux-video-zone],button,select,option,input,label";
 const MEDIA_NAVIGATION_BLOCK_TARGET_SELECTOR = "[data-resux-media], [data-rx-video-shell], [data-rx-video-controls], video, source, img, picture, audio";
 const MEDIA_URL_SCHEME_RE = /^(javascript:|data:|blob:|mailto:|tel:)/i;
@@ -371,7 +380,7 @@ async function ensureClientEnhancementManifestLoaded() {
 }
 
 function packageCacheKey(name, options = {}) {
-  const css = normalizePackageCssInput(options.css).sort().join(",");
+  const css = normalizePackageCssInput(options.css).sort(compareCodeUnits).join(",");
   const exportName = typeof options.exportName === "string" ? options.exportName : "";
   const mode = normalizePackageMode(options.mode, options.clientOnly ? "clientOnly" : "ssr");
   const preferDefault = options.preferDefault === false ? "0" : "1";

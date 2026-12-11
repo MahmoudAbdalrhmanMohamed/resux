@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { resolveNpmCommand } from "./lib/resolve-npm.mjs";
 
 const repoRoot = process.cwd();
 const distCreate = path.join(repoRoot, "dist", "create.js");
@@ -17,7 +18,10 @@ const templates = [
   "package-compatibility",
   "dashboard",
 ];
-const npmExecutable = "npm";
+// npm is resolved to an absolute path once rather than searched for in PATH on every spawn.
+const npmCommand = resolveNpmCommand();
+const npmExecutable = npmCommand.command;
+const npmPrefixArgs = npmCommand.args;
 const nodeExecutable = process.execPath;
 const templateTestEnvironment = {
   ...process.env,
@@ -40,7 +44,7 @@ if (selectedTemplates.length === 0) {
   process.exit(1);
 }
 
-const packResult = runCommand(npmExecutable, ["pack"], {
+const packResult = runCommand(npmExecutable, [...npmPrefixArgs, "pack"], {
   cwd: repoRoot,
   stdio: "pipe",
 });
@@ -85,9 +89,9 @@ for (const template of selectedTemplates) {
 
   try {
     await rewriteFrameworkDependency(projectRoot, tarballPath);
-    runOrFail(`[template:${template}] npm install`, npmExecutable, ["install", "--no-audit", "--no-fund", "--package-lock=false", "--legacy-peer-deps"], projectRoot);
+    runOrFail(`[template:${template}] npm install`, npmExecutable, [...npmPrefixArgs, "install", "--no-audit", "--no-fund", "--package-lock=false", "--legacy-peer-deps"], projectRoot);
     await runTypecheckIfAvailable(projectRoot, template);
-    runOrFail(`[template:${template}] npm run build`, npmExecutable, ["run", "build"], projectRoot);
+    runOrFail(`[template:${template}] npm run build`, npmExecutable, [...npmPrefixArgs, "run", "build"], projectRoot);
     const port = await getAvailablePort();
     await runPreviewSmoke(projectRoot, template, port);
     await assertGeneratedArtifacts(projectRoot, template);
@@ -143,7 +147,7 @@ async function runTypecheckIfAvailable(projectRoot, template) {
   if (!packageJson?.scripts?.typecheck) {
     return;
   }
-  runOrFail(`[template:${template}] npm run typecheck`, npmExecutable, ["run", "typecheck"], projectRoot);
+  runOrFail(`[template:${template}] npm run typecheck`, npmExecutable, [...npmPrefixArgs, "run", "typecheck"], projectRoot);
 }
 
 async function runPreviewSmoke(projectRoot, template, port) {
@@ -155,7 +159,7 @@ async function runPreviewSmoke(projectRoot, template, port) {
   }
 
   console.log(`[template:${template}] preview on port ${port}`);
-  const child = spawn(npmExecutable, ["run", previewScript, "--", "--port", String(port)], {
+  const child = spawn(npmExecutable, [...npmPrefixArgs, "run", previewScript, "--", "--port", String(port)], {
     cwd: projectRoot,
     env: templateTestEnvironment,
     stdio: ["ignore", "pipe", "pipe"],

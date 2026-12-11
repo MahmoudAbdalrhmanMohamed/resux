@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,22 +13,20 @@ let publicFiles: string[] = [];
 
 beforeAll(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), "resux-icons-browser-entry-"));
-  let packageDir = process.env.RESUX_PACKAGE;
-  if (!packageDir) {
-    try {
-      packageDir = path.dirname(fileURLToPath(import.meta.resolve("resuxjs/package.json")));
-    } catch {
-      packageDir = undefined;
-    }
-  }
-  if (packageDir) {
+  // The fixture builds through the package exports map, so it needs the framework's own package directory linked in,
+  // the way a consumer installs it. RESUX_PACKAGE overrides it for a run against a packed tarball.
+  // A copy, not a symlink: an install is what the client build resolves against, and a symlink sends the resolver back
+  // into the source checkout where the package's own exports map no longer applies.
+  const packageDir = process.env.RESUX_PACKAGE ?? path.resolve(import.meta.dirname, "..");
+  {
     const target = path.join(root, "node_modules", "resuxjs");
-    await mkdir(path.dirname(target), { recursive: true });
-    await symlink(packageDir, target, "junction");
+    await mkdir(target, { recursive: true });
+    await cp(path.join(packageDir, "package.json"), path.join(target, "package.json"));
+    await cp(path.join(packageDir, "dist"), path.join(target, "dist"), { recursive: true });
   }
   await mkdir(path.join(root, "pages"), { recursive: true });
   await mkdir(path.join(root, "assets", "icons"), { recursive: true });
-  await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "icons-browser-entry", type: "module" }));
+  await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "icons-browser-entry", type: "module", dependencies: { resuxjs: "1.10.3" } }));
   await writeFile(path.join(root, "assets", "icons", "logo.svg"), LOGO);
   await writeFile(
     path.join(root, "resux.config.ts"),
@@ -39,10 +37,13 @@ beforeAll(async () => {
   await writeFile(
     path.join(root, "pages", "index.vue"),
     `<script setup>
-import { Icon as EntryIcon } from "resuxjs/icons"
+import { registerStaticIcon } from "resuxjs/icons"
 const count = ref(0)
+// A side effect keeps the icons entry in the client graph, which is what an app that registers icons at runtime does.
+registerStaticIcon("probe-icon", { viewBox: "0 0 24 24", body: '<path d="M4 4h16v16H4z" fill="currentColor"/>' })
+const picked = ref("lucide:check")
 </script>
-<template><main><button @click="count++">{{ count }}</button><Icon name="tick" /><EntryIcon name="tick" /></main></template>`,
+<template><main><button @click="count++">{{ count }}</button><Icon name="tick" /><Icon :name="picked" /></main></template>`,
   );
 
   const warn = vi.spyOn(console, "warn");

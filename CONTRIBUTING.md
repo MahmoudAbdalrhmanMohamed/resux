@@ -59,6 +59,13 @@ Record three outcomes, never two:
 - **redundant** — the mutation changes no observable output, and say what produces the behaviour instead. Prove the mutated line executed first.
 - **hole** — a test runs the line, the mutation changes observable output, and nothing fails.
 
+One mutation proves nothing: re-adding an import that the code no longer uses. The bundler elides it, the graph stays clean, and the suite passes exactly as it did before. If an import is part of what you changed, the mutation has to make the module resolve it and use it, or the result is a wrong green.
+
+Two shapes in your own code are worth refusing before a review does, because both mislead a reader rather than a test:
+
+- **No bare `.sort()` on strings.** A bare sort reads as alphabetical and is not: it orders by code unit. When the order matters, name the comparator, `compareCodeUnits` in `src/core/text.ts`. When it does not, naming it still says which order you got.
+- **No conditional whose branches are the same expression.** It reads as two cases and is one, and the next change to one branch silently changes both.
+
 ## Pull requests
 
 Keep pull requests focused and include:

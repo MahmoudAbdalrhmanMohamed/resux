@@ -49,14 +49,15 @@ export function scanProject(appRoot: string) {
   const metadata = scanMetadata(appRoot);
   const envNames = scanEnvNames(appRoot);
   const dependencies = scanDependencies(appRoot);
-  const dependencyMetadata = scanDependencyMetadata(appRoot);
+  // A dependency whose own manifest cannot be read would be judged by its name alone, so it is reported for review.
+  const dynamicFindings: DynamicConstructFinding[] = [];
+  const dependencyMetadata = scanDependencyMetadata(appRoot, (finding) => dynamicFindings.push(finding));
   const i18nWords = scanTranslations(appRoot);
   
   const allowlist = loadDataAllowlist(appRoot);
   const allowedData: DataAllowOutcome = { applied: [], rejected: [...allowlist.rejected] };
   // A valid allowlist file is owner metadata, shown in the report. Its own path and
   // reason text must not be keyword input, or a path like assets/casino.json would block the project.
-  const dynamicFindings: DynamicConstructFinding[] = [];
   const contentTexts = scanContentFiles(appRoot, appRoot, ignored, allowlist.entries, allowedData, dynamicFindings)
     .filter((item) => !(allowlist.valid && item.file === DATA_ALLOWLIST_FILE));
   for (const entry of allowlist.entries.values()) {

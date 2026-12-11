@@ -1036,11 +1036,23 @@ async function mountClientChild(placeholder) {
   pendingClientChildren.delete(id);
   const payload = globalThis.__RESUX__;
   if (!placeholder.isConnected || !payload || !payload.modules || !payload.scopes) return;
+  // A swapped payload makes the mount stale; re-hand the placeholder, or drop it.
+  const stale = () => {
+    if (globalThis.__RESUX__ === payload) return false;
+    const nextId = clientBlockComponentModuleId(entry.tag);
+    if (nextId && placeholder.isConnected) {
+      pendingClientChildren.set(id, { ...entry, moduleId: nextId });
+      const host = placeholder.parentNode;
+      void mountClientChildren(host && host.nodeType === 1 ? host : document);
+    }
+    return true;
+  };
   try {
     const component = await importComponent(entry.moduleId, payload.modules, devImportRevision);
+    if (stale()) return;
     const serialized = { id, moduleId: entry.moduleId, props: serializeProps(entry.props), state: {}, globalStateKeys: [], asyncData: {} };
     const record = await component.createScope(serialized, payload.route);
-    if (!placeholder.isConnected) return;
+    if (stale() || !placeholder.isConnected) return;
     if (entry.provider) clientSlotProviders.set(id, entry.provider);
     const rootAttrs = clientFallthroughAttrs(component, entry.fallthrough, entry.parentScopeId, entry.parentStyleScopeId).concat(entry.rootAttrs);
     const html = rootAttrs.length > 0 ? component.injectRootAttrs(component.renderHtml(record), rootAttrs) : component.renderHtml(record);

@@ -165,6 +165,9 @@ function verifyAnchors(selected) {
   }
   if (bad) {
     console.error(`[mutation] ${bad} anchor(s) do not match the build. The code this proof edits has changed: re-derive the mutation, or the check it guards may no longer be the thing it claims.`);
+    // The usual cause is not the source moving: an interrupted run leaves its replacement in dist, and the next run
+    // then finds an anchor that appears zero times. Saying so here stops that being read as a regression in the code.
+    console.error("[mutation] If an earlier mutation run was interrupted, its replacement may still be in dist: run npm run build and try again before re-deriving anything.");
     process.exit(1);
   }
   console.log(`[mutation] ${selected.length} mutation(s): every anchor matches the build exactly once.`);

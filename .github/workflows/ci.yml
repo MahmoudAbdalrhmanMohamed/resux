@@ -9,8 +9,12 @@ on:
   pull_request:
   workflow_dispatch:
 
+# A push to main and a pull request from the same branch share refs/heads/main, so a single group per ref let one
+# push cancel another push's queued run: five merges today reached main with no CI run at all. Push runs are keyed by
+# the commit instead, so every push gets its own run and nothing queued is cancelled. Pull requests keep one group per
+# ref, where cancelling the previous run is what we want when a branch is updated.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

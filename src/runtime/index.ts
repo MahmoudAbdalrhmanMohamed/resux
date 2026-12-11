@@ -6949,8 +6949,6 @@ function renderResuxPicture(
     src: fallbackSource,
     format: undefined,
   });
-  registerResuxImagePreload(context, fallbackSrc, fallbackSrcset, input, input.preload);
-
   const manualChildren = renderTemplateNodes(node.children, context, locals);
   const explicitSources = resolvePictureSourceInputs(props.sources, input);
   const sourceInputs = explicitSources.length
@@ -6967,7 +6965,7 @@ function renderResuxPicture(
       modifiers: input.modifiers,
       type: resuxImageMimeType(format),
     } as ResuxPictureSourceInput));
-  const generatedSources = sourceInputs
+  const sourceRenders = sourceInputs
     .map((sourceInput) => {
       const sourceRenderInput: ResuxImageRenderInput = {
         ...input,
@@ -7001,7 +6999,7 @@ function renderResuxPicture(
       });
       const resolvedSrcset = sourceSrcset || sourceUrl;
       if (!resolvedSrcset) {
-        return "";
+        return null;
       }
       const sourceAttrs: string[] = [];
       const sourceType = sourceInput.type
@@ -7024,10 +7022,25 @@ function renderResuxPicture(
           sourceAttrs.push(`sizes="${escapeAttribute(sourceInput.sizes)}"`);
         }
       }
-      return `<source ${sourceAttrs.join(" ")}>`;
+      return { markup: `<source ${sourceAttrs.join(" ")}>`, url: sourceUrl, srcset: resolvedSrcset, input: sourceRenderInput };
     })
-    .filter(Boolean)
-    .join("");
+    .filter((entry): entry is { markup: string; url: string; srcset: string; input: ResuxImageRenderInput } => entry !== null);
+
+  const generatedSources = sourceRenders.map((entry) => entry.markup).join("");
+  // A <picture> displays its first supported <source>, so that is what a priority picture preloads. Preloading the
+  // <img> fallback instead bought nothing: the browser never used it and downloaded both files.
+  const preloadSource = sourceRenders[0];
+  if (preloadSource) {
+    registerResuxImagePreload(
+      context,
+      preloadSource.url,
+      preloadSource.srcset,
+      { ...preloadSource.input, formats: [], format: preloadSource.input.format },
+      input.preload,
+    );
+  } else {
+    registerResuxImagePreload(context, fallbackSrc, fallbackSrcset, input, input.preload);
+  }
 
   const img = renderResuxImgTag(input, fallbackSrc, fallbackSrcset, undefined);
   const attrs: string[] = ['data-resux-media="picture"'];

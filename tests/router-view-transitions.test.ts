@@ -143,8 +143,11 @@ describe("View Transitions Types & Detection", () => {
         const source = getClientRuntimeSource();
 
         expect(source).toContain('anchor.getAttribute("data-view-transition") ?? anchor.getAttribute("view-transition")');
-        expect(source).toContain('const viewTransition = vtAttr !== null ? vtAttr !== "false" : undefined;');
-        expect(source).toContain('void navigateTo(nextPath + target.hash, { ...(viewTransition !== undefined ? { viewTransition } : {}) });');
+        // The ternary and the conditional spread are the same expressions as before the click resolution moved out of
+        // the listener: the value now rides on the resolution object because the click is decided during dispatch and
+        // the navigation is performed after the await, so there is no listener-local `viewTransition` to read.
+        expect(source).toContain('viewTransition: vtAttr !== null ? vtAttr !== "false" : undefined};');
+        expect(source).toContain('void navigateTo(resolution.to, { ...(resolution.viewTransition !== undefined ? { viewTransition: resolution.viewTransition } : {}) });');
       });
 
       it("renders ResuxLink dynamic view-transition=false as data-view-transition='false' in both SSR and client runtime", async () => {

@@ -56,11 +56,13 @@ export function withResuxGeneratedPlugins(
     );
     return source;
   }
-  if (!/^\s*plugins:\s*getServerPlugins\(\),/m.test(source)) {
+  // A line match rather than a regular expression: the same question, answered without a pattern that can backtrack.
+  const pluginsLine = source.split(/\r?\n/).find((line) => line.trim() === "plugins: getServerPlugins(),");
+  if (!pluginsLine) {
     return source;
   }
   const helper = `${GENERATED_PLUGINS_HELPER}\n\n`;
-  const withPlugins = source.replace(/^(\s*)plugins:\s*getServerPlugins\(\),/m, "$1plugins: [...getResuxGeneratedPlugins(), ...getServerPlugins()],");
+  const withPlugins = source.replace(pluginsLine, "plugins: [...getResuxGeneratedPlugins(), ...getServerPlugins()],");
   return withPlugins.replace(/^export\s+default\s/m, `${helper}export default `);
 }
 

@@ -72,7 +72,7 @@ describe("servePublicAssetRange", () => {
     await settle();
     expect(recorded.status).toBe(416);
     expect(recorded.headers?.["content-range"]).toBe("bytes */20");
-    expect(recorded.body.length).toBe(0);
+    expect(recorded.body).toHaveLength(0);
   });
 
   it("answers a HEAD with the range headers and no body", async () => {
@@ -81,7 +81,7 @@ describe("servePublicAssetRange", () => {
     await settle();
     expect(recorded.status).toBe(206);
     expect(recorded.headers?.["content-length"]).toBe("4");
-    expect(recorded.body.length).toBe(0);
+    expect(recorded.body).toHaveLength(0);
   });
 
   it("leaves a request without a range to the static handler", async () => {

@@ -26,8 +26,7 @@ const DECIMAL = /^\d+$/;
  */
 export function parseSingleByteRange(value: string | null | undefined, size: number): ByteRangeDecision {
   const header = (value ?? "").trim();
-  if (!header) return { kind: "ignore" };
-  if (!header.toLowerCase().startsWith(BYTE_UNIT)) return { kind: "ignore" };
+  if (!header || !header.toLowerCase().startsWith(BYTE_UNIT)) return { kind: "ignore" };
   const spec = header.slice(BYTE_UNIT.length).trim();
   if (!spec || spec.includes(",")) return { kind: "ignore" };
   const dash = spec.indexOf("-");
@@ -35,23 +34,24 @@ export function parseSingleByteRange(value: string | null | undefined, size: num
   const first = spec.slice(0, dash).trim();
   const last = spec.slice(dash + 1).trim();
   const total = Number.isFinite(size) && size > 0 ? Math.floor(size) : 0;
+  return first === "" ? suffixRange(last, total) : boundedRange(first, last, total);
+}
 
-  // "-N": the last N bytes, which is what a media element asks for when it wants the tail of a file.
-  if (first === "") {
-    if (!DECIMAL.test(last)) return { kind: "ignore" };
-    const suffix = Number(last);
-    if (suffix === 0) return { kind: "unsatisfiable" };
-    if (total === 0) return { kind: "unsatisfiable" };
-    return { kind: "range", start: Math.max(0, total - suffix), end: total - 1 };
-  }
+/** "-N": the last N bytes, which is what a media element asks for when it wants the tail of a file. */
+function suffixRange(suffixText: string, total: number): ByteRangeDecision {
+  if (!DECIMAL.test(suffixText)) return { kind: "ignore" };
+  const suffix = Number(suffixText);
+  if (suffix === 0 || total === 0) return { kind: "unsatisfiable" };
+  return { kind: "range", start: Math.max(0, total - suffix), end: total - 1 };
+}
 
-  if (!DECIMAL.test(first)) return { kind: "ignore" };
-  const start = Number(first);
-  if (last !== "" && !DECIMAL.test(last)) return { kind: "ignore" };
+/** "first-last" and "first-". An end past the file is clamped rather than refused, which is what the spec says. */
+function boundedRange(startText: string, endText: string, total: number): ByteRangeDecision {
+  if (!DECIMAL.test(startText)) return { kind: "ignore" };
+  if (endText !== "" && !DECIMAL.test(endText)) return { kind: "ignore" };
+  const start = Number(startText);
   if (total === 0 || start >= total) return { kind: "unsatisfiable" };
-  const requestedEnd = last === "" ? total - 1 : Number(last);
-  // An end past the file is not an error: the spec says serve what exists, which is why this clamps rather than refuses.
-  const end = Math.min(requestedEnd, total - 1);
+  const end = Math.min(endText === "" ? total - 1 : Number(endText), total - 1);
   if (end < start) return { kind: "ignore" };
   return { kind: "range", start, end };
 }

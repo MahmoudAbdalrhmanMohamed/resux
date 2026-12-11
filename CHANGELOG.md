@@ -27,7 +27,7 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 - halal: a file the analyzers can read but cannot analyze is now a review finding naming the file, instead of disappearing. The constant folder and the dynamic-construct check each swallowed a parser failure, so a construct or an assembled string in that file went unseen. A caller that records no findings still gets the throw, so the failure is never silent.
 - halal: the built-output pass reports analyzer failures too. It runs with the construct check off and used to discard the analyzer's failures, so a built file that could not be analyzed passed silently. Those findings now travel in their own `analyzerFindings` field, kept apart from the split between project text and dependency text, and they reach the verdict.
 - halal: a built-output file whose text cannot be prepared for the scan now fails with the file named, instead of surfacing as a bare stack overflow with no path.
-- halal: an installed dependency whose own `package.json` cannot be read is a review finding naming `node_modules/<name>/package.json`, instead of that package being judged by its name alone. A dependency that is not installed is still skipped.
+- halal: an installed dependency whose own `package.json` cannot be read is a review finding naming `node_modules/{name}/package.json`, instead of that package being judged by its name alone. A dependency that is not installed is still skipped.
 
 ### Tests
 

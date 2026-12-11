@@ -177,6 +177,42 @@ const mutations = [
       },
     ],
   },
+  {
+    check: "the volume control sets the video's volume, and mutes it at zero",
+    guard: "the volume slider sets the level, and zero mutes",
+    removes: "the volume control's write to the element, so the slider moves and the video keeps its volume",
+    edits: [
+      {
+        file: "dist/runtime/client-source/part-media.js",
+        find: "        video.volume = nextVolume;\n        video.muted = nextVolume <= 0.01;",
+        replace: "        /* mutated: the volume control does not reach the element. */",
+      },
+    ],
+  },
+  {
+    check: "the speed control changes the playback rate",
+    guard: "the speed control changes the rate the video plays at, not just its label",
+    removes: "the speed control's application of the next rate, so the button cycles a label over an unchanged video",
+    edits: [
+      {
+        file: "dist/runtime/client-source/part-media.js",
+        find: "        applyManagedVideoPlaybackSpeed(video, shell, nextSpeed);",
+        replace: "        /* mutated: the speed control does not change the playback rate. */",
+      },
+    ],
+  },
+  {
+    check: "the fullscreen control puts the player in fullscreen and takes it out again",
+    guard: "the fullscreen control reaches the browser's fullscreen element and comes back out",
+    removes: "the fullscreen control's call into the browser, so the button renders and nothing goes fullscreen",
+    edits: [
+      {
+        file: "dist/runtime/client-source/part-media.js",
+        find: "        swallowManagedControlEvent(event);\n        toggleManagedVideoFullscreen(shell);",
+        replace: "        swallowManagedControlEvent(event);",
+      },
+    ],
+  },
 ];
 
 const args = process.argv.slice(2);

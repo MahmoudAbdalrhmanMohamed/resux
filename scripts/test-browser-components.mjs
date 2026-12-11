@@ -486,6 +486,77 @@ function checks() {
       },
     },
     {
+      // Volume is two behaviours on one control: the slider sets the level, and zero mutes. The second matters
+      // because a video at volume 0 that reports itself unmuted is silent with nothing saying why.
+      name: "the volume control sets the video's volume, and mutes it at zero",
+      run: async (page) => {
+        await page.goto(url("/bc-video"));
+        await page.waitForSelector(`${shellSelector} video`);
+        await step("the video loads metadata", () =>
+          page.waitForFunction((selector) => document.querySelector(`${selector} video`)?.readyState >= 1, shellSelector, { timeout: 10_000 }));
+        const volume = await page.evaluate((selector) => {
+          const shell = document.querySelector(selector);
+          const video = shell.querySelector("video");
+          const input = shell.querySelector("[data-rx-video-volume]");
+          if (!input) return { error: "the player renders no volume control" };
+          input.value = "0.25";
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          const quarter = { volume: video.volume, muted: video.muted };
+          input.value = "0";
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          return { quarter, zero: { volume: video.volume, muted: video.muted } };
+        }, shellSelector);
+        assert(!volume.error, volume.error);
+        assert(
+          Math.abs(volume.quarter.volume - 0.25) < 0.01 && volume.quarter.muted === false,
+          `the volume control left volume at ${volume.quarter.volume} (muted ${volume.quarter.muted}) instead of 0.25 and unmuted`,
+        );
+        assert(volume.zero.muted === true, `the video reports itself unmuted at volume ${volume.zero.volume}`);
+      },
+    },
+    {
+      // The speed control cycles the rate, so the observable is the rate itself: a button that paints a label and
+      // changes nothing looks right in a screenshot and is useless.
+      name: "the speed control changes the playback rate",
+      run: async (page) => {
+        await page.goto(url("/bc-video"));
+        await page.waitForSelector(`${shellSelector} video`);
+        await step("the video loads metadata", () =>
+          page.waitForFunction((selector) => document.querySelector(`${selector} video`)?.readyState >= 1, shellSelector, { timeout: 10_000 }));
+        const speed = await page.evaluate((selector) => {
+          const shell = document.querySelector(selector);
+          const video = shell.querySelector("video");
+          const button = shell.querySelector("[data-rx-video-speed]");
+          if (!button) return { error: "the player renders no speed control" };
+          const before = video.playbackRate;
+          button.click();
+          return { before, after: video.playbackRate };
+        }, shellSelector);
+        assert(!speed.error, speed.error);
+        assert(
+          Number.isFinite(speed.after) && speed.after > 0 && speed.after !== speed.before,
+          `the speed control left the playback rate at ${speed.after}, unchanged from ${speed.before}`,
+        );
+      },
+    },
+    {
+      // Fullscreen is the one control whose effect is outside the player: the browser's own fullscreen element has
+      // to become the shell, and the same control has to bring it back.
+      name: "the fullscreen control puts the player in fullscreen and takes it out again",
+      run: async (page) => {
+        await page.goto(url("/bc-video"));
+        await page.waitForSelector(`${shellSelector} video`);
+        await page.hover(shellSelector);
+        await page.click("[data-rx-video-fullscreen]");
+        await step("the player enters fullscreen", () =>
+          page.waitForFunction((selector) => document.fullscreenElement === document.querySelector(selector), shellSelector, { timeout: 5000 }));
+        await page.hover(shellSelector);
+        await page.click("[data-rx-video-fullscreen]");
+        await step("the player leaves fullscreen", () =>
+          page.waitForFunction(() => document.fullscreenElement === null, null, { timeout: 5000 }));
+      },
+    },
+    {
       // The compiler's shape test says the handler body carries `unref(studio).label`. It does not say the handler can
       // reach `unref`: that comes from the destructure at the top of the setup, and only because the handler is
       // emitted inside the setup, after it. A handler hoisted to module scope keeps every compile-level assertion

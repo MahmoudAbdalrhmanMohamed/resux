@@ -26,7 +26,7 @@ const DECIMAL = /^\d+$/;
  */
 export function parseSingleByteRange(value: string | null | undefined, size: number): ByteRangeDecision {
   const header = (value ?? "").trim();
-  if (!header || !header.toLowerCase().startsWith(BYTE_UNIT)) return { kind: "ignore" };
+  if (!header?.toLowerCase().startsWith(BYTE_UNIT)) return { kind: "ignore" };
   const spec = header.slice(BYTE_UNIT.length).trim();
   if (!spec || spec.includes(",")) return { kind: "ignore" };
   const dash = spec.indexOf("-");

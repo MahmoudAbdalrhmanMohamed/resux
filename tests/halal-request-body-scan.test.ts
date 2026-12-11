@@ -121,6 +121,25 @@ describe("halal request-body scanning", () => {
     vi.restoreAllMocks();
   });
 
+  // A body the server cannot parse is still a body, and its content was never inspected. Returning it as absent is the
+  // one outcome Halal Core must not produce: the handler runs, the content goes through, and nothing was scanned.
+  it("readHalalBody refuses a body it could not read instead of treating it as absent", async () => {
+    const root = await scaffoldApp();
+    const nodeHandler = createResuxNodeHandler({ appRoot: root });
+    const origin = await startServer((request, response) => nodeHandler(request, response));
+
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const response = await fetch(`${origin}/api/vetted`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      // Truncated JSON holding a flagged phrase: the parser fails before any rule sees the text.
+      body: '{"note": "online casino jackpot"',
+    });
+    expect(response.status).toBe(451);
+    expect(await response.text()).not.toContain("sino");
+    vi.restoreAllMocks();
+  });
+
   it("readHalalBody returns a clean body parsed", async () => {
     const root = await scaffoldApp();
     const nodeHandler = createResuxNodeHandler({ appRoot: root });

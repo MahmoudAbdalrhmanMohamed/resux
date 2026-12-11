@@ -45,6 +45,23 @@ export async function readHalalBody<T = unknown>(
         ? ""
         : safeSerialize(body);
 
+  // A request that declared a body but produced nothing readable has content that was never inspected. Reporting it
+  // as absent would hand the handler an empty body and let the content through unscanned, which is the one outcome
+  // this guard exists to prevent. The reader swallows a parse failure and falls back to a stream that is already
+  // drained, so "no body" and "unreadable body" arrive here looking identical and only the request headers tell them
+  // apart.
+  if (!text && requestDeclaredBody(event)) {
+    console.warn(
+      `[resux-halal] request body for ${event.path} withheld: the request declared a body that could not be read, so it could not be inspected.`,
+    );
+    throw createError({
+      statusCode: 451,
+      statusMessage: "Unavailable For Legal Reasons",
+      message:
+        "The request body was withheld because it could not be read and therefore could not be inspected (halal_unreadable_body).",
+    });
+  }
+
   if (text) {
     let policy: ResuxHalalPolicy;
     try {
@@ -90,6 +107,20 @@ export async function readHalalBody<T = unknown>(
   }
 
   return body;
+}
+
+function requestDeclaredBody(event: EventHandlerEvent): boolean {
+  const headers = (event as { node?: { req?: { headers?: Record<string, unknown> } } }).node?.req?.headers;
+  if (!headers) {
+    return false;
+  }
+  const contentLength = headers["content-length"];
+  const length = typeof contentLength === "string" ? Number(contentLength) : Number(contentLength);
+  if (Number.isFinite(length) && length > 0) {
+    return true;
+  }
+  // A chunked upload carries no length up front, and it still carries a body.
+  return typeof headers["transfer-encoding"] === "string" && headers["transfer-encoding"].length > 0;
 }
 
 function safeSerialize(value: unknown): string {

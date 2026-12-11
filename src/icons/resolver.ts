@@ -1,8 +1,7 @@
 import { fetchIconifyIcon } from "./api-fetcher.js";
-import { loadLocalSvgIcon, loadLocalSvgIconSync } from "./local-svg.js";
 import { parseIconName } from "./normalize.js";
-import { loadOfflineIcon } from "./offline-loader.js";
 import { getStaticIcon, iconAliases } from "./registry.js";
+import { iconNodeSources } from "./sources.js";
 import type { IconData, ResuxIconsConfig } from "./types.js";
 
 export function resolveIconSync(
@@ -18,12 +17,12 @@ export function resolveIconSync(
 
     // 1. Local custom SVG
     if (prefix === "custom" || prefix === "local") {
-      const local = loadLocalSvgIconSync(name, config?.customCollectionsDir);
+      const local = iconNodeSources().loadLocalSvgIconSync?.(name, config?.customCollectionsDir) ?? null;
       if (local) return local;
     }
 
     // 2. Offline @iconify-json bundle (installed collection takes precedence over static fallback)
-    const offline = loadOfflineIcon(prefix, name);
+    const offline = iconNodeSources().loadOfflineIcon?.(prefix, name) ?? null;
     if (offline) return offline;
 
     // 3. Static fallback registry
@@ -50,7 +49,7 @@ export async function resolveIconAsync(
 
   // 1. Try local async if custom
   if (prefix === "custom" || prefix === "local") {
-    const local = await loadLocalSvgIcon(name, config?.customCollectionsDir);
+    const local = (await iconNodeSources().loadLocalSvgIcon?.(name, config?.customCollectionsDir)) ?? null;
     if (local) return local;
   }
 

@@ -1,3 +1,5 @@
+// The Node entry registers the disk and offline loaders the resolver asks for; the browser entry never imports this file.
+import "./node-sources.js";
 import { defineResuxModule, addVitePlugin } from "../kit/index.js";
 import { DEFAULT_CUSTOM_COLLECTIONS_DIR, DEFAULT_ICON_API_PROVIDER, DEFAULT_ICON_SIZE } from "./constants.js";
 import { normalizeIconApiProvider } from "./normalize.js";

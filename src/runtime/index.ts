@@ -7027,10 +7027,22 @@ function renderResuxPicture(
     .filter((entry): entry is { markup: string; url: string; srcset: string; input: ResuxImageRenderInput } => entry !== null);
 
   const generatedSources = sourceRenders.map((entry) => entry.markup).join("");
-  // A <picture> displays its first supported <source>, so that is what a priority picture preloads. Preloading the
-  // <img> fallback instead bought nothing: the browser never used it and downloaded both files.
-  const preloadSource = sourceRenders[0];
-  if (preloadSource) {
+  // A <picture> displays its first supported <source>, in document order, and the children render before the generated
+  // sources. So the preload names the first rendered source: a hand-written child if there is one, then the generated
+  // ones, then the <img> fallback when the picture has no source at all. Preloading the fallback, or a generated source
+  // that a hand-written child shadows, downloads a file the page never displays.
+  const manualSource = readFirstManualPictureSource(manualChildren);
+  if (manualSource) {
+    registerResuxImagePreload(
+      context,
+      manualSource.url,
+      manualSource.srcset,
+      { ...input, formats: [], format: undefined, sizes: manualSource.sizes },
+      input.preload,
+      manualSource.type,
+    );
+  } else if (sourceRenders[0]) {
+    const preloadSource = sourceRenders[0];
     registerResuxImagePreload(
       context,
       preloadSource.url,
@@ -7406,12 +7418,53 @@ function resolveResuxImageCandidateHeight(
   return Math.max(1, scaledHeight);
 }
 
+type PicturePreloadCandidate = { url: string; srcset: string; type?: string; sizes?: string };
+
+/**
+ * The first `<source>` a hand-written child contributes, read back from the markup the children rendered to. A
+ * `<picture>` displays its first supported source, and the children render before the generated sources, so a
+ * hand-written source is the one the browser uses: preloading a generated source instead downloads a file the page
+ * never shows, which is the waste this whole preload exists to avoid.
+ *
+ * Attribute values come back HTML-escaped, so they are decoded here; the head entry is escaped again when it is
+ * serialized.
+ */
+function readFirstManualPictureSource(markup: string): PicturePreloadCandidate | null {
+  const tag = /<source\b([^>]*)>/i.exec(markup);
+  if (!tag) {
+    return null;
+  }
+  const attrs = tag[1] ?? "";
+  const decode = (value: string): string => value
+    .replaceAll("&quot;", "\"")
+    .replaceAll("&#39;", "'")
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&");
+  const read = (name: string): string | undefined => {
+    const match = new RegExp(`\\b${name}="([^"]*)"`, "i").exec(attrs);
+    return match ? decode(match[1] ?? "") : undefined;
+  };
+  const srcset = read("srcset") ?? read("data-srcset") ?? read("src");
+  const firstCandidate = (srcset ?? "").split(",")[0]?.trim().split(/\s+/)[0] ?? "";
+  if (!firstCandidate) {
+    return null;
+  }
+  return {
+    url: firstCandidate,
+    srcset: srcset as string,
+    type: read("type"),
+    sizes: read("sizes") ?? read("data-rx-lazy-sizes"),
+  };
+}
+
 function registerResuxImagePreload(
   context: RenderTemplateContext,
   href: string,
   srcset: string | undefined,
   input: ResuxImageRenderInput,
   enabled: boolean,
+  explicitType?: string,
 ): void {
   if (!enabled || !href || !context.addHeadEntry) {
     return;
@@ -7429,7 +7482,9 @@ function registerResuxImagePreload(
   if (input.sizes) {
     link.imagesizes = input.sizes;
   }
-  if (input.format && input.formats.length === 0) {
+  if (explicitType) {
+    link.type = explicitType;
+  } else if (input.format && input.formats.length === 0) {
     link.type = resuxImageMimeType(input.format);
   }
   context.addHeadEntry({ link: [link] });

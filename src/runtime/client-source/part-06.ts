@@ -1318,6 +1318,9 @@ function replaceRouteHtml(root, html, preserveLayout = true) {
   cleanupManagedTeleports(currentPage);
   unmountVueIslands(currentPage);
   currentPage.innerHTML = nextPage.innerHTML;
+  // The page element is kept between routes, so a resume-at-load marker from the page that opted in would stay on a
+  // page that did not. Drop it when the incoming page does not carry it.
+  if (!nextPage.hasAttribute("data-rx-resume-at-load")) currentPage.removeAttribute("data-rx-resume-at-load");
   reconcileDefaultTeleportTarget();
   remountPreparedManagedTeleports(externalTeleportSources, { deferMissingTarget: true });
   return { root: currentPage, scopeIds: preservedScopeIds };

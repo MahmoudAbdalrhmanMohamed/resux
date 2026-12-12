@@ -3,6 +3,8 @@ import { evaluateRules } from "../rules/defaultBlockedRules.js";
 import { loadProjectPolicy } from "../config.js";
 import { formatTerminalReport } from "../report/formatTerminalReport.js";
 import { verifyReviewApproval } from "../review/verifyReviewApproval.js";
+import { resolveProjectName } from "../review/projectName.js";
+import { createReviewEvidenceHash } from "../review/signedReviewFile.js";
 
 export async function runHalalCheck(appRoot: string, outDir: string): Promise<boolean> {
   const policy = await loadProjectPolicy(appRoot);
@@ -13,7 +15,13 @@ export async function runHalalCheck(appRoot: string, outDir: string): Promise<bo
   let reviewMsg = "";
 
   if (report.status === "review_required") {
-    const checkReview = verifyReviewApproval(appRoot, report.status);
+    // The same two values the build guard passes, computed the same way, so a project the guard accepts is a project
+    // this command accepts. Without them verification refuses with "requires the current project name" and no
+    // approval can ever be honoured from here.
+    const checkReview = verifyReviewApproval(appRoot, report.status, {
+      projectName: resolveProjectName(appRoot, policy),
+      evidenceHash: createReviewEvidenceHash(report),
+    });
     if (checkReview.approved) {
       report.status = "allowed"; // Upgraded since review is approved!
       report.recommendedAction = "Review approval verified. Project build allowed.";

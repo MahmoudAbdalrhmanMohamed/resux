@@ -3884,6 +3884,12 @@ async function handleRequest(
       serveHalalRefusedResponse(response, "html");
       return;
     }
+    // A page nobody scanned is not a page that passed: the response says which it is, so a proxy, a test or an operator
+    // can tell an unchecked page from a cleared one.
+    const halalUnscanned = pageScan.outcome === "unscanned";
+    if (halalUnscanned) {
+      noteHalalUnscanned(requestUrl.pathname);
+    }
 
     if (options.dev && devHalalOverlayScript) {
       html = html.replace("</body>", `<script>${devHalalOverlayScript}</script></body>`);
@@ -3892,6 +3898,7 @@ async function handleRequest(
     if (!response.headersSent) {
       response.writeHead(routeRule?.statusCode ?? 200, {
         "content-type": "text/html; charset=utf-8",
+        ...(halalUnscanned ? { "x-resux-halal": "unscanned" } : {}),
       });
     }
     response.end(html);
@@ -6543,11 +6550,33 @@ async function refuseBlockedServerResult(
     route,
     body: scannable.body,
   });
+  if (verdict.outcome === "unscanned") {
+    noteHalalUnscanned(route);
+    if (!response.headersSent && !response.writableEnded) {
+      response.setHeader("x-resux-halal", "unscanned");
+    }
+    return false;
+  }
   if (verdict.outcome !== "refuse") {
     return false;
   }
   serveHalalRefusedResponse(response, scannable.kind);
   return true;
+}
+
+// Runtime scanning can be turned off (`halalAI.runtimeScan: false`), and a response that was never scanned used to go out
+// with the same verdict a clean scan produces. The build warns once when the flag is set; this is the runtime half, said
+// once per process rather than once per request.
+let halalUnscannedNoted = false;
+
+function noteHalalUnscanned(route: string): void {
+  if (halalUnscannedNoted) {
+    return;
+  }
+  halalUnscannedNoted = true;
+  console.warn(
+    `[resux-halal] halalAI.runtimeScan is false, so runtime responses are not scanned: ${route} went out unscanned. The responses carry x-resux-halal: unscanned instead of a clean verdict.`,
+  );
 }
 
 function serveHalalRefusedResponse(response: ServerResponse, kind: HalalResponseBodyKind): void {

@@ -17,7 +17,9 @@ afterEach(async () => {
 const guardFile = (root: string): string => path.join(root, ".resux-nitro", "plugins", "resux-halal-guard.ts");
 
 // A read-only file stops a write for an unprivileged user only. As root the old code would pass this test, which would
-// make it prove nothing, so the case is skipped rather than silently green.
+// make it prove nothing, so the case is skipped rather than silently green. Windows does stop the write here: chmod
+// 0444 sets the read-only attribute on the file itself, and opening a read-only file for writing fails, so this case is
+// real on every platform and is not guarded on win32.
 const runningAsRoot = typeof process.getuid === "function" && process.getuid() === 0;
 
 describe("cli framework-owned files on a read-only app", () => {

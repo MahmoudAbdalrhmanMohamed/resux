@@ -33,8 +33,8 @@ function makeFixture(options: { files?: string[]; expected?: number; failOn?: st
     writeFileSync(full, "// placeholder\n");
   }
   // A fake vitest: it prints the per-file lines the script tallies, and can be told to fail. It is a JavaScript entry
-  // point run through node rather than a `#!/bin/sh` script named `npx`, because Windows cannot spawn either a shell
-  // script or a bare `npx` without a shell, and the run then records "exit=null" for every chunk instead of a result.
+  // point run through node rather than a shell script named `npx`, because Windows cannot spawn either a shell script
+  // or a bare `npx` without a shell, and the run then records "exit=null" for every chunk instead of a result.
   const fakeVitest = path.join(bin, "fake-vitest.mjs");
   writeFileSync(
     fakeVitest,

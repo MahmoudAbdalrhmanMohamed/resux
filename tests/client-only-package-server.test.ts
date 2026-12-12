@@ -110,7 +110,8 @@ describe("packages.clientOnly with a static import", () => {
   it("warns once about the static import, naming the file and useClientPackage", () => {
     const hits = buildWarnings.filter((line) => line.includes("packages.clientOnly"));
     expect(hits).toHaveLength(1);
-    expect(hits[0]).toContain("pages/index.vue");
+    // The message names the file with the platform's separator, so compare on one separator for both.
+    expect(hits[0].replaceAll("\\", "/")).toContain("pages/index.vue");
     expect(hits[0]).toContain("useClientPackage");
   });
 

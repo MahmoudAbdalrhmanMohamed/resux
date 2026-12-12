@@ -42,6 +42,20 @@ describe("v-model on a ref returned by a composable", () => {
     expect(source).not.toContain("isRef(editing)");
   });
 
+  it("reads a classified ref's value on the checkbox path, so an array model stays an array", () => {
+    const source = compile('<input type="checkbox" v-model="tags" value="a" />', "const tags = ref([]);");
+    // Reading the raw name here made `Array.isArray(tags)` false for a ref, so the handler took the boolean branch and
+    // wrote `tags.value = true`, wiping the array.
+    expect(source).toContain("const __rx_model = tags.value;");
+    expect(source).toContain("Array.isArray(tags.value)");
+    expect(source).not.toContain("Array.isArray(tags)");
+  });
+
+  it("reads a classified ref's value on the radio path", () => {
+    const source = compile('<input type="radio" v-model="choice" value="a" />', "const choice = ref('');");
+    expect(source).toContain("(String(choice.value) === String(\"a\"))");
+  });
+
   it("refuses a template-local model rather than guessing, as it did before", () => {
     expect(() => compile('<input v-for="item in items" :key="item" v-model="item" />', "const items = ['a'];"))
       .toThrow(/v-model cannot assign through template-local binding "item"/);

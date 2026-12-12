@@ -334,7 +334,7 @@ Minor release. The first click a visitor makes now patches, a type used in a tem
 - compiler: infer template ref bindings through a composable variable (#362)
 - compiler: bind defineModel to the template ref of the same name (#361)
 - config: treat router as a recognised config key (#359)
-- compiler: refuse <KeepAlive> and <Suspense> at compile time (#357)
+- compiler: refuse `<KeepAlive>` and `<Suspense>` at compile time (#357)
 
 ### Changed
 

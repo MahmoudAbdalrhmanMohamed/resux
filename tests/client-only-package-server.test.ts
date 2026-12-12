@@ -18,6 +18,7 @@ afterAll(async () => {
 let origin = "";
 let root = "";
 const serverLog: string[] = [];
+const buildWarnings: string[] = [];
 
 async function walk(dir: string): Promise<string[]> {
   const out: string[] = [];
@@ -47,7 +48,20 @@ beforeAll(async () => {
     path.join(root, "pages", "index.vue"),
     `<script setup>\nimport widget, { version } from 'rx-needs-window';\nconst shown = version;\n</script>\n<template><main><p id="v">lib version {{ shown }}</p></main></template>`,
   );
-  await buildProject(root);
+  await mkdir(path.join(root, "components"), { recursive: true });
+  await writeFile(
+    path.join(root, "components", "Lazy.vue"),
+    `<script setup>\nconst lib = useClientPackage('rx-needs-window');\n</script>\n<template><span>lazy</span></template>`,
+  );
+  const origWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    buildWarnings.push(args.map(String).join(" "));
+  };
+  try {
+    await buildProject(root);
+  } finally {
+    console.warn = origWarn;
+  }
   const nodeHandler = createResuxNodeHandler({ appRoot: root });
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
     nodeHandler(request, response);
@@ -91,5 +105,16 @@ describe("packages.clientOnly with a static import", () => {
     const files = (await walk(path.join(root, ".resux", "client"))).filter((file) => file.endsWith(".mjs"));
     const sources = await Promise.all(files.map((file) => readFile(file, "utf8")));
     expect(sources.some((source) => source.includes("innerWidth"))).toBe(true);
+  });
+
+  it("warns once about the static import, naming the file and useClientPackage", () => {
+    const hits = buildWarnings.filter((line) => line.includes("packages.clientOnly"));
+    expect(hits).toHaveLength(1);
+    expect(hits[0]).toContain("pages/index.vue");
+    expect(hits[0]).toContain("useClientPackage");
+  });
+
+  it("stays silent for a component that reads the package with useClientPackage", () => {
+    expect(buildWarnings.some((line) => line.includes("Lazy.vue"))).toBe(false);
   });
 });

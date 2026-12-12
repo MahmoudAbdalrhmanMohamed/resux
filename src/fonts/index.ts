@@ -1,3 +1,4 @@
+import { compareCodeUnits } from "../core/text.js";
 import { defineResuxModule } from "../kit/index.js";
 import {
   createProviderResolver,
@@ -213,12 +214,6 @@ function readWeightRange(value: string): { start: number; end: number } {
   const start = Number(separator < 0 ? value : value.slice(0, separator));
   const end = separator < 0 ? start : Number(value.slice(separator + 2));
   return { start, end };
-}
-
-function compareCodeUnits(left: string, right: string): number {
-  if (left < right) return -1;
-  if (left > right) return 1;
-  return 0;
 }
 
 function normalizeDisplay(value: unknown): ResuxFontDisplay {

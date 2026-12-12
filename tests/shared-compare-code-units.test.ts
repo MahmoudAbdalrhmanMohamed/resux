@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { compareCodeUnits } from "../dist/core/text.js";
 
@@ -11,6 +11,24 @@ import { compareCodeUnits } from "../dist/core/text.js";
  * This test holds two things the type checker cannot: that the ordering is byte-for-byte what the old copies produced,
  * and that the two call sites no longer declare a copy of their own.
  */
+
+/**
+ * Every TypeScript file under `src/`, as `[relativePath, text]`. The sweep is the point of the case below: a list of
+ * modules to check is a list somebody has to remember to extend, and the copy that went unnoticed was in the one module
+ * nobody thought to name.
+ */
+function readSources(directory = new URL("../src/", import.meta.url)): Array<[string, string]> {
+  const entries: Array<[string, string]> = [];
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const url = new URL(`${entry.name}${entry.isDirectory() ? "/" : ""}`, directory);
+    if (entry.isDirectory()) {
+      entries.push(...readSources(url));
+    } else if (entry.name.endsWith(".ts")) {
+      entries.push([url.pathname.slice(url.pathname.indexOf("/src/") + 1), readFileSync(url, "utf8")]);
+    }
+  }
+  return entries;
+}
 
 describe("compareCodeUnits", () => {
   it("orders by UTF-16 code unit, not by locale", () => {
@@ -44,15 +62,31 @@ describe("compareCodeUnits", () => {
     ]);
   });
 
-  it("is what both scanner modules call, and neither declares its own", () => {
+  it("is the only comparator in the tree, apart from the client runtime's own copy", () => {
+    // Swept rather than named: the two halal modules were checked by name, which is how the copy in src/fonts/index.ts
+    // went unnoticed while this test stayed green. A source-text sweep catches the next declaration wherever it lands.
+    const declarations = readSources().filter(([, source]) => source.includes("function compareCodeUnits("));
+    expect(declarations.map(([file]) => file)).toEqual([
+      "src/core/text.ts",
+      // The one justified copy: the client runtime is a second hand-written source that ships to the browser and cannot
+      // import a Node-side module, so it carries its own comparator and its own tests.
+      "src/runtime/client-source/part-02.ts",
+    ]);
+  });
+
+  it("is what the scanner, the serializer and the fonts module import", () => {
     const callSites = [
-      new URL("../src/halal-core/scanner/scanContent.ts", import.meta.url),
-      new URL("../src/halal-core/runtime/serializeRuntimeContent.ts", import.meta.url),
-    ];
-    for (const url of callSites) {
-      const source = readFileSync(url, "utf8");
-      expect(source).toContain('import { compareCodeUnits } from "../../core/text.js";');
-      expect(source).not.toContain("function compareCodeUnits(");
+      ["src/halal-core/scanner/scanContent.ts", "../../core/text.js"],
+      ["src/halal-core/runtime/serializeRuntimeContent.ts", "../../core/text.js"],
+      ["src/fonts/index.ts", "../core/text.js"],
+    ] as const;
+    for (const [file, specifier] of callSites) {
+      const source = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+      expect(source, file).toContain(`import { compareCodeUnits } from "${specifier}";`);
+      expect(source, file).not.toContain("function compareCodeUnits(");
+      // No input reaches the tiebreak differently under a locale comparator, so text is the only place this can be held:
+      // swapping the shared comparator for `localeCompare` at one of these sites leaves every behavioural test green.
+      expect(source, file).not.toContain("localeCompare");
     }
   });
 });

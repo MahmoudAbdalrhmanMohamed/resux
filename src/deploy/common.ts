@@ -219,9 +219,18 @@ export function buildOutputDir(appRoot: string, outDir?: string): string {
   return outDir ?? path.join(appRoot, ".resux");
 }
 
+/**
+ * A project-relative path with forward slashes, so a message reads the same on every platform. Windows writes these
+ * with backslashes, and a user comparing the message with the docs or with a build log should not see a different
+ * separator for the same directory.
+ */
+export function projectRelativePath(appRoot: string, target: string): string {
+  return path.relative(appRoot, target).split(path.sep).join("/") || target;
+}
+
 /** Names the directory that was searched, so a project with a custom buildDir is not told about ".resux". */
 export function missingBuildOutputMessage(appRoot: string, searched: string, part: string): string {
-  return `Resux deployment is missing the build's ${part} output (looked in ${path.relative(appRoot, searched) || searched}). `
+  return `Resux deployment is missing the build's ${part} output (looked in ${projectRelativePath(appRoot, searched)}). `
     + "Run `resux build` and retry; if you set buildDir, build with the same setting.";
 }
 

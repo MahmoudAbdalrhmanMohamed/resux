@@ -1,6 +1,6 @@
 import { cp, mkdir } from "node:fs/promises";
 import path from "node:path";
-import { buildOutputDir, pathExists } from "./common.js";
+import { buildOutputDir, pathExists, projectRelativePath } from "./common.js";
 
 const REPORT_FILENAME = "halal-report.json";
 
@@ -16,7 +16,7 @@ export async function ensureResuxProductionReport(
   const source = path.join(buildOutputDir(appRoot, outDir), REPORT_FILENAME);
   if (!(await pathExists(source))) {
     throw new Error(
-      `Resux deployment is missing ${path.relative(appRoot, source) || source}. Run \`resux build\` with RESUX_HALAL_REPORT_SIGNING_SECRET configured and retry.`,
+      `Resux deployment is missing ${projectRelativePath(appRoot, source)}. Run \`resux build\` with RESUX_HALAL_REPORT_SIGNING_SECRET configured and retry.`,
     );
   }
 

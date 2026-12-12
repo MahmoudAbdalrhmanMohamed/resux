@@ -1,3 +1,4 @@
+import { resuxDocsUrl } from "../docs-links.js";
 import { scanProject } from "./scanner/scanProject.js";
 import { scanBuiltOutputParts, withBuiltOutputReviewPolicy } from "./scanner/scanBuiltOutput.js";
 import { scanDomains } from "./scanner/scanDomains.js";
@@ -115,7 +116,7 @@ export async function enforceBuildGuard(
   if (!signingSecret) {
     if (requireAuthenticated) {
       console.error(
-        "[resux-halal-core] Build failed: RESUX_HALAL_REPORT_SIGNING_SECRET must be configured with at least 32 characters when Halal report authentication is enabled (policy.halalAI.requireAuthenticated = true). Configure it in your .env or environment variables. See https://resux.dev/getting-started for details."
+        `[resux-halal-core] Build failed: RESUX_HALAL_REPORT_SIGNING_SECRET must be configured with at least 32 characters when Halal report authentication is enabled (policy.halalAI.requireAuthenticated = true). Configure it in your .env or environment variables. See ${resuxDocsUrl("/guide/getting-started")} for details.`
       );
       process.exit(1);
     }

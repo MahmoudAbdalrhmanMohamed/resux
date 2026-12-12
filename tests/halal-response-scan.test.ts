@@ -81,7 +81,8 @@ describe("halal response scanner unit behavior", () => {
   it("does not evaluate anything when scanning is disabled", async () => {
     const scanner = createHalalResponseScanner({ appRoot: os.tmpdir(), policy: {}, enabled: false });
     const verdict = await scanner.scanResponse({ kind: "json", route: "/api/deals", body: '{"offer":"online casino jackpot"}' });
-    expect(verdict.outcome).toBe("allow");
+    // Not "allow": nothing was evaluated, so the response is unscanned rather than cleared.
+    expect(verdict.outcome).toBe("unscanned");
     expect(verdict.decision).toBeNull();
     expect(scanner.cacheSize()).toBe(0);
   });
@@ -93,7 +94,8 @@ describe("halal response scanner unit behavior", () => {
     });
     expect(await scanner.isEnabled()).toBe(false);
     const verdict = await scanner.scanResponse({ kind: "json", route: "/api/deals", body: '{"offer":"online casino jackpot"}' });
-    expect(verdict.outcome).toBe("allow");
+    // The flag may stay, but it cannot turn the layer off and hand back a clean verdict: this response was never read.
+    expect(verdict.outcome).toBe("unscanned");
     expect(verdict.decision).toBeNull();
   });
 

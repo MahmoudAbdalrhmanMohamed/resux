@@ -4,6 +4,12 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [Unreleased]
+
+### Changed
+
+- halal: `halalAI.runtimeScan: false` no longer produces a clean verdict. A response that was never scanned came back with the same `allow` verdict a scanned clean response gets, so nothing downstream could tell the two apart and the flag worked as a bypass. The scanner now reports `unscanned` for it, the build warns once naming what is no longer checked (rendered pages and server handler results, so a database row, an API payload or a query string echoed into a page), and a response that goes out unscanned carries `x-resux-halal: unscanned` rather than nothing. The flag itself stays, because running the scan in front of the server is a legitimate arrangement; it just cannot be quiet about it.
+
 ## [1.11.0] - 2026-12-12
 
 ### Added

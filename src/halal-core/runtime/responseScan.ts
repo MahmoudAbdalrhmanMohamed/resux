@@ -20,8 +20,13 @@ import type { HalalRuntimeDecision } from "./types.js";
 export type HalalResponseBodyKind = "html" | "json" | "text";
 
 export interface HalalResponseScanVerdict {
-  outcome: "allow" | "warn" | "refuse";
-  /** Null when scanning is disabled and nothing was evaluated. */
+  /**
+   * `unscanned` is not a pass: it means nothing was evaluated, because runtime scanning is turned off for this project
+   * (`halalAI.runtimeScan: false`). A response nobody scanned is not a halal response, and a caller that treats it as
+   * `allow` is the thing that makes the flag a bypass.
+   */
+  outcome: "allow" | "warn" | "refuse" | "unscanned";
+  /** Null when nothing was evaluated, which is also why the outcome is `unscanned`. */
   decision: HalalRuntimeDecision | null;
   cached: boolean;
   durationMs: number;
@@ -65,7 +70,9 @@ const DEFAULT_MAX_CONTENT_CHARACTERS = 500_000;
 
 function verdictFor(decision: HalalRuntimeDecision | null, cached: boolean, durationMs: number): HalalResponseScanVerdict {
   if (!decision) {
-    return { outcome: "allow", decision, cached, durationMs };
+    // Nothing was evaluated. Reporting that as `allow` was the flag turning itself into a bypass: the response went out
+    // with the same verdict a scanned clean response gets, so nothing downstream could tell the two apart.
+    return { outcome: "unscanned", decision, cached, durationMs };
   }
   const outcome =
     decision.status === "blocked" || decision.status === "review_required"

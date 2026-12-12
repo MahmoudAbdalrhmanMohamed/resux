@@ -72,6 +72,18 @@ const FORBIDDEN_FIELDS = [
   "halalGuard",
 ];
 
+let warnedRuntimeScanDisabled = false;
+
+function warnRuntimeScanDisabled(): void {
+  if (warnedRuntimeScanDisabled) {
+    return;
+  }
+  warnedRuntimeScanDisabled = true;
+  console.warn(
+    "[resux-halal] Warning: halalAI.runtimeScan is false, so rendered pages and server handler results are not scanned at runtime. The build-time scan of your source still runs, but a database row, an API payload or a query string echoed into a page is not checked, and those responses go out marked unscanned rather than cleared. Remove the flag to scan them, or run the scan in front of this server.",
+  );
+}
+
 export function validatePolicyConfig(config: Record<string, any>): ResuxHalalPolicy {
   if (!config) {
     return {};
@@ -94,6 +106,11 @@ export function validatePolicyConfig(config: Record<string, any>): ResuxHalalPol
   }
 
   if (config.halalAI) {
+    if (config.halalAI.runtimeScan === false) {
+      // The flag is allowed, because a project may run the scan somewhere else, but it cannot be quiet: turning it off
+      // means responses leave this server unscanned, and the build is where that has to be visible.
+      warnRuntimeScanDisabled();
+    }
     if (config.halalAI.enabled === false) {
       throw new Error(
         `[resux-halal-core] Invalid configuration: "halalAI.enabled" cannot be set to false. You are not permitted to disable, bypass, or weaken the core safety and halal guidelines of ResuxJS.`

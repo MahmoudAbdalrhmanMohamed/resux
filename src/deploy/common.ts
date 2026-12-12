@@ -214,19 +214,29 @@ export function detectDeployProviderFromEnv(env: NodeJS.ProcessEnv): string | nu
   return null;
 }
 
+/** The directory the build wrote to: the configured buildDir when the caller knows it, ".resux" otherwise. */
+export function buildOutputDir(appRoot: string, outDir?: string): string {
+  return outDir ?? path.join(appRoot, ".resux");
+}
+
+/** Names the directory that was searched, so a project with a custom buildDir is not told about ".resux". */
+export function missingBuildOutputMessage(appRoot: string, searched: string, part: string): string {
+  return `Resux deployment is missing the build's ${part} output (looked in ${path.relative(appRoot, searched) || searched}). `
+    + "Run `resux build` and retry; if you set buildDir, build with the same setting.";
+}
+
 export async function ensureResuxClientAssets(
   appRoot: string,
   targets: AssetCopyTarget[],
+  outDir?: string,
 ): Promise<void> {
   if (!targets.length) {
     return;
   }
 
-  const source = path.join(appRoot, ".resux", "client");
+  const source = path.join(buildOutputDir(appRoot, outDir), "client");
   if (!(await pathExists(source))) {
-    throw new Error(
-      "Resux deployment is missing .resux/client output. Run `resux build` and retry.",
-    );
+    throw new Error(missingBuildOutputMessage(appRoot, source, "client"));
   }
 
   for (const { root, target } of targets) {
@@ -244,16 +254,15 @@ export async function ensureResuxClientAssets(
 export async function ensureResuxServerPayload(
   appRoot: string,
   targets: string[],
+  outDir?: string,
 ): Promise<void> {
   if (!targets.length) {
     return;
   }
 
-  const source = path.join(appRoot, ".resux", "server");
+  const source = path.join(buildOutputDir(appRoot, outDir), "server");
   if (!(await pathExists(source))) {
-    throw new Error(
-      "Resux deployment is missing .resux/server output. Run `resux build` and retry.",
-    );
+    throw new Error(missingBuildOutputMessage(appRoot, source, "server"));
   }
 
   for (const target of targets) {
@@ -267,15 +276,15 @@ export async function ensureResuxServerPayload(
 
 export async function assertResuxServerManifest(
   appRoot: string,
+  outDir?: string,
 ): Promise<void> {
-  const serverRoot = path.join(appRoot, ".resux", "server");
+  const buildRoot = buildOutputDir(appRoot, outDir);
+  const serverRoot = path.join(buildRoot, "server");
   if (!(await pathExists(serverRoot))) {
-    throw new Error(
-      "Resux deployment is missing .resux/server output. Run `resux build` and retry.",
-    );
+    throw new Error(missingBuildOutputMessage(appRoot, serverRoot, "server"));
   }
 
-  const manifestJsonPath = path.join(appRoot, ".resux", "manifest.json");
+  const manifestJsonPath = path.join(buildRoot, "manifest.json");
   const configPath = path.join(serverRoot, "config.mjs");
   if (!(await pathExists(manifestJsonPath)) && !(await pathExists(configPath))) {
     throw new Error(

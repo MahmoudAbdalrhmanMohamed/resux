@@ -1,21 +1,22 @@
 import { cp, mkdir } from "node:fs/promises";
 import path from "node:path";
-import { pathExists } from "./common.js";
+import { buildOutputDir, pathExists } from "./common.js";
 
 const REPORT_FILENAME = "halal-report.json";
 
 export async function ensureResuxProductionReport(
   appRoot: string,
   runtimeRoots: string[],
+  outDir?: string,
 ): Promise<void> {
   if (!runtimeRoots.length) {
     return;
   }
 
-  const source = path.join(appRoot, ".resux", REPORT_FILENAME);
+  const source = path.join(buildOutputDir(appRoot, outDir), REPORT_FILENAME);
   if (!(await pathExists(source))) {
     throw new Error(
-      "Resux deployment is missing .resux/halal-report.json. Run `resux build` with RESUX_HALAL_REPORT_SIGNING_SECRET configured and retry.",
+      `Resux deployment is missing ${path.relative(appRoot, source) || source}. Run \`resux build\` with RESUX_HALAL_REPORT_SIGNING_SECRET configured and retry.`,
     );
   }
 

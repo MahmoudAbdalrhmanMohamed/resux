@@ -196,7 +196,7 @@ async function postBuild(context: DeployBuildContext): Promise<void> {
       root: path.join(context.appRoot, ".vercel", "output"),
       target: path.join(context.appRoot, ".vercel", "output", "static", "__resux"),
     },
-  ]);
+  ], context.outDir);
   await assertRuntimeClientAsset(path.join(context.appRoot, ".vercel", "output", "static"));
 
   const appAssetsDir = path.join(context.appRoot, "assets");
@@ -226,6 +226,7 @@ async function postBuild(context: DeployBuildContext): Promise<void> {
   await ensureResuxServerPayload(
     context.appRoot,
     functionRoots.map((root) => path.join(root, ".resux", "server")),
+    context.outDir,
   );
   await ensureResuxClientAssets(
     context.appRoot,
@@ -233,12 +234,13 @@ async function postBuild(context: DeployBuildContext): Promise<void> {
       root,
       target: path.join(root, ".resux", "client"),
     })),
+    context.outDir,
   );
-  await ensureResuxProductionReport(context.appRoot, functionRoots);
+  await ensureResuxProductionReport(context.appRoot, functionRoots, context.outDir);
   await ensureResuxFrameworkRuntime(context.appRoot, functionRoots);
   await ensureServerRuntimeDependencyTrees(
     context.appRoot,
-    path.join(context.appRoot, ".resux", "server"),
+    path.join(context.outDir, "server"),
     functionRoots,
     "Resux Vercel",
   );

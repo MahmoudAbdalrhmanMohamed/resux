@@ -76,12 +76,31 @@ export function withoutGeneratedNames(text: string): string {
   return out;
 }
 
-// What the framework itself emits into the public folder: the hashed client runtime entry and its chunks. Everything
-// else under `__resux/` is the project's - module plugin files, island CSS - and is scanned as app code.
-const FRAMEWORK_GENERATED_ASSET = /(^|\/)public\/__resux\/(runtime-client-[^/]*\.mjs|runtime\/)/;
+// What the framework itself emits into the public folder: the hashed client runtime entry and its chunks. A real build
+// writes them one directory down - `public/__resux/chunks/runtime-client-<hash>.mjs` and
+// `public/__resux/runtime/runtime-client.<hash>.mjs` - so the check is on the shape of the path below `__resux/`, not
+// on one fixed prefix. Everything else there - module plugin files, island CSS - is the project's and is app code.
+const FRAMEWORK_ASSET_ROOT = "public/__resux/";
 
 export function isFrameworkGeneratedAsset(relativePath: string): boolean {
-  return FRAMEWORK_GENERATED_ASSET.test(relativePath.replace(/\\/g, "/"));
+  const normalized = relativePath.replace(/\\/g, "/");
+  const index = normalized.indexOf(FRAMEWORK_ASSET_ROOT);
+  if (index === -1) {
+    return false;
+  }
+  const rest = normalized.slice(index + FRAMEWORK_ASSET_ROOT.length);
+  const name = rest.slice(rest.lastIndexOf("/") + 1);
+  // The hashed entry, at any depth below `__resux/`.
+  if (/^runtime-client[-.]/.test(name)) {
+    return true;
+  }
+  // Its chunks, which the bundler writes into `runtime/`.
+  return /(^|\/)runtime\//.test(rest);
+}
+
+/** Drops findings the framework's own generated files produced: they are not app code, and no review can answer them. */
+export function withoutFrameworkGeneratedFindings<T extends { file: string }>(findings: readonly T[]): T[] {
+  return findings.filter((finding) => !isFrameworkGeneratedAsset(finding.file));
 }
 
 export interface BuiltOutputScan {
@@ -176,7 +195,7 @@ export function scanBuiltOutputParts(appRoot: string, outDir?: string): BuiltOut
   // answered by a review of the project's content, and the user has no way to fix it. The keyword rules already leave
   // out the framework's own literals; the construct analyzer has to leave out its files, or every app ships a review
   // requirement nobody can satisfy.
-  const appFindings = analyzerFindings.filter((finding) => !isFrameworkGeneratedAsset(finding.file));
+  const appFindings = withoutFrameworkGeneratedFindings(analyzerFindings);
   return { appTexts: all, dependencyTexts, analyzerFindings: appFindings };
 }
 

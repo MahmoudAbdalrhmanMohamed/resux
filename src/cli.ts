@@ -83,7 +83,9 @@ import {
 import {
   getHalalResponseScanner,
   type HalalResponseBodyKind,
+  type HalalResponseScanVerdict,
 } from "./halal-core/runtime/responseScan.js";
+import { formatHalalRefusal } from "./halal-core/runtime/refusal.js";
 
 /**
  * Code-unit order, written out instead of left implicit. The default array sort compares strings by code unit too, so
@@ -3881,7 +3883,7 @@ async function handleRequest(
       body: html,
     });
     if (pageScan.outcome === "refuse") {
-      serveHalalRefusedResponse(response, "html");
+      serveHalalRefusedResponse(response, "html", pageScan);
       return;
     }
 
@@ -6461,7 +6463,7 @@ async function serveServerHandler(
         body: rawBody,
       });
       if (bodyScan.outcome === "refuse") {
-        serveHalalRefusedResponse(response, "text");
+        serveHalalRefusedResponse(response, "text", bodyScan);
         return true;
       }
     }
@@ -6546,35 +6548,23 @@ async function refuseBlockedServerResult(
   if (verdict.outcome !== "refuse") {
     return false;
   }
-  serveHalalRefusedResponse(response, scannable.kind);
+  serveHalalRefusedResponse(response, scannable.kind, verdict);
   return true;
 }
 
-function serveHalalRefusedResponse(response: ServerResponse, kind: HalalResponseBodyKind): void {
+function serveHalalRefusedResponse(
+  response: ServerResponse,
+  kind: HalalResponseBodyKind,
+  verdict: HalalResponseScanVerdict,
+): void {
   if (response.headersSent || response.writableEnded) {
     return;
   }
-  const baseHeaders = { "cache-control": "no-store" };
-  if (kind === "html") {
-    response.writeHead(451, { ...baseHeaders, "content-type": "text/html; charset=utf-8" });
-    response.end(
-      "<!doctype html><html><head><meta charset=\"utf-8\"><title>Content unavailable</title></head>" +
-      "<body><main><h1>Content unavailable</h1>" +
-      "<p>This response was withheld because it did not pass the Resux halal compliance check.</p>" +
-      "</main></body></html>",
-    );
-    return;
-  }
-  if (kind === "json") {
-    response.writeHead(451, { ...baseHeaders, "content-type": "application/json; charset=utf-8" });
-    response.end(JSON.stringify({
-      error: "content_withheld",
-      message: "This response was withheld because it did not pass the Resux halal compliance check.",
-    }));
-    return;
-  }
-  response.writeHead(451, { ...baseHeaders, "content-type": "text/plain; charset=utf-8" });
-  response.end("Content unavailable: withheld by the Resux halal compliance check.");
+  // The verdict says why the response was withheld, so the 451 can too: a body over the scan limit was never judged,
+  // and saying it failed the halal check would accuse content nobody looked at.
+  const formatted = formatHalalRefusal(kind, verdict.refusal);
+  response.writeHead(451, { "cache-control": "no-store", "content-type": formatted.contentType });
+  response.end(formatted.body);
 }
 
 function createServerEvent(

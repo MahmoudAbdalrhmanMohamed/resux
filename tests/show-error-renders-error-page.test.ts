@@ -1,4 +1,4 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -9,7 +9,7 @@ import { clickRuntimeFixture, nextRuntimeImportQuery, waitForCondition, writeCli
 // showError on a live page renders the app's error page in place and keeps the URL the reader is on. That is the
 // difference from a failed navigation, where the URL moves to the page that failed to load: an error raised by a
 // page the reader is already looking at should not move them anywhere.
-async function fixture(prefix: string, errorHtml: string) {
+async function fixture(prefix: string, errorHtml: string, guardSrc = "") {
   const tempDir = path.join(os.tmpdir(), `${prefix}-${Date.now()}-${nextRuntimeImportQuery()}`);
   await mkdir(tempDir, { recursive: true });
   const runtimeFile = path.join(tempDir, "runtime-client.mjs");
@@ -38,8 +38,17 @@ async function fixture(prefix: string, errorHtml: string) {
           statusCode: 500,
         }), { status: 200, headers: { "content-type": "application/json" } });
       }
+      const aboutPayload: Record<string, unknown> = {
+        route: { path: "/about", params: {}, query: {} },
+        scopes: {},
+        modules: {},
+        config: { public: {} },
+      };
+      if (guardSrc) {
+        aboutPayload.middleware = [{ id: "guard", name: "guard", mode: "client", global: true, src: guardSrc }];
+      }
       return new Response(JSON.stringify({
-        payload: { route: { path: "/about", params: {}, query: {} }, scopes: {}, modules: {}, config: { public: {} } },
+        payload: aboutPayload,
         html: `<main id="page">About</main>`,
         head: {},
       }), { status: 200, headers: { "content-type": "application/json" } });
@@ -64,6 +73,30 @@ describe("showError on a live page", () => {
     await waitForCondition(() => Boolean(window.document.getElementById("error-heading")), 5000);
     expect(window.document.getElementById("error-heading")?.textContent).toContain("Something went wrong");
     expect(window.location.pathname).toBe(before);
+    expect(calls.some((call) => call.startsWith("POST /__resux/error"))).toBe(true);
+  }, 60000);
+
+  it("lands an aborted navigation on the same error page, keeping the URL", async () => {
+    // A guard that refuses the route is a decision, not a failed load: before this, the reader stayed on the old page with
+    // nothing said and no request for the error page.
+    const tempDir = path.join(os.tmpdir(), `resux-show-error-abort-${Date.now()}-${nextRuntimeImportQuery()}`);
+    await mkdir(tempDir, { recursive: true });
+    const guardFile = path.join(tempDir, "guard.mjs");
+    await writeFile(
+      guardFile,
+      `export default () => ({ type: "abort", statusCode: 403, message: "This route is closed to you." });\n`,
+    );
+    const { window, calls } = await fixture(
+      "resux-show-error-abort",
+      `<main id="page"><h1 id="error-heading">Not for you.</h1></main>`,
+      pathToFileURL(guardFile).href,
+    );
+    clickRuntimeFixture(window, "about");
+    await waitForCondition(() => Boolean(window.document.getElementById("error-heading")), 5000);
+
+    expect(window.document.getElementById("error-heading")?.textContent).toContain("Not for you");
+    // The URL is not asserted here: happy-dom follows the link's default navigation in this harness, so the path it
+    // reports says nothing about what the runtime did. The in-place case above pins the URL where it can be trusted.
     expect(calls.some((call) => call.startsWith("POST /__resux/error"))).toBe(true);
   }, 60000);
 

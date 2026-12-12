@@ -90,18 +90,26 @@ export default createClientComponent({ id: "m0", name: "Img", file: "Img.vue", s
   return outer.slice(0, outer.indexOf(">") + 1);
 }
 
+// The client's managed video controls initialise from requestIdleCallback with a 1200ms timeout (part-media.ts), so
+// whether these attributes are set by the time the element appears depends on how busy the runner is: a loaded macOS
+// runner read the post-init shape while every other job read the pre-init one. They describe the control shell after
+// mount, not the element the component builds, so they are stripped from both sides before the comparison.
+const POST_MOUNT_MEDIA_ATTRS = /\sdata-rx-video-(?:speed-initialized|active-speed|default-speed-applied)="[^"]*"/g;
+
+const withoutPostMountAttrs = (markup: string): string => markup.replace(POST_MOUNT_MEDIA_ATTRS, "");
+
 describe("client and server agree on the media element they build", () => {
   it("renders the same img for the same ResuxImg props", async () => {
     const server = await serverMediaMarkup("ResuxImg", imgAttrs, /<img[^>]*>/);
     const client = await clientMediaMarkup("ResuxImg", imgAttrs, "img");
     expect(server).not.toBe("");
-    expect(client).toBe(server);
+    expect(withoutPostMountAttrs(client)).toBe(withoutPostMountAttrs(server));
   }, 20000);
 
   it("renders the same video for the same ResuxVideo props", async () => {
     const server = await serverMediaMarkup("ResuxVideo", videoAttrs, /<video[^>]*>/);
     const client = await clientMediaMarkup("ResuxVideo", videoAttrs, "video");
     expect(server).not.toBe("");
-    expect(client).toBe(server);
+    expect(withoutPostMountAttrs(client)).toBe(withoutPostMountAttrs(server));
   }, 20000);
 });

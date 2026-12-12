@@ -13,6 +13,7 @@
 import path from "node:path";
 import { componentFixtureFiles } from "./browser-fixtures.mjs";
 import { startBrowserApp } from "./browser-harness.mjs";
+import { progressAnnouncementFailure } from "./indicator-progress.mjs";
 
 const only = process.argv.indexOf("--only");
 const filter = only === -1 ? "" : (process.argv[only + 1] ?? "");
@@ -757,29 +758,46 @@ function checks() {
       run: async (page) => {
         await page.goto(url("/bc-plain"));
         await page.waitForSelector("#to-slow-indicator");
+        // Sample the announcement for as long as the page is navigating, tagging every sample with the transition it
+        // belongs to. Reading once, sleeping and reading again compares across transitions: the bar reaches 100 as one
+        // completes and the next starts at 22, which is correct and read as backwards about one run in four.
+        await page.evaluate(() => {
+          const root = document.getElementById("__resux");
+          const state = { transition: 0, current: 0, samples: [] };
+          globalThis.__rxProgress = state;
+          const read = () => {
+            const bar = document.querySelector("[data-rx-loading-indicator] [role='progressbar']");
+            if (!bar) return null;
+            return { value: Number(bar.getAttribute("aria-valuenow")), text: bar.getAttribute("aria-valuetext") ?? "" };
+          };
+          const sample = () => {
+            const now = read();
+            if (!now) return;
+            const pending = root.hasAttribute("data-route-transition");
+            if (pending && state.current === 0) state.current = state.transition += 1;
+            if (state.current === 0) return;
+            state.samples.push({ transition: state.current, value: now.value, text: now.text, pending });
+            if (!pending) state.current = 0;
+          };
+          globalThis.__rxProgressTimer = setInterval(sample, 20);
+          sample();
+        });
         await clientNavigation(page, "#to-slow-indicator");
         await step("the indicator reports progress while the transition runs", () =>
-          page.waitForFunction(() => {
-            const bar = document.querySelector("[data-rx-loading-indicator] [role='progressbar']");
-            if (!bar) return false;
-            const value = Number(bar.getAttribute("aria-valuenow"));
-            const text = bar.getAttribute("aria-valuetext") ?? "";
-            return value > 0 && text !== "" && text !== "Idle";
-          }, null, { timeout: 8000 }));
-        const first = await page.evaluate(() => {
-          const bar = document.querySelector("[data-rx-loading-indicator] [role='progressbar']");
-          return { value: Number(bar.getAttribute("aria-valuenow")), text: bar.getAttribute("aria-valuetext") };
+          page.waitForFunction(() => globalThis.__rxProgress.samples.some((entry) => entry.value > 0), null, { timeout: 8000 }));
+        // Let the transition that is running finish, so a build that announces nothing has had its whole window.
+        await page.waitForFunction(
+          () => !document.getElementById("__resux").hasAttribute("data-route-transition"),
+          null,
+          { timeout: 8000 },
+        ).catch(() => {});
+        const recorded = await page.evaluate(() => {
+          clearInterval(globalThis.__rxProgressTimer);
+          return globalThis.__rxProgress.samples;
         });
-        await sleep(page, 400);
-        const second = await page.evaluate(() => {
-          const bar = document.querySelector("[data-rx-loading-indicator] [role='progressbar']");
-          return { value: Number(bar.getAttribute("aria-valuenow")), text: bar.getAttribute("aria-valuetext") };
-        });
-        assert(second.value >= first.value, `the announced progress went backwards: ${first.value} then ${second.value}`);
-        assert(
-          second.value > first.value || second.text !== first.text,
-          `the announcement never changed: aria-valuenow ${first.value} and aria-valuetext "${first.text}" both stayed put`,
-        );
+        assert(recorded.length > 0, "the indicator never appeared during the transition, so nothing was announced");
+        const failure = progressAnnouncementFailure(recorded);
+        assert(failure === null, failure ?? "");
       },
     },
     {

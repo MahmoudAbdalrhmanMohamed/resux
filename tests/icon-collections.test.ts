@@ -88,3 +88,49 @@ describe("bundleConfiguredCollectionIcons", () => {
     expect(fetched).toEqual([]);
   });
 });
+
+describe("bundleConfiguredCollectionIcons with the aliases option", () => {
+  const roots: string[] = [];
+  afterAll(async () => {
+    await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
+  });
+
+  async function app(source: string): Promise<string> {
+    const root = await mkdtemp(path.join(tmpdir(), "resux-icon-alias-"));
+    roots.push(root);
+    await mkdir(path.join(root, "pages"), { recursive: true });
+    await writeFile(path.join(root, "pages", "index.vue"), source);
+    return root;
+  }
+
+  it("fetches the name an alias points at and registers the icon under the alias", async () => {
+    const root = await app('<template><Icon name="zzalias" /></template>');
+    const asked: string[] = [];
+    await bundleConfiguredCollectionIcons(
+      root,
+      { collections: ["zzlucide"], aliases: { zzalias: "zzlucide:check" } } as ResuxIconsConfig,
+      async (name) => {
+        asked.push(name);
+        return name === "zzlucide:check" ? SVG : null;
+      },
+    );
+    expect(asked).toEqual(["zzlucide:check"]);
+    expect(getStaticIcon("zzalias")).toBeTruthy();
+  });
+
+  it("names the alias and its target when the target does not exist", async () => {
+    const root = await app('<template><Icon name="zzbroken" /></template>');
+    const failure = bundleConfiguredCollectionIcons(
+      root,
+      { collections: ["zzlucide"], aliases: { zzbroken: "zzlucide:nope" } } as ResuxIconsConfig,
+      async () => null,
+    );
+    await expect(failure).rejects.toThrow(/nope \(via alias "zzbroken"\)/);
+  });
+
+  it("keeps the plain message for a name written directly", async () => {
+    const root = await app('<template><Icon name="zzlucide:nope2" /></template>');
+    const failure = bundleConfiguredCollectionIcons(root, { collections: ["zzlucide"] } as ResuxIconsConfig, async () => null);
+    await expect(failure).rejects.toThrow(/"zzlucide" \(nope2\)/);
+  });
+});

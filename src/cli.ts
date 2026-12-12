@@ -344,6 +344,13 @@ export function createResuxNodeHandler(options: ResuxNodeHandlerOptions = {}) {
 }
 
 export async function runResuxCli(args: string[]): Promise<void> {
+  // `resux halal --help` used to land in the generic help, which names no halal command at all: the one place a
+  // developer looks for the subcommands was the one place they were missing.
+  if (args[0] === "halal" && args.slice(1).some((arg) => arg === "--help" || arg === "-h")) {
+    printHalalHelp();
+    return;
+  }
+
   const command = readCommand(args);
   const commandArgs = command === args[0] ? args.slice(1) : args;
 
@@ -3601,6 +3608,7 @@ Usage:
   resux inspect [app-root] [target] [options]
   resux check [app-root] [options]
   resux deploy [app-root] [options]
+  resux halal <command> [app-root]
 
 Commands:
   init      Scaffold a new Resux app
@@ -3613,6 +3621,7 @@ Commands:
   inspect   Print build/debug metadata (routes/plugins/enhancements/middleware/imports/components/build/images/server/packages/templates/bundles/seo)
   check     Validate a Resux user project structure and build readiness
   deploy    Generate Node, Docker, or Nitro deployment files
+  halal     Check a project against Halal Core, or work with its report and review files
 
 Options:
   --security-headers  Enable default production security headers
@@ -3633,6 +3642,30 @@ Options:
   --host <host>       Set the server host
   -v, --version       Print the Resux version
   -h, --help          Show this help message
+`);
+}
+
+function printHalalHelp(): void {
+  console.log(`resux ${version}
+
+Halal Core
+
+Usage:
+  resux halal check [app-root]
+  resux halal report [app-root]
+  resux halal explain [app-root]
+  resux halal submit-review [app-root]
+  resux halal verify-review [app-root]
+
+Commands:
+  check          Evaluate the project and print the status
+  report         Generate the machine-readable and human-readable reports
+  explain        Explain the detected categories and reasons
+  submit-review  Create halal-review-request.json for a human reviewer
+  verify-review  Verify a local signed halal-review-approval.json
+
+Options:
+  -h, --help     Show this help message
 `);
 }
 

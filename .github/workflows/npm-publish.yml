@@ -413,6 +413,41 @@ jobs:
           DIST_TAG: ${{ needs.validate.outputs.dist_tag }}
         run: npm publish "./release-artifacts/${PACKAGE_NAME}-${PACKAGE_VERSION}.tgz" --access public --tag "${DIST_TAG}" --provenance
 
+      # The publish step's exit code is not evidence that anyone can install the package: 1.10.2 reported success
+      # while its tarball answered 404 for about nine minutes, and a re-run would have skipped itself because the
+      # metadata document already carried the version. This checks the two things an installer needs, the tarball and
+      # the dist-tag, and retries while the registry catches up.
+      - name: Verify the framework package is installable
+        shell: bash
+        env:
+          PACKAGE_NAME: ${{ needs.validate.outputs.package_name }}
+          PACKAGE_VERSION: ${{ needs.validate.outputs.package_version }}
+          DIST_TAG: ${{ needs.validate.outputs.dist_tag }}
+        run: |
+          set -euo pipefail
+          node scripts/verify-published-package.mjs \
+            --name "$PACKAGE_NAME" \
+            --version "$PACKAGE_VERSION" \
+            --dist-tag "$DIST_TAG" \
+            --attempts 20 \
+            --delay-ms 30000
+
+      - name: Verify the create package is installable
+        if: steps.create_package.outputs.exists == 'true'
+        shell: bash
+        env:
+          PACKAGE_NAME: ${{ needs.validate.outputs.create_package_name }}
+          PACKAGE_VERSION: ${{ needs.validate.outputs.create_package_version }}
+          DIST_TAG: ${{ needs.validate.outputs.dist_tag }}
+        run: |
+          set -euo pipefail
+          node scripts/verify-published-package.mjs \
+            --name "$PACKAGE_NAME" \
+            --version "$PACKAGE_VERSION" \
+            --dist-tag "$DIST_TAG" \
+            --attempts 20 \
+            --delay-ms 30000
+
       - name: Publish create package with provenance
         if: steps.create_published.outputs.exists == 'false' && steps.create_package.outputs.exists == 'true'
         shell: bash

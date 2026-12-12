@@ -1,0 +1,143 @@
+#!/usr/bin/env node
+// Confirms a package that was just published is really installable from the registry: the tarball for that exact
+// version serves, the package inside it is that version, and the dist-tag points at it. 1.10.2 shipped with latest
+// pointing at a version whose tarball answered 404 for about nine minutes while the publish job reported success, so
+// this checks the two documents together rather than trusting the publish step's exit code.
+//
+// Usage: node scripts/verify-published-package.mjs --name <pkg> --version <x.y.z> [--dist-tag latest]
+//          [--registry https://registry.npmjs.org] [--attempts 20] [--delay-ms 30000]
+//
+// Note when running it by hand: it checks that the given dist-tag points at the given version, which is what a publish
+// job needs. Checking an older version that is no longer tagged latest therefore fails by design; pass --dist-tag with
+// the tag that version actually sits on, or expect the tag check to report where latest really is.
+import { gunzipSync } from "node:zlib";
+import { pathToFileURL } from "node:url";
+
+export function tarballUrl(registry, name, version) {
+  return `${registry.replace(/\/+$/, "")}/${name}/-/${name}-${version}.tgz`;
+}
+
+export function distTagsUrl(registry, name) {
+  return `${registry.replace(/\/+$/, "")}/-/package/${name}/dist-tags`;
+}
+
+/** The version a packed tarball declares, read out of the tar's `package/package.json`. */
+export function versionFromTarball(buffer) {
+  const tar = gunzipSync(buffer);
+  let offset = 0;
+  while (offset + 512 <= tar.length) {
+    const header = tar.subarray(offset, offset + 512);
+    if (header.every((byte) => byte === 0)) {
+      break;
+    }
+    const name = header.subarray(0, 100).toString("utf8").replace(/\0.*$/, "");
+    const size = Number.parseInt(header.subarray(124, 136).toString("utf8").replace(/\0.*$/, "").trim(), 8);
+    const body = tar.subarray(offset + 512, offset + 512 + size);
+    if (name === "package/package.json") {
+      return JSON.parse(body.toString("utf8")).version;
+    }
+    offset += 512 + Math.ceil(size / 512) * 512;
+  }
+  throw new Error("the tarball has no package/package.json");
+}
+
+/**
+ * Polls until the tarball serves with the expected version and the dist-tag points at it. Throws with the URLs it
+ * tried and how many attempts it made, so a red job says what was missing without anyone guessing.
+ */
+export async function verifyPublishedPackage(options) {
+  const {
+    name,
+    version,
+    distTag = "latest",
+    registry = "https://registry.npmjs.org",
+    attempts = 20,
+    delayMs = 30_000,
+    fetchImpl = globalThis.fetch,
+    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    log = () => {},
+  } = options;
+  const tarball = tarballUrl(registry, name, version);
+  const tags = distTagsUrl(registry, name);
+  let lastTarball = "not attempted";
+  let lastTag = "not attempted";
+
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      const response = await fetchImpl(tarball, { redirect: "follow" });
+      if (response.status === 200) {
+        const packed = versionFromTarball(Buffer.from(await response.arrayBuffer()));
+        lastTarball = packed === version ? "ok" : `tarball holds ${packed}`;
+      } else {
+        lastTarball = `HTTP ${response.status}`;
+      }
+    } catch (error) {
+      lastTarball = error instanceof Error ? error.message : String(error);
+    }
+
+    try {
+      const response = await fetchImpl(tags, { redirect: "follow" });
+      if (response.status === 200) {
+        const published = await response.json();
+        const tagged = published?.[distTag];
+        lastTag = tagged === version ? "ok" : `points at ${tagged ?? "nothing"}`;
+      } else {
+        lastTag = `HTTP ${response.status}`;
+      }
+    } catch (error) {
+      lastTag = error instanceof Error ? error.message : String(error);
+    }
+
+    if (lastTarball === "ok" && lastTag === "ok") {
+      log(`[verify-published-package] ${name}@${version} serves at ${tarball} and ${distTag} points at it (attempt ${attempt}).`);
+      return { attempts: attempt, tarballUrl: tarball, distTagsUrl: tags };
+    }
+    log(`[verify-published-package] attempt ${attempt}/${attempts}: tarball ${lastTarball}, tag ${distTag} ${lastTag}`);
+    if (attempt < attempts) {
+      await sleep(delayMs);
+    }
+  }
+
+  throw new Error(
+    `[verify-published-package] ${name}@${version} is not installable after ${attempts} attempts: `
+    + `${tarball} answered ${lastTarball} and ${tags} reported ${distTag} ${lastTag}.`,
+  );
+}
+
+function parseArgs(argv) {
+  const options = {};
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (!arg.startsWith("--")) continue;
+    const key = arg.slice(2);
+    const value = argv[index + 1];
+    if (value === undefined || value.startsWith("--")) continue;
+    options[key] = value;
+    index += 1;
+  }
+  return options;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const args = parseArgs(process.argv.slice(2));
+  const name = args.name ?? process.env.PACKAGE_NAME;
+  const version = args.version ?? process.env.PACKAGE_VERSION;
+  if (!name || !version) {
+    console.error("[verify-published-package] --name and --version are required.");
+    process.exit(2);
+  }
+  try {
+    await verifyPublishedPackage({
+      name,
+      version,
+      distTag: args["dist-tag"] ?? process.env.DIST_TAG ?? "latest",
+      registry: args.registry ?? process.env.NPM_REGISTRY ?? "https://registry.npmjs.org",
+      attempts: Number(args.attempts ?? 20),
+      delayMs: Number(args["delay-ms"] ?? 30_000),
+      log: (line) => console.log(line),
+    });
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
+}

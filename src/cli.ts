@@ -4005,6 +4005,21 @@ async function serveErrorDocument(
     options.dev,
   );
 
+  if (wantsJsonErrorBody(requestHeaders)) {
+    response.writeHead(statusCode, {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+    });
+    response.end(
+      JSON.stringify({
+        statusCode: errorPayload.statusCode,
+        statusMessage: errorPayload.statusMessage,
+        ...(errorPayload.message ? { message: errorPayload.message } : {}),
+      }),
+    );
+    return;
+  }
+
   try {
     const manifest =
       loadedManifest ?? (await importManifest(options.outDir, options.dev));
@@ -4124,10 +4139,15 @@ function createErrorPayload(
   const resolvedStatusMessage = typeof thrownStatusMessage === "string" && thrownStatusMessage.trim()
     ? thrownStatusMessage.trim()
     : statusMessage;
+  // A server error's message is not the visitor's business: it can carry a secret, an internal path or a dependency's
+  // internals, and guide/app-shell-errors.md promises a safer production response. The message is kept for a 4xx (a
+  // page that threw createError({ statusCode: 404, message: "No product 9" }) wrote it for the visitor), and for any
+  // status while an explicit development or debug switch is on.
+  const showMessage = statusCode < 500 || errorDebugEnabled(dev);
   const payload: ResuxError & { statusCode: number; statusMessage: string; message: string } = {
     statusCode,
     statusMessage: resolvedStatusMessage,
-    message,
+    message: showMessage ? message : "",
     name: error instanceof Error ? error.name : "Error",
   };
 
@@ -4154,7 +4174,7 @@ function serializeErrorCause(cause: unknown): unknown {
 }
 
 function createPlainErrorBody(
-  error: { statusCode: number; message: string; stack?: string },
+  error: { statusCode: number; statusMessage: string; message: string; stack?: string },
   dev: boolean,
 ): string {
   if (error.statusCode === 404) {
@@ -4165,7 +4185,36 @@ function createPlainErrorBody(
     return error.stack;
   }
 
-  return error.message;
+  // The same rule the error page follows: a server error shows its reason phrase, never the message it was thrown
+  // with, unless an explicit development or debug switch is on.
+  return error.statusCode >= 500 && !errorDebugEnabled(dev) ? error.statusMessage : error.message;
+}
+
+// The explicit switch that keeps diagnostics in a production response. Development always keeps them.
+function errorDebugEnabled(dev: boolean): boolean {
+  if (dev) {
+    return true;
+  }
+  const value = process.env.RESUX_DEBUG_ERRORS;
+  if (!value) {
+    return false;
+  }
+  return ["1", "true", "yes", "on"].includes(value.trim().toLowerCase());
+}
+
+// A request that asked for JSON gets a JSON error body rather than the HTML error page: a fetch to a page route or a
+// typo'd API path that fails should not hand its caller HTML to parse.
+function wantsJsonErrorBody(requestHeaders: Record<string, string> | undefined): boolean {
+  const accept = requestHeaders?.accept?.toLowerCase();
+  if (!accept) {
+    return false;
+  }
+  const json = accept.indexOf("application/json");
+  if (json === -1) {
+    return false;
+  }
+  const html = accept.indexOf("text/html");
+  return html === -1 || json < html;
 }
 
 async function serveRoutePayload(

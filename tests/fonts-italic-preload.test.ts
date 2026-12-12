@@ -40,6 +40,47 @@ describe("fonts module: italic faces and preload", () => {
     expect(css).toContain("font-style: italic");
   });
 
+  // The docs page tells readers they can ask for the italic preload back "on the face, or on the family". The face half
+  // is the case below; this is the family half, which nothing pinned: the strategy is not "preload", so the only reason
+  // the italic file can appear is the family flag.
+  it("preloads an italic face when the family sets preload: true", () => {
+    const { headList, resux } = createMockResux();
+    fontsModule.setup(
+      {
+        families: [
+          {
+            name: "Ideal Sans",
+            provider: "local" as const,
+            strategy: "eager" as const,
+            preload: true,
+            faces: [
+              { src: "/fonts/ideal-regular.woff2", weight: 400 },
+              { src: "/fonts/ideal-italic.woff2", weight: 400, style: "italic" as const }
+            ]
+          }
+        ]
+      },
+      resux as any
+    );
+
+    const links = headList[0].link!;
+    expect(links).toContainEqual({
+      rel: "preload",
+      as: "font",
+      href: "/fonts/ideal-italic.woff2",
+      crossorigin: "",
+      type: "font/woff2"
+    });
+    // The family flag covers the whole family, so the upright face is on the critical path too.
+    expect(links).toContainEqual({
+      rel: "preload",
+      as: "font",
+      href: "/fonts/ideal-regular.woff2",
+      crossorigin: "",
+      type: "font/woff2"
+    });
+  });
+
   it("preloads an italic face that sets preload: true", () => {
     const { headList, resux } = createMockResux();
     fontsModule.setup(family(true), resux as any);

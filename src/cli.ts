@@ -2799,7 +2799,7 @@ async function resolveConfiguredPerformanceHeaders(appRoot: string): Promise<Res
   return DEFAULT_PERFORMANCE_HEADERS;
 }
 
-function createNitroConfig(
+export function createNitroConfig(
   compatibilityDate: string = DEFAULT_NITRO_COMPATIBILITY_DATE,
   performance: ResolvedPerformanceHeaders = DEFAULT_PERFORMANCE_HEADERS,
   prerenderRoutes: string[] = [],

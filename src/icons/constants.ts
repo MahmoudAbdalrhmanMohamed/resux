@@ -34,3 +34,17 @@ export function normalizeIconSize(value: unknown, fallback: string = DEFAULT_ICO
   }
   return raw;
 }
+
+/** The tag names the framework renders as an icon without a user component: the built-ins plus the documented rename. */
+export const ICON_COMPONENT_TAGS = ["ResuxIcon", "Icon", "NuxtIcon"] as const;
+
+/**
+ * Whether a template tag is an icon component. The icons module's documented `component` option renames the component
+ * (component: "RxIcon"), and that name has to be recognised here or the page answers 500 "Unknown component <RxIcon>".
+ */
+export function isIconComponentTag(tag: string, configuredComponent?: string | null): boolean {
+  if ((ICON_COMPONENT_TAGS as readonly string[]).includes(tag)) {
+    return true;
+  }
+  return typeof configuredComponent === "string" && configuredComponent.length > 0 && tag === configuredComponent;
+}

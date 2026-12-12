@@ -87,6 +87,30 @@ describe("a dev source watcher", () => {
     expect(onError).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps going when watching a target throws synchronously, and reports it once", async () => {
+    const root = await fixtureRoot();
+    const onError = vi.fn();
+    let calls = 0;
+    const fakeWatch = vi.fn(() => {
+      calls += 1;
+      if (calls === 1) {
+        throw Object.assign(new Error("ENOSPC: System limit for number of file watchers reached"), { code: "ENOSPC" });
+      }
+      return Object.assign(new EventEmitter(), { close: () => {} }) as never;
+    });
+
+    let watcher: ReturnType<typeof createDevSourceWatcher> | undefined;
+    expect(() => {
+      watcher = createDevSourceWatcher(root, { onChange: () => {}, onError, watchImpl: fakeWatch as never });
+    }).not.toThrow();
+
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError.mock.calls[0]?.[0]).toMatchObject({ code: "ENOSPC" });
+    expect(onError.mock.calls[0]?.[1]).toBe(watcher!.targets[0]);
+    // The other targets were still watched.
+    expect(fakeWatch.mock.calls.length).toBe(watcher!.targets.length);
+  });
+
   it("still reports changes from the watchers that are alive", async () => {
     const root = await fixtureRoot();
     const onChange = vi.fn();

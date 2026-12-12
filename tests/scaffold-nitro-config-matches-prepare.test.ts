@@ -11,6 +11,10 @@ import { createNitroConfig, runResuxCli } from "../src/cli.js";
 
 const templatePath = path.resolve(import.meta.dirname, "../templates/default/nitro.config.ts");
 
+// Windows checks the template out with CRLF, so both sides are compared with LF. What has to match is the file's
+// content, and a platform's line endings are not content here.
+const withLf = (text: string): string => text.replaceAll("\r\n", "\n");
+
 const roots: string[] = [];
 afterEach(async () => {
   process.exitCode = 0;
@@ -22,7 +26,7 @@ afterEach(async () => {
 describe("the scaffold's nitro.config.ts", () => {
   it("is exactly what the framework generates for a new project", async () => {
     const template = await readFile(templatePath, "utf8");
-    expect(template).toBe(createNitroConfig());
+    expect(withLf(template)).toBe(createNitroConfig());
   });
 
   it("already carries the entries prepare used to insert", async () => {
@@ -66,6 +70,6 @@ describe("the scaffold's nitro.config.ts", () => {
     // "registers getResuxGeneratedPlugins in a shape this build does not recognise" is the warning this pins: it told
     // every fresh scaffold that ranged requests would be served whole, and it made prepare the wrong place to look.
     expect(warnings.filter((line) => line.includes("nitro.config.ts"))).toEqual([]);
-    expect(await readFile(configFile, "utf8")).toBe(template);
+    expect(withLf(await readFile(configFile, "utf8"))).toBe(withLf(template));
   }, 120000);
 });

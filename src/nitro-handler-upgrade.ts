@@ -52,6 +52,18 @@ export function withResuxGeneratedPlugins(
   source: string,
   warn: (message: string) => void = (message) => console.warn(message),
 ): string {
+  // A config checked out or saved with CRLF line endings has to match the same shapes, and the helper spans lines, so
+  // the text is matched with LF and the file's own endings are restored before it is written back.
+  const usesCrlf = source.includes("\r\n");
+  const text = usesCrlf ? source.replaceAll("\r\n", "\n") : source;
+  const result = withResuxGeneratedPluginsLf(text, warn);
+  return usesCrlf ? result.replaceAll("\n", "\r\n") : result;
+}
+
+function withResuxGeneratedPluginsLf(
+  source: string,
+  warn: (message: string) => void,
+): string {
   if (source.includes(TEMPLATE_GENERATED_PLUGINS_HELPER) || source.includes(GENERATED_PLUGINS_HELPER)) {
     return source;
   }

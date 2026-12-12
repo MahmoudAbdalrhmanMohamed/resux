@@ -83,6 +83,22 @@ export default {
     expect(warnings[0]).toContain("served whole");
   });
 
+  it("recognises the helper in a config saved with CRLF line endings", () => {
+    // Windows writes these files with CRLF, and the helper spans lines: a config that carries the shipped helper must
+    // not be reported as an unrecognised shape there.
+    const crlf = CURRENT.replaceAll("\n", "\r\n");
+    warnings.length = 0;
+    expect(withResuxGeneratedPlugins(crlf, warn)).toBe(crlf);
+    expect(warnings).toEqual([]);
+  });
+
+  it("keeps a CRLF config's line endings when it adds the helper", () => {
+    const plain = PLAIN.replaceAll("\n", "\r\n");
+    const updated = withResuxGeneratedPlugins(plain, warn);
+    expect(updated).toContain("getResuxGeneratedPlugins");
+    expect(updated.replaceAll("\r\n", "")).not.toContain("\n");
+  });
+
   it("does not touch a config that registers no plugins at all", () => {
     const noPlugins = "export default {\n  compatibilityDate: \"2026-05-02\",\n};\n";
     expect(withResuxGeneratedPlugins(noPlugins, warn)).toBe(noPlugins);

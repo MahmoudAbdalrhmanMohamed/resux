@@ -5,6 +5,7 @@ import { scanContentFiles, type ScanResult } from "./scanContent.js";
 import type { DynamicConstructFinding } from "./dynamicConstructs.js";
 import type { ResuxHalalPolicy } from "../config.js";
 import { withoutFrameworkOwnLiterals } from "./frameworkOwnLines.js";
+import { isFrameworkGeneratedAsset } from "./frameworkAssets.js";
 
 // Categories whose default action is "block" in source scans. Built output bundles
 // library code the project does not control, and minified bundles can contain
@@ -74,28 +75,6 @@ export function withoutGeneratedNames(text: string): string {
     out = out.replace(BUILD_ID, (_match, pre: string, id: string, post: string) => pre + blankHash(id) + post);
   }
   return out;
-}
-
-// What the framework itself emits into the public folder: the hashed client runtime entry and its chunks. A real build
-// writes them one directory down - `public/__resux/chunks/runtime-client-<hash>.mjs` and
-// `public/__resux/runtime/runtime-client.<hash>.mjs` - so the check is on the shape of the path below `__resux/`, not
-// on one fixed prefix. Everything else there - module plugin files, island CSS - is the project's and is app code.
-const FRAMEWORK_ASSET_ROOT = "public/__resux/";
-
-export function isFrameworkGeneratedAsset(relativePath: string): boolean {
-  const normalized = relativePath.replace(/\\/g, "/");
-  const index = normalized.indexOf(FRAMEWORK_ASSET_ROOT);
-  if (index === -1) {
-    return false;
-  }
-  const rest = normalized.slice(index + FRAMEWORK_ASSET_ROOT.length);
-  const name = rest.slice(rest.lastIndexOf("/") + 1);
-  // The hashed entry, at any depth below `__resux/`.
-  if (/^runtime-client[-.]/.test(name)) {
-    return true;
-  }
-  // Its chunks, which the bundler writes into `runtime/`.
-  return /(^|\/)runtime\//.test(rest);
 }
 
 /** Drops findings the framework's own generated files produced: they are not app code, and no review can answer them. */

@@ -2,7 +2,10 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { isFrameworkGeneratedAsset, scanBuiltOutputParts, withoutFrameworkGeneratedFindings } from "../src/halal-core/scanner/scanBuiltOutput.js";
+import { scanBuiltOutputParts, withoutFrameworkGeneratedFindings } from "../src/halal-core/scanner/scanBuiltOutput.js";
+import { isFrameworkGeneratedAsset } from "../src/halal-core/scanner/frameworkAssets.js";
+import { scanProject } from "../src/halal-core/scanner/scanProject.js";
+import { evaluateRules } from "../src/halal-core/rules/defaultBlockedRules.js";
 
 // The built-output pass reviews generated code. The framework's own client runtime is generated code the project did
 // not write: a joined array in it cannot be answered by a review of the project's content, and a developer whose build
@@ -54,8 +57,6 @@ describe("the built-output pass and the framework's own runtime", () => {
   });
 
   it("drops a finding from the framework's runtime and keeps one from the project's own file", () => {
-    // The filter is pinned here rather than through a fixture: the built-output pass runs with the construct check off,
-    // so no fixture produces a construct finding, and deleting the filter would leave every other case green.
     const findings = [
       { file: ".output/public/__resux/chunks/runtime-client-DFf6zzdI.mjs", construct: "[a,b].join(` `)", snippet: "x" },
       { file: ".output/public/__resux/plugins/checkout.mjs", construct: "[a,b].join(` `)", snippet: "y" },
@@ -63,5 +64,42 @@ describe("the built-output pass and the framework's own runtime", () => {
     const kept = withoutFrameworkGeneratedFindings(findings);
     expect(kept).toHaveLength(1);
     expect(kept[0].file).toContain("plugins/checkout.mjs");
+  });
+});
+
+// The pass that actually produced the finding that refused a fresh build is the project-source scan, not the built-output
+// one: the built-output pass runs with the construct check off, so it cannot report a joined array at all. The source
+// scan reads the project's public folder, and a runtime client sitting there is framework code.
+const JOIN = "const s=[hc(gc(e,`href`),t),n===null?`-`:n,gc(e,`integrity`)||``].join(` `);\n";
+
+async function projectWith(relativePath: string, contents: string): Promise<string> {
+  const root = await mkdtemp(path.join(os.tmpdir(), "resux-source-scan-"));
+  roots.push(root);
+  await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "source-scan", private: true, type: "module" }));
+  await mkdir(path.join(root, "pages"), { recursive: true });
+  await writeFile(path.join(root, "pages", "index.vue"), "<template><main>served</main></template>");
+  const file = path.join(root, relativePath);
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, contents, "utf8");
+  return root;
+}
+
+function verdictFor(root: string) {
+  return evaluateRules(scanProject(root) as never, {});
+}
+
+describe("the project-source scan and the framework's own runtime", () => {
+  it("does not review the framework runtime left in the project's public folder", async () => {
+    // This exact shape refused a fresh build: review_required, general_harm, "an array joined into text ... in
+    // runtime-client-<hash>.mjs".
+    const root = await projectWith("public/__resux/chunks/runtime-client-DFf6zzdI.mjs", JOIN);
+    expect(verdictFor(root).status).toBe("allowed");
+  });
+
+  it("still reviews a joined array in a file the project owns under the same folder", async () => {
+    const root = await projectWith("public/__resux/plugins/checkout.mjs", JOIN);
+    const report = verdictFor(root);
+    expect(report.status).toBe("review_required");
+    expect(report.categories).toContain("general_harm");
   });
 });

@@ -1,4 +1,4 @@
-import { DEFAULT_ICON_SIZE } from "./constants.js";
+import { DEFAULT_ICON_SIZE, normalizeIconSize } from "./constants.js";
 import { buildCssMaskStyle } from "./css-mode.js";
 import { resolveIconSync } from "./resolver.js";
 import type { IconData, ResuxIconsConfig } from "./types.js";
@@ -58,7 +58,7 @@ export function transformStaticIcons(templateCode: string, config?: ResuxIconsCo
     const name = readAttr(attrs, "name");
     if (!name) return fullMatch;
 
-    const size = readAttr(attrs, "size") || String(config?.defaultSize || DEFAULT_ICON_SIZE);
+    const size = normalizeIconSize(readAttr(attrs, "size") || config?.defaultSize);
     const mode = readAttr(attrs, "mode") || config?.mode || "svg";
     const customClass = readAttr(attrs, "class") || "";
     const isSsrDisabled = hasBooleanAttr(attrs, "ssr", "false") || config?.ssr === false;

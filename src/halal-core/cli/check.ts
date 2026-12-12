@@ -1,3 +1,4 @@
+import path from "node:path";
 import { scanProject } from "../scanner/scanProject.js";
 import { evaluateRules } from "../rules/defaultBlockedRules.js";
 import { loadProjectPolicy } from "../config.js";
@@ -8,7 +9,7 @@ import { createReviewEvidenceHash } from "../review/signedReviewFile.js";
 
 export async function runHalalCheck(appRoot: string, outDir: string): Promise<boolean> {
   const policy = await loadProjectPolicy(appRoot);
-  const scanned = scanProject(appRoot);
+  const scanned = scanProject(appRoot, { buildDir: path.relative(appRoot, outDir) });
   const report = evaluateRules(scanned, policy);
 
   let verified = true;

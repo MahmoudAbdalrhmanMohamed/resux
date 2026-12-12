@@ -43,7 +43,7 @@ export async function enforceDevGuard(appRoot: string, outDir: string): Promise<
   }
 
   const policy = await loadPolicyOrExit(appRoot, "Dev guard");
-  const scanned = scanProject(appRoot);
+  const scanned = scanProject(appRoot, { buildDir: path.relative(appRoot, outDir) });
   const report = evaluateRules(scanned, policy);
 
   const isStrict = policy.halalAI?.strict === true;
@@ -95,7 +95,7 @@ export async function enforceBuildGuard(
   }
 
   const policy = await loadPolicyOrExit(appRoot, "Build");
-  const scanned = scanProject(appRoot);
+  const scanned = scanProject(appRoot, { buildDir: path.relative(appRoot, outDir) });
 
   const requireAuthenticated = policy.halalAI?.requireAuthenticated === true || process.env.RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED === "true";
   let signingSecret: string | undefined = process.env.RESUX_HALAL_REPORT_SIGNING_SECRET;

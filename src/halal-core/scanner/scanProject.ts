@@ -13,6 +13,18 @@ import type { DynamicConstructFinding } from "./dynamicConstructs.js";
 import { scanDomains } from "./scanDomains.js";
 import { DATA_ALLOWLIST_FILE, loadDataAllowlist, type DataAllowOutcome } from "./dataAllowlist.js";
 
+/** A build directory as the ignore rules take it: relative, no leading `./`, no trailing slash, and never the root. */
+function normalizeConfiguredBuildDir(buildDir: string | undefined): string | null {
+  if (!buildDir) {
+    return null;
+  }
+  const normalized = buildDir.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/$/, "").trim();
+  if (!normalized || normalized === "." || normalized.startsWith("../") || path.isAbsolute(normalized)) {
+    return null;
+  }
+  return normalized;
+}
+
 export function getGitignoredPaths(appRoot: string): Set<string> {
   const ignored = new Set<string>();
   const gitignorePath = path.join(appRoot, ".gitignore");
@@ -39,8 +51,22 @@ export function getGitignoredPaths(appRoot: string): Set<string> {
   return ignored;
 }
 
-export function scanProject(appRoot: string) {
+export interface ScanProjectOptions {
+  /**
+   * The build directory this project configured, relative to the app root, when the caller already resolved it. The scan
+   * knows `.resux`, `.output` and `.nitro` by name; a project that builds into another directory (`.build-out`) would
+   * otherwise have everything the framework emits read as if the developer wrote it - the client runtime, the server
+   * bundle, the manifests - which is a review of code nobody wrote.
+   */
+  buildDir?: string;
+}
+
+export function scanProject(appRoot: string, options: ScanProjectOptions = {}) {
   const ignored = getGitignoredPaths(appRoot);
+  const configuredBuildDir = normalizeConfiguredBuildDir(options.buildDir);
+  if (configuredBuildDir) {
+    ignored.add(configuredBuildDir);
+  }
   
   const routes = scanRoutes(appRoot);
   const pages = scanPages(appRoot);

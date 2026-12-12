@@ -126,6 +126,34 @@ jobs:
       - name: Package check
         run: npm run pack:check
 
+  reproducible-build:
+    name: Reproducible package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      # Two clean builds of the same commit must pack to the same bytes. The declaration emit used to
+      # flap between builds (prop and emits order in dist/ui/*.d.ts), which nothing noticed because a
+      # single build looks fine. This fails on any difference in the published tarball.
+      - name: Build twice and compare the tarballs
+        run: npm run test:reproducible
+
   templates:
     name: Template ${{ matrix.template }}
     runs-on: ubuntu-24.04

@@ -364,36 +364,51 @@ export async function runResuxCli(args: string[]): Promise<void> {
 
   if (command === "halal") {
     const subcommand = commandArgs[0];
-    const cliOptions = readCliOptions(commandArgs.slice(1), subcommand);
-    const appRoot = path.resolve(cliOptions.appRoot);
-    loadProjectDotEnv(appRoot);
-    const resolvedBuildDir = normalizeResuxGeneratedPath(await resolveConfiguredBuildDir(appRoot));
-    const outDir = path.resolve(appRoot, resolvedBuildDir);
+    // A policy the validator rejects is a configuration decision, not a crash: it already names the field, why it
+    // cannot be set and what to use instead. Print that and stop the way the build guard does, instead of unwinding a
+    // Node stack trace at someone who wrote one line of config.
+    try {
+      const cliOptions = readCliOptions(commandArgs.slice(1), subcommand);
+      const appRoot = path.resolve(cliOptions.appRoot);
+      loadProjectDotEnv(appRoot);
+      const resolvedBuildDir = normalizeResuxGeneratedPath(await resolveConfiguredBuildDir(appRoot));
+      const outDir = path.resolve(appRoot, resolvedBuildDir);
 
-    if (subcommand === "check") {
-      const ok = await runHalalCheck(appRoot, outDir);
-      if (!ok) process.exit(1);
-      return;
+      if (subcommand === "check") {
+        const ok = await runHalalCheck(appRoot, outDir);
+        if (!ok) process.exit(1);
+        return;
+      }
+      if (subcommand === "report") {
+        await runHalalReport(appRoot, outDir);
+        return;
+      }
+      if (subcommand === "explain") {
+        await runHalalExplain(appRoot);
+        return;
+      }
+      if (subcommand === "submit-review") {
+        await runHalalSubmitReview(appRoot, outDir);
+        return;
+      }
+      if (subcommand === "verify-review") {
+        const ok = await runHalalVerifyReview(appRoot);
+        if (!ok) process.exit(1);
+        return;
+      }
+      console.error(`Unknown halal subcommand "${subcommand}". Allowed: check, report, explain, submit-review, verify-review`);
+      process.exit(1);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      // Only a rejection the halal layer wrote is a configuration answer. Anything else is a real failure and keeps
+      // its stack trace.
+      if (!message.startsWith("[resux-halal-core]")) {
+        throw error;
+      }
+      console.error(`\x1b[31m${message}\x1b[0m`);
+      process.exit(1);
     }
-    if (subcommand === "report") {
-      await runHalalReport(appRoot, outDir);
-      return;
-    }
-    if (subcommand === "explain") {
-      await runHalalExplain(appRoot);
-      return;
-    }
-    if (subcommand === "submit-review") {
-      await runHalalSubmitReview(appRoot, outDir);
-      return;
-    }
-    if (subcommand === "verify-review") {
-      const ok = await runHalalVerifyReview(appRoot);
-      if (!ok) process.exit(1);
-      return;
-    }
-    console.error(`Unknown halal subcommand "${subcommand}". Allowed: check, report, explain, submit-review, verify-review`);
-    process.exit(1);
+    return;
   }
 
   const cliOptions = readCliOptions(commandArgs, command);

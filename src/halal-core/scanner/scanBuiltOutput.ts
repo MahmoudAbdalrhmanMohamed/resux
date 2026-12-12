@@ -54,13 +54,21 @@ const BUILD_ID = /("buildId"[ \t]*:[ \t]*")([A-Za-z0-9_-]{4,})(")/g;
 
 const blankHash = (hash: string) => "x".repeat(hash.length);
 
+/**
+ * A generated hash segment carries mixed case, because it is base64 of a content digest. A name someone typed - a word,
+ * or a word with digits after it - does not, and blanking it would take a real name out of the scan: `m68.casino99.mjs`
+ * is a name, not a hash, and the word inside it has to be read. A lowercase-only segment is therefore scanned, which is
+ * the fail-closed side of the same rule.
+ */
+const looksGenerated = (segment: string) => /[A-Z]/.test(segment) && /[a-z]/.test(segment);
+
 /** Blanks the generated part of names the bundler made, so a hash cannot fail a clean build on letters nobody wrote. */
 export function withoutGeneratedNames(text: string): string {
   let out = text;
   if (out.includes(".js") || out.includes(".mjs") || out.includes(".css")) {
     out = out
-      .replace(GENERATED_CHUNK_NAME, (_match, pre: string, hash: string, ext: string, enc: string) => pre + blankHash(hash) + ext + enc)
-      .replace(GENERATED_ASSET_NAME, (_match, pre: string, hash: string, ext: string, enc: string) => pre + blankHash(hash) + ext + enc);
+      .replace(GENERATED_CHUNK_NAME, (_match, pre: string, hash: string, ext: string, enc: string) => pre + (looksGenerated(hash) ? blankHash(hash) : hash) + ext + enc)
+      .replace(GENERATED_ASSET_NAME, (_match, pre: string, hash: string, ext: string, enc: string) => pre + (looksGenerated(hash) ? blankHash(hash) : hash) + ext + enc);
   }
   if (out.includes('"buildId"')) {
     out = out.replace(BUILD_ID, (_match, pre: string, id: string, post: string) => pre + blankHash(id) + post);

@@ -1,4 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { resuxDocsUrl } from "../../docs-links.js";
 
 export interface IntegrityOptions {
   envName: string;
@@ -68,7 +69,7 @@ function resolveIntegritySecret(options: IntegrityOptions): string | undefined {
   if (secret === undefined || secret === "") {
     if (options.requireSecret === true) {
       throw new Error(
-        `${options.envName} must be configured with at least 32 characters before creating authenticated signatures. Add it to your .env or environment variables. See https://resux.dev/getting-started for details.`,
+        `${options.envName} must be configured with at least 32 characters before creating authenticated signatures. Add it to your .env or environment variables. See ${resuxDocsUrl("/guide/getting-started")} for details.`,
       );
     }
     return undefined;

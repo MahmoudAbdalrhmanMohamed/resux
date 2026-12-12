@@ -537,6 +537,14 @@ async function handleDelegatedEvent(eventName, event) {
     // the event, which is what a directly bound listener would have given the handler.
     restoreEventCurrentTarget(event, target);
     const patches = await component.run(scopeRecord, handlerName, event, readEventLocals(target, eventName));
+    // A handler that navigates returns after the next page is already in the document: an awaited router.push
+    // resolves once the swap is done, and a handler that clears a cart before pushing returns after that too. Its
+    // scope is then the previous page's, and a block id is only unique inside its own scope, so the ids in these
+    // patches now point at the new page's blocks: applying them wrote the old page's blocks over the new one. That
+    // is how a page ended up mounted with an empty block, no content and nothing in the console to say why.
+    if (globalThis.__RESUX__ !== payload || scopeCache.get(scopeId) !== scopeRecord) {
+      return;
+    }
     const serialized = component.serialize(scopeRecord);
     payload.scopes[scopeId].props = serialized.props;
     payload.scopes[scopeId].state = serialized.state;

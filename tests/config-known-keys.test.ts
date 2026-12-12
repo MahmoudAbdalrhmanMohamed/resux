@@ -26,6 +26,25 @@ describe("the unknown config key warning", () => {
     expect(warningsFor({ projectType: "education" })).toEqual([]);
   });
 
+  it("says nothing about a top-level image block, and makes it reach the client", () => {
+    // The media guide documents `image: { provider, quality, format, ... }` at the top level, and the client runtime
+    // reads those settings from `runtimeConfig.public.image`. The block was a silent no-op: it warned, and the client
+    // kept every default.
+    expect(warningsFor({ image: { provider: "resux", quality: 82 } })).toEqual([]);
+    const resolved = resolveResuxConfig({ image: { provider: "resux", quality: 82 } });
+    expect((resolved.runtimeConfig as { public?: { image?: unknown } })?.public?.image).toEqual({ provider: "resux", quality: 82 });
+  });
+
+  it("keeps an explicit public image config over the top-level block", () => {
+    const resolved = resolveResuxConfig({
+      image: { quality: 82 },
+      runtimeConfig: { public: { image: { quality: 60 }, appName: "app" } },
+    });
+    const publicConfig = (resolved.runtimeConfig as { public?: { image?: unknown; appName?: string } })?.public;
+    expect(publicConfig?.image).toEqual({ quality: 60 });
+    expect(publicConfig?.appName).toBe("app");
+  });
+
   it("says nothing about the keys the guide puts in a config block", () => {
     for (const key of ["app", "css", "deploy", "i18n", "modules", "packages", "routeRules", "router", "runtimeConfig", "snapshot"]) {
       expect(warningsFor({ [key]: {} }), key).toEqual([]);

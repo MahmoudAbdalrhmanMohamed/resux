@@ -76,6 +76,19 @@ function verdictFor(decision: HalalRuntimeDecision | null, cached: boolean, dura
   return { outcome, decision, cached, durationMs };
 }
 
+/**
+ * What matched, for the log line. A refusal with no record of what matched cannot be answered afterwards: the 451 body
+ * never echoes the content, so the server log is the only place that question can be answered from. The snippets are
+ * the text the rules already report, quoted and capped so one refusal cannot flood the log.
+ */
+function describeMatchedSnippets(snippets: readonly string[]): string {
+  const shown = snippets
+    .slice(0, 3)
+    .map((snippet) => JSON.stringify(snippet.length > 120 ? `${snippet.slice(0, 120)}...` : snippet));
+  const rest = snippets.length > shown.length ? ` (+${snippets.length - shown.length} more)` : "";
+  return shown.join(", ") + rest;
+}
+
 export function createHalalResponseScanner(
   options: CreateHalalResponseScannerOptions,
 ): HalalResponseScanner {
@@ -195,7 +208,9 @@ export function createHalalResponseScanner(
       if (verdict.outcome !== "allow") {
         log(
           `[resux-halal] runtime response scan ${verdict.outcome === "refuse" ? "withheld" : "allowed with warning"} ` +
-          `${input.kind} response for ${input.route} (status: ${decision.status}, categories: ${decision.categories.join(", ") || "none"}).`,
+          `${input.kind} response for ${input.route} (status: ${decision.status}, categories: ${decision.categories.join(", ") || "none"}` +
+          (decision.matchedSnippets.length > 0 ? `, matched: ${describeMatchedSnippets(decision.matchedSnippets)}` : "") +
+          ").",
         );
       }
       return verdict;

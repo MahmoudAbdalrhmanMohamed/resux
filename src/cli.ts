@@ -3834,6 +3834,19 @@ async function handleRequest(
       return;
     }
 
+    // A page route answers a read. A write to a path that has no server handler is not a page render, and answering
+    // 200 with the page's HTML told the caller its POST had been accepted.
+    const pageMethod = (request.method ?? "GET").toUpperCase();
+    if (pageMethod !== "GET" && pageMethod !== "HEAD" && pageMethod !== "OPTIONS") {
+      response.writeHead(405, {
+        "content-type": "text/plain; charset=utf-8",
+        allow: "GET, HEAD, OPTIONS",
+        "cache-control": "no-store",
+      });
+      response.end("Method Not Allowed");
+      return;
+    }
+
     const rendered = await renderRoute(
       requestUrl,
       options,

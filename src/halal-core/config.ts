@@ -443,13 +443,24 @@ export function findBuildOutputAboveModule(moduleDir: string): ShippedConfigLook
           continue;
         }
         const files = shippedConfigFilesIn(serverDir);
-        for (const file of files) {
+        const present = files.filter((file) => existsSync(file));
+        for (const file of present) {
           const config = readShippedConfigFile(file);
           if (config) {
             return { kind: "found", file, config };
           }
         }
-        return { kind: "unreadable", file: files[0] };
+        // Two states look alike from here and mean opposite things, so they are told apart by whether the file is there.
+        // No config file at all: a project with no resux.config.ts never gets one written, and a build that is still
+        // running has not written its copy yet. That is "no policy here" - the module is installed beside the output, not
+        // inside it, so the project's own config, when it has one, is still the policy, and a project without one runs on
+        // the defaults. Refusing that state broke every build of an app with no config.
+        // A config file that is there and cannot be read: a finished output whose copy is corrupt or unreadable. That is
+        // a broken artifact, and running on defaults would silently drop the policy the project shipped, so it refuses.
+        if (present.length === 0) {
+          return { kind: "none" };
+        }
+        return { kind: "unreadable", file: present[0] };
       }
     }
     const parent = path.dirname(dir);

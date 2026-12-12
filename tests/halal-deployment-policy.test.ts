@@ -77,6 +77,20 @@ describe("a deployment's policy is found from the module, not from the working d
     expect(policy).toEqual({});
   });
 
+  it("refuses a finished output whose config is there but unreadable", async () => {
+    // The fail-closed half: a deployment whose compiled config is present and cannot be read must refuse, not run on
+    // framework defaults. That is the state the whole policy-lookup fix exists to make impossible.
+    const appRoot = await mkdtemp(path.join(os.tmpdir(), "resux-deploy-corrupt-"));
+    roots.push(appRoot);
+    const serverDir = path.join(appRoot, ".resux", "server");
+    await mkdir(serverDir, { recursive: true });
+    await writeFile(path.join(serverDir, "config.mjs"), "this is not a config module\n", "utf8");
+    const moduleDir = path.join(appRoot, "node_modules", "resuxjs", "dist");
+    await mkdir(moduleDir, { recursive: true });
+
+    await expect(loadProjectPolicy(appRoot, { moduleDir })).rejects.toThrow(/could not be read from the config this build shipped/);
+  });
+
   it("refuses when the module is inside a build output whose config cannot be read", async () => {
     // The genuine deployment case: the framework is bundled into the output, so the shipped copy is the only copy of the
     // policy. There, a missing or unreadable config is a broken artifact and refusing is right.

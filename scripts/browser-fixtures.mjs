@@ -86,15 +86,22 @@ const { data, pending } = useFetch("/api/brief")
   return { value: "brief-data" }
 })
 `,
-  // Two qualities, so the selector has somewhere to move to and the source it plays can be seen to follow.
+  // Two renditions, named as files rather than as transform parameters: a quality list of bare numbers makes the
+  // player point at /__resux/video?quality=..., which is a server-side transcode and needs ffmpeg on the machine
+  // serving the app. The check is about the player following the selection, so it should not also depend on a
+  // transcoder being installed: on a runner without one that endpoint answers 501 and the element never gets media.
   "pages/bc-quality.vue": `<script setup lang="ts">
 const warm = ref(0)
+const qualities = [
+  { id: "360p", label: "360p", src: "/fixtures/clip.mp4", type: "video/mp4" },
+  { id: "720p", label: "720p", src: "/fixtures/clip-720.mp4", type: "video/mp4" },
+]
 </script>
 <template>
   <main>
     <h1 id="quality-title">quality</h1>
     <button id="warm" @click="warm++">{{ warm }}</button>
-    <div id="player"><ResuxVideo src="/fixtures/clip.mp4" controls :qualities="[360, 720]" /></div>
+    <div id="player"><ResuxVideo src="/fixtures/clip.mp4" controls :qualities="qualities" /></div>
   </main>
 </template>
 `,

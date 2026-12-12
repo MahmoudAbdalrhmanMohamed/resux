@@ -17,6 +17,8 @@ import { startBrowserApp } from "./browser-harness.mjs";
 const only = process.argv.indexOf("--only");
 const filter = only === -1 ? "" : (process.argv[only + 1] ?? "");
 const clip = path.join(process.cwd(), "tests", "fixtures", "media", "clip.mp4");
+// The same clip at 640x360, so a quality switch is visible in the element itself and not only in its attributes.
+const clip720 = path.join(process.cwd(), "tests", "fixtures", "media", "clip-720.mp4");
 const shellSelector = '[data-rx-video-shell="true"]';
 const videoStyleSelector = 'style[data-rx-video-css="true"]';
 
@@ -28,7 +30,10 @@ async function main() {
 
   try {
     app = await startBrowserApp(componentFixtureFiles, "bc-plain", {
-      assets: { "public/fixtures/clip.mp4": clip },
+      assets: {
+        "public/fixtures/clip.mp4": clip,
+        "public/fixtures/clip-720.mp4": clip720,
+      },
     });
     for (const entry of checks()) {
       if (filter && !entry.name.includes(filter)) continue;
@@ -665,9 +670,15 @@ function checks() {
       },
     },
     {
-      // A quality menu that renders and does nothing is the case that passes by accident, so this reads the two
-      // things that have to follow the selection: the quality the shell reports as active, and the source the
-      // element is actually playing.
+      // A quality menu that renders and does nothing is the case that passes by accident, so this reads the three
+      // things that have to follow the selection: the quality the shell reports as active, the source the element is
+      // pointed at, and the size of the picture it actually decoded. The last one cannot be faked by a menu that only
+      // rewrites attributes: the two renditions are different files, 160x90 and 640x360.
+      //
+      // The renditions are files rather than a quality list of bare numbers on purpose. Numbers make the player point
+      // at /__resux/video?quality=..., which is a server-side transcode: on a machine without ffmpeg that endpoint
+      // answers 501 and the element never gets media, so the check would be red for a reason that has nothing to do
+      // with the player.
       name: "the quality selector changes the quality the video plays",
       run: async (page) => {
         await page.goto(url("/bc-quality"));
@@ -683,6 +694,7 @@ function checks() {
             selected: select ? select.value : null,
             active: shell.getAttribute("data-rx-video-active-quality"),
             source: video.currentSrc || video.getAttribute("src") || "",
+            width: video.videoWidth,
           };
         }, shellSelector);
         assert(before.options.length >= 2, `the player renders ${before.options.length} quality option(s), so there is nothing to switch to`);
@@ -695,15 +707,28 @@ function checks() {
         }, { selector: shellSelector, quality: target });
         await step("the shell reports the chosen quality as active", () =>
           page.waitForFunction(({ selector, quality }) => document.querySelector(selector).getAttribute("data-rx-video-active-quality") === quality, { selector: shellSelector, quality: target }, { timeout: 5000 }));
+        await step("the element decodes the rendition the selection names", () =>
+          page.waitForFunction(({ selector, width }) => {
+            const video = document.querySelector(selector)?.querySelector("video");
+            return Boolean(video) && video.videoWidth > width;
+          }, { selector: shellSelector, width: before.width }, { timeout: 10_000 }));
         const after = await page.evaluate((selector) => {
           const shell = document.querySelector(selector);
           const video = shell.querySelector("video");
-          return { source: video.currentSrc || video.getAttribute("src") || "", active: shell.getAttribute("data-rx-video-active-quality") };
+          return {
+            source: video.currentSrc || video.getAttribute("src") || "",
+            active: shell.getAttribute("data-rx-video-active-quality"),
+            width: video.videoWidth,
+          };
         }, shellSelector);
         assert(after.active === target, `the shell reports ${after.active} after ${target} was chosen`);
         assert(
           after.source !== before.source && after.source.includes(target.replace(/p$/, "")),
           `the source did not follow the quality: ${before.source} then ${after.source}`,
+        );
+        assert(
+          after.width > before.width,
+          `the element still decodes a ${after.width}px-wide picture after ${target} was chosen, so the source changed and the rendition did not`,
         );
       },
     },

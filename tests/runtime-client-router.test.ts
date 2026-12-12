@@ -269,6 +269,111 @@ describe("client resume loader: routing and prefetch", () => {
     // directly, so `location` says nothing about whether the runtime swapped anything.
   });
 
+  // A scope that mounts and is left behind must be rebuilt when the reader comes back, not reused: a reused record
+  // carries the state and the closures of the page they left, so the page would render from a component instance the
+  // server never re-ran. This drives the real path, a resume-at-load page the reader navigates away from and back to,
+  // and asserts the second mount is a different record, not merely different state.
+  it("rebuilds a scope it left behind instead of reusing the record", async () => {
+    const tempDir = path.join(os.tmpdir(), `resux-scope-cache-${Date.now()}`);
+    await mkdir(tempDir, { recursive: true });
+    const runtimeFile = path.join(tempDir, "runtime-client.mjs");
+    await writeClientRuntimeModule(runtimeFile);
+    const counterFile = path.join(tempDir, "counter.mjs");
+    await writeFile(
+      counterFile,
+      `import { createClientComponent } from ${JSON.stringify(pathToFileURL(runtimeFile).href)};
+globalThis.__SCOPE_CREATES__ = globalThis.__SCOPE_CREATES__ || [];
+globalThis.__SCOPE_RECORDS__ = globalThis.__SCOPE_RECORDS__ || [];
+const component = createClientComponent({
+  id: "counter",
+  name: "Counter",
+  file: "counter.vue",
+  handlers: [],
+  script: async function (ctx) {
+    const n = ctx.ref(1);
+    return { n, probe() {} };
+  },
+  template: [{ type: "element", tag: "span", attrs: [{ kind: "static", name: "id", value: "count" }], events: [], children: [{ type: "interpolation", expression: "n.value", bindingId: "b1" }] }]
+});
+const createScope = component.createScope;
+component.createScope = async function (serialized, route) {
+  const record = await createScope.call(this, serialized, route);
+  globalThis.__SCOPE_CREATES__.push(serialized.id);
+  globalThis.__SCOPE_RECORDS__.push(record);
+  return record;
+};
+export default component;
+`,
+      "utf8",
+    );
+    const counterUrl = pathToFileURL(counterFile).href;
+
+    const window = new Window({ url: "http://localhost/" });
+    window.document.body.innerHTML = `
+      <div id="__resux">
+        <a id="to-a" href="/a">A</a>
+        <a id="to-b" href="/b">B</a>
+        <main>Home</main>
+      </div>
+    `;
+
+    const pageA = {
+      html: '<nav><a id="to-a" href="/a">A</a><a id="to-b" href="/b">B</a></nav><main><button id="probe" data-rx-on-click="s1:counter:probe">probe</button></main>',
+      head: { title: "A" },
+      payload: {
+        route: { path: "/a", params: {}, query: {} },
+        scopes: { s1: { id: "s1", moduleId: "counter", props: {}, state: {}, asyncData: {}, globalStateKeys: [] } },
+        modules: { counter: counterUrl },
+        pageMeta: {},
+      },
+    };
+    const pageB = {
+      html: '<nav><a id="to-a" href="/a">A</a><a id="to-b" href="/b">B</a></nav><main>B</main>',
+      head: { title: "B" },
+      payload: { route: { path: "/b", params: {}, query: {} }, scopes: {}, modules: {} },
+    };
+
+    Object.assign(globalThis, {
+      document: window.document,
+      window,
+      location: window.location,
+      history: window.history,
+      scrollTo: () => undefined,
+      fetch: async (url: string) => new Response(
+        JSON.stringify(url.includes("%2Fa") ? pageA : pageB),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+      __RESUX__: { route: { path: "/", params: {}, query: {} }, scopes: {}, modules: {} },
+      __RESUX_INSTALLED__: false,
+      __SCOPE_CREATES__: [],
+      __SCOPE_RECORDS__: [],
+    });
+
+    await import(`${pathToFileURL(runtimeFile).href}?test=${nextRuntimeImportQuery()}`);
+    const click = (id: string) => window.document.getElementById(id)!.dispatchEvent(
+      new window.MouseEvent("click", { bubbles: true, button: 0 }),
+    );
+
+    click("to-a");
+    await waitForCondition(() => Boolean(window.document.getElementById("probe")));
+    // The reader's own interaction is what mounts the scope the first time.
+    window.document.getElementById("probe")!.dispatchEvent(new window.MouseEvent("click", { bubbles: true, button: 0 }));
+    await waitForCondition(() => (globalThis as any).__SCOPE_CREATES__.length === 1);
+    click("to-b");
+    await waitForHtml(window, "B");
+    click("to-a");
+    await waitForCondition(() => Boolean(window.document.getElementById("probe")));
+    window.document.getElementById("probe")!.dispatchEvent(new window.MouseEvent("click", { bubbles: true, button: 0 }));
+    await waitForCondition(() => (globalThis as any).__SCOPE_CREATES__.length === 2);
+
+    const records = (globalThis as any).__SCOPE_RECORDS__ as unknown[];
+    expect((globalThis as any).__SCOPE_CREATES__).toEqual(["s1", "s1"]);
+    // A different record, not the same one with reset state: the second visit built a new scope.
+    expect(records).toHaveLength(2);
+    expect(records[0]).not.toBe(records[1]);
+  });
+
+
   it("normalizes preload head links on client navigation updates", async () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {

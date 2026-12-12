@@ -4484,11 +4484,20 @@ function plainValueNamesOf(declaration: ts.VariableDeclaration): string[] {
   return isProps || isPlainValueInitializer(initializer) ? declaredNames(declaration.name) : [];
 }
 
+/**
+ * Whether a node-flags word has a flag set. TypeScript stores flags as a bitfield, so this is a bitwise test on purpose:
+ * `ts.NodeFlags.Const` is one bit of that word, and asking whether the bit is set is not a boolean conjunction. Static
+ * analysis reads `&` as a likely `&&`, which is why the intent is written once here and every flag test goes through it.
+ */
+function hasFlag(flags: ts.NodeFlags, flag: ts.NodeFlags): boolean {
+  return (flags & flag) !== 0; // NOSONAR: a bitfield test, not a boolean conjunction.
+}
+
 /** Locals a write can target: `let` and `var`. A `const` local can only be written through `.value`. */
 function collectMutableLocals(sourceFile: ts.SourceFile): Set<string> {
   const mutableLocals = new Set<string>();
   for (const statement of sourceFile.statements) {
-    if (!ts.isVariableStatement(statement) || (statement.declarationList.flags & ts.NodeFlags.Const) !== 0) {
+    if (!ts.isVariableStatement(statement) || hasFlag(statement.declarationList.flags, ts.NodeFlags.Const)) {
       continue;
     }
     for (const declaration of statement.declarationList.declarations) {

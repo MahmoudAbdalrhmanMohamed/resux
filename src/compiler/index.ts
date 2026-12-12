@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { bundleConfiguredCollectionIcons } from "../icons/collection-bundle.js";
+import { findTranscoderBinary } from "../media/transcoder.js";
 import { createRequire } from "node:module";
 import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync, realpathSync, statSync, writeFileSync, mkdirSync } from "node:fs";
@@ -540,6 +541,7 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
     const { config: runtimeConfig, moduleContainer } = await readRuntimeConfig(absoluteRoot, absoluteOut, hooks);
     const contributions = moduleContainer.contributions;
     await hooks.callHook("config:resolved", { rootDir: absoluteRoot, buildDir: absoluteOut, config: runtimeConfig });
+    setCompileVideoTransforms(readCompileVideoTransforms(runtimeConfig));
     const compileIcons = readCompileIconsConfig(runtimeConfig, absoluteRoot);
     if (compileIcons) {
       // A collection the config names has to render, so the icons it covers are resolved and registered before any
@@ -2984,6 +2986,30 @@ const MEDIA_ICON_TAGS = new Set(["ResuxIcon", "Icon", "NuxtIcon"]);
 // real markup: the runtime renderer reads `iconData` off the node, so nothing is looked up in the browser and no
 // filesystem call happens at render time.
 let compileIconsConfig: ResuxIconsConfig | null = null;
+// The video transform endpoint is a real ffmpeg transcode, and a `qualities` list is what makes a video need it. The
+// build reads the transform config back here so the warning below can tell "no ffmpeg on this machine" from "the
+// transform is served somewhere else".
+let compileVideoTransforms: { enabled?: boolean; baseURL?: string } | null = null;
+const warnedVideoTransforms = new Set<string>();
+
+export function setCompileVideoTransforms(config: { enabled?: boolean; baseURL?: string } | null | undefined): void {
+  compileVideoTransforms = config && typeof config === "object" ? config : null;
+}
+
+function readCompileVideoTransforms(config: Record<string, unknown>): { enabled?: boolean; baseURL?: string } | null {
+  const publicConfig = (config as { runtimeConfig?: { public?: Record<string, unknown> } }).runtimeConfig?.public
+    ?? (config as { public?: Record<string, unknown> }).public;
+  const video = (publicConfig?.video ?? publicConfig?.resuxVideo) as { transforms?: unknown } | undefined;
+  const transforms = video?.transforms;
+  if (!transforms || typeof transforms !== "object" || Array.isArray(transforms)) {
+    return null;
+  }
+  const input = transforms as { enabled?: unknown; baseURL?: unknown };
+  return {
+    enabled: typeof input.enabled === "boolean" ? input.enabled : undefined,
+    baseURL: typeof input.baseURL === "string" ? input.baseURL : undefined,
+  };
+}
 const warnedUnresolvedIcons = new Set<string>();
 
 export function setCompileIconsConfig(config: ResuxIconsConfig | null | undefined): void {
@@ -3131,6 +3157,25 @@ function validateStaticMediaAttributes(
   }
   validateMediaNumberAttribute(values, "quality", "Video quality", MEDIA_VIDEO_QUALITY_RANGE, fail, warn);
   validateMediaNumberListAttribute(values, "qualities", "Video qualities", warn);
+
+  // A quality list is served by /__resux/video, which transcodes with ffmpeg. Without one the endpoint answers 501 for
+  // every quality, the element never loads and the page has nothing to show, so the build says so now rather than
+  // leaving it to a dead player. A transform served from a configured baseURL is not this machine's problem.
+  const declaresQualities = mediaPropEntries(values.get("qualities")).length > 0
+    || Boolean(values.get("quality")?.trim())
+    // `:qualities="[360, 720]"` is the shape that reaches the transform endpoint, and it is a bound prop, so it is not in
+    // the static values above.
+    || attrs.some((attr) => attr.kind === "dynamic" && (attr.name === "qualities" || attr.name === "quality"));
+  const transformBaseURL = compileVideoTransforms?.baseURL?.trim() ?? "";
+  const transformKey = `${file}:video-transforms`;
+  if (declaresQualities && !transformBaseURL && !warnedVideoTransforms.has(transformKey)) {
+    warnedVideoTransforms.add(transformKey);
+    if (!findTranscoderBinary()) {
+      warn(
+        "this <ResuxVideo> declares qualities that are served by /__resux/video, which transcodes with ffmpeg, and no ffmpeg was found on this machine: every quality will answer 501 and the video will not play. Install ffmpeg, set media.transforms.baseURL to serve the transform elsewhere, or drop the quality list",
+      );
+    }
+  }
 }
 
 function isComponentTagName(tag: string): boolean {

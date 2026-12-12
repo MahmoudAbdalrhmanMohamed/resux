@@ -724,6 +724,10 @@ async function resumePendingAsyncData() {
 
     await Promise.allSettled(completions);
     scopeRecord.pendingCompletions = [];
+    // The completion can resolve after a navigation has replaced the payload and the page's DOM.
+    if (globalThis.__RESUX__ !== payload || scopeCache.get(scopeId) !== scopeRecord) {
+      return;
+    }
     const patches = component.render(scopeRecord);
     const serialized = component.serialize(scopeRecord);
     payload.scopes[scopeId].props = serialized.props;

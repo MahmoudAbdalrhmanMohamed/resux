@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { loadProjectPolicy, type ResuxHalalPolicy } from "../config.js";
 import { evaluateHalalRuntimeContent } from "./guard.js";
+import type { HalalRefusal } from "./refusal.js";
 import type { HalalRuntimeDecision } from "./types.js";
 
 /**
@@ -30,6 +31,8 @@ export interface HalalResponseScanVerdict {
    * response is withheld (halal_config_error) rather than scanned on defaults that drop what the project hardened.
    */
   reason?: "halal_config_error";
+  /** Set on every refusal: which kind it is, so the 451 can say what happened instead of blaming the content. */
+  refusal?: HalalRefusal;
 }
 
 export interface HalalResponseScanner {
@@ -62,6 +65,18 @@ export interface CreateHalalResponseScannerOptions {
 
 const DEFAULT_MAX_CACHE_ENTRIES = 1000;
 const DEFAULT_MAX_CONTENT_CHARACTERS = 500_000;
+
+/**
+ * A body over the limit comes back with `runtime_content_truncated`, because the scan stopped early rather than finding
+ * anything. When that is the only finding, the refusal says the body was too large to inspect; when a rule matched as
+ * well, the content is what the message names, because something really was found.
+ */
+function refusalFor(decision: HalalRuntimeDecision, characters: number, limit: number): HalalRefusal {
+  if (decision.status !== "blocked" && decision.categories.includes("runtime_content_truncated")) {
+    return { reason: "content_too_large", limit, characters };
+  }
+  return { reason: "content" };
+}
 
 function verdictFor(decision: HalalRuntimeDecision | null, cached: boolean, durationMs: number): HalalResponseScanVerdict {
   if (!decision) {
@@ -169,7 +184,7 @@ export function createHalalResponseScanner(
         log(
           `[resux-halal] halal_config_error: withheld ${input.kind} response for ${input.route} because the project's halal policy could not be loaded (${error instanceof Error ? error.message : String(error)}).`,
         );
-        return { outcome: "refuse", decision: null, cached: false, durationMs: Date.now() - started, reason: "halal_config_error" };
+        return { outcome: "refuse", decision: null, cached: false, durationMs: Date.now() - started, reason: "halal_config_error", refusal: { reason: "halal_config_error" } };
       }
       const key = createHash("sha256").update(input.body).digest("hex");
       const cachedDecision = readCache(key);
@@ -192,10 +207,17 @@ export function createHalalResponseScanner(
       writeCache(key, decision);
 
       const verdict = verdictFor(decision, false, Date.now() - started);
+      if (verdict.outcome === "refuse") {
+        verdict.refusal = refusalFor(decision, input.body.length, maxContentCharacters);
+      }
       if (verdict.outcome !== "allow") {
         log(
           `[resux-halal] runtime response scan ${verdict.outcome === "refuse" ? "withheld" : "allowed with warning"} ` +
-          `${input.kind} response for ${input.route} (status: ${decision.status}, categories: ${decision.categories.join(", ") || "none"}).`,
+          `${input.kind} response for ${input.route} (status: ${decision.status}, categories: ${decision.categories.join(", ") || "none"}` +
+          (verdict.refusal?.reason === "content_too_large"
+            ? `; body ${input.body.length} characters, over the ${maxContentCharacters}-character limit from halalAI.runtimeScanMaxCharacters`
+            : "") +
+          ").",
         );
       }
       return verdict;

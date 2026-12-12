@@ -1152,7 +1152,7 @@ useSeoMeta({
           <article class="swiper-slide"><h2>Item 4</h2><p>SSR card content.</p><a href="/package-tests">Read more</a></article>
         </div>
       </div>
-      ${example.enhancement === "swiper-carousel" ? '<div data-rx-prev aria-label="Previous slide"></div><div data-rx-next aria-label="Next slide"></div><div data-rx-pagination></div>' : ''}
+      ${example.enhancement === "swiper-carousel" ? '<button type="button" class="swiper-button-prev" data-rx-prev aria-label="Previous slide"></button><button type="button" class="swiper-button-next" data-rx-next aria-label="Next slide"></button><div data-rx-pagination></div>' : ''}
     </section>
   </main>
 </template>

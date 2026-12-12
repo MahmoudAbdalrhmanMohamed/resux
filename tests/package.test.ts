@@ -212,6 +212,12 @@ describe("create app", () => {
       expect(indexPage).toContain('/package-tests/swiper');
       expect(indexPage).toContain('/package-tests/missing-package');
       expect(swiperPage).toContain('use-client-enhancement="swiper-carousel"');
+      // The carousel's Prev and Next used to be empty divs with no size, so the starter shipped a carousel whose arrows
+      // could not be seen. Swiper's own navigation styles size and draw `.swiper-button-prev` and `.swiper-button-next`,
+      // and the enhancement imports `swiper/css/navigation`, so the buttons carry those classes.
+      expect(swiperPage).toContain('class="swiper-button-prev" data-rx-prev');
+      expect(swiperPage).toContain('class="swiper-button-next" data-rx-next');
+      expect(swiperPage).not.toMatch(/<div data-rx-prev[^>]*><\/div>/);
       expect(swiperPage).toContain("<h1>Swiper package demo</h1>");
       expect(plugin).toContain('defineClientEnhancement("swiper-carousel"');
       expect(plugin).toContain("useClientPackage<SwiperLike>(SWIPER_PACKAGE");

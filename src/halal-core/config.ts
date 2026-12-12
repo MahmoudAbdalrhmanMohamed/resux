@@ -449,7 +449,12 @@ export function findBuildOutputAboveModule(moduleDir: string): ShippedConfigLook
             return { kind: "found", file, config };
           }
         }
-        return { kind: "unreadable", file: files[0] };
+        // A build output above the module that carries no readable config is not a broken deployment: a project with no
+        // config file at all never gets one written, and a build that is still running has not written its copy yet. The
+        // module is not inside this output - it is installed beside it - so the project's own config, if it has one, is
+        // still the policy, and a project without one runs on the defaults. Treating this as unreadable refused every
+        // build of an app with no resux.config.ts.
+        return { kind: "none" };
       }
     }
     const parent = path.dirname(dir);

@@ -63,11 +63,27 @@ describe("a deployment's policy is found from the module, not from the working d
     expect(policy.halalAI?.runtimeScanMaxCharacters).toBe(700_000);
   });
 
-  it("refuses instead of defaulting when the deployment's config cannot be read", async () => {
+  it("runs on the defaults when the app has no config and the output has no compiled copy", async () => {
+    // A project with no resux.config.ts never gets a config.mjs written, so an app root with an in-progress or finished
+    // build output and no readable config is a project that has no policy, not a broken deployment. Treating it as
+    // unreadable refused every build of an app that relies on the defaults.
+    const appRoot = await mkdtemp(path.join(os.tmpdir(), "resux-bare-app-"));
+    roots.push(appRoot);
+    await mkdir(path.join(appRoot, ".resux", "server"), { recursive: true });
+    const moduleDir = path.join(appRoot, "node_modules", "resuxjs", "dist");
+    await mkdir(moduleDir, { recursive: true });
+
+    const policy = await loadProjectPolicy(appRoot, { moduleDir });
+    expect(policy).toEqual({});
+  });
+
+  it("refuses when the module is inside a build output whose config cannot be read", async () => {
+    // The genuine deployment case: the framework is bundled into the output, so the shipped copy is the only copy of the
+    // policy. There, a missing or unreadable config is a broken artifact and refusing is right.
     const appRoot = await mkdtemp(path.join(os.tmpdir(), "resux-deploy-broken-"));
     roots.push(appRoot);
     await mkdir(path.join(appRoot, ".output", "server", "chunks", "raw"), { recursive: true });
-    const moduleDir = path.join(appRoot, "node_modules", "resuxjs", "dist");
+    const moduleDir = path.join(appRoot, ".output", "server", "chunks");
     await mkdir(moduleDir, { recursive: true });
 
     await expect(loadProjectPolicy(appRoot, { moduleDir })).rejects.toThrow(/could not be read from the config this build shipped/);

@@ -104,7 +104,13 @@ describe("active links on the server render", () => {
       linkNode("/about", "About", [{ kind: "static", name: "class", value: "resux-link-active nav-link" }])
     ]);
 
-    expect(html).toContain('class="resux-link-active nav-link"');
+    // Counted as tokens, not matched as a string with the quote on the end: a string match depends on where the emitter
+    // puts the active class in the list, so it would pass a doubled class that landed in another position and fail a
+    // correct one that came out reordered. The token count is the property, and the order is not.
+    const classAttribute = /class="([^"]*)"/.exec(html)?.[1] ?? "";
+    const classes = classAttribute.split(/\s+/).filter(Boolean);
+    expect(classes.filter((name) => name === "resux-link-active")).toHaveLength(1);
+    expect(classes).toEqual(expect.arrayContaining(["resux-link-active", "nav-link"]));
   });
 
   it("takes the class name from active-class", async () => {

@@ -4,6 +4,12 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [Unreleased]
+
+### Removed
+
+- halal: `additionalBlockedCategories` is gone from `ResuxHalalPolicy`. It was declared and read by nothing, so setting it already failed the build with "Unsupported configuration field"; it stays rejected by name, and the error now points at the replacement: `halalAI.categories` gives a category an action (`block`, `warn`, `review` or `allow`), which is the shape the rule engine reads and the one a misspelled name cannot pass silently. Nothing else changes, and the field can come back if a list shape is ever wanted.
+
 ## [1.11.0] - 2026-12-12
 
 ### Added
@@ -26,9 +32,6 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 - media: a `ResuxPicture` with priority now preloads the first source in document order instead of the `<img>` fallback, including a hand-written `<source>` child, which renders ahead of the generated ones. The fallback is never used while the browser supports a source, so preloading it bought nothing and the browser downloaded both files. The `<link rel="preload">` a page emits changes with it: its `href`, `type` and `imagesrcset` now describe that first source instead of the fallback image. The choice is static, so a source with `media` conditions is not matched at build time and the preload can name a file some visitors will not use. A picture with no `<source>` is unchanged and still preloads its fallback.
 - halal: a review approval on a finding can now be honoured from the CLI, which it never could before. `resux halal check` and `resux halal verify-review` called `verifyReviewApproval` with two arguments while the verifier requires the project name and the evidence hash, so both commands refused every `review_required` project with "requires the current project name" whatever approval was on disk. They now pass the same two values the build guard passes, so an approval the build honours is honoured here too, and an approval signed for a different project or for content that changed after the review is still refused.
 
-### Removed
-
-- halal: `additionalBlockedCategories` is gone from `ResuxHalalPolicy`. It was declared and read by nothing, so setting it already failed the build with "Unsupported configuration field"; it stays rejected by name, and the error now points at the replacement: `halalAI.categories` gives a category an action (`block`, `warn`, `review` or `allow`), which is the shape the rule engine reads and the one a misspelled name cannot pass silently. Nothing else changes, and the field can come back if a list shape is ever wanted.
 
 ## [1.10.3] - 2026-12-11
 

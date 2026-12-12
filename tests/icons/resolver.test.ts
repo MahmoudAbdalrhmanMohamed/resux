@@ -3,9 +3,11 @@ import { resolveIconSync, resolveIconAsync } from "../../src/icons/resolver.js";
 import { registerStaticIcon } from "../../src/icons/registry.js";
 import { registerOfflineCollection } from "../../src/icons/offline-loader.js";
 // The resolver asks the Node sources registry for the disk and offline loaders instead of importing them, so that a
-// client build never reaches node:fs. The package's Node entry registers them; this test imports the resolver
-// directly, so it registers them the same way the entry does.
-import "../../src/icons/node-sources.js";
+// client build never reaches node:fs. The package's Node entry registers them by calling the function, which a bundler
+// cannot drop; this test imports the resolver directly, so it registers them the same way the entry does.
+import { registerNodeIconSources } from "../../src/icons/node-sources.js";
+
+registerNodeIconSources();
 
 describe("unified icon resolver", () => {
   it("resolves static icons synchronously", () => {

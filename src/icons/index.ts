@@ -1,5 +1,5 @@
 // The Node entry registers the disk and offline loaders the resolver asks for; the browser entry never imports this file.
-import "./node-sources.js";
+import { registerNodeIconSources } from "./node-sources.js";
 import { defineResuxModule, addVitePlugin } from "../kit/index.js";
 import { DEFAULT_CUSTOM_COLLECTIONS_DIR, DEFAULT_ICON_API_PROVIDER, DEFAULT_ICON_SIZE } from "./constants.js";
 import { normalizeIconApiProvider } from "./normalize.js";
@@ -25,6 +25,8 @@ export { renderCssMaskIcon, buildCssMaskStyle, svgToDataUri, iconDataToSvgString
 export { renderSvgIcon } from "./svg-mode.js";
 export { transformStaticIcons, createIconsVitePlugin } from "./transform.js";
 export { Icon, ResuxIcon } from "./component.js";
+
+registerNodeIconSources();
 
 if (typeof globalThis !== "undefined") {
   (globalThis as any).__RESUX_ICON_REGISTRY__ = iconRegistry;

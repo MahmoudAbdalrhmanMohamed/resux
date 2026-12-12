@@ -5,7 +5,7 @@ import path from "node:path";
 
 export async function runHalalReport(appRoot: string, outDir: string): Promise<string> {
   const policy = await loadProjectPolicy(appRoot);
-  const scanned = scanProject(appRoot);
+  const scanned = scanProject(appRoot, { buildDir: path.relative(appRoot, outDir) });
   const report = generateHalalReport(scanned, policy, outDir);
 
   const reportPath = path.join(outDir, "halal-report.json");

@@ -4,6 +4,12 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [Unreleased]
+
+### Changed
+
+- runtime: the size budget now measures the minified artifact instead of the unminified source, which is what a visitor actually downloads, and the two caps raised on 2026-12-11 go back to their real values. On 6f52538 the client runtime read 433,133 bytes raw and 101,268 gzipped as source, against 189,540 raw and 60,454 gzipped through the build's own minifier; the resume bootstrap read 13,116 raw and 3,612 gzipped as source against 8,051 raw and 2,735 gzipped minified, before its JSON block. The budget on the source string had been a tripwire rather than a guardrail, which is why it was raised to 102,000 gzip and the bootstrap to 15,500 raw / 5,650 gzip to stop the next honest change failing. Both are back: 100,000 gzip for the client runtime, 14,720 raw and 5,280 gzip for the bootstrap. The source figures are still printed by `npm run report:runtime`, and are not budgeted.
+
 ## [1.11.0] - 2026-12-12
 
 ### Added

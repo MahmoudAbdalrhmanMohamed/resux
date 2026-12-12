@@ -4,7 +4,7 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
-## [1.11.0] - unreleased
+## [1.11.0] - 2026-12-12
 
 ### Added
 

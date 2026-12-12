@@ -83,6 +83,20 @@ describe("the halal CLI honours a signed review approval", () => {
     expect(await runHalalVerifyReview(root)).toBe(true);
   }, 30_000);
 
+  it("refuses an approval once the scanned content changed under it", async () => {
+    const root = await reviewRequiredProject();
+    await approve(root);
+
+    // The approval was signed for one scan. Adding offending content after the review means the hash it carries no
+    // longer describes what is in the tree, so both commands have to refuse it rather than honour a review of
+    // something else.
+    const payload = Buffer.from("content nobody reviewed", "utf16le").toString("base64");
+    await writeFile(path.join(root, "pages", "added.vue"), `<template><main>ok</main></template>\n<!-- data:text/plain;base64,${payload} -->\n`);
+
+    expect(await runHalalCheck(root, root)).toBe(false);
+    expect(await runHalalVerifyReview(root)).toBe(false);
+  }, 30_000);
+
   it("still refuses an approval signed for a different project", async () => {
     const root = await reviewRequiredProject();
     await approve(root);

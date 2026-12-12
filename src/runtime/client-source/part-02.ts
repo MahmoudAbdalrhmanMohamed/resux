@@ -64,6 +64,21 @@ function showError(input) {
   throw error;
 }
 
+/**
+ * The same page, for a navigation that was aborted rather than failed: the reader stays where they are, and what they see
+ * is the app's error page instead of the page they were already on with nothing said. No throw, because an abort is a
+ * decision, not a failure to propagate.
+ */
+function showErrorInPlace(input) {
+  const error = createError(input);
+  useActiveResuxError().value = error;
+  dispatchRuntimeErrorEvent("resux:app-error", error);
+  if (typeof document === "undefined" || typeof fetch !== "function") {
+    return Promise.resolve();
+  }
+  return errorPage(error);
+}
+
 async function errorPage(error) {
   try {
     const result = await (await fetch("/__resux/error", { method: "POST", body: JSON.stringify(error) })).json();

@@ -161,6 +161,30 @@ describe("resux-halal-core Unit & System Tests", () => {
       }
     });
 
+    // The message names `halalAI.categories` as the replacement, so that key has to be one a project can write and the
+    // engine actually reads. This pins both: the same content is blocked on the defaults and allowed when the category is
+    // given an action.
+    it("honours the category action the removed field's message points at", () => {
+      const data = {
+        routes: ["/deals"],
+        pages: ["deals.vue"],
+        components: [],
+        metadata: {},
+        envNames: [],
+        dependencies: {},
+        i18nWords: [],
+        contentTexts: [{ file: "deals.vue", text: "online casino jackpot" }],
+        endpoints: [],
+      };
+      const blocked = evaluateRules(data as never, validatePolicyConfig({ projectName: "Deals" }));
+      const relaxed = evaluateRules(
+        data as never,
+        validatePolicyConfig({ projectName: "Deals", halalAI: { categories: { gambling: "allow" } } }),
+      );
+      expect(blocked.status).toBe("blocked");
+      expect(relaxed.status).toBe("allowed");
+    });
+
     // `additionalBlockedCategories` is gone from the type, and it stays rejected by name: a project that still sets it
     // gets told what replaced it instead of a field that quietly does nothing.
     it("names the replacement for the category list the policy type no longer has", () => {

@@ -1,0 +1,89 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { loadProjectPolicy, validatePolicyConfig } from "../src/halal-core/config.js";
+
+// A deployment resolves its halal policy from the compiled config its build shipped. The module is installed under the
+// deployment's own `node_modules`, so it is not inside the build output, and the output is one directory above it. The
+// lookup used to start from `process.cwd()` instead, so a server started anywhere but the project root read no config
+// at all and scanned on the framework defaults: every key the project set was ignored, and a response over the default
+// 500,000-character ceiling was refused with a message about haram content.
+const roots: string[] = [];
+
+afterEach(async () => {
+  for (const root of roots.splice(0)) {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+/** The bytes a build leaves in a Nitro output: the config module's source, as a raw chunk. */
+async function writeShippedConfig(serverDir: string, config: Record<string, unknown>): Promise<void> {
+  const rawDir = path.join(serverDir, "chunks", "raw");
+  await mkdir(rawDir, { recursive: true });
+  const source = `export default ${JSON.stringify(config)};`;
+  await writeFile(path.join(rawDir, "config.mjs"), `const config = ${JSON.stringify(source)};`, "utf8");
+}
+
+async function deployment(config: Record<string, unknown>): Promise<{ appRoot: string; moduleDir: string }> {
+  const appRoot = await mkdtemp(path.join(os.tmpdir(), "resux-deploy-policy-"));
+  roots.push(appRoot);
+  await writeShippedConfig(path.join(appRoot, ".output", "server"), config);
+  await writeFile(path.join(appRoot, ".output", "server", "index.mjs"), "// server bundle\n", "utf8");
+  // Where a deployment's node_modules puts the framework.
+  const moduleDir = path.join(appRoot, "node_modules", "resuxjs", "dist");
+  await mkdir(moduleDir, { recursive: true });
+  return { appRoot, moduleDir };
+}
+
+describe("a deployment's policy is found from the module, not from the working directory", () => {
+  it("reads the shipped config when the process starts in the project root", async () => {
+    const { appRoot, moduleDir } = await deployment({ halalAI: { runtimeScanMaxCharacters: 2_000_000 } });
+    const policy = await loadProjectPolicy(appRoot, { moduleDir });
+    expect(policy.halalAI?.runtimeScanMaxCharacters).toBe(2_000_000);
+  });
+
+  it("reads the same config when the process starts inside the build output", async () => {
+    const { appRoot, moduleDir } = await deployment({ halalAI: { runtimeScanMaxCharacters: 2_000_000 } });
+    // A host that sets its working directory to the output, or to any other directory, still gets this deployment's
+    // policy: the config is found above the module, not under the current directory.
+    const policy = await loadProjectPolicy(path.join(appRoot, ".output"), { moduleDir });
+    expect(policy.halalAI?.runtimeScanMaxCharacters).toBe(2_000_000);
+  });
+
+  it("keeps the project's own config when a stale build output sits in the root", async () => {
+    const { appRoot, moduleDir } = await deployment({ halalAI: { runtimeScanMaxCharacters: 9_000_000 } });
+    await writeFile(
+      path.join(appRoot, "resux.config.ts"),
+      "export default { halalAI: { runtimeScanMaxCharacters: 700000 } };\n",
+      "utf8",
+    );
+    // Running from source: the file the developer is editing outranks a `.output` left over from an earlier build.
+    const policy = await loadProjectPolicy(appRoot, { moduleDir });
+    expect(policy.halalAI?.runtimeScanMaxCharacters).toBe(700_000);
+  });
+
+  it("refuses instead of defaulting when the deployment's config cannot be read", async () => {
+    const appRoot = await mkdtemp(path.join(os.tmpdir(), "resux-deploy-broken-"));
+    roots.push(appRoot);
+    await mkdir(path.join(appRoot, ".output", "server", "chunks", "raw"), { recursive: true });
+    const moduleDir = path.join(appRoot, "node_modules", "resuxjs", "dist");
+    await mkdir(moduleDir, { recursive: true });
+
+    await expect(loadProjectPolicy(appRoot, { moduleDir })).rejects.toThrow(/could not be read from the config this build shipped/);
+  });
+});
+
+describe("the runtime scan cannot be switched off", () => {
+  it("rejects halalAI.runtimeScan: false and says what would be lost", () => {
+    expect(() => validatePolicyConfig({ halalAI: { runtimeScan: false } })).toThrow(
+      /"halalAI\.runtimeScan" cannot be set to false/,
+    );
+    // The ceiling is the supported way to serve a large body, so the message has to name it.
+    expect(() => validatePolicyConfig({ halalAI: { runtimeScan: false } })).toThrow(/runtimeScanMaxCharacters/);
+  });
+
+  it("still accepts the keys that make the scan stricter or larger", () => {
+    expect(() => validatePolicyConfig({ halalAI: { runtimeScan: true, runtimeScanMaxCharacters: 900_000 } })).not.toThrow();
+  });
+});

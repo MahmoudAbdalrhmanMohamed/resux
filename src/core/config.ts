@@ -32,6 +32,10 @@ export function normalizeResuxGeneratedPath(value: string): string {
  */
 // The top-level keys the framework reads. Modules can add their own keys, so an unknown key is a warning rather than
 // an error: a config typo should never block a deploy, and a module-owned key must not be treated as a mistake.
+// Every top-level key the framework reads itself. A key missing from here is a key the framework reads and then warns
+// its own user about: `halalAI` and `projectType` were both read by the compiler and both printed "is not a recognised
+// Resux config key" on 1.11.1, in the first config a project copies from the halal guide. Keys a module reads belong in
+// that module's `meta.configKey`, not here, and are claimed before this list is consulted.
 const RESUX_KNOWN_CONFIG_KEYS = [
   "app",
   "builder",
@@ -39,9 +43,11 @@ const RESUX_KNOWN_CONFIG_KEYS = [
   "compatibilityDate",
   "css",
   "deploy",
+  "halalAI",
   "i18n",
   "modules",
   "packages",
+  "projectType",
   "routeRules",
   "router",
   "runtimeConfig",

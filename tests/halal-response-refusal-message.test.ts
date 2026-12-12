@@ -37,6 +37,30 @@ describe("a body over the scan limit", () => {
     expect(payload.message).toContain("was not judged");
   });
 
+  it("says it again when the same body comes back a second time", async () => {
+    // The verdict cache is keyed by body hash, so every repeat of an oversized body is a cache hit. The reason has to
+    // survive that path, or the second request answers with the message this whole change replaced.
+    const scanner = scannerWith({ halalAI: { runtimeScanMaxCharacters: LIMIT } });
+    const first = await scanner.scanResponse({ kind: "json", route: "/api/products", body: LONG_BODY });
+    const second = await scanner.scanResponse({ kind: "json", route: "/api/products", body: LONG_BODY });
+
+    expect(first.refusal?.reason).toBe("content_too_large");
+    expect(second.cached).toBe(true);
+    expect(second.refusal).toEqual({ reason: "content_too_large", limit: LIMIT, characters: LONG_BODY.length });
+    const payload = JSON.parse(formatHalalRefusal("json", second.refusal).body) as { error: string; message: string };
+    expect(payload.error).toBe("content_too_large_to_scan");
+    expect(payload.message).not.toContain("did not pass the Resux halal compliance check");
+  });
+
+  it("keeps a content refusal a content refusal on the cache hit too", async () => {
+    const scanner = scannerWith({});
+    const body = '{"offer":"online casino jackpot"}';
+    await scanner.scanResponse({ kind: "json", route: "/api/deals", body });
+    const second = await scanner.scanResponse({ kind: "json", route: "/api/deals", body });
+    expect(second.cached).toBe(true);
+    expect(second.refusal?.reason).toBe("content");
+  });
+
   it("says the same thing in an HTML refusal and in plain text", async () => {
     const scanner = scannerWith({ halalAI: { runtimeScanMaxCharacters: LIMIT } });
     const verdict = await scanner.scanResponse({ kind: "html", route: "/", body: LONG_BODY });

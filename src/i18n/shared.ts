@@ -21,8 +21,20 @@ export interface ResuxI18nResolvedRoute {
   localizedPath: string;
 }
 
+/**
+ * A value a message can interpolate. A ref is accepted because templates unwrap Resux refs: a ref passed inside a
+ * params object used to render "[object Object]", so t("greeting", { name }) with a ref name was a silent bug.
+ */
+export type ResuxI18nTranslationValue =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | { readonly __v_isRef: true; readonly value: unknown };
+
 export interface ResuxI18nTranslationParams {
-  [key: string]: string | number | boolean | null | undefined;
+  [key: string]: ResuxI18nTranslationValue;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -110,12 +122,30 @@ function readNestedValue(source: Record<string, unknown>, key: string): unknown 
 
 function interpolateMessage(template: string, params: ResuxI18nTranslationParams): string {
   return template.replace(/\{([A-Za-z0-9_]+)\}/g, (match, key: string) => {
-    const value = params[key];
+    const value = unwrapTranslationParam(params[key]);
     if (value === undefined || value === null) {
       return match;
     }
     return String(value);
   });
+}
+
+// A ref inside the params object is read like a template reads one. The loop is bounded so a ref whose value is
+// another ref, or a ref that points at itself, still ends.
+function unwrapTranslationParam(value: ResuxI18nTranslationValue): unknown {
+  let current: unknown = value;
+  for (let depth = 0; depth < 4; depth += 1) {
+    if (
+      !current
+      || typeof current !== "object"
+      || (current as { __v_isRef?: unknown }).__v_isRef !== true
+      || !("value" in (current as object))
+    ) {
+      return current;
+    }
+    current = (current as { value: unknown }).value;
+  }
+  return current;
 }
 
 export function normalizeI18nStrategy(value: unknown): ResuxI18nStrategy {

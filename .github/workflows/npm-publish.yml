@@ -321,7 +321,11 @@ jobs:
     name: Publish validated npm artifacts
     needs: validate
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Two installability checks share this budget, and each one waits up to twenty attempts thirty seconds apart (the
+    # 1.10.2 tarball answered 404 for about nine minutes), so the worst case is about twenty minutes of waiting plus the
+    # publish itself. Ten minutes could only ever have failed the job by timeout instead of reporting a registry that
+    # had not caught up.
+    timeout-minutes: 30
     permissions:
       id-token: write
     concurrency:
@@ -432,8 +436,22 @@ jobs:
             --attempts 20 \
             --delay-ms 30000
 
+      - name: Publish create package with provenance
+        if: steps.create_published.outputs.exists == 'false' && steps.create_package.outputs.exists == 'true'
+        shell: bash
+        env:
+          CREATE_PACKAGE_NAME: ${{ needs.validate.outputs.create_package_name }}
+          CREATE_PACKAGE_VERSION: ${{ needs.validate.outputs.create_package_version }}
+          DIST_TAG: ${{ needs.validate.outputs.dist_tag }}
+        run: npm publish "./release-artifacts/${CREATE_PACKAGE_NAME}-${CREATE_PACKAGE_VERSION}.tgz" --access public --tag "${DIST_TAG}" --provenance
+
+      # After the create package is published, not before. `create_package.outputs.exists` answers whether the package
+      # NAME is on npm at all, which is true on every release after the first, so verifying on that answer checked
+      # create-resuxjs@<next version> before it existed: exit 1, a tarball 404, nineteen retries, and a red job minutes
+      # after the framework package had already published. The re-run case is the one this has to cover: on a re-run the
+      # version is already there, `create_package` never runs, and the create package still has to be installable.
       - name: Verify the create package is installable
-        if: steps.create_package.outputs.exists == 'true'
+        if: steps.create_published.outputs.exists == 'true' || steps.create_package.outputs.exists == 'true'
         shell: bash
         env:
           PACKAGE_NAME: ${{ needs.validate.outputs.create_package_name }}
@@ -447,12 +465,3 @@ jobs:
             --dist-tag "$DIST_TAG" \
             --attempts 20 \
             --delay-ms 30000
-
-      - name: Publish create package with provenance
-        if: steps.create_published.outputs.exists == 'false' && steps.create_package.outputs.exists == 'true'
-        shell: bash
-        env:
-          CREATE_PACKAGE_NAME: ${{ needs.validate.outputs.create_package_name }}
-          CREATE_PACKAGE_VERSION: ${{ needs.validate.outputs.create_package_version }}
-          DIST_TAG: ${{ needs.validate.outputs.dist_tag }}
-        run: npm publish "./release-artifacts/${CREATE_PACKAGE_NAME}-${CREATE_PACKAGE_VERSION}.tgz" --access public --tag "${DIST_TAG}" --provenance

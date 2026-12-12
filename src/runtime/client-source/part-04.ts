@@ -139,6 +139,10 @@ async function initializeClientRuntime() {
     return;
   }
   if (middlewareResult?.type === "abort") {
+    await showErrorInPlace({
+      statusCode: middlewareResult.statusCode ?? 403,
+      message: middlewareResult.message ?? "Navigation aborted"
+    });
     return;
   }
   void resumePendingAsyncData();

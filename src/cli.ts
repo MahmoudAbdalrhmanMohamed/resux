@@ -31,7 +31,7 @@ import { createResux } from "./core/resux.js";
 import { isOneEditApart, normalizeResuxGeneratedPath, resolveResuxConfig } from "./core/config.js";
 import { runCreateResux } from "./create.js";
 import { createServerHandlerErrorResponse, resolveErrorStatusCode, resolveErrorStatusMessage } from "./server-handler-error.js";
-import { upgradeLegacyNitroHandler, assertUniqueModuleHandlers, withModuleHandlers, withResuxGeneratedPlugins, type NitroHandlerContribution } from "./nitro-handler-upgrade.js";
+import { upgradeLegacyNitroHandler, assertUniqueModuleHandlers, withResuxGeneratedPlugins, type NitroHandlerContribution } from "./nitro-handler-upgrade.js";
 import { withResuxRouteOwnership } from "./nitro-route-ownership.js";
 import {
   applyDeploymentPostBuild,
@@ -2286,17 +2286,17 @@ function withResuxGeneratedPublicAssets(source: string): string {
 // Modules register Nitro routes through the `nitro:handlers` hook. The entries are written into nitro.config.ts before
 // the Nitro CLI runs, because that file is the only place Nitro reads route handlers from. Handler paths inside the app
 // root become relative so the config stays portable.
-async function applyModuleHandlers(appRoot: string, buildOptions: BuildOptions): Promise<void> {
+// Modules register Nitro routes through the `nitro:handlers` hook. The entries are handed to Nitro as an inline config
+// rather than written into the app's nitro.config.ts: a build that edits a file the project owns and commits leaves the
+// tree dirty, which fails any CI step that checks for a clean tree after a build, and a generated block in a tracked
+// file is a change the author has to review and keep. Handler paths inside the app root become relative so the entries
+// read the same way the config would.
+async function collectModuleHandlers(appRoot: string, buildOptions: BuildOptions): Promise<NitroHandlerContribution[]> {
   const handlers: NitroHandlerContribution[] = [];
   await buildOptions.hooks?.callHook("nitro:handlers", { handlers });
-  const configFile = path.join(appRoot, "nitro.config.ts");
-  if (!(await exists(configFile))) {
-    if (handlers.length === 0) {
-      return;
-    }
-    throw new Error("nitro.config.ts is missing, so module Nitro handlers cannot be registered.");
+  if (handlers.length === 0) {
+    return [];
   }
-  const source = await readFile(configFile, "utf8");
   const entries = handlers.map((entry) => {
     const relative = path.relative(appRoot, entry.handler);
     const inside = !relative.startsWith("..") && !path.isAbsolute(relative);
@@ -2306,21 +2306,90 @@ async function applyModuleHandlers(appRoot: string, buildOptions: BuildOptions):
     };
   });
   assertUniqueModuleHandlers(entries);
-  const updated = withModuleHandlers(source, entries);
-  if (entries.length > 0 && !updated.includes("resux:module-handlers:start")) {
-    // The config has no line-start `handlers: [` array to put the block in. Say so instead of reporting a route that
-    // was never registered.
-    throw new Error(
-      `nitro.config.ts has no multi-line "handlers: [" array, so the module route(s) ${entries.map((entry) => entry.route).join(", ")} `
-      + "could not be registered. Put `handlers: [` on its own line in nitro.config.ts and rebuild.",
-    );
+  console.log(`Registered ${entries.length} module Nitro handler(s): ${entries.map((entry) => entry.route).join(", ")}`);
+  return entries;
+}
+
+/**
+ * The slice of Nitro's programmatic API this build uses. Written out here rather than imported: Nitro's own types bring
+ * its global `$fetch` declaration into this program, which collides with the framework's, and the build only needs
+ * these five calls.
+ */
+interface NitroInstance {
+  close(): Promise<void>;
+  options?: { handlers?: Array<{ route?: string }> };
+}
+
+interface NitroProgrammaticApi {
+  createNitro(config: Record<string, unknown>, options?: Record<string, unknown>): Promise<NitroInstance>;
+  prepare(nitro: unknown): Promise<void>;
+  copyPublicAssets(nitro: unknown): Promise<void>;
+  prerender(nitro: unknown): Promise<void>;
+  build(nitro: unknown): Promise<void>;
+}
+
+/**
+ * Builds Nitro in this process with the module handlers in the config, the way the Nitro CLI's own `build` command does
+ * it (prepare, public assets, prerender, build, close), so the only difference from the CLI path is the inline config.
+ * Used only when a module contributes a handler; a build with none keeps the CLI spawn it has always had.
+ */
+async function buildNitroWithModuleHandlers(
+  appRoot: string,
+  handlers: NitroHandlerContribution[],
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  // A variable specifier on purpose: a literal one makes TypeScript pull Nitro's types into this program, and those
+  // bring Nitro's global `$fetch` declaration with them, which collides with the framework's own.
+  const specifier: string = "nitropack";
+  const nitro = (await import(specifier)) as NitroProgrammaticApi;
+  // The CLI path hands the preset to the child through its environment; in this process it has to be this process's.
+  const previousPreset = process.env.NITRO_PRESET;
+  const previousCompat = process.env.NITRO_COMPATIBILITY_DATE;
+  if (env.NITRO_PRESET) {
+    process.env.NITRO_PRESET = env.NITRO_PRESET;
   }
-  if (updated === source) {
-    return;
+  if (env.NITRO_COMPATIBILITY_DATE) {
+    process.env.NITRO_COMPATIBILITY_DATE = env.NITRO_COMPATIBILITY_DATE;
   }
-  await writeFile(configFile, updated, "utf8");
-  if (entries.length > 0) {
-    console.log(`Registered ${entries.length} module Nitro handler(s): ${entries.map((entry) => entry.route).join(", ")}`);
+  let instance: NitroInstance | undefined;
+  try {
+    instance = await nitro.createNitro({
+      rootDir: appRoot,
+      dev: false,
+      handlers,
+    });
+    // A config an earlier build wrote into still carries its own resux:module-handlers block, and the merged list would
+    // then register every module route twice. Ours wins, once, and the leftover block is named rather than edited: the
+    // project owns that file.
+    const merged = instance.options?.handlers;
+    if (Array.isArray(merged)) {
+      const ours = new Set(handlers.map((entry) => entry.route));
+      instance.options!.handlers = [...handlers, ...merged.filter((entry) => !ours.has(entry.route ?? ""))];
+    }
+    const configFile = path.join(appRoot, "nitro.config.ts");
+    const configSource = await readFile(configFile, "utf8").catch(() => "");
+    if (configSource.includes("resux:module-handlers:start")) {
+      console.warn(
+        "[resux] nitro.config.ts still carries a resux:module-handlers block from an earlier build. Module routes are "
+        + "registered by the build itself now, so that block can be deleted; it is ignored for this build.",
+      );
+    }
+    await nitro.prepare(instance);
+    await nitro.copyPublicAssets(instance);
+    await nitro.prerender(instance);
+    await nitro.build(instance);
+  } finally {
+    await instance?.close().catch(() => {});
+    if (previousPreset === undefined) {
+      delete process.env.NITRO_PRESET;
+    } else {
+      process.env.NITRO_PRESET = previousPreset;
+    }
+    if (previousCompat === undefined) {
+      delete process.env.NITRO_COMPATIBILITY_DATE;
+    } else {
+      process.env.NITRO_COMPATIBILITY_DATE = previousCompat;
+    }
   }
 }
 
@@ -2401,7 +2470,7 @@ async function runNitroBuild(
   buildOptions: BuildOptions,
 ): Promise<void> {
   await buildOptions.hooks?.callHook("nitro:init", { appRoot });
-  await applyModuleHandlers(appRoot, buildOptions);
+  const moduleHandlers = await collectModuleHandlers(appRoot, buildOptions);
   const nitroPackageJson = require.resolve("nitropack/package.json");
   const nitroCli = path.join(
     path.dirname(nitroPackageJson),
@@ -2430,22 +2499,34 @@ async function runNitroBuild(
     preset: deployment.nitroPreset ?? undefined,
   });
 
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn(process.execPath, [nitroCli, "build"], {
-      cwd: appRoot,
-      stdio: "inherit",
-      env: nitroEnv,
-    });
+  if (moduleHandlers.length > 0) {
+    // A module contributed a route, so the config Nitro reads has to carry it. It is handed over inline instead of
+    // written into the app's nitro.config.ts, and the build runs in this process exactly as the CLI's own build command
+    // would: prepare, public assets, prerender, build, close.
+    try {
+      await buildNitroWithModuleHandlers(appRoot, moduleHandlers, nitroEnv);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(`Nitro build failed: ${detail}`, { cause: error });
+    }
+  } else {
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(process.execPath, [nitroCli, "build"], {
+        cwd: appRoot,
+        stdio: "inherit",
+        env: nitroEnv,
+      });
 
-    child.on("error", reject);
-    child.on("exit", (code) => {
-      if (code === 0) {
-        resolve();
-      } else {
-        reject(new Error(`Nitro build exited with code ${code ?? "unknown"}.`));
-      }
+      child.on("error", reject);
+      child.on("exit", (code) => {
+        if (code === 0) {
+          resolve();
+        } else {
+          reject(new Error(`Nitro build exited with code ${code ?? "unknown"}.`));
+        }
+      });
     });
-  });
+  }
 
   await applyDeploymentPostBuild({
     appRoot,

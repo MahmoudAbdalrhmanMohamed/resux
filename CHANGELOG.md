@@ -4,6 +4,12 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [Unreleased]
+
+### Changed
+
+- build: a build no longer writes into the app's `nitro.config.ts`. A module that contributes a Nitro route (aeo's `/llms-full.txt`, for one) used to get a generated `resux:module-handlers` block written into that tracked file on every build, so a build left the tree dirty and any CI step that checks for a clean tree after a build failed. The handlers are now handed to Nitro as an inline config, which means **Nitro is invoked through its programmatic API (`createNitro`, then `prepare`/`copyPublicAssets`/`prerender`/`build`/`close`) instead of the `nitro build` CLI** for a build that has module handlers; a build with none still spawns the CLI as before. Nothing changes in your config: the same routes are served, and a `resux:module-handlers` block left in `nitro.config.ts` by an earlier build is ignored, with a warning naming it so you can delete it.
+
 ## [1.11.0] - 2026-12-12
 
 ### Added

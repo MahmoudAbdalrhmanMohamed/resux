@@ -51,7 +51,6 @@ export interface ResuxHalalPolicy {
   description?: string;
   reviewContact?: ReviewContact;
   stricterRules?: StricterRules;
-  additionalBlockedCategories?: string[];
   evidence?: ReviewEvidence[];
   internalTeamNotes?: string;
   halalAI?: HalalAIConfig;
@@ -60,7 +59,15 @@ export interface ResuxHalalPolicy {
 // Declared in ResuxHalalPolicy and read by nothing. A project that sets one believes it tightened the scan, so the
 // setting is rejected instead of silently doing nothing: the author sees it at build time, and the field stays in the
 // type until it is either implemented or removed.
-const UNIMPLEMENTED_FIELDS = ["stricterRules", "additionalBlockedCategories", "internalTeamNotes"];
+const UNIMPLEMENTED_FIELDS = ["stricterRules", "internalTeamNotes"];
+
+// A field that used to be in the type and is not any more. It stays rejected by name: a project that still sets it was
+// told nothing when it did, and a removed field that silently does nothing is worse than one that never existed. A list
+// of category names was the wrong shape for this - a misspelled name blocks nothing and looks like it worked - so the
+// answer is the per-category actions the engine already reads.
+const REMOVED_FIELDS: Record<string, string> = {
+  additionalBlockedCategories: 'Use "halalAI.categories" to give a category an action, for example halalAI: { categories: { gambling: "block" } }.',
+};
 
 const FORBIDDEN_FIELDS = [
   "enabled",
@@ -81,6 +88,14 @@ export function validatePolicyConfig(config: Record<string, any>): ResuxHalalPol
     if (field in config) {
       throw new Error(
         `[resux-halal-core] Invalid configuration field "${field}". You are not permitted to disable, bypass, or weaken the core safety and halal guidelines of ResuxJS.`
+      );
+    }
+  }
+
+  for (const [field, replacement] of Object.entries(REMOVED_FIELDS)) {
+    if (config[field] !== undefined) {
+      throw new Error(
+        `[resux-halal-core] Removed configuration field "${field}". ${replacement}`
       );
     }
   }

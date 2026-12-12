@@ -155,10 +155,17 @@ describe("resux-halal-core Unit & System Tests", () => {
     // A setting nothing reads is a silent no-op: the project believes it tightened the scan and nothing changed. The
     // field stays in the type until it is implemented, and until then the build says so.
     it("should reject the policy fields no rule reads, naming each one", () => {
-      for (const field of ["stricterRules", "additionalBlockedCategories", "internalTeamNotes"]) {
-        const config = { projectName: "Kids Safe Portal", [field]: field === "additionalBlockedCategories" ? ["gambling"] : field === "internalTeamNotes" ? "notes" : { blockAiChatWithoutModeration: true } };
+      for (const field of ["stricterRules", "internalTeamNotes"]) {
+        const config = { projectName: "Kids Safe Portal", [field]: field === "internalTeamNotes" ? "notes" : { blockAiChatWithoutModeration: true } };
         expect(() => validatePolicyConfig(config as never)).toThrow(new RegExp(`Unsupported configuration field "${field}"`));
       }
+    });
+
+    // `additionalBlockedCategories` is gone from the type, and it stays rejected by name: a project that still sets it
+    // gets told what replaced it instead of a field that quietly does nothing.
+    it("names the replacement for the category list the policy type no longer has", () => {
+      expect(() => validatePolicyConfig({ projectName: "Kids Safe Portal", additionalBlockedCategories: ["gambling"] } as never))
+        .toThrow(/Removed configuration field "additionalBlockedCategories".*halalAI\.categories/);
     });
 
     it("should reject any attempts to disable the safety filter", () => {

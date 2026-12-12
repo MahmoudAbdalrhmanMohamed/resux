@@ -134,6 +134,141 @@ describe("client resume loader: routing and prefetch", () => {
     expect(window.document.head.innerHTML).toContain('name="route"');
   });
 
+  // Two navigations can overlap: the reader clicks a link, then clicks another before the first payload lands. The
+  // older one lost the race, so it must not swap its page in when it finally resolves, or the reader ends up looking
+  // at the page they clicked first while the address bar shows the one they clicked second.
+  it("does not swap a superseded navigation when its payload lands last", async () => {
+    const tempDir = path.join(os.tmpdir(), `resux-superseded-${Date.now()}`);
+    await mkdir(tempDir, { recursive: true });
+    const runtimeFile = path.join(tempDir, "runtime-client.mjs");
+    await writeClientRuntimeModule(runtimeFile);
+
+    const window = new Window({ url: "http://localhost/" });
+    window.document.body.innerHTML = `
+      <div id="__resux">
+        <a id="slow" href="/slow">Slow</a>
+        <a id="fast" href="/fast">Fast</a>
+        <main>Home</main>
+      </div>
+    `;
+
+    const requested: string[] = [];
+    Object.assign(globalThis, {
+      document: window.document,
+      window,
+      location: window.location,
+      history: window.history,
+      scrollTo: () => undefined,
+      fetch: async (url: string) => {
+        requested.push(url);
+        // The first navigation the reader started answers last.
+        const slow = url.includes("slow");
+        await new Promise((resolve) => setTimeout(resolve, slow ? 400 : 50));
+        return new Response(
+          JSON.stringify({
+            html: `<main>${slow ? "Slow page" : "Fast page"}</main>`,
+            head: { title: slow ? "Slow" : "Fast" },
+            payload: {
+              route: { path: slow ? "/slow" : "/fast", params: {}, query: {} },
+              scopes: {},
+              modules: {},
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      },
+      __RESUX__: { route: { path: "/", params: {}, query: {} }, scopes: {}, modules: {} },
+      __RESUX_INSTALLED__: false,
+    });
+
+    await import(`${pathToFileURL(runtimeFile).href}?test=${nextRuntimeImportQuery()}`);
+    window.document.getElementById("slow")!.dispatchEvent(new window.MouseEvent("click", { bubbles: true, button: 0 }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    window.document.getElementById("fast")!.dispatchEvent(new window.MouseEvent("click", { bubbles: true, button: 0 }));
+
+    await waitForHtml(window, "Fast page");
+    // Long enough for the superseded response to land and, if it were not discarded, to swap itself in.
+    await new Promise((resolve) => setTimeout(resolve, 600));
+
+    expect(requested.length).toBe(2);
+    expect(window.document.querySelector("main")?.textContent).toBe("Fast page");
+    expect((globalThis as any).__RESUX__.route.path).toBe("/fast");
+  });
+
+  // A route payload whose build ID differs from the one the page booted with was rendered by a different build, so
+  // its scopes belong to component modules this page does not have. Swapping it in renders from the wrong bundle with
+  // no error. The client refuses it, says so on the document, and reloads; nothing is swapped.
+  it("refuses a route payload from a different build and tells the reader", async () => {
+    const tempDir = path.join(os.tmpdir(), `resux-build-mismatch-${Date.now()}`);
+    await mkdir(tempDir, { recursive: true });
+    const runtimeFile = path.join(tempDir, "runtime-client.mjs");
+    await writeClientRuntimeModule(runtimeFile);
+
+    const window = new Window({ url: "http://localhost/" });
+    window.document.body.innerHTML = `
+      <div id="__resux">
+        <a href="/post/42">Post 42</a>
+        <main>Home</main>
+      </div>
+    `;
+    const mismatches: unknown[] = [];
+    window.document.addEventListener("resux:build-mismatch", (event) => {
+      mismatches.push((event as CustomEvent).detail);
+    });
+    let reloads = 0;
+    Object.defineProperty(window.location, "reload", {
+      value: () => { reloads += 1; },
+      configurable: true,
+    });
+
+    let fetched = 0;
+    Object.assign(globalThis, {
+      document: window.document,
+      window,
+      location: window.location,
+      history: window.history,
+      scrollTo: () => undefined,
+      fetch: async () => {
+        fetched += 1;
+        return new Response(
+          JSON.stringify({
+            html: "<main>Post 42</main>",
+            head: { title: "Post 42" },
+            payload: {
+              route: { path: "/post/42", params: { id: "42" }, query: {} },
+              scopes: {},
+              modules: {},
+              config: { public: { __resuxBuildId: "build-b" } },
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      },
+      __RESUX__: {
+        route: { path: "/", params: {}, query: {} },
+        scopes: {},
+        modules: {},
+        config: { public: { __resuxBuildId: "build-a" } },
+      },
+      __RESUX_INSTALLED__: false,
+    });
+
+    await import(`${pathToFileURL(runtimeFile).href}?test=${nextRuntimeImportQuery()}`);
+    window.document.querySelector("a")!.dispatchEvent(new window.MouseEvent("click", { bubbles: true, button: 0 }));
+    await waitForCondition(() => mismatches.length > 0);
+
+    // The reader is told: the event names both builds, and the page is asked to reload rather than left looking
+    // like the click did nothing.
+    expect(mismatches).toEqual([{ currentBuildId: "build-a", nextBuildId: "build-b" }]);
+    expect(reloads).toBe(1);
+    // Nothing was swapped, and the live payload still describes the page that is on screen.
+    expect(fetched).toBe(1);
+    expect(window.document.querySelector("main")?.textContent).toBe("Home");
+    expect((globalThis as any).__RESUX__.route.path).toBe("/");
+    // Not the URL: happy-dom follows an anchor's href even when the click listener called preventDefault, measured
+    // directly, so `location` says nothing about whether the runtime swapped anything.
+  });
+
   it("normalizes preload head links on client navigation updates", async () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {

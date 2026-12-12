@@ -665,6 +665,149 @@ function checks() {
       },
     },
     {
+      // A quality menu that renders and does nothing is the case that passes by accident, so this reads the two
+      // things that have to follow the selection: the quality the shell reports as active, and the source the
+      // element is actually playing.
+      name: "the quality selector changes the quality the video plays",
+      run: async (page) => {
+        await page.goto(url("/bc-quality"));
+        await page.waitForSelector(`${shellSelector} video`);
+        await step("the video has data to seek in", () =>
+          page.waitForFunction((selector) => document.querySelector(`${selector} video`)?.readyState >= 1, shellSelector, { timeout: 10_000 }));
+        const before = await page.evaluate((selector) => {
+          const shell = document.querySelector(selector);
+          const select = shell.querySelector("[data-rx-video-quality]");
+          const video = shell.querySelector("video");
+          return {
+            options: select ? [...select.options].map((option) => option.value) : [],
+            selected: select ? select.value : null,
+            active: shell.getAttribute("data-rx-video-active-quality"),
+            source: video.currentSrc || video.getAttribute("src") || "",
+          };
+        }, shellSelector);
+        assert(before.options.length >= 2, `the player renders ${before.options.length} quality option(s), so there is nothing to switch to`);
+        const target = before.options.find((option) => option !== before.selected);
+        assert(target, `every quality option is already selected (${before.options.join(", ")})`);
+        await page.evaluate(({ selector, quality }) => {
+          const select = document.querySelector(selector).querySelector("[data-rx-video-quality]");
+          select.value = quality;
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+        }, { selector: shellSelector, quality: target });
+        await step("the shell reports the chosen quality as active", () =>
+          page.waitForFunction(({ selector, quality }) => document.querySelector(selector).getAttribute("data-rx-video-active-quality") === quality, { selector: shellSelector, quality: target }, { timeout: 5000 }));
+        const after = await page.evaluate((selector) => {
+          const shell = document.querySelector(selector);
+          const video = shell.querySelector("video");
+          return { source: video.currentSrc || video.getAttribute("src") || "", active: shell.getAttribute("data-rx-video-active-quality") };
+        }, shellSelector);
+        assert(after.active === target, `the shell reports ${after.active} after ${target} was chosen`);
+        assert(
+          after.source !== before.source && after.source.includes(target.replace(/p$/, "")),
+          `the source did not follow the quality: ${before.source} then ${after.source}`,
+        );
+      },
+    },
+    {
+      // Double-click is the other way into fullscreen, and it only counts in the middle third: a double-click over a
+      // side third is two skips, which the zones check already covers.
+      name: "double-clicking the middle of the stage enters fullscreen",
+      run: async (page) => {
+        await openPlayablePlayer(page);
+        const box = await page.evaluate((selector) => {
+          const stage = document.querySelector(`${selector} [data-rx-video-stage]`).getBoundingClientRect();
+          return { x: stage.x + stage.width / 2, y: stage.y + stage.height / 2 };
+        }, shellSelector);
+        await page.mouse.dblclick(box.x, box.y);
+        await step("the player enters fullscreen on a double click", () =>
+          page.waitForFunction((selector) => document.fullscreenElement === document.querySelector(selector), shellSelector, { timeout: 5000 }));
+        await page.evaluate(() => document.exitFullscreen?.());
+        await step("fullscreen is left again", () =>
+          page.waitForFunction(() => document.fullscreenElement === null, null, { timeout: 5000 }));
+      },
+    },
+    {
+      // The shipped indicator is a live region, so what it says is the product: a bar that advances its width while
+      // its aria-valuenow stays at 0 tells a screen reader nothing at all.
+      name: "the shipped indicator announces its progress while the page loads",
+      run: async (page) => {
+        await page.goto(url("/bc-plain"));
+        await page.waitForSelector("#to-slow-indicator");
+        await clientNavigation(page, "#to-slow-indicator");
+        await step("the indicator reports progress while the transition runs", () =>
+          page.waitForFunction(() => {
+            const bar = document.querySelector("[data-rx-loading-indicator] [role='progressbar']");
+            if (!bar) return false;
+            const value = Number(bar.getAttribute("aria-valuenow"));
+            const text = bar.getAttribute("aria-valuetext") ?? "";
+            return value > 0 && text !== "" && text !== "Idle";
+          }, null, { timeout: 8000 }));
+        const first = await page.evaluate(() => {
+          const bar = document.querySelector("[data-rx-loading-indicator] [role='progressbar']");
+          return { value: Number(bar.getAttribute("aria-valuenow")), text: bar.getAttribute("aria-valuetext") };
+        });
+        await sleep(page, 400);
+        const second = await page.evaluate(() => {
+          const bar = document.querySelector("[data-rx-loading-indicator] [role='progressbar']");
+          return { value: Number(bar.getAttribute("aria-valuenow")), text: bar.getAttribute("aria-valuetext") };
+        });
+        assert(second.value >= first.value, `the announced progress went backwards: ${first.value} then ${second.value}`);
+        assert(
+          second.value > first.value || second.text !== first.text,
+          `the announcement never changed: aria-valuenow ${first.value} and aria-valuetext "${first.text}" both stayed put`,
+        );
+      },
+    },
+    {
+      // Two timing rules the bar is built on: it waits before it appears, so a fast navigation paints nothing, and it
+      // stays long enough to be seen once it does. Both assertions are lower bounds, so a slow machine cannot fail
+      // them; only a build that stopped waiting, or stopped holding, can.
+      name: "the loading mark waits before it appears, and stays long enough to be seen",
+      run: async (page) => {
+        const watch = () => page.evaluate(() => {
+          globalThis.__rxMarks = [];
+          globalThis.__rxT0 = performance.now();
+          const root = document.getElementById("__resux");
+          new MutationObserver(() => {
+            globalThis.__rxMarks.push({ on: root.hasAttribute("data-route-transition"), t: performance.now() });
+          }).observe(root, { attributes: true, attributeFilter: ["data-route-transition"] });
+        });
+        const openPlain = async (link) => {
+          await page.goto(url("/bc-plain"));
+          await page.waitForSelector(link);
+          await page.click("#warm");
+          await step("the client runtime loads", () =>
+            page.waitForFunction(() => globalThis.__RESUX_INSTALLED__ === true, null, { timeout: 15_000 }));
+          await watch();
+          await page.click(link);
+        };
+        await openPlain("#to-slow");
+        await step("the mark appears on the slow navigation", () =>
+          page.waitForFunction(() => (globalThis.__rxMarks ?? []).some((mark) => mark.on), null, { timeout: 8000 }));
+        const appeared = await page.evaluate(() => globalThis.__rxMarks.find((mark) => mark.on).t - globalThis.__rxT0);
+        assert(
+          appeared >= 100,
+          `the mark appeared ${Math.round(appeared)}ms after the navigation started, so the bar does not wait before it paints`,
+        );
+
+        await openPlain("#to-brief");
+        await step("the mark appears and clears on the brief navigation", () =>
+          page.waitForFunction(() => {
+            const marks = globalThis.__rxMarks ?? [];
+            return marks.some((mark) => mark.on) && marks.some((mark) => !mark.on);
+          }, null, { timeout: 8000 }));
+        const visible = await page.evaluate(() => {
+          const marks = globalThis.__rxMarks ?? [];
+          const on = marks.find((mark) => mark.on);
+          const off = marks.find((mark) => !mark.on);
+          return off.t - on.t;
+        });
+        assert(
+          visible >= 250,
+          `the mark was on screen for ${Math.round(visible)}ms, so it can be gone before the eye registers it`,
+        );
+      },
+    },
+    {
       // The compiler's shape test says the handler body carries `unref(studio).label`. It does not say the handler can
       // reach `unref`: that comes from the destructure at the top of the setup, and only because the handler is
       // emitted inside the setup, after it. A handler hoisted to module scope keeps every compile-level assertion

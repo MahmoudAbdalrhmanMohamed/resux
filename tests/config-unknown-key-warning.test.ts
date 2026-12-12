@@ -70,3 +70,9 @@ it("points an unrecognised key at the module entry rather than only at the key",
   );
   expect(warn.text()).toContain("add the module that provides it to \"modules\"");
 });
+
+it("does not mistake an inherited object property for a module key", () => {
+  const warn = capture();
+  resolveResuxConfig({ constructor: true });
+  expect(warn.text()).toContain('"constructor" is not a recognised Resux config key.');
+});

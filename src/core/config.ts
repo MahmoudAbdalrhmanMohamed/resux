@@ -106,7 +106,9 @@ export function warnOnUnknownConfigKeys(
       continue;
     }
     warnedConfigKeys.add(`${normalized}:${suggestion ?? ""}`);
-    const owningModule = BUILTIN_MODULE_CONFIG_KEYS[normalized];
+    const owningModule = Object.hasOwn(BUILTIN_MODULE_CONFIG_KEYS, normalized)
+      ? BUILTIN_MODULE_CONFIG_KEYS[normalized]
+      : undefined;
     console.warn(
       suggestion
         ? `[resux] Warning: Unknown config key "${normalized}". Did you mean "${suggestion}"?`

@@ -16,6 +16,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const distDir = path.join(root, "dist");
@@ -41,6 +42,30 @@ function sha256(file) {
   return createHash("sha256").update(readFileSync(file)).digest("hex");
 }
 
+/** Every file in a .tgz as name -> sha256 of its contents, read out of the archive itself. */
+function readArchive(file) {
+  const archive = gunzipSync(readFileSync(file));
+  const entries = new Map();
+  let offset = 0;
+  while (offset + 512 <= archive.length) {
+    const header = archive.subarray(offset, offset + 512);
+    const text = (from, to) => header.subarray(from, to).toString("utf8").replace(/\0[\s\S]*$/, "");
+    const name = text(0, 100);
+    if (!name) {
+      break;
+    }
+    const prefix = text(345, 500);
+    const size = Number.parseInt(header.subarray(124, 136).toString("utf8").replace(/\0[\s\S]*$/, "").trim(), 8) || 0;
+    const type = String.fromCharCode(header[156]);
+    const body = archive.subarray(offset + 512, offset + 512 + size);
+    if (type === "0" || type === "\0") {
+      entries.set(prefix ? `${prefix}/${name}` : name, createHash("sha256").update(body).digest("hex"));
+    }
+    offset += 512 + Math.ceil(size / 512) * 512;
+  }
+  return entries;
+}
+
 const work = mkdtempSync(path.join(tmpdir(), "resux-reproducible-"));
 try {
   buildOnce();
@@ -58,23 +83,24 @@ try {
   console.error(`not reproducible: two builds of this commit gave different ${first.name}`);
   console.error(`  build 1 sha256 ${firstSha}`);
   console.error(`  build 2 sha256 ${secondSha}`);
-  // Name the files that moved, so the failure says what changed rather than only that something did.
-  for (const [dir, file] of [["first", first.file], ["second", second.file]]) {
-    const target = path.join(work, dir, "package");
-    run("tar", ["xzf", file, "-C", path.join(work, dir)]);
-    mkdirSync(target, { recursive: true });
+  // Name the files that moved, so the failure says what changed rather than only that something did. The archive is
+  // read here rather than through `tar` and `diff`: spawning a command by name is a PATH lookup, and a check that runs
+  // in CI should not depend on which binary a runner's PATH resolves first.
+  const firstEntries = readArchive(first.file);
+  const secondEntries = readArchive(second.file);
+  const names = [...new Set([...firstEntries.keys(), ...secondEntries.keys()])].sort();
+  const differing = names.filter((name) => firstEntries.get(name) !== secondEntries.get(name));
+  for (const name of differing.slice(0, 20)) {
+    const note = !firstEntries.has(name)
+      ? " (only in build 2)"
+      : !secondEntries.has(name)
+        ? " (only in build 1)"
+        : "";
+    console.error(`  differs: ${name}${note}`);
   }
-  let diff = "";
-  try {
-    diff = execFileSync("diff", ["-rq", path.join(work, "first", "package"), path.join(work, "second", "package")], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-  } catch (error) {
-    // diff exits 1 when the trees differ, which is the case this branch is for.
-    diff = typeof error.stdout === "string" ? error.stdout : "";
+  if (differing.length > 20) {
+    console.error(`  and ${differing.length - 20} more`);
   }
-  console.error(diff.split("\n").filter(Boolean).slice(0, 20).join("\n"));
   process.exit(1);
 } finally {
   rmSync(work, { recursive: true, force: true });

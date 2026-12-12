@@ -44,6 +44,14 @@ const expectedFile = process.env.RX_EXPECTED
   : path.join(path.dirname(resultsFile), "expected-tests.txt");
 const runId = `${new Date().toISOString().replace(/[-:.]/g, "")}-${process.pid}`;
 
+// Orders paths by UTF-16 code unit. A bare .sort() does the same thing but reads as alphabetical, which it is not;
+// naming the comparator says which order the listing and the coverage check are relying on.
+function compareCodeUnits(left, right) {
+  if (left < right) return -1;
+  if (left > right) return 1;
+  return 0;
+}
+
 mkdirSync(logDir, { recursive: true });
 
 function say(line) {
@@ -77,7 +85,7 @@ function collectTestFiles(dir) {
       found.push(path.relative(repo, full).split(path.sep).join("/"));
     }
   }
-  return found.sort();
+  return found.sort(compareCodeUnits);
 }
 
 const allFiles = collectTestFiles(testsRoot);
@@ -91,7 +99,7 @@ allFiles.forEach((file, index) => {
 });
 
 // Coverage: every file that exists is in exactly one chunk.
-const recombined = chunks.flat().sort();
+const recombined = chunks.flat().sort(compareCodeUnits);
 if (recombined.length !== allFiles.length || recombined.some((file, index) => file !== allFiles[index])) {
   fail(`COVERAGE MISMATCH files=${allFiles.length} chunks=${recombined.length}`);
 }

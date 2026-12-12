@@ -56,6 +56,29 @@ function testFiles(directory: string, found: string[] = []): string[] {
   return found;
 }
 
+// The same shapes reach the same defects from `scripts/`, which is where two of them were actually reachable: the chunk
+// runner spawned a bare `npx` and the suite hung on Windows with no exit status (#620), and a script chmodded a fixture
+// to assert a permission. A script has no reason to write a shebang fixture of its own, so the two shapes below are the
+// ones that apply there.
+const SCRIPT_SHAPES = SHAPES.filter((shape) => shape.id !== "shebang fixture");
+
+function scriptFiles(directory: string, found: string[] = []): string[] {
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const full = path.join(directory, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name === "node_modules" || entry.name.startsWith(".")) {
+        continue;
+      }
+      scriptFiles(full, found);
+      continue;
+    }
+    if (entry.name.endsWith(".mjs")) {
+      found.push(full);
+    }
+  }
+  return found;
+}
+
 const testsRoot = path.dirname(fileURLToPath(import.meta.url));
 
 describe("tests that depend on a platform name the platform", () => {
@@ -78,5 +101,29 @@ describe("tests that depend on a platform name the platform", () => {
 
   it("finds the test files, so an empty scan cannot pass for a clean one", () => {
     expect(testFiles(testsRoot).length).toBeGreaterThan(50);
+  });
+});
+
+const scriptsRoot = path.join(path.dirname(testsRoot), "scripts");
+
+describe("scripts that depend on a platform name the platform", () => {
+  it("has no script with a platform-dependent shape and no platform guard", () => {
+    const offenders: string[] = [];
+    for (const file of scriptFiles(scriptsRoot)) {
+      const source = readFileSync(file, "utf8");
+      if (/win32|process\.platform/.test(source)) {
+        continue;
+      }
+      for (const shape of SCRIPT_SHAPES) {
+        if (shape.pattern.test(source)) {
+          offenders.push(`${path.relative(scriptsRoot, file)}: ${shape.id} (${shape.why})`);
+        }
+      }
+    }
+    expect(offenders.join("\n")).toBe("");
+  });
+
+  it("finds the scripts, so an empty scan cannot pass for a clean one", () => {
+    expect(scriptFiles(scriptsRoot).length).toBeGreaterThan(20);
   });
 });

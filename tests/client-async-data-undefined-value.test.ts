@@ -4,7 +4,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { Window } from "happy-dom";
 import { describe, expect, it } from "vitest";
-import { writeClientRuntimeModule, nextRuntimeImportQuery, waitForCondition } from "./helpers/runtime-fixtures.js";
+import { SCOPE_CLICK_WAIT_MS, nextRuntimeImportQuery, waitForCondition, writeClientRuntimeModule } from "./helpers/runtime-fixtures.js";
 
 // The server accepts an async-data handler that resolves with undefined: undefined is absent from JSON, not a
 // serialisation failure. The client runtime has to agree, or a handler with no return statement reports an
@@ -55,7 +55,7 @@ export default createClientComponent({ id: "m0", name: "Empty", file: "Empty.vue
   });
   await import(`${pathToFileURL(runtimeFile).href}?test=${nextRuntimeImportQuery()}`);
   window.document.querySelector("button")!.dispatchEvent(new window.MouseEvent("click", { bubbles: true, button: 0 }));
-  await waitForCondition(() => Boolean((globalThis as Record<string, unknown>).__rxAsyncData), 2000);
+  await waitForCondition(() => Boolean((globalThis as Record<string, unknown>).__rxAsyncData), SCOPE_CLICK_WAIT_MS);
   return window;
 }
 

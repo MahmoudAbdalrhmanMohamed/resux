@@ -4,7 +4,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { Window } from "happy-dom";
 import { describe, expect, it } from "vitest";
-import { nextRuntimeImportQuery, waitForCondition, writeClientRuntimeModule } from "./helpers/runtime-fixtures.js";
+import { SCOPE_CLICK_WAIT_MS, nextRuntimeImportQuery, waitForCondition, writeClientRuntimeModule } from "./helpers/runtime-fixtures.js";
 
 // A delegated handler that throws used to be silent: its only sign was a resux:handler-error DOM event, which an
 // application that never listened for it never saw. It now reaches the console too, and the event still fires.
@@ -77,7 +77,7 @@ export default createClientComponent({ id: "m0", name: "Boom", file: "Boom.vue",
       window.document
         .querySelector("button")!
         .dispatchEvent(new window.MouseEvent("click", { bubbles: true, button: 0 }));
-      await waitForCondition(() => seen.length > 0);
+      await waitForCondition(() => seen.length > 0, SCOPE_CLICK_WAIT_MS);
 
       expect(seen[0]).toMatchObject({ handler: "boom", scopeId: "s0", message: "handler exploded" });
       expect(logged.join("\n")).toContain('[resux] Handler "boom" failed: handler exploded');

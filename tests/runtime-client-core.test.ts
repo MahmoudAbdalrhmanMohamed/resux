@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { Window } from "happy-dom";
 import { describe, expect, it } from "vitest";
 import { createServerSetupContext, getClientRuntimeSource, renderDocument, renderTemplateNodesAsync, type ComponentDefinition } from "resuxjs/runtime";
-import { writeClientRuntimeModule, createClientRuntimeFixture, installClientRuntimeFixture, managedTeleportSourceComment, nextRuntimeImportQuery, script, waitForCondition, waitForHtml, waitForText } from "./helpers/runtime-fixtures.js";
+import { SCOPE_CLICK_WAIT_MS, createClientRuntimeFixture, installClientRuntimeFixture, managedTeleportSourceComment, nextRuntimeImportQuery, script, waitForCondition, waitForHtml, waitForText, writeClientRuntimeModule } from "./helpers/runtime-fixtures.js";
 
 describe("client resume loader", () => {
   it("keeps apiURL relative in browser/client scopes", async () => {
@@ -56,7 +56,7 @@ export default createClientComponent({ id: "m0", name: "ApiUrl", file: "ApiUrl.v
 
     await import(`${pathToFileURL(runtimeFile).href}?test=${nextRuntimeImportQuery()}`);
     window.document.querySelector("button")!.dispatchEvent(new window.MouseEvent("click", { bubbles: true, button: 0 }));
-    await waitForText(window, "/api/test");
+    await waitForText(window, "/api/test", "[data-rx-text='s0:b0']", SCOPE_CLICK_WAIT_MS);
 
     expect(window.document.querySelector("[data-rx-text='s0:b0']")?.textContent).toBe("/api/test");
   });
@@ -112,7 +112,7 @@ export default createClientComponent({ id: "m0", name: "TransitionPanel", file: 
       new window.MouseEvent("click", { bubbles: true, button: 0 }),
     );
 
-    await waitForCondition(() => Boolean(window.document.querySelector('[data-rx-on-click="s0:m0:ping"]')));
+    await waitForCondition(() => Boolean(window.document.querySelector('[data-rx-on-click="s0:m0:ping"]')), SCOPE_CLICK_WAIT_MS);
     const inserted = window.document.querySelector('[data-rx-on-click="s0:m0:ping"]') as HTMLElement;
     expect(inserted).toBeTruthy();
     expect(inserted.getAttribute("data-rx-attr-b1")).toBe("s0:b1");
@@ -638,7 +638,7 @@ export default createClientComponent({ id: "m0", name: "Counter", file: "Counter
 
     await import(`${pathToFileURL(runtimeFile).href}?test=${nextRuntimeImportQuery()}`);
     window.document.querySelector("button")!.dispatchEvent(new window.MouseEvent("click", { bubbles: true, button: 0 }));
-    await waitForText(window, "1:old");
+    await waitForText(window, "1:old", "[data-rx-text='s0:b0']", SCOPE_CLICK_WAIT_MS);
 
     // The new module goes to a new file, which is what a dev server serves after an edit. Rewriting the same path and
     // re-importing it with the runtime's `?t=<revision>` query does re-fetch in a browser (measured in Chrome: the

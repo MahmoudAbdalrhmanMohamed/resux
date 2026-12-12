@@ -4,7 +4,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { Window } from "happy-dom";
 import { describe, expect, it } from "vitest";
-import { nextRuntimeImportQuery, waitForCondition, writeClientRuntimeModule } from "./helpers/runtime-fixtures.js";
+import { SCOPE_CLICK_WAIT_MS, nextRuntimeImportQuery, waitForCondition, writeClientRuntimeModule } from "./helpers/runtime-fixtures.js";
 
 // The delegated dispatcher awaits the scope resume before it runs the handler, and the browser clears
 // currentTarget as soon as dispatch returns. A handler that read event.currentTarget therefore saw null.
@@ -63,7 +63,7 @@ export default createClientComponent({ id: "m0", name: "Pick", file: "Pick.vue",
       .querySelector("button")!
       .dispatchEvent(new window.MouseEvent("click", { bubbles: true, button: 0 }));
     const module = await import(pathToFileURL(handlerFile).href);
-    await waitForCondition(() => module.seen.length >= 2);
+    await waitForCondition(() => module.seen.length >= 2, SCOPE_CLICK_WAIT_MS);
 
     expect(failures).toEqual([]);
     expect(module.seen).toEqual(["bowl", "after-await"]);

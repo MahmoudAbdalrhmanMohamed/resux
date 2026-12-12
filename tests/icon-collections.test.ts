@@ -55,9 +55,11 @@ describe("bundleConfiguredCollectionIcons", () => {
 
   it("fetches and registers an icon in a configured collection, and leaves the others alone", async () => {
     const fetched: string[] = [];
-    await bundleConfiguredCollectionIcons(appRoot, { collections: ["zzcfg"] } as ResuxIconsConfig, async (name) => {
-      fetched.push(name);
-      return SVG;
+    await bundleConfiguredCollectionIcons(appRoot, { collections: ["zzcfg"] } as ResuxIconsConfig, {
+      fetchIcon: async (name) => {
+        fetched.push(name);
+        return SVG;
+      },
     });
     expect(fetched).toEqual(["zzcfg:home"]);
     expect(getStaticIcon("zzcfg:home")).toBeTruthy();
@@ -81,9 +83,11 @@ describe("bundleConfiguredCollectionIcons", () => {
 
   it("does nothing when the config names no collection", async () => {
     const fetched: string[] = [];
-    await bundleConfiguredCollectionIcons(appRoot, {} as ResuxIconsConfig, async (name) => {
-      fetched.push(name);
-      return SVG;
+    await bundleConfiguredCollectionIcons(appRoot, {} as ResuxIconsConfig, {
+      fetchIcon: async (name) => {
+        fetched.push(name);
+        return SVG;
+      },
     });
     expect(fetched).toEqual([]);
   });

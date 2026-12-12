@@ -4,6 +4,12 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [Unreleased]
+
+### Changed
+
+- icons: the icons a configured collection needs are now kept between builds in `<buildDir>/icons-cache`, keyed by collection and name. Each build used to fetch every one of them again, one request at a time at roughly 125 ms each, from a map that dies with the process, so a page of thirty icons paid about four seconds and needed the network on every build; a build that already paid for an icon no longer pays for it again. The build log says how many were fetched and how many came from the cache, and where the cache is. Delete `<buildDir>/icons-cache` to make the next build fetch everything again.
+
 ## [1.11.0] - 2026-12-12
 
 ### Added

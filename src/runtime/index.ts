@@ -1,6 +1,7 @@
 import { readBody as h3ReadBody, setHeader as h3SetHeader } from "h3";
 import "../icons/node-sources.js";
 import { iconRegistry, type IconData } from "../icons/registry.js";
+import { normalizeIconSize } from "../icons/constants.js";
 import { cspAllowsInlineScriptHash } from "../head/csp-hash.js";
 import { cspDirectiveSources, dedupeHeadScripts, escapeScriptContent } from "../head/utils.js";
 import {
@@ -6786,7 +6787,10 @@ function renderResuxVideo(
 function renderResuxIcon(node: ElementTemplateNode, context: RenderTemplateContext, locals: Record<string, unknown>): string {
   const props = collectComponentProps(node, context.scope, locals);
   const iconName = String(props.name ?? props.icon ?? "").trim().toLowerCase();
-  const iconSize = String(props.size ?? "").trim();
+  // docs/components/icon.md: a numeric size becomes pixels. A template's size="24" is the string "24".
+  const iconSize = props.size === undefined || props.size === null || String(props.size).trim() === ""
+    ? ""
+    : normalizeIconSize(props.size);
   // The colour the caller asked for is applied to the icon itself, and the glyph inherits it through currentColor, so
   // an icon with a hardcoded fill would silently ignore it.
   const iconColor = String(props.color ?? "").trim();

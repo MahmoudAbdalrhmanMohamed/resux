@@ -15,12 +15,6 @@ export interface ReviewEvidence {
   description: string;
 }
 
-export interface StricterRules {
-  blockAiChatWithoutModeration?: boolean;
-  blockUnmoderatedUserUploads?: boolean;
-  [key: string]: boolean | undefined;
-}
-
 export interface HalalAIConfig {
   enabled?: boolean;
   strict?: boolean;
@@ -50,16 +44,15 @@ export interface ResuxHalalPolicy {
   projectType?: string;
   description?: string;
   reviewContact?: ReviewContact;
-  stricterRules?: StricterRules;
-  additionalBlockedCategories?: string[];
   evidence?: ReviewEvidence[];
-  internalTeamNotes?: string;
   halalAI?: HalalAIConfig;
 }
 
-// Declared in ResuxHalalPolicy and read by nothing. A project that sets one believes it tightened the scan, so the
-// setting is rejected instead of silently doing nothing: the author sees it at build time, and the field stays in the
-// type until it is either implemented or removed.
+// Removed from ResuxHalalPolicy because no rule read them: `stricterRules` (and the two switches it named),
+// `additionalBlockedCategories` and `internalTeamNotes`. A project that sets one believes it tightened the scan, so the
+// setting is rejected rather than silently doing nothing. The check stays here for policies written in JavaScript or
+// JSON, where nothing type-checks the object: a config that still carries one of these names fails at load and is told
+// to use `halalAI.categories`, which the scan does read.
 const UNIMPLEMENTED_FIELDS = ["stricterRules", "additionalBlockedCategories", "internalTeamNotes"];
 
 const FORBIDDEN_FIELDS = [

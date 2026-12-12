@@ -79,8 +79,10 @@ Two shapes in your own code are worth refusing before a review does, because bot
 - **No conditional whose branches are the same expression.** It reads as two cases and is one, and the next change to one branch silently changes both.
 
 The generated browser runtime is measured before minification, so a comment or a verbose identifier in
-`src/runtime/client-source/**` is runtime bytes: explain a rule where it is reviewed, and keep the source
-comment to one line.
+the runtime text under `src/runtime/client-source/**` is runtime bytes: explain a rule where it is reviewed,
+and keep the source comment to one line. A TypeScript comment above the `String.raw` line costs nothing;
+only the text inside it is shipped. The comments that are inside it are 304 lines, 13,164 gzipped bytes:
+stripping them takes `gzip -9` from 100,582 to 87,418, 13% of the compressed runtime.
 
 ## Pull requests
 

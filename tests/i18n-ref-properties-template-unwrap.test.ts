@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { sourceBlock, sourceLines } from "./helpers/source-text.js";
 import { compileVueSource, I18N_REF_PROPERTIES } from "resuxjs/compiler";
 
 // useI18n() returns UseI18nResult (src/i18n/index.ts), a plain object, and `locale` and `dir` are computed refs
@@ -61,9 +62,12 @@ describe("a template expression reading a UseI18nResult ref property unwraps tha
 describe("the enumerated i18n property set matches the UseI18nResult type", () => {
   it("every computed property of UseI18nResult is in I18N_REF_PROPERTIES", async () => {
     const source = await readFile(path.join(process.cwd(), "src", "i18n", "index.ts"), "utf8");
-    const start = source.indexOf("export interface UseI18nResult {");
-    expect(start).toBeGreaterThan(-1);
-    const body = source.slice(start, source.indexOf("\n}", start));
+    // The block, not a slice of the file: `indexOf("\n}")` is -1 on a CRLF checkout, and the slice it produced then ran
+    // to the end of the file, which this test could not tell from the right answer.
+    const block = sourceBlock(source, "export interface UseI18nResult {");
+    expect(block.lines.length).toBeGreaterThan(0);
+    expect(block.lines.length).toBeLessThan(sourceLines(source).length);
+    const body = block.lines.join("\n");
     const refProperties = [...body.matchAll(/^ {2}(\w+): ReturnType<typeof computed</gm)].map((match) => match[1]).sort();
     expect(refProperties.length).toBeGreaterThan(0);
     expect(refProperties).toEqual([...I18N_REF_PROPERTIES].sort());

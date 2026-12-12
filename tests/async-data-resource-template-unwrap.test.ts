@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { sourceBlock, sourceLines } from "./helpers/source-text.js";
 import { ASYNC_DATA_RESOURCE_REF_PROPERTIES, compileVueSource, TEMPLATE_REF_FACTORY_NAMES } from "resuxjs/compiler";
 
 // useAsyncData and useFetch return an AsyncDataResource (src/runtime/index.ts), not a ref. Reading the resource
@@ -117,9 +118,12 @@ describe("every template path unwraps the property, not just interpolation", () 
 describe("the enumerated property set matches the AsyncDataResource type", () => {
   it("every ref-valued property of AsyncDataResource is in ASYNC_DATA_RESOURCE_REF_PROPERTIES", async () => {
     const source = await readFile(path.join(process.cwd(), "src", "runtime", "index.ts"), "utf8");
-    const start = source.indexOf("export interface AsyncDataResource<T = unknown> {");
-    expect(start).toBeGreaterThan(-1);
-    const body = source.slice(start, source.indexOf("\n}", start));
+    // The block, not a slice of the file: `indexOf("\n}")` is -1 on a CRLF checkout, and the slice it produced then ran
+    // to the end of the file, which this test could not tell from the right answer.
+    const block = sourceBlock(source, "export interface AsyncDataResource<T = unknown> {");
+    expect(block.lines.length).toBeGreaterThan(0);
+    expect(block.lines.length).toBeLessThan(sourceLines(source).length);
+    const body = block.lines.join("\n");
     const refProperties = [...body.matchAll(/^ {2}(\w+): Ref</gm)].map((match) => match[1]).sort();
     expect(refProperties.length).toBeGreaterThan(0);
     expect(refProperties).toEqual([...ASYNC_DATA_RESOURCE_REF_PROPERTIES].sort());

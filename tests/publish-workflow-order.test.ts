@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { sourceLines } from "./helpers/source-text.js";
 
 // The publish job verifies that a package is installable after publishing it, and the order of those steps is the whole
 // point: the create package was verified before it was published, gated on whether the package NAME exists on npm, which
@@ -23,8 +24,7 @@ interface Step {
 }
 
 function publishJobSteps(): { steps: Step[]; timeoutMinutes: number } {
-  // A Windows checkout writes CRLF, and every pattern here is anchored to a line, so the carriage return has to go.
-  const lines = readFileSync(workflowPath, "utf8").split(/\r?\n/);
+  const lines = sourceLines(readFileSync(workflowPath, "utf8"));
   const start = lines.findIndex((line) => /^ {2}publish:$/.test(line));
   if (start < 0) {
     throw new Error("npm-publish.yml has no publish job");

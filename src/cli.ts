@@ -3845,6 +3845,7 @@ async function handleRequest(
         404,
         "Page not found",
         normalizeRequestHeaders(request.headers),
+        requestUrl.pathname,
       );
       return;
     }
@@ -3982,6 +3983,7 @@ async function serveErrorDocument(
   statusCode: number,
   error: unknown,
   requestHeaders?: Record<string, string>,
+  pathname?: string,
 ): Promise<void> {
   if (response.writableEnded || response.headersSent) {
     try {
@@ -3998,6 +4000,17 @@ async function serveErrorDocument(
     statusMessage,
     options.dev,
   );
+
+  // server/api is mounted at /api, so a path under it is a JSON endpoint even when no handler matched. A $fetch to a
+  // typo'd path has to get JSON it can read, not the site's HTML error page.
+  if (isApiRoutePath(pathname)) {
+    response.writeHead(statusCode, {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+    });
+    response.end(JSON.stringify({ statusCode, statusMessage }));
+    return;
+  }
 
   try {
     const manifest =
@@ -4103,6 +4116,14 @@ async function serveHealthCheck(
     "cache-control": "no-store",
   });
   response.end(JSON.stringify(body));
+}
+
+// The path prefix server/api is mounted at.
+function isApiRoutePath(pathname: string | undefined): boolean {
+  if (!pathname) {
+    return false;
+  }
+  return pathname === "/api" || pathname.startsWith("/api/");
 }
 
 function createErrorPayload(

@@ -659,6 +659,12 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
         autoImports: componentAutoImports
       });
       compiledByFile.set(file, component);
+      // A package listed in packages.clientOnly must never execute while the server renders, so the server module does
+      // not import it: the binding is a stub, and the browser module keeps the real import.
+      component.serverSource = stubClientOnlyPackageImports(
+        component.serverSource,
+        normalizeConfiguredPackageList(readConfiguredPackages(runtimeConfig).clientOnly),
+      );
       await writeFile(path.join(absoluteOut, "server", `${component.id}.mjs`), component.serverSource, "utf8");
       await writeFile(path.join(absoluteOut, "vite-client", "handlers", `${component.id}.mjs`), component.clientSource, "utf8");
     }
@@ -7261,6 +7267,50 @@ function collectPackageImportsFromSource(source: string): Array<{ specifier: str
   }
 
   return imports;
+}
+
+const CLIENT_ONLY_SERVER_STUB =
+  "const __rxClientOnlyStub = () => new Proxy(function () {}, { get: () => undefined, apply: () => undefined, construct: () => ({}) });";
+
+/**
+ * Replaces static imports of packages.clientOnly packages (and their subpaths) in a server module with stub bindings,
+ * so the package is not evaluated on the server and Nitro does not bundle it. Property reads give undefined, which the
+ * template renders as empty until the browser takes over.
+ */
+export function stubClientOnlyPackageImports(source: string, clientOnly: string[]): string {
+  if (clientOnly.length === 0) {
+    return source;
+  }
+  const matches = (specifier: string): boolean =>
+    clientOnly.some((name) => specifier === name || specifier.startsWith(`${name}/`));
+  let used = false;
+  const out = source.replace(
+    /^[ \t]*import\s+(?!type\b)([^'";]*?)\s+from\s+["']([^"']+)["'];?[ \t]*$/gm,
+    (whole, clause: string, specifier: string) => {
+      if (!matches(specifier)) return whole;
+      used = true;
+      const lines: string[] = [];
+      let rest = clause.trim();
+      const named = /\{([^}]*)\}/.exec(rest);
+      if (named) {
+        const names = named[1]!
+          .split(",")
+          .map((part) => part.trim())
+          .filter((part) => part && !part.startsWith("type "))
+          .map((part) => part.replace(/\s+as\s+/, ": "));
+        if (names.length) lines.push(`const { ${names.join(", ")} } = __rxClientOnlyStub();`);
+        rest = rest.replace(named[0], "").replace(/,\s*$/, "").trim();
+      }
+      const ns = /^\*\s+as\s+([\w$]+)$/.exec(rest);
+      if (ns) {
+        lines.push(`const ${ns[1]} = __rxClientOnlyStub();`);
+      } else if (rest.replace(/,/g, "").trim()) {
+        lines.push(`const ${rest.replace(/,/g, "").trim()} = __rxClientOnlyStub();`);
+      }
+      return lines.join("\n");
+    },
+  );
+  return used ? `${CLIENT_ONLY_SERVER_STUB}\n${out}` : out;
 }
 
 function readConfiguredPackages(runtimeConfig: Record<string, unknown>): ResuxPackagesConfig {

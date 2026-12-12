@@ -6913,11 +6913,12 @@ async function servePublicFile(
       continue;
     }
 
+    // nosniff is a default security header: handleRequest has already set it on the response unless the server was
+    // started without security headers, so it is not forced here.
     const etag = `W/"${fileStats.size.toString(16)}-${fileStats.mtimeMs.toString(16)}"`;
     if (request.headers["if-none-match"] === etag) {
       response.writeHead(304, {
         etag,
-        "x-content-type-options": "nosniff",
         "cache-control": isDev
           ? "no-cache"
           : ((response.getHeader("cache-control") as string) ?? "public, max-age=86400"),
@@ -6928,7 +6929,6 @@ async function servePublicFile(
 
     const headers: Record<string, string> = {
       "content-type": mimeType(resolved),
-      "x-content-type-options": "nosniff",
       etag,
     };
 

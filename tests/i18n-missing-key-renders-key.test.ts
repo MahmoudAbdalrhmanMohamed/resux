@@ -3,7 +3,12 @@ import { translateText } from "../src/i18n/shared.js";
 
 // A translation that is not in the catalog has to render the key, not an empty string. An empty string is silent: the
 // section looks broken and nothing says which message is missing, while the key names it in the page and in a
-// screenshot. Nothing pinned this before, and changing the fallback to "" passed every i18n test in the suite.
+// screenshot.
+//
+// What is unique here is the number and boolean branch: rendering the key instead of `String(raw)` fails only the last
+// case below. The key fallback itself was already pinned, by `translateText(config, "ar", "demo.missing")` in
+// tests/i18n.test.ts, so the first two cases below restate that assertion rather than adding to it. The record on
+// PR #594 said nothing pinned it; that was wrong and is corrected there.
 const config = (messages: Record<string, Record<string, unknown>>, fallbackLocale = "en") =>
   ({ messages, fallbackLocale, locales: [], defaultLocale: "en" }) as never;
 
@@ -16,6 +21,9 @@ describe("a translation that is not in the catalog", () => {
     expect(translateText(config({ en: {} }), "ar", "cart.empty")).toBe("cart.empty");
   });
 
+  // A control, not new coverage: the fallback-locale assertion repeats what tests/i18n.test.ts already holds for a
+  // locale with no message. It is here so the cases above read as a set, and it would fail if the key fallback started
+  // swallowing messages that do resolve.
   it("still resolves a key that is there, including through the fallback locale", () => {
     const messages = { en: { greeting: "hello", nested: { title: "Nested" } }, ar: {} };
     expect(translateText(config(messages), "en", "greeting")).toBe("hello");

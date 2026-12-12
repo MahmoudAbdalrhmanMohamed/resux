@@ -98,9 +98,29 @@ export async function verifyPublishedPackage(options) {
     }
   }
 
+  // Which of the two failures this was matters to whoever reads the red job: a registry that has the version in its
+  // document but not the tarball yet is catching up and a re-run will pass, while a document with no such version at
+  // all means the publish never landed and a re-run will publish it. One extra read, only on the failing path.
+  let registryDocument = "could not be read";
+  try {
+    const response = await fetchImpl(`${registry.replace(/\/+$/, "")}/${name}`, { redirect: "follow" });
+    if (response.status === 200) {
+      const document = await response.json();
+      const publishedAt = document?.time?.[version];
+      registryDocument = publishedAt
+        ? `lists ${name}@${version} (published ${publishedAt}), so the registry has the publish and has not finished serving the tarball`
+        : `does not list ${name}@${version} at all, so the publish never landed`;
+    } else {
+      registryDocument = `answered HTTP ${response.status}`;
+    }
+  } catch (error) {
+    registryDocument = error instanceof Error ? error.message : String(error);
+  }
+
   throw new Error(
     `[verify-published-package] ${name}@${version} is not installable after ${attempts} attempts: `
-    + `${tarball} answered ${lastTarball} and ${tags} reported ${distTag} ${lastTag}.`,
+    + `${tarball} answered ${lastTarball} and ${tags} reported ${distTag} ${lastTag}. `
+    + `The registry document for ${name} ${registryDocument}.`,
   );
 }
 

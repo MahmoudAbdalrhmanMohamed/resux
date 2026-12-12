@@ -31,6 +31,11 @@ if (typeof globalThis !== "undefined") {
 }
 
 export default /* @__PURE__ */ defineResuxModule<ResuxIconsModuleOptions>({
+  // The options live under a top-level `icons` key in the app config, which is the shape the changelog and the reference
+  // document: a project writes `modules: ["resuxjs/icons"]` and then `icons: { collections: [...] }`. Without this key the
+  // module reads nothing from that block, the key is reported as unrecognised, and the configured collections resolve to
+  // the empty default, which is a silent fallback on a feature whose whole point is failing loudly.
+  meta: { name: "icons", configKey: "icons" },
   defaults: {
     collections: [],
     component: "Icon",

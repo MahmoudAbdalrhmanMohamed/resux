@@ -26,7 +26,7 @@ import { loadProjectPolicy } from "../halal-core/config.js";
 import { writeUnscannedMarker } from "../halal-core/report/unscannedMarker.js";
 // Build-time icon inlining reads custom collections from disk and installed offline collections, so the Node loaders
 // have to be registered in the compiler's own process as well as in the server runtime.
-import "../icons/node-sources.js";
+import { registerNodeIconSources } from "../icons/node-sources.js";
 import { DEFAULT_CUSTOM_COLLECTIONS_DIR } from "../icons/constants.js";
 import { trimSupportFileSuffixes } from "../core/text.js";
 import { resolveIconSync } from "../icons/resolver.js";
@@ -47,6 +47,8 @@ import {
   type TemplateEvent,
   type TemplateNode,
 } from "../runtime/index.js";
+
+registerNodeIconSources();
 
 /**
  * Code-unit order, written out instead of left implicit. The default array sort compares strings by code unit too, so

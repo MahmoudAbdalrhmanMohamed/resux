@@ -1,5 +1,5 @@
 import { readBody as h3ReadBody, setHeader as h3SetHeader } from "h3";
-import "../icons/node-sources.js";
+import { registerNodeIconSources } from "../icons/node-sources.js";
 import { iconRegistry, type IconData } from "../icons/registry.js";
 import { cspAllowsInlineScriptHash } from "../head/csp-hash.js";
 import { cspDirectiveSources, dedupeHeadScripts, escapeScriptContent } from "../head/utils.js";
@@ -99,6 +99,8 @@ export type {
   ReactiveEffectRunner
 } from "../reactivity/index.js";
 import { normalizeRequestHeaders } from "./request-headers.js";
+
+registerNodeIconSources();
 export { useViewTransition } from "./view-transitions/index.js";
 export type { ResuxViewTransition, ResuxViewTransitionOptions } from "./view-transitions/index.js";
 

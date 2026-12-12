@@ -15,3 +15,17 @@ export const ICON_FETCH_QUEUE_MAX_ENTRIES = 512;
 export const DEFAULT_FALLBACK_SVG_PATH =
   "M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2S2 6.477 2 12s4.477 10 10 10zm0-2a8 8 0 1 1 0-16 8 8 0 0 1 0 16z";
 export const DEFAULT_FALLBACK_VIEWBOX = "0 0 24 24";
+
+/** The tag names the framework renders as an icon without a user component: the built-ins plus the documented rename. */
+export const ICON_COMPONENT_TAGS = ["ResuxIcon", "Icon", "NuxtIcon"] as const;
+
+/**
+ * Whether a template tag is an icon component. The icons module's documented `component` option renames the component
+ * (component: "RxIcon"), and that name has to be recognised here or the page answers 500 "Unknown component <RxIcon>".
+ */
+export function isIconComponentTag(tag: string, configuredComponent?: string | null): boolean {
+  if ((ICON_COMPONENT_TAGS as readonly string[]).includes(tag)) {
+    return true;
+  }
+  return typeof configuredComponent === "string" && configuredComponent.length > 0 && tag === configuredComponent;
+}

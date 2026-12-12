@@ -27,7 +27,7 @@ import { writeUnscannedMarker } from "../halal-core/report/unscannedMarker.js";
 // Build-time icon inlining reads custom collections from disk and installed offline collections, so the Node loaders
 // have to be registered in the compiler's own process as well as in the server runtime.
 import "../icons/node-sources.js";
-import { DEFAULT_CUSTOM_COLLECTIONS_DIR } from "../icons/constants.js";
+import { DEFAULT_CUSTOM_COLLECTIONS_DIR, isIconComponentTag } from "../icons/constants.js";
 import { trimSupportFileSuffixes } from "../core/text.js";
 import { resolveIconSync } from "../icons/resolver.js";
 import type { ResuxIconsConfig } from "../icons/types.js";
@@ -2823,7 +2823,7 @@ function compileTemplateNode(
     state.activeLocals.splice(state.activeLocals.length - addedLocals, addedLocals);
   }
 
-  if (MEDIA_ICON_TAGS.has(element.tag)) {
+  if (isIconComponentTag(element.tag, compileIconsConfig?.component)) {
     attachCompiledIcon(element, state.file);
   }
 
@@ -3047,7 +3047,7 @@ function warnOnNamelessIcon(
   file: string,
   node: unknown,
 ): void {
-  if (!MEDIA_ICON_TAGS.has(tag)) {
+  if (!isIconComponentTag(tag, compileIconsConfig?.component)) {
     return;
   }
   const hasStaticName = attrs.some(

@@ -12,6 +12,12 @@ import { enforceBuildGuard } from "../src/halal-core/enforce.js";
 // cannot be loaded must refuse, and a project that genuinely has no config must still get the defaults rather than
 // a blanket refusal.
 
+// Windows does not make a directory unwritable when it is chmod 0555; the mode bits only set the read-only attribute,
+// which stops a write to a file, not the creation of one in the directory. A case whose premise is "nothing can be
+// written next to the config" therefore holds nothing on Windows: it would pass whether or not the loader refuses to
+// write, so it runs on POSIX only.
+const posixOnly = it.skipIf(process.platform === "win32");
+
 const roots: string[] = [];
 const originalEnv = { ...process.env };
 
@@ -103,7 +109,7 @@ describe("a project with no config file still gets the defaults", () => {
 });
 
 describe("a read-only app root keeps its policy", () => {
-  it("loads the project's own config when nothing can be written next to it", async () => {
+  posixOnly("loads the project's own config when nothing can be written next to it", async () => {
     const root = await appRoot("readonly");
     await writeFile(
       path.join(root, "resux.config.ts"),
@@ -116,7 +122,7 @@ describe("a read-only app root keeps its policy", () => {
     expect(config.halalAI?.strict).toBe(true);
   });
 
-  it("still lets an allowed build through with a read-only root", async () => {
+  posixOnly("still lets an allowed build through with a read-only root", async () => {
     const root = await appRoot("readonly-gate");
     await writeFile(
       path.join(root, "resux.config.ts"),

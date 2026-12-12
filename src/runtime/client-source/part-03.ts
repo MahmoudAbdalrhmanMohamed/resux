@@ -998,10 +998,17 @@ async function refreshScopesForGlobalState(changedKeys) {
     }
     try {
       const component = await importComponent(serializedScope.moduleId, payload.modules, devImportRevision).catch(() => null);
-      if (!component) {
+      // A navigation during that import replaces the payload and the page's DOM. Block ids are only unique inside
+      // their scope, so a scope created for the page that left would render into the page that arrived.
+      if (!component || globalThis.__RESUX__ !== payload) {
         continue;
       }
       const record = await component.createScope(serializedScope, payload.route);
+      // The script can await, and a navigation during it replaces the payload: the record belongs to the page that
+      // left, so it must not become the new page's scope either.
+      if (globalThis.__RESUX__ !== payload) {
+        continue;
+      }
       scopeCache.set(scopeId, record);
       affectedScopes.push([scopeId, record]);
     } catch (error) {
@@ -1019,7 +1026,7 @@ async function refreshScopesForGlobalState(changedKeys) {
 
     try {
       const component = await importComponent(serializedScope.moduleId, payload.modules, devImportRevision).catch(() => null);
-      if (!component) {
+      if (!component || globalThis.__RESUX__ !== payload || scopeCache.get(scopeId) !== scopeRecord) {
         return;
       }
 

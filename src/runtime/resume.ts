@@ -539,7 +539,10 @@ for(const name of __rxEvents){
     if(!target&&!linkClick) return;
     const mods=target?__rxMods(target,name):[];
     if(target&&!__rxMatches(event,mods,name,target)) return;
-    if((name==="submit"||mods.includes("prevent")||linkClick)&&!mods.includes("passive")&&event.cancelable){
+    // A submit is not prevented here. The browser's own submit is the feature a form is for, and a handler that wants
+    // to stop it says .prevent, exactly as it does once the runtime is loaded: preventing every submit left a form
+    // that expected to post natively with no path that posts, no-JS included.
+    if((mods.includes("prevent")||linkClick)&&!mods.includes("passive")&&event.cancelable){
       event.preventDefault();
       if(linkClick) event.__resuxNavigationBlocked=true;
     }

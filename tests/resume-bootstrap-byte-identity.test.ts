@@ -10,8 +10,9 @@ import { createRuntimeResult } from "./runtime-result-fixture.js";
 //
 // The file was the 1.8.7 text until the link-click block landed. That change is deliberately not gated behind
 // resumeAtLoad, because the block is needed on every page that can navigate, so the text moved for everyone and this
-// fixture moved with it. Its job is unchanged: pin what ships and fail when it drifts, so a CSP break is a decision
-// rather than a surprise.
+// fixture moved with it. It moved again when the bootstrap stopped preventing every submit: a bare @submit left a form
+// with no path that posts, no-JS included, and only the modifier stops the browser's own submit now. Its job is
+// unchanged: pin what ships and fail when it drifts, so a CSP break is a decision rather than a surprise.
 const fixture = JSON.parse(
   readFileSync(path.join(process.cwd(), "tests", "fixtures", "resume-bootstrap-1.8.7.json"), "utf8"),
 ) as { deferred: string; plain: string };

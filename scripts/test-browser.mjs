@@ -51,6 +51,46 @@ try {
       await page.close();
     }
   }
+  // A bare @submit must not prevent the browser's own submit. The resume bootstrap used to prevent every submit, with
+  // or without the modifier, so a form that expected to post natively never did and the handler still ran, which is
+  // why nothing noticed. Two forms, one handler each, and the request is what tells them apart.
+  {
+    const page = await app.browser.newPage();
+    const bodies = [];
+    await page.route("**/bt-echo", (route) => {
+      bodies.push(route.request().postData());
+      return route.fulfill({ status: 200, contentType: "text/plain", body: "ok" });
+    });
+    try {
+      const url = `http://127.0.0.1:${app.port}/bt-submit`;
+      await page.goto(url);
+      await page.waitForSelector("#bare-send");
+      await page.waitForTimeout(500);
+
+      bodies.length = 0;
+      await page.click("#bare-send");
+      await page.waitForTimeout(800);
+      if (bodies.length === 0) throw new Error("a bare @submit did not post the form: the native submit was prevented");
+      const bare = new URLSearchParams(bodies.at(-1) ?? "");
+      if (bare.get("which") !== "bare") throw new Error(`a bare @submit posted the wrong form: ${JSON.stringify(bodies)}`);
+
+      await page.goto(url);
+      await page.waitForSelector("#prevented-send");
+      await page.waitForTimeout(500);
+      bodies.length = 0;
+      await page.click("#prevented-send");
+      await page.waitForTimeout(800);
+      if (bodies.length !== 0) throw new Error("@submit.prevent posted the form anyway");
+      const seen = await page.textContent("#seen");
+      if (seen?.trim() !== "1") throw new Error(`@submit.prevent did not run its handler: #seen was ${JSON.stringify(seen)}`);
+      console.log("[browser:bt-submit] ok");
+    } catch (error) {
+      failed = true;
+      console.error(`[browser:bt-submit] failed: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      await page.close();
+    }
+  }
 } catch (error) {
   failed = true;
   console.error(`[browser] failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);

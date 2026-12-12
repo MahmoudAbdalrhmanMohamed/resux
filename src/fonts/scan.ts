@@ -401,6 +401,76 @@ async function listScannableFiles(rootDir: string): Promise<string[]> {
  * need no work: generic and system stacks, families the app already declares `@font-face` rules for, families the
  * project configures itself, and the ones `scan.ignore` names.
  */
+const FONT_WEIGHT_DECLARATION = /font-weight\s*:\s*([^;}{"'<>\n]+)/gi;
+
+/** The weight keywords a declaration can carry, mapped to the weight they mean. Relative keywords are not weights. */
+const WEIGHT_KEYWORDS: Record<string, string> = { normal: "400", bold: "700" };
+
+/**
+ * The weight a declaration asks for, normalized the way the module normalizes a configured weight: a single weight as
+ * `"700"`, a range as `"100..900"`. Null for a relative keyword (`lighter`, `bolder`), which names no weight.
+ */
+export function normalizeDeclaredWeight(value: string): string | null {
+  const text = value.trim().toLowerCase();
+  if (!text) {
+    return null;
+  }
+  const keyword = WEIGHT_KEYWORDS[text];
+  if (keyword) {
+    return keyword;
+  }
+  const range = /^(\d{1,4})(?:\s+(\d{1,4}))?$/.exec(text);
+  if (!range) {
+    return null;
+  }
+  const start = Number(range[1]);
+  const end = range[2] === undefined ? start : Number(range[2]);
+  if (!(start >= 1 && start <= 1000) || !(end >= 1 && end <= 1000)) {
+    return null;
+  }
+  return end === start ? String(start) : `${Math.min(start, end)}..${Math.max(start, end)}`;
+}
+
+/** Every weight the source asks for, with the line it asks on. `@font-face` blocks declare a face, they do not use one. */
+export function extractFontWeightDeclarations(source: string): Array<{ weight: string; line: number }> {
+  const text = stripCssComments(stripFontFaceBlocks(source));
+  const lineOf = createLineLookup(text);
+  const declarations: Array<{ weight: string; line: number }> = [];
+  for (const match of text.matchAll(FONT_WEIGHT_DECLARATION)) {
+    const weight = normalizeDeclaredWeight(match[1] ?? "");
+    if (!weight) {
+      continue;
+    }
+    declarations.push({ weight, line: lineOf(match.index ?? 0) });
+  }
+  return declarations;
+}
+
+/**
+ * The distinct weights the app asks for across its own CSS and templates, sorted. This is what a configured family's
+ * weights are checked against: a family that serves a discrete set cannot serve a weight it does not name, and the
+ * browser silently snaps the request to the nearest face it does have.
+ */
+export async function scanDeclaredWeights(rootDir: string): Promise<string[]> {
+  const weights = new Set<string>();
+  for (const file of await listScannableFiles(rootDir)) {
+    const source = await readFile(file, "utf8").catch(() => "");
+    if (!source) {
+      continue;
+    }
+    for (const declaration of extractFontWeightDeclarations(source)) {
+      weights.add(declaration.weight);
+    }
+  }
+  return [...weights].sort(compareDeclaredWeights);
+}
+
+function compareDeclaredWeights(left: string, right: string): number {
+  const start = (value: string) => Number(value.split("..")[0]);
+  const end = (value: string) => Number(value.split("..")[1] ?? value);
+  return start(left) - start(right) || end(left) - end(right) || (left < right ? -1 : left > right ? 1 : 0);
+}
+
 export async function scanFontDeclarations(
   rootDir: string,
   options: { ignore?: string[]; configured?: string[] } = {},

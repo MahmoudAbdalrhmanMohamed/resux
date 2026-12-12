@@ -3,10 +3,13 @@ import { defineResuxModule } from "../kit/index.js";
 import {
   createProviderResolver,
   emitScannedFonts,
+  normalizeDeclaredWeight,
+  scanDeclaredWeights,
   scanFontDeclarations,
   scannedFontRequest,
   type FontScanConfig,
 } from "./scan.js";
+import { googleFamilySegment, probeVariableWeightRange } from "./variable-range.js";
 
 // fontaine and fontless are build-time libraries. Static imports made every
 // runtime import of this entry (for example `googleFont` in a page) require them
@@ -135,14 +138,15 @@ const VALID_DISPLAYS = new Set(["auto", "block", "swap", "fallback", "optional"]
 const VALID_STYLES = new Set(["normal", "italic", "oblique"]);
 const VALID_FORMATS = new Set(["woff2", "woff", "truetype", "opentype", "embedded-opentype"]);
 
-function normalizeFamily(input: ResuxFontFamilyInput): string | null {
+function normalizeFamily(input: ResuxFontFamilyInput, resolvedQuery?: string): string | null {
   const name = sanitizeFontFamilyName(input.name);
   if (!name) {
     return null;
   }
-  const encodedName = encodeURIComponent(name)
-    .replaceAll("%20", "+")
-    .replaceAll("'", "%27");
+  const encodedName = googleFamilySegment(name);
+  if (resolvedQuery) {
+    return resolvedQuery;
+  }
   const weights = Array.isArray(input.weights)
     ? input.weights
       .map(normalizeWeight)
@@ -338,15 +342,125 @@ async function warnAboutGoogleHostedFamilies(
   );
 }
 
+/**
+ * The `family=` query for each Google family. A family with no configured weights asks Google for a variable range,
+ * because a bare family name serves one static face and every other weight on the page renders at it: at 700 the same
+ * string measures 2.91% narrower than the variable face renders it. The range is probed first, since it is only valid
+ * for a variable family and a 400 on the stylesheet link leaves the page with no font at all.
+ */
+async function resolveGoogleFamilyQueries(families: ResuxFontFamilyInput[]): Promise<Map<string, string>> {
+  const queries = new Map<string, string>();
+  for (const family of families) {
+    const name = sanitizeFontFamilyName(family.name);
+    if (!name || queries.has(name)) {
+      continue;
+    }
+    const segment = googleFamilySegment(name);
+    const declared = Array.isArray(family.weights)
+      ? family.weights
+        .map((weight) => normalizeWeight(weight))
+        .filter((weight): weight is string => Boolean(weight))
+      : [];
+    if (declared.length > 0) {
+      queries.set(name, `${segment}:wght@${[...new Set(declared)].sort(compareNormalizedWeights).join(";")}`);
+      continue;
+    }
+    const probe = await probeVariableWeightRange(name);
+    if (!probe.reachable) {
+      console.warn(
+        `[resux] Warning: font family "${name}" configures no weights and this build could not reach fonts.googleapis.com to find out whether it serves a variable weight range, so the page will request the family's default weight only. Name the weights the app uses, for example weights: [400, 700], or build with network access.`,
+      );
+    }
+    queries.set(name, probe.range ? `${segment}:wght@${probe.range}` : segment);
+  }
+  return queries;
+}
+
+/** Every weight a number, so a configured range and a declared weight can be compared as sets. */
+function expandWeight(value: string): number[] {
+  const [start, end] = value.split("..");
+  const first = Number(start);
+  const last = end === undefined ? first : Number(end);
+  if (!Number.isFinite(first) || !Number.isFinite(last)) {
+    return [];
+  }
+  return Array.from({ length: Math.max(0, last - first) + 1 }, (_, index) => first + index);
+}
+
+/** The weights a configured family actually serves: its `weights`, or the weights on its faces. */
+function configuredFamilyWeights(family: ResuxFontFamilyInput): string[] {
+  const declared = Array.isArray(family.weights)
+    ? family.weights.map((weight) => normalizeWeight(weight))
+    : normalizeFaces(family).map((face) => normalizeWeight(face.weight ?? family.weight ?? 400));
+  const weights = declared.filter((weight): weight is string => Boolean(weight));
+  return [...new Set(weights)].sort(compareNormalizedWeights);
+}
+
+/**
+ * A family that serves a discrete set of weights cannot serve a weight it does not name: the browser snaps the request
+ * to the nearest face it does have, so text comes out wider or narrower than the design asked for and nothing says so.
+ * This is the half the framework cannot decide for the app, so it says it out loud at build time.
+ */
+async function warnAboutWeightCoverage(
+  families: ResuxFontFamilyInput[],
+  rootDir: string,
+  queries: Map<string, string>,
+): Promise<void> {
+  const used = await scanDeclaredWeights(rootDir).catch(() => [] as string[]);
+  const usedNumbers = new Set<number>();
+  for (const weight of used) {
+    for (const number of expandWeight(weight)) {
+      usedNumbers.add(number);
+    }
+  }
+  if (usedNumbers.size === 0) {
+    return;
+  }
+  const usedList = [...usedNumbers].sort((left, right) => left - right).join(", ");
+  for (const family of families) {
+    const name = sanitizeFontFamilyName(family.name);
+    if (!name) {
+      continue;
+    }
+    const declared = configuredFamilyWeights(family);
+    if (declared.length === 0) {
+      // A probed variable range covers every weight, so there is nothing to warn about.
+      if ((queries.get(name) ?? "").includes(":wght@")) {
+        continue;
+      }
+      if (usedNumbers.size > 1) {
+        console.warn(
+          `[resux] Warning: font family "${name}" configures no weights and the app asks for weights ${usedList}, so every one of them renders at the family's default weight. Name the weights the app uses, for example weights: [${[...usedNumbers].sort((left, right) => left - right).slice(0, 3).join(", ")}].`,
+        );
+      }
+      continue;
+    }
+    const covered = new Set<number>();
+    for (const weight of declared) {
+      for (const number of expandWeight(weight)) {
+        covered.add(number);
+      }
+    }
+    const missing = [...usedNumbers].filter((number) => !covered.has(number)).sort((left, right) => left - right);
+    if (missing.length > 0) {
+      const plural = missing.length === 1 ? "it" : "them";
+      console.warn(
+        `[resux] Warning: font family "${name}" is configured with weights ${declared.join(", ")} and the app asks for ${missing.join(", ")}, which will render at the nearest configured weight. Add ${plural} to the family's weights, or configure a range that covers ${plural}.`,
+      );
+    }
+  }
+}
+
 function addGoogleFontGroup(
   families: ResuxFontFamilyInput[],
   strategy: ResuxFontStrategy,
   headLinks: Array<Record<string, string>>,
   headScripts: Array<Record<string, string>>,
   headNoscripts: Array<Record<string, unknown>>,
+  queries: Map<string, string>,
 ): void {
   const normalized = families
-    .map((family) => normalizeFamily(family))
+    .map((family) => normalizeFamily(family, queries.get(sanitizeFontFamilyName(family.name))))
     .filter((family): family is string => Boolean(family));
   if (!normalized.length) {
     return;
@@ -920,6 +1034,11 @@ export default /* @__PURE__ */ defineResuxModule<ResuxFontsModuleOptions>({
     ];
     // Families the scan could not self-host keep a runtime stylesheet link instead of a local file.
     const runtimeGoogleFamilies = [...googleFamilies, ...scanned.unresolved];
+    // The probe needs a network round trip, so it only runs where the build already talks to Google: a mock context
+    // without a root directory keeps the plain family name it always had.
+    const googleQueries = canScan
+      ? await resolveGoogleFamilyQueries(runtimeGoogleFamilies)
+      : new Map<string, string>();
     const customFamilies = configuredFamilies.filter((family) => resolveProvider(family) !== "google");
 
     if (!runtimeGoogleFamilies.length && !customFamilies.length && !scanned.css) {
@@ -932,6 +1051,12 @@ export default /* @__PURE__ */ defineResuxModule<ResuxFontsModuleOptions>({
     }
 
     const allFamilies = [...legacyGoogleFamilies, ...configuredFamilies];
+    if (canScan) {
+      const scanRoot = (resux as unknown as { rootDir?: string }).rootDir;
+      if (scanRoot) {
+        await warnAboutWeightCoverage(allFamilies, scanRoot, googleQueries);
+      }
+    }
     const familiesWithFallbacks = allFamilies.filter(
       (family) => Array.isArray(family.fallbacks) && family.fallbacks.length > 0,
     );
@@ -958,9 +1083,9 @@ export default /* @__PURE__ */ defineResuxModule<ResuxFontsModuleOptions>({
         );
       }
 
-      addGoogleFontGroup(groups.eager, "eager", headLinks, headScripts, headNoscripts);
-      addGoogleFontGroup(groups.preload, "preload", headLinks, headScripts, headNoscripts);
-      addGoogleFontGroup(groups.lazy, "lazy", headLinks, headScripts, headNoscripts);
+      addGoogleFontGroup(groups.eager, "eager", headLinks, headScripts, headNoscripts, googleQueries);
+      addGoogleFontGroup(groups.preload, "preload", headLinks, headScripts, headNoscripts, googleQueries);
+      addGoogleFontGroup(groups.lazy, "lazy", headLinks, headScripts, headNoscripts, googleQueries);
 
       const customStyles = buildCustomFontStyles(customFamilies, options, headLinks);
       if (customStyles.lazyCss) {

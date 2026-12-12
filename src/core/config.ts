@@ -50,6 +50,17 @@ const RESUX_KNOWN_CONFIG_KEYS = [
   "video",
 ];
 
+/**
+ * The config keys the built-in modules own, and the specifier that has to be listed in `modules` for the key to be
+ * read. A project that writes the key without the entry is the common mistake: the key is documented, so the warning
+ * has to send the reader to the module list rather than imply the key does not exist.
+ */
+const BUILTIN_MODULE_CONFIG_KEYS: Record<string, string> = {
+  aeo: "resuxjs/aeo",
+  geo: "resuxjs/geo",
+  seo: "resuxjs/seo",
+};
+
 const warnedConfigKeys = new Set<string>();
 
 /**
@@ -95,10 +106,13 @@ export function warnOnUnknownConfigKeys(
       continue;
     }
     warnedConfigKeys.add(`${normalized}:${suggestion ?? ""}`);
+    const owningModule = BUILTIN_MODULE_CONFIG_KEYS[normalized];
     console.warn(
       suggestion
         ? `[resux] Warning: Unknown config key "${normalized}". Did you mean "${suggestion}"?`
-        : `[resux] Warning: "${normalized}" is not a recognised Resux config key. Modules can add their own top-level keys; ignore this warning if a module provides it.`,
+        : owningModule
+          ? `[resux] Warning: "${normalized}" is the config key of the "${owningModule}" module, and that module is not listed in "modules". Add "${owningModule}" to "modules", or pass the options in the tuple form: modules: [["${owningModule}", { ... }]].`
+          : `[resux] Warning: "${normalized}" is not a recognised Resux config key. Modules can add their own top-level keys, so add the module that provides it to "modules", or ignore this warning if a module already provides it.`,
     );
   }
 }

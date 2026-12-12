@@ -51,3 +51,22 @@ it("warns once for the same key rather than on every resolve", () => {
   resolveResuxConfig({ routeRulez: {} });
   expect(warn.text().match(/Unknown config key "routeRulez"/g)).toHaveLength(1);
 });
+
+it("names the module that owns a key the project did not list", () => {
+  const warn = capture();
+  // A documented key whose module is missing from `modules`: the fix is the module entry, not the key.
+  resolveResuxConfig({ aeo: { report: true } });
+  expect(warn.text()).toContain(
+    '[resux] Warning: "aeo" is the config key of the "resuxjs/aeo" module, and that module is not listed in "modules".',
+  );
+  expect(warn.text()).toContain('Add "resuxjs/aeo" to "modules"');
+});
+
+it("points an unrecognised key at the module entry rather than only at the key", () => {
+  const warn = capture();
+  resolveResuxConfig({ notARealKey: {} });
+  expect(warn.text()).toContain(
+    '[resux] Warning: "notARealKey" is not a recognised Resux config key.',
+  );
+  expect(warn.text()).toContain("add the module that provides it to \"modules\"");
+});

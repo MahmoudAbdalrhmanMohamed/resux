@@ -1,0 +1,65 @@
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { mkdir, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { buildProject } from "resuxjs/compiler";
+import { createResuxNodeHandler } from "resuxjs/node";
+
+// A route middleware that returned false answered 403 with an 18-byte text/plain "Navigation aborted" and nothing else:
+// no layout, no error.vue. A 404 and a 500 both render the app's error page, so a refused navigation has to as well.
+
+const closers: Array<() => Promise<void>> = [];
+afterAll(async () => {
+  await Promise.all(closers.map((close) => close()));
+});
+
+async function startServer(handler: (request: IncomingMessage, response: ServerResponse) => void): Promise<string> {
+  const server = createServer(handler);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  closers.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const address = server.address();
+  return `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
+}
+
+let origin = "";
+
+beforeAll(async () => {
+  const root = path.join(os.tmpdir(), `resux-mw-abort-${Date.now()}`);
+  await mkdir(path.join(root, "pages"), { recursive: true });
+  await mkdir(path.join(root, "middleware"), { recursive: true });
+  await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "mw-abort", private: true, type: "module" }));
+  await writeFile(path.join(root, "app.vue"), "<template><ResuxLayout><ResuxPage /></ResuxLayout></template>");
+  await writeFile(path.join(root, "pages", "index.vue"), "<template><main>home</main></template>");
+  await writeFile(path.join(root, "pages", "blocked.vue"), "<template><main>blocked</main></template>");
+  await writeFile(
+    path.join(root, "middleware", "guard.global.ts"),
+    `export default defineResuxRouteMiddleware((to) => {\n  if (to.path === "/blocked") {\n    return false;\n  }\n});\n`,
+  );
+  await writeFile(
+    path.join(root, "error.vue"),
+    `<script setup lang="ts">\nconst props = defineProps<{ error: { statusCode: number; statusMessage: string; message: string } }>();\n</script>\n<template><main class="app-error"><h1>{{ props.error.statusCode }} {{ props.error.statusMessage }}</h1><p>{{ props.error.message }}</p></main></template>`,
+  );
+  await buildProject(root);
+  const nodeHandler = createResuxNodeHandler({ appRoot: root });
+  origin = await startServer((request, response) => {
+    nodeHandler(request, response);
+  });
+}, 120000);
+
+describe("a route middleware that refuses navigation", () => {
+  it("renders the app's error page instead of a bare text body", async () => {
+    const response = await fetch(`${origin}/blocked`);
+    expect(response.status).toBe(403);
+    expect(response.headers.get("content-type")).toContain("text/html");
+    const html = await response.text();
+    expect(html).toContain("app-error");
+    expect(html).toContain("403");
+  });
+
+  it("still serves a page the middleware allows", async () => {
+    const response = await fetch(`${origin}/`);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain("home");
+  });
+});

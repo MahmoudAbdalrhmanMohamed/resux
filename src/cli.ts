@@ -3862,10 +3862,16 @@ async function handleRequest(
     }
 
     if ("type" in rendered && rendered.type === "abort") {
-      response.writeHead(rendered.statusCode, {
-        "content-type": "text/plain; charset=utf-8",
-      });
-      response.end(rendered.message);
+      // A middleware that refuses navigation renders the app's error page, the same way a 404 or a 500 does: a plain
+      // 18-byte "Navigation aborted" left the visitor with no layout, no error.vue and nothing to act on.
+      await serveErrorDocument(
+        response,
+        options,
+        manifest,
+        rendered.statusCode,
+        rendered.message,
+        normalizeRequestHeaders(request.headers),
+      );
       return;
     }
 

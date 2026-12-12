@@ -99,6 +99,14 @@ export function validatePolicyConfig(config: Record<string, any>): ResuxHalalPol
         `[resux-halal-core] Invalid configuration: "halalAI.enabled" cannot be set to false. You are not permitted to disable, bypass, or weaken the core safety and halal guidelines of ResuxJS.`
       );
     }
+    // The runtime scan is the only layer that reads content which exists only while the server runs, and nothing else
+    // inspects it on the way out. A switch that promised to turn it off was documented and never took effect in a
+    // deployment; it is now refused instead of being either a bypass or a lie.
+    if (config.halalAI.runtimeScan === false) {
+      throw new Error(
+        `[resux-halal-core] Invalid configuration: "halalAI.runtimeScan" cannot be set to false. The runtime scan is the only layer that reads content which exists only at request time - a database row, an API payload, a value echoed from a query string - and nothing else inspects that content on its way to the browser, so it cannot be turned off. A response that is too large to inspect is refused rather than passed; if a route legitimately serves large bodies, raise "halalAI.runtimeScanMaxCharacters" deliberately.`
+      );
+    }
   }
 
   // Basic validation of types
@@ -410,6 +418,43 @@ export function findShippedConfigFromModule(
   return { kind: "none" };
 }
 
+/**
+ * The build output that sits above this module, if any. A deployment installs the framework under its own
+ * `node_modules`, so the module is not *inside* the build output and `findShippedConfigFromModule` finds nothing; the
+ * output is one of the directories above it. Without this, the policy a deployment enforces depended on the directory
+ * the host happened to start the process in: `process.cwd()` became the app root, and a server started anywhere else
+ * read no config at all and scanned on the framework defaults, silently ignoring every key the project set - including
+ * `halalAI.runtimeScanMaxCharacters`, which then refused large responses at the default ceiling.
+ */
+export function findBuildOutputAboveModule(moduleDir: string): ShippedConfigLookup {
+  if (!moduleDir) {
+    return { kind: "none" };
+  }
+  let dir = moduleDir;
+  for (let depth = 0; depth < 10; depth += 1) {
+    for (const buildDir of [".output", ".resux"]) {
+      const serverDir = path.join(dir, buildDir, "server");
+      if (!existsSync(serverDir)) {
+        continue;
+      }
+      const files = shippedConfigFilesIn(serverDir);
+      for (const file of files) {
+        const config = readShippedConfigFile(file);
+        if (config) {
+          return { kind: "found", file, config };
+        }
+      }
+      return { kind: "unreadable", file: files[0] };
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) {
+      break;
+    }
+    dir = parent;
+  }
+  return { kind: "none" };
+}
+
 /** The build directories a project keeps in its own root, tried only when there is no source config to read. */
 function shippedConfigCandidates(appRoot: string): string[] {
   return [
@@ -448,7 +493,15 @@ export async function loadProjectPolicy(
   // A deployment resolves its policy from the compiled copy the build shipped, found from where this module sits, and
   // reads nothing else: not a config lying in the working directory, not a dedicated halal file, not a .env. Halal
   // cannot be weakened by where the host started the process. A source tree keeps reading the project's own config.
-  const shipped = findShippedConfigFromModule(options.moduleDir ?? ownModuleDir());
+  const moduleDir = options.moduleDir ?? ownModuleDir();
+  const shippedFromModule = findShippedConfigFromModule(moduleDir);
+  // A module installed under the deployment's own `node_modules` is not inside the build output; the output is above
+  // it. Look there before deciding the project has no config, so a deployment enforces its own policy wherever the
+  // process was started from. A project that still has its own config is running from source, and that config stays
+  // the policy: a stale `.output` left in the project root must not outrank the file the developer is editing.
+  const shipped = shippedFromModule.kind === "none" && !hasSourceConfig
+    ? findBuildOutputAboveModule(moduleDir)
+    : shippedFromModule;
   if (shipped.kind === "unreadable") {
     throw new Error(
       `[resux-halal-core] Halal policy could not be read from the config this build shipped at ${shipped.file}. A deployment has no resux.config, so that file is the only copy of the policy: the build output is incomplete or corrupt, and running on the defaults would drop every category the project hardened. Rebuild the site.`,

@@ -106,6 +106,8 @@ describe("the halal CLI honours a signed review approval", () => {
     delete renamed.signature;
     await writeFile(approvalPath, JSON.stringify({ ...renamed, signature: generateReviewSignature(renamed, REVIEW_SECRET) }));
 
+    // Both commands read the approval through their own call site, so each one has to refuse it.
     expect(await runHalalCheck(root, root)).toBe(false);
+    expect(await runHalalVerifyReview(root)).toBe(false);
   }, 30_000);
 });

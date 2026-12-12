@@ -35,6 +35,7 @@ try {
         const [kind, selector, expected, label] = typeof step === "string" ? step.split("|") : step;
         try {
           if (kind === "click") await page.click(selector);
+          else if (kind === "fill") await page.fill(selector, expected);
           else if (kind === "wait") await page.waitForTimeout(Number(selector) || 400);
           else if (kind === "text") await t.expectText(selector, expected, label);
           else await t.expectCount(selector, expected, label);
@@ -103,6 +104,18 @@ function scenarios() {
         ["click", "#r"],
         ["text", "#ssr .s", "one!", "slot content follows parent state"],
         ["count", "#cond .cb", 1, "card survives a parent re-render"],
+      ],
+    },
+    {
+      // v-model on a ref the compiler cannot classify. The first step reads the value the ref holds, which the input used
+      // to render as "[object Object]"; typing then has to reach the ref, or the model stays at "seed" and the write is
+      // the silent no-op this page exists for.
+      route: "bt-vmodel-ref",
+      ready: "#echo",
+      steps: [
+        ["text", "#echo", "seed", "the model renders the value the ref holds"],
+        ["fill", "#m", "typed", "type into the bound input"],
+        ["text", "#echo", "typed", "the write reached the ref the composable returned"],
       ],
     },
     {

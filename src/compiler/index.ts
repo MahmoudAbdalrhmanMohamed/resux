@@ -247,6 +247,9 @@ interface CompileTemplateState {
   expressions: { id: string; original: string; transformed: string; locals: string[]; foldedRawText?: boolean }[];
   activeLocals: string[];
   allLocals: Set<string>;
+  // Setup locals declared with `let` or `var`. A write to one of those can be a plain assignment; a `const` local can only
+  // be written through `.value`, and the generated module rejects an assignment to a const.
+  mutableLocals: ReadonlySet<string>;
 }
 
 interface GeneratedHandler {
@@ -1867,7 +1870,7 @@ export function compileVueSource(source: string, options: { file: string; id: st
 
   const script = withAutoImportedNames(descriptor.scriptSetup?.content ?? "", options.file, options.autoImports ?? [], descriptor.template.content);
   const templateBindings = inferTemplateBindings(script, options.file);
-  const template = compileTemplate(descriptor.template.content, options.file, templateBindings.refs, templateBindings.refProperties, templateBindings.plainValues);
+  const template = compileTemplate(descriptor.template.content, options.file, templateBindings.refs, templateBindings.refProperties, templateBindings.plainValues, templateBindings.mutableLocals);
   const analysis = analyzeScript(script, options.file, template.inlineHandlers);
   const compiledStyles = compileSfcStyles(descriptor.styles, {
     id: options.id,
@@ -2155,7 +2158,8 @@ function compileTemplate(
   file: string,
   templateRefBindings: Set<string> = new Set(),
   refPropertyBindings: Map<string, readonly string[]> = new Map(),
-  plainValues: ReadonlySet<string> = new Set()
+  plainValues: ReadonlySet<string> = new Set(),
+  mutableLocals: ReadonlySet<string> = new Set()
 ): {
   nodes: TemplateNode[];
   handlers: TemplateEvent[];
@@ -2178,7 +2182,8 @@ function compileTemplate(
     inlineHandlers: [],
     expressions: [],
     activeLocals: [],
-    allLocals: new Set<string>()
+    allLocals: new Set<string>(),
+    mutableLocals
   };
 
   const nodes = compileTemplateChildren(ast.children, state);
@@ -3295,25 +3300,65 @@ function createModelBinding(
       identifiers.push(...transformedValue.identifiers);
     }
   }
+  // The read side of the model has the same problem the interpolation does: a bare local the compiler cannot classify
+  // may be a ref a composable returned, and reading it raw puts the ref object on the element (`value="[object Object]"`).
+  // `bareRead` is the same switch the interpolation uses, so the composable form reads through `unref`, a classified
+  // ref still reads through `.value`, and a plain value is untouched.
+  const refAwareModelTarget = isUnclassifiedModelTarget(expression, state);
+  // The read side is the same expression the write side targets: `assignmentExpression` has already been through the
+  // template transform, so a classified ref reads `tags.value` and a member reads `form.value.name`. Reading the raw
+  // text here instead made `Array.isArray(tags)` false for a ref, so a checkbox took the boolean branch and overwrote the
+  // array model. The unclassified local is the one case that needs the bare-read transform, which is what gives it
+  // `unref(title)`.
+  const modelRead = refAwareModelTarget
+    ? transformTemplateExpressionCode(
+      expression,
+      state.templateRefBindings,
+      state.file,
+      node ?? ({} as any),
+      state.refPropertyBindings,
+      { locals: state.allLocals, plainValues: state.plainValues, bareRead: true }
+    ).transformed
+    : assignmentExpression;
+  // The write side cannot go through `unref`: a bare local the compiler cannot classify is written through `.value` when
+  // it turns out to be a ref, and assigned directly when it does not. `isRef` decides that at runtime, so a plain local
+  // keeps the assignment it always had, and a ref no longer gets an assignment to the const binding, which threw inside
+  // the handler and left the model unchanged.
+  // A `const` local can only be written through `.value`: the generated module refuses to reassign a const, so the plain
+  // branch is emitted only for a `let` or `var` local, which keeps the assignment it had before.
+  const reassignableModelTarget = refAwareModelTarget
+    && state.mutableLocals.has(expression.trim())
+    && !state.templateRefBindings.has(expression.trim())
+    && !state.refPropertyBindings.has(expression.trim());
+  const writeModel = (value: string): string => {
+    if (!refAwareModelTarget) {
+      return `${assignmentExpression} = ${value};`;
+    }
+    return reassignableModelTarget
+      ? `if (isRef(${assignmentExpression})) {\n${assignmentExpression}.value = ${value};\n} else {\n${assignmentExpression} = ${value};\n}`
+      : `if (isRef(${assignmentExpression})) {\n${assignmentExpression}.value = ${value};\n}`;
+  };
   let assignment: string;
   let boundAttribute = "value";
-  let boundExpressionText = expression;
+  // A plain expression is registered as the template wrote it and the caller transforms it; the unclassified local has
+  // already been transformed here, because that transform is the one that adds `unref`.
+  let boundExpressionText = refAwareModelTarget ? modelRead : expression;
   if (isCheckbox) {
     // Like Vue: when the model holds an array, the box adds or removes its value; otherwise the model is a boolean.
     // The array is copied and assigned back, so a change is seen by everything that reads the model.
-    assignment = `const __rx_model = ${assignmentExpression};\nconst __rx_value = ${optionValue};\nconst __rx_checked = Boolean(${target} && ${target}.checked);\n`
+    assignment = `const __rx_model = ${modelRead};\nconst __rx_value = ${optionValue};\nconst __rx_checked = Boolean(${target} && ${target}.checked);\n`
       + `if (Array.isArray(__rx_model)) {\nconst __rx_next = __rx_model.slice();\nlet __rx_at = __rx_next.indexOf(__rx_value);\n`
       + `while (__rx_at !== -1) {\n__rx_next.splice(__rx_at, 1);\n__rx_at = __rx_next.indexOf(__rx_value);\n}\n`
-      + `if (__rx_checked) {\n__rx_next.push(__rx_value);\n}\n${assignmentExpression} = __rx_next;\n} else {\n${assignmentExpression} = __rx_checked;\n}`;
+      + `if (__rx_checked) {\n__rx_next.push(__rx_value);\n}\n${writeModel("__rx_next")}\n} else {\n${writeModel("__rx_checked")}\n}`;
     boundAttribute = "checked";
-    boundExpressionText = `(Array.isArray(${expression}) ? ${expression}.includes(${optionValueTemplate}) : Boolean(${expression}))`;
+    boundExpressionText = `(Array.isArray(${modelRead}) ? ${modelRead}.includes(${optionValueTemplate}) : Boolean(${modelRead}))`;
   } else if (isRadio) {
     // Like Vue: the radio is checked when the model equals its value, and picking it sets the model to that value.
-    assignment = `${assignmentExpression} = ${optionValue}`;
+    assignment = writeModel(optionValue);
     boundAttribute = "checked";
-    boundExpressionText = `(String(${expression}) === String(${optionValueTemplate}))`;
+    boundExpressionText = `(String(${modelRead}) === String(${optionValueTemplate}))`;
   } else {
-    assignment = `${assignmentExpression} = ${target} ? ${target}.value : ""`;
+    assignment = writeModel(`${target} ? ${target}.value : ""`);
   }
   const capturedLocals = selectReferencedActiveLocals(state.activeLocals, identifiers);
   const localBindings = capturedLocals
@@ -3333,6 +3378,25 @@ function createModelBinding(
     handler,
     locals: capturedLocals
   };
+}
+
+/**
+ * Whether a v-model target is a bare setup local the compiler could not classify, and so may be a ref a composable
+ * returned. A classified ref already writes through `.value`, a plain value keeps the plain assignment, and a template
+ * local is written by the resumed handler. Everything else is the uncertain case the runtime `isRef` check covers.
+ */
+function isUnclassifiedModelTarget(expression: string, state: CompileTemplateState): boolean {
+  const bare = expression.trim();
+  if (!/^[A-Za-z_$][\w$]*$/.test(bare)) {
+    return false;
+  }
+  if (["undefined", "NaN", "Infinity", "arguments", "this", "true", "false", "null"].includes(bare)) {
+    return false;
+  }
+  return !state.templateRefBindings.has(bare)
+    && !state.refPropertyBindings.has(bare)
+    && !state.plainValues.has(bare)
+    && !state.allLocals.has(bare);
 }
 
 function staticAttributeValue(props: Array<AttributeNode | DirectiveNode>, name: string): string | undefined {
@@ -4217,28 +4281,33 @@ function analyzeScript(script: string, file: string, inlineHandlers: GeneratedHa
   };
 }
 
-function inferTemplateBindings(script: string, file: string): { refs: Set<string>; refProperties: Map<string, readonly string[]>; plainValues: Set<string> } {
-  const sourceFile = ts.createSourceFile(file, script, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const bindings = new Set<string>();
-  const refProperties = new Map<string, readonly string[]>();
-  // Names whose value the compiler can see is a plain value: an object or array literal, a primitive literal, a
-  // `new` expression, a defineProps result, or a name destructured out of defineProps. A member read on one of these
-  // keeps the plain member read it has always had, so this fix costs nothing on the paths that already worked.
-  const plainValues = new Set<string>();
+/** The name a call goes through: `ref(...)`, or `foo.useState(...)` as `useState`. */
+function calleeNameOf(call: ts.CallExpression): string {
+  const callee = call.expression;
+  return ts.isIdentifier(callee)
+    ? callee.text
+    : ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.name)
+      ? callee.name.text
+      : "";
+}
+
+/**
+ * Variables that hold an async-data resource. One is often awaited through a variable before it is destructured, which is
+ * the shape the composables reference shows (`const request = useFetch(url)` then `const { data } = await request`), so
+ * the destructuring below can name the factory it came from.
+ */
+/** The async-data factory a declaration's initializer calls, if it calls one. */
+function asyncDataFactoryOf(declaration: ts.VariableDeclaration): string {
+  const initializer = unwrapAwaitExpression(declaration.initializer);
+  if (!initializer || !ts.isCallExpression(initializer)) {
+    return "";
+  }
+  const factoryName = calleeNameOf(initializer);
+  return isAsyncDataFactory(factoryName) ? factoryName : "";
+}
+
+function collectAsyncDataVariables(sourceFile: ts.SourceFile): Map<string, string> {
   const factoryOfVariable = new Map<string, string>();
-
-  const calleeNameOf = (call: ts.CallExpression): string => {
-    const callee = call.expression;
-    return ts.isIdentifier(callee)
-      ? callee.text
-      : ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.name)
-        ? callee.name.text
-        : "";
-  };
-
-  // An async-data resource is often awaited through a variable before it is destructured, which is the shape
-  // the composables reference shows (`const request = useFetch(url)` then `const { data } = await request`).
-  // Record which variables hold one, so the destructuring below can name the factory it came from.
   for (const statement of sourceFile.statements) {
     if (!ts.isVariableStatement(statement)) {
       continue;
@@ -4247,124 +4316,215 @@ function inferTemplateBindings(script: string, file: string): { refs: Set<string
       if (!ts.isIdentifier(declaration.name)) {
         continue;
       }
-      const initializer = unwrapAwaitExpression(declaration.initializer);
-      if (!initializer || !ts.isCallExpression(initializer)) {
-        continue;
-      }
-      const factoryName = calleeNameOf(initializer);
-      if (isAsyncDataFactory(factoryName)) {
+      const factoryName = asyncDataFactoryOf(declaration);
+      if (factoryName) {
         factoryOfVariable.set(declaration.name.text, factoryName);
       }
     }
   }
+  return factoryOfVariable;
+}
 
+/** The factory a declaration's initializer goes through, following a variable that holds an async-data resource. */
+function initializerFactoryName(
+  initializer: ts.Expression | undefined,
+  factoryOfVariable: Map<string, string>,
+): string {
+  if (!initializer) {
+    return "";
+  }
+  if (ts.isCallExpression(initializer)) {
+    return calleeNameOf(initializer);
+  }
+  return ts.isIdentifier(initializer) ? factoryOfVariable.get(initializer.text) ?? "" : "";
+}
+
+type RefBinding =
+  | { kind: "ref"; name: string }
+  | { kind: "properties"; name: string; properties: readonly string[] };
+
+/** What one declaration binds, as far as the template transform needs to know. */
+function refBindingsOf(
+  declaration: ts.VariableDeclaration,
+  factoryOfVariable: Map<string, string>,
+): RefBinding[] {
+  const calleeName = initializerFactoryName(unwrapAwaitExpression(declaration.initializer), factoryOfVariable);
+  if (ts.isIdentifier(declaration.name)) {
+    if (isAsyncDataFactory(calleeName)) {
+      return [{ kind: "properties", name: declaration.name.text, properties: ASYNC_DATA_RESOURCE_REF_PROPERTIES }];
+    }
+    if (calleeName === "useI18n") {
+      return [{ kind: "properties", name: declaration.name.text, properties: I18N_REF_PROPERTIES }];
+    }
+    return isTemplateRefFactory(calleeName) ? [{ kind: "ref", name: declaration.name.text }] : [];
+  }
+  return ts.isObjectBindingPattern(declaration.name)
+    ? objectRefBindings(declaration.name, calleeName)
+    : [];
+}
+
+/** The names a destructuring takes out of a factory whose ref-valued properties are known. */
+function objectRefBindings(pattern: ts.ObjectBindingPattern, calleeName: string): RefBinding[] {
+  if (!isObjectTemplateRefFactory(calleeName)) {
+    return [];
+  }
+  const bindings: RefBinding[] = [];
+  for (const element of pattern.elements) {
+    if (!ts.isBindingElement(element) || !ts.isIdentifier(element.name)) {
+      continue;
+    }
+    const propertyName = element.propertyName && ts.isIdentifier(element.propertyName)
+      ? element.propertyName.text
+      : element.name.text;
+    if (isObjectTemplateRefBinding(calleeName, propertyName)) {
+      bindings.push({ kind: "ref", name: element.name.text });
+    }
+  }
+  return bindings;
+}
+
+/** Locals initialized from a factory that returns a ref, and the ones whose ref-valued properties are known. */
+function collectRefBindings(
+  sourceFile: ts.SourceFile,
+  factoryOfVariable: Map<string, string>,
+): { bindings: Set<string>; refProperties: Map<string, readonly string[]> } {
+  const bindings = new Set<string>();
+  const refProperties = new Map<string, readonly string[]>();
   for (const statement of sourceFile.statements) {
     if (!ts.isVariableStatement(statement)) {
       continue;
     }
-
     for (const declaration of statement.declarationList.declarations) {
-      const initializer = unwrapAwaitExpression(declaration.initializer);
-      if (!initializer) {
-        continue;
-      }
-
-      const calleeName = ts.isCallExpression(initializer)
-        ? calleeNameOf(initializer)
-        : ts.isIdentifier(initializer)
-          ? factoryOfVariable.get(initializer.text) ?? ""
-          : "";
-
-      if (ts.isIdentifier(declaration.name) && isAsyncDataFactory(calleeName)) {
-        refProperties.set(declaration.name.text, ASYNC_DATA_RESOURCE_REF_PROPERTIES);
-        continue;
-      }
-
-      if (ts.isIdentifier(declaration.name) && calleeName === "useI18n") {
-        refProperties.set(declaration.name.text, I18N_REF_PROPERTIES);
-        continue;
-      }
-
-      if (ts.isIdentifier(declaration.name) && isTemplateRefFactory(calleeName)) {
-        bindings.add(declaration.name.text);
-        continue;
-      }
-
-      if (ts.isObjectBindingPattern(declaration.name) && isObjectTemplateRefFactory(calleeName)) {
-        for (const element of declaration.name.elements) {
-          if (!ts.isBindingElement(element) || !ts.isIdentifier(element.name)) {
-            continue;
-          }
-          const propertyName = element.propertyName && ts.isIdentifier(element.propertyName)
-            ? element.propertyName.text
-            : element.name.text;
-          if (isObjectTemplateRefBinding(calleeName, propertyName)) {
-            bindings.add(element.name.text);
-          }
+      for (const binding of refBindingsOf(declaration, factoryOfVariable)) {
+        if (binding.kind === "properties") {
+          refProperties.set(binding.name, binding.properties);
+        } else {
+          bindings.add(binding.name);
         }
       }
     }
   }
+  return { bindings, refProperties };
+}
 
+/** Imported names. An imported ref still needs an explicit `.value` in the template; that is the boundary. */
+function collectImportedNames(sourceFile: ts.SourceFile): Set<string> {
+  const imported = new Set<string>();
+  for (const statement of sourceFile.statements) {
+    for (const name of importedNamesOf(statement)) {
+      imported.add(name);
+    }
+  }
+  return imported;
+}
+
+/** The names one import declaration binds. */
+function importedNamesOf(statement: ts.Statement): string[] {
+  if (!ts.isImportDeclaration(statement) || !statement.importClause) {
+    return [];
+  }
+  const clause = statement.importClause;
+  const names = clause.name ? [clause.name.text] : [];
+  const named = clause.namedBindings;
+  if (named && ts.isNamedImports(named)) {
+    return [...names, ...named.elements.map((element) => element.name.text)];
+  }
+  return named && ts.isNamespaceImport(named) ? [...names, named.name.text] : names;
+}
+
+/** Whether the compiler can see this initializer is a value rather than a ref. */
+function isPlainValueInitializer(initializer: ts.Expression | undefined): boolean {
+  if (!initializer) {
+    return false;
+  }
+  return ts.isObjectLiteralExpression(initializer)
+    || ts.isArrayLiteralExpression(initializer)
+    || ts.isStringLiteralLike(initializer)
+    || ts.isNumericLiteral(initializer)
+    || initializer.kind === ts.SyntaxKind.TrueKeyword
+    || initializer.kind === ts.SyntaxKind.FalseKeyword
+    || ts.isNewExpression(initializer);
+}
+
+/** The names one declaration binds, whether it names them or destructures them. */
+function declaredNames(name: ts.BindingName): string[] {
+  if (ts.isIdentifier(name)) {
+    return [name.text];
+  }
+  const names: string[] = [];
+  for (const element of name.elements) {
+    if (ts.isBindingElement(element) && ts.isIdentifier(element.name)) {
+      names.push(element.name.text);
+    }
+  }
+  return names;
+}
+
+/** A name whose initializer is a literal, a `new`, a defineProps result, or a destructured prop entry. */
+function collectPlainValueNames(sourceFile: ts.SourceFile): Set<string> {
+  const plainValues = new Set<string>();
+  for (const statement of sourceFile.statements) {
+    if (!ts.isVariableStatement(statement)) {
+      continue;
+    }
+    for (const declaration of statement.declarationList.declarations) {
+      for (const name of plainValueNamesOf(declaration)) {
+        plainValues.add(name);
+      }
+    }
+  }
+  return plainValues;
+}
+
+/** The names one declaration binds when its value is something the compiler can see is not a ref. */
+function plainValueNamesOf(declaration: ts.VariableDeclaration): string[] {
+  const initializer = unwrapAwaitExpression(declaration.initializer);
+  const callee = initializer && ts.isCallExpression(initializer) ? calleeNameOf(initializer) : "";
+  const isProps = callee === "defineProps";
+  return isProps || isPlainValueInitializer(initializer) ? declaredNames(declaration.name) : [];
+}
+
+/**
+ * Whether a node-flags word has a flag set. TypeScript stores flags as a bitfield, so this is a bitwise test on purpose:
+ * `ts.NodeFlags.Const` is one bit of that word, and asking whether the bit is set is not a boolean conjunction. Static
+ * analysis reads `&` as a likely `&&`, which is why the intent is written once here and every flag test goes through it.
+ */
+function hasFlag(flags: ts.NodeFlags, flag: ts.NodeFlags): boolean {
+  return (flags & flag) !== 0; // NOSONAR: a bitfield test, not a boolean conjunction.
+}
+
+/** Locals a write can target: `let` and `var`. A `const` local can only be written through `.value`. */
+function collectMutableLocals(sourceFile: ts.SourceFile): Set<string> {
+  const mutableLocals = new Set<string>();
+  for (const statement of sourceFile.statements) {
+    if (!ts.isVariableStatement(statement) || hasFlag(statement.declarationList.flags, ts.NodeFlags.Const)) {
+      continue;
+    }
+    for (const declaration of statement.declarationList.declarations) {
+      for (const name of declaredNames(declaration.name)) {
+        mutableLocals.add(name);
+      }
+    }
+  }
+  return mutableLocals;
+}
+
+function inferTemplateBindings(script: string, file: string): { refs: Set<string>; refProperties: Map<string, readonly string[]>; plainValues: Set<string>; mutableLocals: Set<string> } {
+  const sourceFile = ts.createSourceFile(file, script, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const factoryOfVariable = collectAsyncDataVariables(sourceFile);
+  const { bindings, refProperties } = collectRefBindings(sourceFile, factoryOfVariable);
   // An imported name is a known binding, and the common case is a plain object, so a member read on it stays a plain
-  // member read. An imported ref therefore still needs an explicit `.value` in the template; that is the boundary.
-  for (const statement of sourceFile.statements) {
-    if (!ts.isImportDeclaration(statement) || !statement.importClause) {
-      continue;
-    }
-    const clause = statement.importClause;
-    if (clause.name) {
-      plainValues.add(clause.name.text);
-    }
-    const named = clause.namedBindings;
-    if (named && ts.isNamedImports(named)) {
-      for (const element of named.elements) {
-        plainValues.add(element.name.text);
-      }
-    } else if (named && ts.isNamespaceImport(named)) {
-      plainValues.add(named.name.text);
-    }
+  // member read. The plain-value names and the mutable locals are collected on their own so each rule stays readable.
+  const plainValues = collectImportedNames(sourceFile);
+  for (const name of collectPlainValueNames(sourceFile)) {
+    plainValues.add(name);
   }
-
-  // A name whose initializer is a literal, a `new`, a defineProps result, or a destructured prop entry is a plain
-  // value as far as the compiler can see: a member read on it stays a plain member read.
-  for (const statement of sourceFile.statements) {
-    if (!ts.isVariableStatement(statement)) {
-      continue;
-    }
-    for (const declaration of statement.declarationList.declarations) {
-      const initializer = unwrapAwaitExpression(declaration.initializer);
-      const callee = initializer && ts.isCallExpression(initializer) ? calleeNameOf(initializer) : "";
-      if (ts.isIdentifier(declaration.name)) {
-        if (callee === "defineProps") {
-          plainValues.add(declaration.name.text);
-          continue;
-        }
-        if (
-          initializer
-          && (ts.isObjectLiteralExpression(initializer)
-            || ts.isArrayLiteralExpression(initializer)
-            || ts.isStringLiteralLike(initializer)
-            || ts.isNumericLiteral(initializer)
-            || initializer.kind === ts.SyntaxKind.TrueKeyword
-            || initializer.kind === ts.SyntaxKind.FalseKeyword
-            || ts.isNewExpression(initializer))
-        ) {
-          plainValues.add(declaration.name.text);
-        }
-        continue;
-      }
-      if (ts.isObjectBindingPattern(declaration.name) && callee === "defineProps") {
-        for (const element of declaration.name.elements) {
-          if (ts.isBindingElement(element) && ts.isIdentifier(element.name)) {
-            plainValues.add(element.name.text);
-          }
-        }
-      }
-    }
-  }
-
-  return { refs: bindings, refProperties, plainValues };
+  return {
+    refs: bindings,
+    refProperties,
+    plainValues,
+    mutableLocals: collectMutableLocals(sourceFile),
+  };
 }
 
 function unwrapAwaitExpression(node: ts.Expression | undefined): ts.Expression | undefined {

@@ -14,6 +14,7 @@ import { checkGeneralHarm as rawCheckGeneralHarm } from "./generalHarmRules.js";
 import { checkDependencies } from "./dependencyRules.js";
 import { checkEndpoints } from "./endpointRules.js";
 import { withVariants } from "./scanVariants.js";
+import { placeNameLabels } from "./placeNameLabels.js";
 import { checkSegmentedStems as rawCheckSegmentedStems, STEM_CATEGORIES, type GuardedStem } from "./segmentedStems.js";
 import type { HalalCheckResult, HalalGuardStatus } from "../status.js";
 import type { ResuxHalalPolicy } from "../config.js";
@@ -210,8 +211,19 @@ export function evaluateRules(
   // 4. Scan Content
   if (scanContent) {
     for (const item of scannedData.contentTexts) {
-      checkRiba(item.text).forEach(m => addMatch("ribaFinance", m, item.file, `File content matches riba pattern: "${m}"`));
-      checkGambling(item.text).forEach(m => addMatch("gambling", m, item.file, `File content matches gambling pattern: "${m}"`));
+      // A JSON file shaped like a list of names has its matching labels blanked before the two word-list categories that
+      // a place name collides with are read, so a country picker carrying Casino, Baccarat, Betting, Jackpot, Roulette
+      // and Riba is not a gambling business. Prose is untouched: the same words in a sentence still block, and so does
+      // a list whose matching labels are more than a tenth of it. When labels are masked, the build says which.
+      const names = placeNameLabels(item.text, (value) => checkRiba(value).length > 0 || checkGambling(value).length > 0);
+      if (names) {
+        console.warn(
+          `[resux-halal-core] ${item.file} is a list of names, so ${names.masked.length} matching label(s) were read as names, not content: ${names.masked.slice(0, 8).join(", ")}${names.masked.length > 8 ? ", ..." : ""}.`,
+        );
+      }
+      const wordListText = names?.text ?? item.text;
+      checkRiba(wordListText).forEach(m => addMatch("ribaFinance", m, item.file, `File content matches riba pattern: "${m}"`));
+      checkGambling(wordListText).forEach(m => addMatch("gambling", m, item.file, `File content matches gambling pattern: "${m}"`));
       checkAdult(item.text).forEach(m => addMatch("adultContent", m, item.file, `File content matches adult/sexual pattern: "${m}"`));
       
       checkAlcoholDrugVape(item.text).forEach(m => {

@@ -4,6 +4,12 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [Unreleased]
+
+### Fixed
+
+- halal: a JSON file shaped like a list of names no longer fails the build over a word in a name. A country picker carrying Casino (New South Wales), Baccarat and Betting (France), Jackpot and Roulette (United States), Riba (Spain) and Riba de Ave (Portugal) was blocked as `haram_business` at 95% confidence, and an app cannot ship a country picker. Such a file - valid JSON whose every value is an array of short string labels, at least fifty of them, where the labels a rule matches are under a tenth of the list - now has those labels read as names rather than as content, and the build prints one line naming the labels it read that way. The rule is not weakened: the same words in a sentence still block, so does a list whose matching labels are more than a tenth of it, and so does a phrase in a list, because only a label shaped like a name (at most four words, capitalised or joined by a word like `de` or `do`) is read as a name.
+
 ## [1.11.0] - 2026-12-12
 
 ### Added

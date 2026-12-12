@@ -59,9 +59,10 @@ try {
   withPlugin = undefined;
 
   const template = readFileSync("templates/default/nitro.config.ts", "utf8");
-  const registration = "plugins: getServerPlugins(),";
-  if (!template.includes(registration)) throw new Error("the template has no plugins line to remove, so the control app would still register the plugin");
-  const unregistered = template.replace(registration, "plugins: [],");
+  // The whole plugins line goes, whatever shape it has: the control app must not register the range plugin.
+  const registration = template.match(/^  plugins: .*$/m)?.[0];
+  if (!registration) throw new Error("the template has no plugins line to remove, so the control app would still register the plugin");
+  const unregistered = template.replace(registration, "  plugins: [],");
   withoutPlugin = await startBrowserApp({ ...files, "nitro.config.ts": unregistered }, "bc-plain", { assets });
   const controlPlain = await fetchRaw(withoutPlugin.port, "/fixtures/notes.txt", { "accept-encoding": "gzip" });
   const controlRanged = await fetchRaw(withoutPlugin.port, "/fixtures/notes.txt", { "accept-encoding": "gzip", range: "bytes=0-99" });

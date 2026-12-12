@@ -61,14 +61,19 @@ describe("fixed-name module caching", () => {
     expect(config).toContain('"/__resux/assets/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } }');
   }, 60000);
 
+  // The template ships the same rules the generator writes, so a fresh scaffold and a prepared project agree. Both
+  // are held to the same two shapes: no-store on the fixed-name routes, immutable on the content-hashed ones.
   it("keeps the default template in sync", async () => {
     const template = await readFile(path.resolve(__dirname, "../templates/default/nitro.config.ts"), "utf8");
     for (const route of FIXED_NAME_ROUTES) {
-      expect(template).toContain(`"${route}": noStore`);
+      const block = blockFor(template, route);
+      expect(block, route).not.toBeNull();
+      expect(block).toContain('"cache-control": "no-store"');
+      expect(block).not.toContain("immutable");
     }
-    expect(template).toContain('"/__resux/runtime/**": immutableAsset');
-    expect(template).toContain('"/__resux/chunks/**": immutableAsset');
-    expect(template).toContain('"/__resux/assets/**": immutableAsset');
+    expect(template).toContain('"/__resux/runtime/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } }');
+    expect(template).toContain('"/__resux/chunks/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } }');
+    expect(template).toContain('"/__resux/assets/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } }');
   });
 
   it("rewrites an existing config's immutable module rules to no-store and leaves hashed rules alone", async () => {

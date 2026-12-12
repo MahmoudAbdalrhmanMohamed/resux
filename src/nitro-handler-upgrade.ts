@@ -19,6 +19,16 @@ export async function upgradeLegacyNitroHandler(file: string, current: string): 
 
 // Both paths in full: the Halal guard's entry is part of what a config has to keep, and a helper that assembles the
 // path from a directory and a basename leaves no string in the file that says so.
+//
+// This is the helper the Nitro config generator writes into a new project's nitro.config.ts, so a scaffolded project
+// carries it from the start and prepare has nothing to add.
+const TEMPLATE_GENERATED_PLUGINS_HELPER = `function getResuxGeneratedPlugins(): string[] {
+  const files = ["resux-halal-guard.ts", "resux-public-range.ts"].map((name) => path.resolve(".resux-nitro/plugins", name));
+  return files.filter((file) => existsSync(file));
+}`;
+
+// The helper this function wrote before the generator shipped one. A project prepared by an earlier version carries
+// it; it registers the same two plugins, so it is recognised and left as it is.
 const GENERATED_PLUGINS_HELPER = `function getResuxGeneratedPlugins(): string[] {
   return [".resux-nitro/plugins/resux-halal-guard.ts", ".resux-nitro/plugins/resux-public-range.ts"]
     .map((file) => path.resolve(file))
@@ -42,11 +52,11 @@ export function withResuxGeneratedPlugins(
   source: string,
   warn: (message: string) => void = (message) => console.warn(message),
 ): string {
-  if (source.includes(GENERATED_PLUGINS_HELPER)) {
+  if (source.includes(TEMPLATE_GENERATED_PLUGINS_HELPER) || source.includes(GENERATED_PLUGINS_HELPER)) {
     return source;
   }
   if (source.includes(LEGACY_GENERATED_PLUGINS_HELPER)) {
-    return source.replace(LEGACY_GENERATED_PLUGINS_HELPER, GENERATED_PLUGINS_HELPER);
+    return source.replace(LEGACY_GENERATED_PLUGINS_HELPER, TEMPLATE_GENERATED_PLUGINS_HELPER);
   }
   if (source.includes("getResuxGeneratedPlugins")) {
     warn(
@@ -61,7 +71,7 @@ export function withResuxGeneratedPlugins(
   if (!pluginsLine) {
     return source;
   }
-  const helper = `${GENERATED_PLUGINS_HELPER}\n\n`;
+  const helper = `${TEMPLATE_GENERATED_PLUGINS_HELPER}\n\n`;
   const withPlugins = source.replace(pluginsLine, "plugins: [...getResuxGeneratedPlugins(), ...getServerPlugins()],");
   return withPlugins.replace(/^export\s+default\s/m, `${helper}export default `);
 }

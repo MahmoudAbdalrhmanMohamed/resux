@@ -53,7 +53,25 @@ describe("withResuxGeneratedPlugins", () => {
   });
 
   it("leaves a config it has already handled untouched", () => {
+    warnings.length = 0;
     expect(withResuxGeneratedPlugins(CURRENT, warn)).toBe(CURRENT);
+    expect(warnings).toEqual([]);
+  });
+
+  it("recognises the helper an earlier version of this function wrote", () => {
+    const earlier = `function getResuxGeneratedPlugins(): string[] {
+  return [".resux-nitro/plugins/resux-halal-guard.ts", ".resux-nitro/plugins/resux-public-range.ts"]
+    .map((file) => path.resolve(file))
+    .filter((file) => existsSync(file));
+}
+
+export default {
+  plugins: [...getResuxGeneratedPlugins(), ...getServerPlugins()],
+};
+`;
+    warnings.length = 0;
+    expect(withResuxGeneratedPlugins(earlier, warn)).toBe(earlier);
+    expect(warnings).toEqual([]);
   });
 
   it("does not clobber a helper the user edited, and says so", () => {

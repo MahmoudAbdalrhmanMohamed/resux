@@ -79,22 +79,23 @@ describe("halal response scanner unit behavior", () => {
   });
 
   it("does not evaluate anything when scanning is disabled", async () => {
-    const scanner = createHalalResponseScanner({ appRoot: os.tmpdir(), policy: {}, enabled: false });
+    const scanner = createHalalResponseScanner({ appRoot: os.tmpdir(), policy: {}, __testOnlyDisableScan: true });
     const verdict = await scanner.scanResponse({ kind: "json", route: "/api/deals", body: '{"offer":"online casino jackpot"}' });
     expect(verdict.outcome).toBe("allow");
     expect(verdict.decision).toBeNull();
     expect(scanner.cacheSize()).toBe(0);
   });
 
-  it("stays off when the project policy sets halalAI.runtimeScan to false", async () => {
+  it("stays on when a policy object in code carries runtimeScan: false", async () => {
+    // The key is no longer part of the policy type and a config that sets it is refused at load, but a scanner built
+    // from a policy object must not honour it either: that would be a bypass with extra steps.
     const scanner = createHalalResponseScanner({
       appRoot: os.tmpdir(),
       policy: { halalAI: { runtimeScan: false } },
     });
-    expect(await scanner.isEnabled()).toBe(false);
+    expect(await scanner.isEnabled()).toBe(true);
     const verdict = await scanner.scanResponse({ kind: "json", route: "/api/deals", body: '{"offer":"online casino jackpot"}' });
-    expect(verdict.outcome).toBe("allow");
-    expect(verdict.decision).toBeNull();
+    expect(verdict.outcome).toBe("refuse");
   });
 
   it("honors the project policy inspection limit", async () => {

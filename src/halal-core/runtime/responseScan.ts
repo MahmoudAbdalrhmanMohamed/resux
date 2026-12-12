@@ -46,8 +46,12 @@ export interface CreateHalalResponseScannerOptions {
   appRoot: string;
   /** Skip the project config lookup (tests). */
   policy?: ResuxHalalPolicy;
-  /** Force on/off regardless of config (tests). */
-  enabled?: boolean;
+  /**
+   * Test-only: build a scanner that scans nothing, so a test can prove what an unscanned server would serve. There is no
+   * supported way to turn the runtime scan off - `halalAI.runtimeScan: false` is refused at config load - and the name
+   * is deliberately one no project would write by accident.
+   */
+  __testOnlyDisableScan?: boolean;
   /** Unique bodies kept in the verdict cache. Default 1000. */
   maxCacheEntries?: number;
   /**
@@ -114,11 +118,9 @@ export function createHalalResponseScanner(
   }
 
   async function resolveEnabled(): Promise<boolean> {
-    if (typeof options.enabled === "boolean") {
-      return options.enabled;
-    }
-    const policy = await loadPolicy();
-    return policy.halalAI?.runtimeScan !== false;
+    // No policy key turns this off. The scan is the only layer that reads content which exists only while the server
+    // runs, so a project setting is not a way past it; the only switch is the test-only option above.
+    return options.__testOnlyDisableScan !== true;
   }
 
   function readCache(key: string): HalalRuntimeDecision | null {

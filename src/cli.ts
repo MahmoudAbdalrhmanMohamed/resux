@@ -2481,6 +2481,22 @@ async function upgradeNitroConfigForResux(configFile: string): Promise<void> {
   console.log("Updated nitro.config.ts with Resux compatibility defaults.");
 }
 
+/**
+ * A child that ends with no exit code was killed by a signal, and "exited with code unknown" hid that. Name the signal
+ * and the usual cause, and point at where Nitro's own output went.
+ */
+export function describeNitroBuildExit(code: number | null, signal: NodeJS.Signals | null): string {
+  if (code === null && signal) {
+    const hint = signal === "SIGKILL"
+      ? " This usually means the operating system stopped it for using too much memory; free memory or raise the limit and build again."
+      : signal === "SIGINT" || signal === "SIGTERM"
+        ? " The build was interrupted."
+        : "";
+    return `Nitro build was stopped by ${signal} before it finished.${hint}`;
+  }
+  return `Nitro build failed with exit code ${code ?? "unknown"}. Its own error output is printed above this message.`;
+}
+
 async function runNitroBuild(
   appRoot: string,
   outDir: string,
@@ -2524,11 +2540,11 @@ async function runNitroBuild(
     });
 
     child.on("error", reject);
-    child.on("exit", (code) => {
+    child.on("exit", (code, signal) => {
       if (code === 0) {
         resolve();
       } else {
-        reject(new Error(`Nitro build exited with code ${code ?? "unknown"}.`));
+        reject(new Error(describeNitroBuildExit(code, signal)));
       }
     });
   });

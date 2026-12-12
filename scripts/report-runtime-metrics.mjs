@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { transform } from "esbuild";
 import { gzipSync } from "node:zlib";
 import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
@@ -6,6 +7,20 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const budgetPath = path.join(rootDir, "runtime-size-budget.json");
+
+/**
+ * The bytes a visitor downloads are minified, so a budget measured on the source string is measuring something nobody
+ * ships: the client runtime reads 433 KB raw and 101 KB gzipped as source, and 190 KB raw and 60 KB gzipped once the
+ * build's own minifier has been over it. This is the same esbuild the build uses, with the same target, so the number
+ * here is the number the chunk carries.
+ */
+async function minified(code, label) {
+  const result = await transform(code, { minify: true, loader: "js", target: "es2020" });
+  if (typeof result.code !== "string" || result.code.length === 0) {
+    throw new Error(`Minifying ${label} produced no output, so the budget would be measured on nothing.`);
+  }
+  return result.code;
+}
 
 async function fileBytes(filePath) {
   return (await stat(filePath)).size;
@@ -120,8 +135,11 @@ export async function collectRuntimeMetrics() {
     deferEnhancements: true,
     deferVueIslands: true,
   });
-  const resumeBootstrap = resumeModule.getStaticResumeBootstrapSource(true)
-    + `<script type="application/json" id="${resumeModule.RESUX_RESUME_BOOT_DATA_ID}">${JSON.stringify(resumeBootData)}</script>`;
+  const resumeBootstrapScript = resumeModule.getStaticResumeBootstrapSource(true);
+  const resumeBootstrapData = `<script type="application/json" id="${resumeModule.RESUX_RESUME_BOOT_DATA_ID}">${JSON.stringify(resumeBootData)}</script>`;
+  const resumeBootstrap = resumeBootstrapScript + resumeBootstrapData;
+  const clientRuntimeMinified = await minified(clientRuntime, "the client runtime");
+  const resumeBootstrapMinified = (await minified(resumeBootstrapScript, "the resume bootstrap")) + resumeBootstrapData;
 
   return {
     sourceRuntimeBytes: Buffer.byteLength(sourceRuntime),
@@ -129,12 +147,17 @@ export async function collectRuntimeMetrics() {
     distRuntimeJavaScriptBytes: Buffer.byteLength(distRuntimeJavaScript),
     distRuntimeDeclarationBytes: Buffer.byteLength(distRuntimeDeclaration),
     distRuntimeTotalBytes: distRuntimeDirectoryStats.total,
-    generatedClientRuntimeBytes: Buffer.byteLength(clientRuntime),
-    generatedClientRuntimeGzipBytes: gzipSync(clientRuntime).byteLength,
+    // What ships: the minified artifacts. The source measurements are kept beside them for the report, not budgeted.
+    generatedClientRuntimeBytes: Buffer.byteLength(clientRuntimeMinified),
+    generatedClientRuntimeGzipBytes: gzipSync(clientRuntimeMinified).byteLength,
+    generatedClientRuntimeSourceBytes: Buffer.byteLength(clientRuntime),
+    generatedClientRuntimeSourceGzipBytes: gzipSync(clientRuntime).byteLength,
     generatedMediaRuntimeBytes: Buffer.byteLength(mediaRuntime),
     generatedMediaRuntimeGzipBytes: gzipSync(mediaRuntime).byteLength,
-    generatedResumeBootstrapBytes: Buffer.byteLength(resumeBootstrap),
-    generatedResumeBootstrapGzipBytes: gzipSync(resumeBootstrap).byteLength,
+    generatedResumeBootstrapBytes: Buffer.byteLength(resumeBootstrapMinified),
+    generatedResumeBootstrapGzipBytes: gzipSync(resumeBootstrapMinified).byteLength,
+    generatedResumeBootstrapSourceBytes: Buffer.byteLength(resumeBootstrap),
+    generatedResumeBootstrapSourceGzipBytes: gzipSync(resumeBootstrap).byteLength,
     generatedResumeBootstrapEventNames: worstCaseEventNames.length,
     generatedResumeBootstrapEventNameLength: maxResumeEventNameLength,
     distRuntimeFiles: distRuntimeDirectoryStats.files

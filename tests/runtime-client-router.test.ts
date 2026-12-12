@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { Window } from "happy-dom";
 import { describe, expect, it, vi } from "vitest";
 import { getClientRuntimeSource } from "resuxjs/runtime";
-import { writeClientRuntimeModule, clickRuntimeFixture, createRouteTestResponse, createTestMatchMedia, installRouteTestRuntime, managedTeleportSourceComment, nextRuntimeImportQuery, script, waitForCondition, waitForHtml, waitForSignal } from "./helpers/runtime-fixtures.js";
+import { SCOPE_CLICK_WAIT_MS, clickRuntimeFixture, createRouteTestResponse, createTestMatchMedia, installRouteTestRuntime, managedTeleportSourceComment, nextRuntimeImportQuery, script, waitForCondition, waitForHtml, waitForSignal, writeClientRuntimeModule } from "./helpers/runtime-fixtures.js";
 
 describe("client resume loader: routing and prefetch", () => {
   it("ignores same-route link clicks without refetching route payloads", async () => {
@@ -358,13 +358,13 @@ export default component;
     await waitForCondition(() => Boolean(window.document.getElementById("probe")));
     // The reader's own interaction is what mounts the scope the first time.
     window.document.getElementById("probe")!.dispatchEvent(new window.MouseEvent("click", { bubbles: true, button: 0 }));
-    await waitForCondition(() => (globalThis as any).__SCOPE_CREATES__.length === 1);
+    await waitForCondition(() => (globalThis as any).__SCOPE_CREATES__.length === 1, SCOPE_CLICK_WAIT_MS);
     click("to-b");
     await waitForHtml(window, "B");
     click("to-a");
     await waitForCondition(() => Boolean(window.document.getElementById("probe")));
     window.document.getElementById("probe")!.dispatchEvent(new window.MouseEvent("click", { bubbles: true, button: 0 }));
-    await waitForCondition(() => (globalThis as any).__SCOPE_CREATES__.length === 2);
+    await waitForCondition(() => (globalThis as any).__SCOPE_CREATES__.length === 2, SCOPE_CLICK_WAIT_MS);
 
     const records = (globalThis as any).__SCOPE_RECORDS__ as unknown[];
     expect((globalThis as any).__SCOPE_CREATES__).toEqual(["s1", "s1"]);

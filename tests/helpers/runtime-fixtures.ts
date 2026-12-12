@@ -250,6 +250,17 @@ export function managedTeleportCommentRecords(root: Node): ManagedTeleportCommen
 // Every wait in this file throws when it runs out. A wait that returned quietly turned a lost race into a value
 // mismatch one line later in whichever suite lost it, which reads like a broken setup rather than a timeout. The
 // message names what was waited for, how long, and the value it saw instead, so a timeout reads as a timeout.
+/**
+ * The budget for a wait that follows a click which mounts a scope for the first time. That click resolves the component
+ * module with a dynamic import before the binding is written, and the import is what a loaded machine pays more for.
+ * Measured on this box: click to binding is 259 ms median idle and 919 ms median under eight busy loops, so the 1500 ms
+ * default was 61% spent before a Windows runner's own module-import latency was paid, and it failed there. Fixed at
+ * 5000 rather than derived from a warm-up measurement: a budget calibrated per run is its own source of flakes, and a
+ * fixed number with a recorded margin is honest. It is a longer wait, not a looser one: a scope that never mounts still
+ * fails, five seconds later.
+ */
+export const SCOPE_CLICK_WAIT_MS = 5000;
+
 const WAIT_ATTEMPTS = 150;
 const WAIT_INTERVAL_MS = 10;
 const WAIT_TIMEOUT_MS = WAIT_ATTEMPTS * WAIT_INTERVAL_MS;

@@ -4,6 +4,12 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [1.11.1] - 2026-12-12
+
+### Fixed
+
+- publish: the publish job now checks out the release tag before it verifies anything. Before, it ran `node scripts/verify-published-package.mjs` in a workspace that held only the downloaded tarballs, so the installability check could not run at all: the 1.11.0 run failed sixteen seconds in with `Cannot find module`, after the framework package had published and before the create package did, so `create-resuxjs@1.11.0` never shipped. 1.11.1 is the same framework code with a working gate, and the verifier now says whether the registry has the publish and has not finished serving the tarball, or never received it.
+
 ## [1.11.0] - 2026-12-12
 
 ### Added

@@ -216,7 +216,8 @@
     "quality": "npm run verify:dependencies && npm run test:types && npm run lint && npm run build && npm run check:runtime-regex && npm test && npm run test:bundle && npm run test:fixtures && npm run test:site-types && npm run verify:package",
     "create:local": "npm run build && node dist/bin.js init",
     "pack:check": "npm run verify:dependencies && npm run build && npm test && npm run verify:package && npm pack --dry-run && npm pack --dry-run ./packages/create-resuxjs",
-    "test:published": "node scripts/test-published.mjs"
+    "test:published": "node scripts/test-published.mjs",
+    "test:reproducible": "node scripts/check-build-reproducible.mjs"
   },
   "engines": {
     "node": ">=22.19.0"

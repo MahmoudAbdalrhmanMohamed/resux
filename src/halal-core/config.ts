@@ -36,8 +36,6 @@ export interface HalalAIConfig {
   scanDependencies?: boolean;
   /** Final pass over the built `.output` (catches bundled dependency code). On by default; hits are review-required, never an automatic block. */
   scanBuiltOutput?: boolean;
-  /** Scan rendered pages and server-handler results at request time. On by default. */
-  runtimeScan?: boolean;
   /** Responses longer than this are refused instead of passing uninspected. Default 500000. */
   runtimeScanMaxCharacters?: number;
   categories?: Record<string, "block" | "warn" | "review" | "allow">;
@@ -100,8 +98,9 @@ export function validatePolicyConfig(config: Record<string, any>): ResuxHalalPol
       );
     }
     // The runtime scan is the only layer that reads content which exists only while the server runs, and nothing else
-    // inspects it on the way out. A switch that promised to turn it off was documented and never took effect in a
-    // deployment; it is now refused instead of being either a bypass or a lie.
+    // inspects it on the way out. It is not a policy switch: the key is not in HalalAIConfig, and a config written in
+    // JavaScript or JSON that still carries it is refused rather than silently ignored, so nobody finds a bypass here
+    // that the framework quietly declines to honour.
     if (config.halalAI.runtimeScan === false) {
       throw new Error(
         `[resux-halal-core] Invalid configuration: "halalAI.runtimeScan" cannot be set to false. The runtime scan is the only layer that reads content which exists only at request time - a database row, an API payload, a value echoed from a query string - and nothing else inspects that content on its way to the browser, so it cannot be turned off. A response that is too large to inspect is refused rather than passed; if a route legitimately serves large bodies, raise "halalAI.runtimeScanMaxCharacters" deliberately.`

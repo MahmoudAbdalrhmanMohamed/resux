@@ -125,7 +125,7 @@ describe("email redaction stays identical to the pattern it replaced", () => {
 describe("response scan limit", () => {
   it("scans a clean body of 400,000 characters and still refuses one over the 500,000 default", async () => {
     const { createHalalResponseScanner } = await import("../src/halal-core/runtime/responseScan.js");
-    const scanner = createHalalResponseScanner({ appRoot: "/nonexistent", policy: {}, enabled: true, logger: () => {} });
+    const scanner = createHalalResponseScanner({ appRoot: "/nonexistent", policy: {}, logger: () => {} });
     const clean = "<p>hello world</p>".repeat(Math.ceil(400_000 / 18)).slice(0, 400_000);
     expect((await scanner.scanResponse({ kind: "html", route: "/a", body: clean })).outcome).toBe("allow");
     const over = "<p>hello world</p>".repeat(Math.ceil(520_000 / 18)).slice(0, 520_000);
@@ -134,14 +134,14 @@ describe("response scan limit", () => {
 
   it("a keyword in the last part of a long body is still found", async () => {
     const { createHalalResponseScanner } = await import("../src/halal-core/runtime/responseScan.js");
-    const scanner = createHalalResponseScanner({ appRoot: "/nonexistent", policy: {}, enabled: true, logger: () => {} });
+    const scanner = createHalalResponseScanner({ appRoot: "/nonexistent", policy: {}, logger: () => {} });
     const body = "<p>hello world</p>".repeat(Math.ceil(300_000 / 18)).slice(0, 300_000) + "<p>online casino bonus</p>";
     expect((await scanner.scanResponse({ kind: "html", route: "/c", body })).outcome).toBe("refuse");
   }, 30_000);
 
   it("one long run of letters is scanned in well under a second", async () => {
     const { createHalalResponseScanner } = await import("../src/halal-core/runtime/responseScan.js");
-    const scanner = createHalalResponseScanner({ appRoot: "/nonexistent", policy: {}, enabled: true, logger: () => {} });
+    const scanner = createHalalResponseScanner({ appRoot: "/nonexistent", policy: {}, logger: () => {} });
     const started = Date.now();
     await scanner.scanResponse({ kind: "html", route: "/d", body: "a".repeat(250_000) });
     expect(Date.now() - started).toBeLessThan(2000);

@@ -68,6 +68,14 @@ export function withoutGeneratedNames(text: string): string {
   return out;
 }
 
+// What the framework itself emits into the public folder: the hashed client runtime entry and its chunks. Everything
+// else under `__resux/` is the project's - module plugin files, island CSS - and is scanned as app code.
+const FRAMEWORK_GENERATED_ASSET = /(^|\/)public\/__resux\/(runtime-client-[^/]*\.mjs|runtime\/)/;
+
+export function isFrameworkGeneratedAsset(relativePath: string): boolean {
+  return FRAMEWORK_GENERATED_ASSET.test(relativePath.replace(/\\/g, "/"));
+}
+
 export interface BuiltOutputScan {
   /** Output the project owns, plus any file whose origin is not recorded. Every keyword rule runs on these. */
   appTexts: ScanResult[];
@@ -156,7 +164,12 @@ export function scanBuiltOutputParts(appRoot: string, outDir?: string): BuiltOut
     },
     analyzerFindings,
   );
-  return { appTexts: all, dependencyTexts, analyzerFindings };
+  // The framework's own client runtime is generated code the project did not write: an unfoldable join in it cannot be
+  // answered by a review of the project's content, and the user has no way to fix it. The keyword rules already leave
+  // out the framework's own literals; the construct analyzer has to leave out its files, or every app ships a review
+  // requirement nobody can satisfy.
+  const appFindings = analyzerFindings.filter((finding) => !isFrameworkGeneratedAsset(finding.file));
+  return { appTexts: all, dependencyTexts, analyzerFindings: appFindings };
 }
 
 export function scanBuiltOutput(appRoot: string, outDir?: string): ScanResult[] {

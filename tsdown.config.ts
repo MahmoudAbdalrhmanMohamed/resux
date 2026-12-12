@@ -6,9 +6,12 @@ export default defineConfig({
   outDir: "dist",
   format: "esm",
   unbundle: true,
-  dts: true,
+  // Declarations come from `tsc -b` (see the build script): its emit is byte-identical between two builds of the
+  // same commit, where this pipeline's was not. tsdown emits the JavaScript only.
+  dts: false,
   sourcemap: true,
-  clean: true,
+  // The build script empties dist first, so tsc's declarations survive this step.
+  clean: false,
   platform: "node",
   target: "node20",
   // Keep the package's established ESM contract (`.js` + `.d.ts`).

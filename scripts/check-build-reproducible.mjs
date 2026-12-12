@@ -42,6 +42,24 @@ function sha256(file) {
   return createHash("sha256").update(readFileSync(file)).digest("hex");
 }
 
+/** A tar header field, which is fixed width and padded with NUL bytes. */
+function headerField(header, from, to) {
+  const raw = header.subarray(from, to).toString("utf8");
+  const end = raw.indexOf("\0");
+  return end === -1 ? raw : raw.slice(0, end);
+}
+
+/** Orders archive entry names by code unit, the same order for the same names on every run. */
+function compareEntryNames(left, right) {
+  if (left < right) {
+    return -1;
+  }
+  if (left > right) {
+    return 1;
+  }
+  return 0;
+}
+
 /** Every file in a .tgz as name -> sha256 of its contents, read out of the archive itself. */
 function readArchive(file) {
   const archive = gunzipSync(readFileSync(file));
@@ -49,14 +67,13 @@ function readArchive(file) {
   let offset = 0;
   while (offset + 512 <= archive.length) {
     const header = archive.subarray(offset, offset + 512);
-    const text = (from, to) => header.subarray(from, to).toString("utf8").replace(/\0[\s\S]*$/, "");
-    const name = text(0, 100);
+    const name = headerField(header, 0, 100);
     if (!name) {
       break;
     }
-    const prefix = text(345, 500);
-    const size = Number.parseInt(header.subarray(124, 136).toString("utf8").replace(/\0[\s\S]*$/, "").trim(), 8) || 0;
-    const type = String.fromCharCode(header[156]);
+    const prefix = headerField(header, 345, 500);
+    const size = Number.parseInt(headerField(header, 124, 136).trim(), 8) || 0;
+    const type = String.fromCodePoint(header[156]);
     const body = archive.subarray(offset + 512, offset + 512 + size);
     if (type === "0" || type === "\0") {
       entries.set(prefix ? `${prefix}/${name}` : name, createHash("sha256").update(body).digest("hex"));
@@ -88,14 +105,15 @@ try {
   // in CI should not depend on which binary a runner's PATH resolves first.
   const firstEntries = readArchive(first.file);
   const secondEntries = readArchive(second.file);
-  const names = [...new Set([...firstEntries.keys(), ...secondEntries.keys()])].sort();
+  const names = [...new Set([...firstEntries.keys(), ...secondEntries.keys()])].sort(compareEntryNames);
   const differing = names.filter((name) => firstEntries.get(name) !== secondEntries.get(name));
   for (const name of differing.slice(0, 20)) {
-    const note = !firstEntries.has(name)
-      ? " (only in build 2)"
-      : !secondEntries.has(name)
-        ? " (only in build 1)"
-        : "";
+    let note = "";
+    if (!firstEntries.has(name)) {
+      note = " (only in build 2)";
+    } else if (!secondEntries.has(name)) {
+      note = " (only in build 1)";
+    }
     console.error(`  differs: ${name}${note}`);
   }
   if (differing.length > 20) {

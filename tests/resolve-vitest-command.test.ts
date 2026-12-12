@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import os from "node:os";
 import path from "node:path";
 import { resolveVitestCommand } from "../scripts/lib/resolve-vitest.mjs";
 
@@ -8,7 +9,9 @@ import { resolveVitestCommand } from "../scripts/lib/resolve-vitest.mjs";
 // when there is nothing local to run.
 
 describe("resolveVitestCommand", () => {
-  const repo = path.join("/tmp", "repo");
+  // Absolute, because the resolver resolves the override against the repo: a relative base would come back with the
+  // working directory's drive on Windows and without it everywhere else.
+  const repo = path.resolve(os.tmpdir(), "repo");
   const entry = path.join(repo, "node_modules", "vitest", "vitest.mjs");
 
   it("runs vitest's own entry point through node when it is installed", () => {
@@ -21,7 +24,7 @@ describe("resolveVitestCommand", () => {
   it("runs an override that is a JavaScript entry point through node", () => {
     expect(resolveVitestCommand({ repo, env: { RX_VITEST: "bin/fake-vitest.mjs" }, fileExists: () => false })).toEqual({
       command: process.execPath,
-      args: [path.join(repo, "bin", "fake-vitest.mjs")],
+      args: [path.resolve(repo, "bin", "fake-vitest.mjs")],
     });
   });
 

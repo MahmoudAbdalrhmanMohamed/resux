@@ -3805,6 +3805,12 @@ async function handleRequest(
       return;
     }
 
+    // The generated nitro.config.ts declares "/**" and "/api/**" as noStore, and a page or API response can carry a
+    // session or a per-user record, so a response the app's own route rules do not cache is not cacheable. Applied
+    // after public files (which set their own cache-control) and before middleware, handlers and page renders, so a
+    // handler or middleware that sets its own header still wins.
+    applyDefaultNoStore(response);
+
     const middlewareHandled = await runServerMiddleware(
       request,
       response,
@@ -6338,6 +6344,14 @@ function routeRuleScore(pattern: string): number {
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// Every page and API response starts as no-store. A route rule that declares a cache (or a cache-control header)
+// sets that header before this runs, so an app that asks for caching keeps it.
+function applyDefaultNoStore(response: ServerResponse): void {
+  if (!response.hasHeader("cache-control")) {
+    response.setHeader("cache-control", "no-store");
+  }
 }
 
 function applyRouteRuleHeaders(

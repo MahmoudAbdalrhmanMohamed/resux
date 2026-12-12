@@ -247,6 +247,9 @@ interface CompileTemplateState {
   expressions: { id: string; original: string; transformed: string; locals: string[]; foldedRawText?: boolean }[];
   activeLocals: string[];
   allLocals: Set<string>;
+  // Setup locals declared with `let` or `var`. A write to one of those can be a plain assignment; a `const` local can only
+  // be written through `.value`, and the generated module rejects an assignment to a const.
+  mutableLocals: ReadonlySet<string>;
 }
 
 interface GeneratedHandler {
@@ -1867,7 +1870,7 @@ export function compileVueSource(source: string, options: { file: string; id: st
 
   const script = withAutoImportedNames(descriptor.scriptSetup?.content ?? "", options.file, options.autoImports ?? [], descriptor.template.content);
   const templateBindings = inferTemplateBindings(script, options.file);
-  const template = compileTemplate(descriptor.template.content, options.file, templateBindings.refs, templateBindings.refProperties, templateBindings.plainValues);
+  const template = compileTemplate(descriptor.template.content, options.file, templateBindings.refs, templateBindings.refProperties, templateBindings.plainValues, templateBindings.mutableLocals);
   const analysis = analyzeScript(script, options.file, template.inlineHandlers);
   const compiledStyles = compileSfcStyles(descriptor.styles, {
     id: options.id,
@@ -2155,7 +2158,8 @@ function compileTemplate(
   file: string,
   templateRefBindings: Set<string> = new Set(),
   refPropertyBindings: Map<string, readonly string[]> = new Map(),
-  plainValues: ReadonlySet<string> = new Set()
+  plainValues: ReadonlySet<string> = new Set(),
+  mutableLocals: ReadonlySet<string> = new Set()
 ): {
   nodes: TemplateNode[];
   handlers: TemplateEvent[];
@@ -2178,7 +2182,8 @@ function compileTemplate(
     inlineHandlers: [],
     expressions: [],
     activeLocals: [],
-    allLocals: new Set<string>()
+    allLocals: new Set<string>(),
+    mutableLocals
   };
 
   const nodes = compileTemplateChildren(ast.children, state);
@@ -3295,25 +3300,58 @@ function createModelBinding(
       identifiers.push(...transformedValue.identifiers);
     }
   }
+  // The read side of the model has the same problem the interpolation does: a bare local the compiler cannot classify
+  // may be a ref a composable returned, and reading it raw puts the ref object on the element (`value="[object Object]"`).
+  // `bareRead` is the same switch the interpolation uses, so the composable form reads through `unref`, a classified
+  // ref still reads through `.value`, and a plain value is untouched.
+  const refAwareModelTarget = isUnclassifiedModelTarget(expression, state);
+  const modelRead = refAwareModelTarget
+    ? transformTemplateExpressionCode(
+      expression,
+      state.templateRefBindings,
+      state.file,
+      node ?? ({} as any),
+      state.refPropertyBindings,
+      { locals: state.allLocals, plainValues: state.plainValues, bareRead: true }
+    ).transformed
+    : expression;
+  // The write side cannot go through `unref`: a bare local the compiler cannot classify is written through `.value` when
+  // it turns out to be a ref, and assigned directly when it does not. `isRef` decides that at runtime, so a plain local
+  // keeps the assignment it always had, and a ref no longer gets an assignment to the const binding, which threw inside
+  // the handler and left the model unchanged.
+  // A `const` local can only be written through `.value`: the generated module refuses to reassign a const, so the plain
+  // branch is emitted only for a `let` or `var` local, which keeps the assignment it had before.
+  const reassignableModelTarget = refAwareModelTarget
+    && state.mutableLocals.has(expression.trim())
+    && !state.templateRefBindings.has(expression.trim())
+    && !state.refPropertyBindings.has(expression.trim());
+  const writeModel = (value: string): string => {
+    if (!refAwareModelTarget) {
+      return `${assignmentExpression} = ${value};`;
+    }
+    return reassignableModelTarget
+      ? `if (isRef(${assignmentExpression})) {\n${assignmentExpression}.value = ${value};\n} else {\n${assignmentExpression} = ${value};\n}`
+      : `if (isRef(${assignmentExpression})) {\n${assignmentExpression}.value = ${value};\n}`;
+  };
   let assignment: string;
   let boundAttribute = "value";
-  let boundExpressionText = expression;
+  let boundExpressionText = modelRead;
   if (isCheckbox) {
     // Like Vue: when the model holds an array, the box adds or removes its value; otherwise the model is a boolean.
     // The array is copied and assigned back, so a change is seen by everything that reads the model.
-    assignment = `const __rx_model = ${assignmentExpression};\nconst __rx_value = ${optionValue};\nconst __rx_checked = Boolean(${target} && ${target}.checked);\n`
+    assignment = `const __rx_model = ${modelRead};\nconst __rx_value = ${optionValue};\nconst __rx_checked = Boolean(${target} && ${target}.checked);\n`
       + `if (Array.isArray(__rx_model)) {\nconst __rx_next = __rx_model.slice();\nlet __rx_at = __rx_next.indexOf(__rx_value);\n`
       + `while (__rx_at !== -1) {\n__rx_next.splice(__rx_at, 1);\n__rx_at = __rx_next.indexOf(__rx_value);\n}\n`
-      + `if (__rx_checked) {\n__rx_next.push(__rx_value);\n}\n${assignmentExpression} = __rx_next;\n} else {\n${assignmentExpression} = __rx_checked;\n}`;
+      + `if (__rx_checked) {\n__rx_next.push(__rx_value);\n}\n${writeModel("__rx_next")}\n} else {\n${writeModel("__rx_checked")}\n}`;
     boundAttribute = "checked";
-    boundExpressionText = `(Array.isArray(${expression}) ? ${expression}.includes(${optionValueTemplate}) : Boolean(${expression}))`;
+    boundExpressionText = `(Array.isArray(${modelRead}) ? ${modelRead}.includes(${optionValueTemplate}) : Boolean(${modelRead}))`;
   } else if (isRadio) {
     // Like Vue: the radio is checked when the model equals its value, and picking it sets the model to that value.
-    assignment = `${assignmentExpression} = ${optionValue}`;
+    assignment = writeModel(optionValue);
     boundAttribute = "checked";
-    boundExpressionText = `(String(${expression}) === String(${optionValueTemplate}))`;
+    boundExpressionText = `(String(${modelRead}) === String(${optionValueTemplate}))`;
   } else {
-    assignment = `${assignmentExpression} = ${target} ? ${target}.value : ""`;
+    assignment = writeModel(`${target} ? ${target}.value : ""`);
   }
   const capturedLocals = selectReferencedActiveLocals(state.activeLocals, identifiers);
   const localBindings = capturedLocals
@@ -3333,6 +3371,25 @@ function createModelBinding(
     handler,
     locals: capturedLocals
   };
+}
+
+/**
+ * Whether a v-model target is a bare setup local the compiler could not classify, and so may be a ref a composable
+ * returned. A classified ref already writes through `.value`, a plain value keeps the plain assignment, and a template
+ * local is written by the resumed handler. Everything else is the uncertain case the runtime `isRef` check covers.
+ */
+function isUnclassifiedModelTarget(expression: string, state: CompileTemplateState): boolean {
+  const bare = expression.trim();
+  if (!/^[A-Za-z_$][\w$]*$/.test(bare)) {
+    return false;
+  }
+  if (["undefined", "NaN", "Infinity", "arguments", "this", "true", "false", "null"].includes(bare)) {
+    return false;
+  }
+  return !state.templateRefBindings.has(bare)
+    && !state.refPropertyBindings.has(bare)
+    && !state.plainValues.has(bare)
+    && !state.allLocals.has(bare);
 }
 
 function staticAttributeValue(props: Array<AttributeNode | DirectiveNode>, name: string): string | undefined {
@@ -4217,7 +4274,7 @@ function analyzeScript(script: string, file: string, inlineHandlers: GeneratedHa
   };
 }
 
-function inferTemplateBindings(script: string, file: string): { refs: Set<string>; refProperties: Map<string, readonly string[]>; plainValues: Set<string> } {
+function inferTemplateBindings(script: string, file: string): { refs: Set<string>; refProperties: Map<string, readonly string[]>; plainValues: Set<string>; mutableLocals: Set<string> } {
   const sourceFile = ts.createSourceFile(file, script, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const bindings = new Set<string>();
   const refProperties = new Map<string, readonly string[]>();
@@ -4225,6 +4282,7 @@ function inferTemplateBindings(script: string, file: string): { refs: Set<string
   // `new` expression, a defineProps result, or a name destructured out of defineProps. A member read on one of these
   // keeps the plain member read it has always had, so this fix costs nothing on the paths that already worked.
   const plainValues = new Set<string>();
+  const mutableLocals = new Set<string>();
   const factoryOfVariable = new Map<string, string>();
 
   const calleeNameOf = (call: ts.CallExpression): string => {
@@ -4364,7 +4422,27 @@ function inferTemplateBindings(script: string, file: string): { refs: Set<string
     }
   }
 
-  return { refs: bindings, refProperties, plainValues };
+  // A `let` or `var` local can be assigned; a `const` local cannot, and the generated module refuses to reassign one.
+  for (const statement of sourceFile.statements) {
+    if (!ts.isVariableStatement(statement) || (statement.declarationList.flags & ts.NodeFlags.Const) !== 0) {
+      continue;
+    }
+    for (const declaration of statement.declarationList.declarations) {
+      if (ts.isIdentifier(declaration.name)) {
+        mutableLocals.add(declaration.name.text);
+        continue;
+      }
+      if (ts.isObjectBindingPattern(declaration.name) || ts.isArrayBindingPattern(declaration.name)) {
+        for (const element of declaration.name.elements) {
+          if (ts.isBindingElement(element) && ts.isIdentifier(element.name)) {
+            mutableLocals.add(element.name.text);
+          }
+        }
+      }
+    }
+  }
+
+  return { refs: bindings, refProperties, plainValues, mutableLocals };
 }
 
 function unwrapAwaitExpression(node: ts.Expression | undefined): ts.Expression | undefined {

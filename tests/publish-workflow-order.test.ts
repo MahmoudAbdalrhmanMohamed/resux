@@ -23,7 +23,8 @@ interface Step {
 }
 
 function publishJobSteps(): { steps: Step[]; timeoutMinutes: number } {
-  const lines = readFileSync(workflowPath, "utf8").split("\n");
+  // A Windows checkout writes CRLF, and every pattern here is anchored to a line, so the carriage return has to go.
+  const lines = readFileSync(workflowPath, "utf8").split(/\r?\n/);
   const start = lines.findIndex((line) => /^ {2}publish:$/.test(line));
   if (start < 0) {
     throw new Error("npm-publish.yml has no publish job");

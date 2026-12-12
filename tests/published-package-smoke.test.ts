@@ -35,6 +35,8 @@ type Behaviour = {
   tarball404s?: number;
   tarballVersion?: string;
   distTag?: string;
+  /** The version the package document lists under `time`, or null to leave it out. Default: the version is listed. */
+  documentVersion?: string | null;
 };
 
 async function registry(behaviour: Behaviour): Promise<{ url: string; close: () => Promise<void>; hits: string[] }> {
@@ -54,6 +56,13 @@ async function registry(behaviour: Behaviour): Promise<{ url: string; close: () 
       response.statusCode = 200;
       response.setHeader("content-type", "application/octet-stream");
       response.end(body);
+      return;
+    }
+    if (/^\/resuxjs$/.test(url)) {
+      const listed = behaviour.documentVersion === null ? undefined : (behaviour.documentVersion ?? "1.2.3");
+      response.statusCode = 200;
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify({ name: "resuxjs", time: listed ? { [listed]: "2026-12-12T14:37:38.211Z" } : {} }));
       return;
     }
     if (url.includes("/-/package/")) {
@@ -131,6 +140,28 @@ describe("the post-publish check", () => {
       await expect(
         verifyPublishedPackage({ name: "resuxjs", version: "1.2.3", registry: server.url, attempts: 2, delayMs: 1 }),
       ).rejects.toThrow(/tarball holds 1\.2\.2/);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("says the registry has the publish when the document lists the version but the tarball lags", async () => {
+    const server = await registry({ tarball404s: 99, documentVersion: "1.2.3" });
+    try {
+      await expect(
+        verifyPublishedPackage({ name: "resuxjs", version: "1.2.3", registry: server.url, attempts: 2, delayMs: 1 }),
+      ).rejects.toThrow(/lists resuxjs@1\.2\.3 \(published .*\), so the registry has the publish and has not finished serving the tarball/);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("says the publish never landed when the document does not list the version at all", async () => {
+    const server = await registry({ tarball404s: 99, documentVersion: null });
+    try {
+      await expect(
+        verifyPublishedPackage({ name: "resuxjs", version: "1.2.3", registry: server.url, attempts: 2, delayMs: 1 }),
+      ).rejects.toThrow(/does not list resuxjs@1\.2\.3 at all, so the publish never landed/);
     } finally {
       await server.close();
     }

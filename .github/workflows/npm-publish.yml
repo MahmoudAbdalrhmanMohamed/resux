@@ -326,7 +326,11 @@ jobs:
     # publish itself. Ten minutes could only ever have failed the job by timeout instead of reporting a registry that
     # had not caught up.
     timeout-minutes: 30
+    # contents: read is what the checkout above needs. This job's permissions replace the workflow's `permissions: {}`
+    # entirely, so without it the checkout fails with "Resource not accessible by integration" and the job is back to
+    # having no script to run.
     permissions:
+      contents: read
       id-token: write
     concurrency:
       group: npm-publish-${{ needs.validate.outputs.package_version }}
@@ -353,6 +357,27 @@ jobs:
             throw new Error(`npm ${version} is too old for Trusted Publishing; require >=11.5.1`);
           }
           NODE
+
+      # The publish job had no checkout, so the installability check below ran `node scripts/...` in a workspace that
+      # held only the downloaded tarballs. Run 48984846931 on v1.11.0 died sixteen seconds in with "Cannot find module
+      # /home/runner/work/resux/resux/scripts/verify-published-package.mjs", before the retry loop made a single
+      # attempt: the gate could not run, so it could not tell a slow registry from a missing publish, and the create
+      # package steps were skipped. Pinned to the release tag the validate job already checked, not to a branch.
+      - name: Checkout the release tag for the verification script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: refs/tags/v${{ needs.validate.outputs.package_version }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      # Before anything goes out, not after. A publish job whose evidence step cannot run must fail while nothing has
+      # been published, not once the framework package is on the registry and the create package has been skipped.
+      - name: Assert the installability check is present
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f scripts/verify-published-package.mjs
+          node --check scripts/verify-published-package.mjs
 
       - name: Download validated release tarballs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

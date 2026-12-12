@@ -20,7 +20,8 @@
 //   RX_LOG_DIR   where per-chunk logs go (default: the results file's directory)
 //   RX_EXPECTED  file holding the expected test total (default: .suite-chunks/expected-tests.txt if it exists)
 //   RX_TESTS     directory holding the tests (default: tests)
-//   RX_VITEST    the command that runs vitest (default: npx, invoked as `<command> vitest run <files>`)
+//   RX_VITEST    the command that runs vitest, or a .js/.mjs entry point run through node (default:
+//                node_modules/vitest/vitest.mjs, falling back to npx when vitest is not installed locally)
 import { spawnSync } from "node:child_process";
 import {
   appendFileSync,
@@ -32,13 +33,14 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import { resolveVitestCommand } from "./lib/resolve-vitest.mjs";
 
 const repo = path.resolve(process.env.RX_REPO ?? process.cwd());
 const resultsFile = path.resolve(repo, process.env.RX_RESULT ?? path.join(".suite-chunks", "results.txt"));
 const logDir = path.resolve(repo, process.env.RX_LOG_DIR ?? path.dirname(resultsFile));
 const testsRoot = path.resolve(repo, process.env.RX_TESTS ?? "tests");
 const chunkCount = Math.max(1, Number(process.env.RX_CHUNKS ?? 5));
-const vitestCommand = process.env.RX_VITEST ?? "npx";
+const vitest = resolveVitestCommand({ repo });
 const expectedFile = process.env.RX_EXPECTED
   ? path.resolve(repo, process.env.RX_EXPECTED)
   : path.join(path.dirname(resultsFile), "expected-tests.txt");
@@ -114,12 +116,20 @@ for (const files of chunks) {
     continue;
   }
   const logFile = path.join(logDir, `chunk-${chunkIndex}.log`);
-  const run = spawnSync(vitestCommand, ["vitest", "run", ...files], {
+  const run = spawnSync(vitest.command, [...vitest.args, "run", ...files], {
     cwd: repo,
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
   });
-  writeFileSync(logFile, `${run.stdout ?? ""}${run.stderr ?? ""}`);
+  const spawnError = run.error ? `\n${run.error.message}\n` : "";
+  writeFileSync(logFile, `${run.stdout ?? ""}${run.stderr ?? ""}${spawnError}`);
+  if (run.error) {
+    // A command that cannot be started is not a chunk that failed; it is a run that never happened, and it is worth
+    // saying so in those words rather than recording an exit status the process never had.
+    failedChunks += 1;
+    say(`chunk${chunkIndex} could not run: ${run.error.message} files=${files.length}`);
+    continue;
+  }
   if (run.status !== 0) {
     failedChunks += 1;
   }

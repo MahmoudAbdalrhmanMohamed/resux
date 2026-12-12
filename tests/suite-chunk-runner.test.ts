@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -32,26 +32,25 @@ function makeFixture(options: { files?: string[]; expected?: number; failOn?: st
     mkdirSync(path.dirname(full), { recursive: true });
     writeFileSync(full, "// placeholder\n");
   }
-  // A fake vitest: it prints the per-file lines the script tallies, and can be told to fail.
-  const fakeNpx = path.join(bin, "npx");
+  // A fake vitest: it prints the per-file lines the script tallies, and can be told to fail. It is a JavaScript entry
+  // point run through node rather than a `#!/bin/sh` script named `npx`, because Windows cannot spawn either a shell
+  // script or a bare `npx` without a shell, and the run then records "exit=null" for every chunk instead of a result.
+  const fakeVitest = path.join(bin, "fake-vitest.mjs");
   writeFileSync(
-    fakeNpx,
-    `#!/bin/sh
-for arg in "$@"; do
-  case "$arg" in
-    tests/*.test.ts)
-      if [ -n "$FAKE_FAIL_FILE" ] && [ "$arg" = "$FAKE_FAIL_FILE" ]; then
-        echo "FAIL $arg" >&2
-        exit 1
-      fi
-      printf ' \\033[32m\\u2713\\033[0m %s (3 tests) 1ms\\n' "$arg"
-      ;;
-  esac
-done
-exit 0
+    fakeVitest,
+    `const files = process.argv.slice(2).filter((arg) => arg.startsWith("tests/") && arg.endsWith(".test.ts"));
+let failed = false;
+for (const file of files) {
+  if (process.env.FAKE_FAIL_FILE && file === process.env.FAKE_FAIL_FILE) {
+    process.stderr.write(\`FAIL \${file}\\n\`);
+    failed = true;
+    continue;
+  }
+  process.stdout.write(\` \\u001b[32m\\u2713\\u001b[0m \${file} (3 tests) 1ms\\n\`);
+}
+process.exit(failed ? 1 : 0);
 `,
   );
-  chmodSync(fakeNpx, 0o755);
   const results = path.join(repo, ".suite-chunks", "results.txt");
   mkdirSync(path.dirname(results), { recursive: true });
   const expectedFile = path.join(repo, ".suite-chunks", "expected-tests.txt");
@@ -64,6 +63,7 @@ exit 0
     env: {
       ...process.env,
       PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}`,
+      RX_VITEST: fakeVitest,
       RX_REPO: repo,
       RX_TESTS: "tests",
       RX_CHUNKS: "2",
@@ -127,6 +127,16 @@ describe("the chunked suite runner", () => {
     const result = await runScript(fixture.env);
     expect(result.code).toBe(1);
     expect(readFileSync(fixture.results, "utf8")).toContain("SHORT RUN: counted 9, expected at least 12");
+  }, 20000);
+
+  it("says a chunk could not run, rather than recording an exit status it never had", async () => {
+    const fixture = makeFixture();
+    const result = await runScript({ ...fixture.env, RX_VITEST: path.join(fixture.repo, "no-such-vitest") });
+
+    expect(result.code).toBe(1);
+    const text = readFileSync(fixture.results, "utf8");
+    expect(text).toMatch(/chunk\d could not run: .*files=\d/);
+    expect(text).not.toMatch(/exit=null/);
   }, 20000);
 
   it("fails the run when a chunk exits non-zero", async () => {

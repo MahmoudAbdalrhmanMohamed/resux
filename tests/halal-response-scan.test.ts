@@ -241,7 +241,8 @@ describe("runtime response scanning through the node server", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const response = await fetch(`${origin}/api/clean`);
     expect(response.status).toBe(451);
-    expect(await response.json()).toMatchObject({ error: "content_withheld" });
+    // Withheld because the policy could not be loaded, which is what the body now says: the content was never judged.
+    expect(await response.json()).toMatchObject({ error: "halal_config_error" });
     vi.restoreAllMocks();
   });
 

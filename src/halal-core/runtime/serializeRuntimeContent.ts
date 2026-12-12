@@ -1,5 +1,6 @@
 import { redactSensitiveData } from "../ai/redactSensitiveData.js";
 import type { HalalRuntimeContent } from "./types.js";
+import { compareCodeUnits } from "../../core/text.js";
 
 const DEFAULT_MAX_CONTENT_CHARACTERS = 20_000;
 const MAX_DEPTH = 128;
@@ -200,10 +201,4 @@ function resolveMaxCharacters(value: number): number {
   return Number.isFinite(value) && value > 0
     ? Math.max(1, Math.floor(value))
     : DEFAULT_MAX_CONTENT_CHARACTERS;
-}
-
-function compareCodeUnits(left: string, right: string): number {
-  if (left < right) return -1;
-  if (left > right) return 1;
-  return 0;
 }

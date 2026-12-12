@@ -1795,6 +1795,20 @@ function handleManagedMediaError(event) {
         : null;
       if (parentVideo) {
         markFailedMediaSource(parentVideo, target.getAttribute("src") || target.getAttribute("data-rx-lazy-src") || "");
+        // A <source> that fails fires its error on the <source>, never on the <video>: the browser moves to the next
+        // source, and once the last one has failed the element sits at readyState 0 with no error of its own, so a page
+        // has nothing to react to and nothing to show. A video whose every source has failed is in its error state,
+        // which is the state the error path already renders (revealed, poster fallback, data-rx-error).
+        const sources = parentVideo.querySelectorAll
+          ? Array.prototype.slice.call(parentVideo.querySelectorAll("source"))
+          : [];
+        const everySourceFailed = sources.length > 0 && sources.every((source) => mediaSourceWasFailed(
+          parentVideo,
+          source.getAttribute("src") || source.getAttribute("data-rx-lazy-src") || "",
+        ));
+        if (everySourceFailed) {
+          handleManagedVideoError(parentVideo);
+        }
       }
       return;
     }

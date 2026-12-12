@@ -365,6 +365,57 @@ export default createClientComponent({ id: "m0", name: "ImagePatch", file: "Imag
     expect(loadCalls).toBe(1);
   });
 
+  it("puts a video in its error state when every source has failed", async () => {
+    // A <source> that fails fires its error on the <source>, never on the <video>, so a video whose every source
+    // answered 501 sat at readyState 0 with no error of its own and nothing for the page to show. The last source to
+    // fail is the point where the video is in its error state.
+    const tempDir = path.join(os.tmpdir(), `resux-video-source-error-${Date.now()}`);
+    await mkdir(tempDir, { recursive: true });
+    const runtimeFile = path.join(tempDir, "runtime-client.mjs");
+    await writeClientRuntimeModule(runtimeFile);
+
+    const window = new Window({ url: "http://localhost/media" });
+    window.document.body.innerHTML = `
+      <div id="__resux"><main>Media</main></div>
+      <video data-rx-fallback-poster="/media-test/videos/sample-poster.jpg">
+        <source src="/__resux/video?src=%2Fmedia-test%2Fvideos%2Fclip.mp4&quality=360" type="video/mp4">
+        <source src="/__resux/video?src=%2Fmedia-test%2Fvideos%2Fclip.mp4&quality=720" type="video/mp4">
+      </video>
+    `;
+
+    Object.assign(globalThis, {
+      document: window.document,
+      window,
+      location: window.location,
+      history: window.history,
+      __RESUX__: {
+        route: { path: "/media", params: {}, query: {} },
+        scopes: {},
+        modules: {}
+      },
+      __RESUX_INSTALLED__: false
+    });
+
+    await import(`${pathToFileURL(runtimeFile).href}?test=${nextRuntimeImportQuery()}`);
+    const video = window.document.querySelector("video") as HTMLVideoElement;
+    const sources = Array.from(window.document.querySelectorAll("source")) as HTMLSourceElement[];
+    expect(sources).toHaveLength(2);
+
+    sources[0].dispatchEvent(new window.Event("error", { bubbles: true }));
+    // The media module installs its listeners asynchronously, so the first failure is also what says they are live.
+    await waitForCondition(() => video.getAttribute("data-rx-failed-src") !== null);
+    // One source down is not a failed video: the browser is free to try the next one.
+    expect(video.getAttribute("data-rx-error")).toBeNull();
+    expect(video.getAttribute("data-resux-error-handled")).toBeNull();
+
+    sources[1].dispatchEvent(new window.Event("error", { bubbles: true }));
+    await waitForCondition(() => video.getAttribute("data-rx-error") === "true");
+    expect(video.getAttribute("data-rx-error")).toBe("true");
+    expect(video.getAttribute("data-resux-error")).toBe("true");
+    expect(video.getAttribute("data-resux-error-handled")).toBe("true");
+    expect(video.getAttribute("poster")).toBe("/media-test/videos/sample-poster.jpg");
+  });
+
   it("applies video click zones, skip actions, and control-safe interactions", async () => {
     const tempDir = path.join(os.tmpdir(), `resux-video-speed-${Date.now()}`);
     await mkdir(tempDir, { recursive: true });

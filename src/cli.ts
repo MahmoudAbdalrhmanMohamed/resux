@@ -2098,6 +2098,37 @@ async function ensureNitroBuildFiles(appRoot: string, options: { updatePrerender
   }
 }
 
+/**
+ * A route written by hand in prerender.routes is requested exactly as written. With an i18n strategy that puts the
+ * locale in the path ("prefix"), "/" and "/about" are not pages any more ("/en", "/en/about" are), so Nitro prerendered
+ * nothing for them and nothing said so. Name each such route and the pages that do exist.
+ */
+function warnOnPrerenderRoutesWithNoPage(handMaintained: string[], pagePaths: string[]): void {
+  if (pagePaths.length === 0) {
+    return;
+  }
+  const known = new Set(pagePaths.map((route) => route.replace(/\/$/, "") || "/"));
+  const missing = handMaintained.filter((route) => {
+    if (route.startsWith("/__resux/") || route.startsWith("/_") || /\.[a-z0-9]+$/i.test(route)) return false;
+    return !known.has(route.replace(/\/$/, "") || "/");
+  });
+  if (missing.length === 0) {
+    return;
+  }
+  const suggestions = missing.flatMap((route) => {
+    const tail = route === "/" ? "" : route;
+    return pagePaths.filter((page) => page === route || (tail !== "" ? page.endsWith(tail) : /^\/[a-z]{2}(?:-[A-Za-z]+)?$/.test(page)));
+  });
+  console.warn(
+    `[resux] Warning: nitro.config.ts prerender.routes lists ${missing.map((route) => `"${route}"`).join(", ")}, `
+    + "which no page answers, so nothing is prerendered for "
+    + (missing.length === 1 ? "it" : "them")
+    + ". With an i18n strategy that puts the locale in the path, list the localized paths"
+    + (suggestions.length ? ` (for example ${[...new Set(suggestions)].slice(0, 4).map((route) => `"${route}"`).join(", ")})` : "")
+    + ".",
+  );
+}
+
 async function updateNitroConfigPrerenderRoutes(appRoot: string, outDir: string): Promise<void> {
   const configFile = path.join(appRoot, "nitro.config.ts");
   if (!(await exists(configFile))) {
@@ -2120,11 +2151,13 @@ async function updateNitroConfigPrerenderRoutes(appRoot: string, outDir: string)
   if (!source) return;
 
   let prerenderRoutes: string[] = [];
+  const manifestRoutePaths: string[] = [];
   if (isStatic) {
     const manifestPath = path.join(outDir, "manifest.json");
     const manifest = await readJsonRecord(manifestPath);
     if (manifest && Array.isArray(manifest.routes)) {
       for (const route of manifest.routes) {
+        if (typeof route.path === "string") manifestRoutePaths.push(route.path);
         if (!route.params || route.params.length === 0) {
           const rpath = route.path;
           prerenderRoutes.push(rpath);
@@ -2143,6 +2176,7 @@ async function updateNitroConfigPrerenderRoutes(appRoot: string, outDir: string)
   const handMaintained = [...existingRoutes.matchAll(/["'`]([^"'`]+)["'`]/g)]
     .map((match) => match[1]!.trim())
     .filter(Boolean);
+  warnOnPrerenderRoutesWithNoPage(handMaintained, manifestRoutePaths);
   const mergedRoutes = [...handMaintained.filter((route) => !prerenderRoutes.includes(route)), ...prerenderRoutes];
   prerenderRoutes = mergedRoutes;
 

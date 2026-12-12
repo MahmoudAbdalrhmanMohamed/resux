@@ -36,6 +36,40 @@ npm run verify:deploy-targets
 
 GitHub Actions runs the authoritative cross-platform, compatibility, template, deployment, and packaging matrices.
 
+## Mutation checks
+
+A mutation check asks whether the test suite would notice if a piece of code were wrong. Break the code on purpose, run the tests, and record what failed. Two different outcomes get confused when this is done carelessly, and only one of them is a finding:
+
+- **no test can see it** — a test runs the mutated line and still passes. That is a coverage gap worth fixing.
+- **no test ran it** — nothing in the suite reaches the mutated line, so the mutation is invisible for a reason that has nothing to do with coverage.
+
+Always establish which one you have with a positive control on the same run, before writing the mutation up. Put a throw or a sentinel return at the top of the target function and confirm the test output changes. If it does not change, the suite never reaches that function on that path, and the mutation result says nothing.
+
+Read the test count, not only the exit code. A control that breaks the file's syntax makes the run fail with no tests executed, which looks exactly like a control that fired. If the output does not say how many tests ran, the run proves nothing either way.
+
+The failure mode is real and it is easy to miss. In `src/runtime/index.ts`, `mergeClassNames` is reached when a `ResuxImg` renders without `width` and `height`, and it is not reached when the image is rendered with them. A mutation of that function looks harmless against a fixture that passes `width` and `height`, because the mutated code never runs. The same render emits `class="hero fade"`, which reads like evidence that the merge was exercised. It is not: the attribute is assembled further down the same path, so the output alone tells you nothing about which code produced it.
+
+A browser test reads `dist`, because the app it drives is built from the packed package. A source change that has not been built is invisible to it, and a stale `dist` can make a fix look either present or absent. Run `npm run build` before any browser run and say which build you measured.
+
+A suite result is only about the tree it ran on. Starting other work in the same checkout while the suite is running changes the files underneath it, and the result then describes a tree that never existed. Kill the run and start again rather than keeping a green that was measured across two branches.
+
+Record three outcomes, never two:
+
+- **caught** — name the exact test that fails.
+- **redundant** — the mutation changes no observable output, and say what produces the behaviour instead. Prove the mutated line executed first.
+- **hole** — a test runs the line, the mutation changes observable output, and nothing fails.
+
+One mutation proves nothing: re-adding an import that the code no longer uses. The bundler elides it, the graph stays clean, and the suite passes exactly as it did before. If an import is part of what you changed, the mutation has to make the module resolve it and use it, or the result is a wrong green.
+
+A test can also prove the outcome without pinning the mechanism, and the two look identical from a green suite. A guard that stops a write before it happens leaves no trace in the final state, so an assertion about the final state passes with the guard and without it. Check the mutation, not the assertion: if removing one of two guards changes nothing, one of them is unpinned, dead, or working in a window the fixture cannot reach, and all three are worth knowing before the next person moves it.
+
+The same question applies to the numbers you measure with. A measurement that describes a tree other than the one you tested is the most expensive kind of green, because nothing fails and the result reads as evidence. Three of these landed in one afternoon: a `dist` left over from another branch, so a fix looked present or absent depending on which build the test read; a suite results file left over from an earlier run, which reads exactly like a pass; and a Halal manifest that no longer described the `dist` beside it, which silently weakened every built-output scan while the suite stayed green. Rebuild, clear, or verify the thing that describes the tree before trusting what it says.
+
+Two shapes in your own code are worth refusing before a review does, because both mislead a reader rather than a test:
+
+- **No bare `.sort()` on strings.** A bare sort reads as alphabetical and is not: it orders by code unit. When the order matters, name the comparator, `compareCodeUnits` in `src/core/text.ts`. When it does not, naming it still says which order you got.
+- **No conditional whose branches are the same expression.** It reads as two cases and is one, and the next change to one branch silently changes both.
+
 ## Pull requests
 
 Keep pull requests focused and include:

@@ -820,6 +820,10 @@ function nativeAttributeName(node, name) {
     if (name === "noCls") return "data-resux-no-cls";
     if (name === "demo") return "data-resux-demo";
   }
+  // Same rule as the server: key is compiled data, never an attribute. The DOM carries data-key.
+  if (name === "key") {
+    return "data-key";
+  }
   return name;
 }
 
@@ -1130,11 +1134,14 @@ function applyPatches(scopeId, patches, options = {}) {
           managedTeleportLiveTargets.set(element, patch.value);
         } else {
           if (patch.attr === "data-rx-teleport-to") managedTeleportLiveTargets.delete(element);
+          // A patched key is written as data-key for the same reason the server writes it that way: key is not an
+          // attribute in Vue, and the DOM keeps the value where keyed matching looks for it.
+          const patchAttrName = patch.attr === "key" ? "data-key" : patch.attr;
           if (removeAttribute) {
-            element.removeAttribute(patch.attr);
+            element.removeAttribute(patchAttrName);
             if (patch.attr === "value" && "value" in element) element.value = "";
           } else {
-            element.setAttribute(patch.attr, String(patch.value));
+            element.setAttribute(patchAttrName, String(patch.value));
             if (patch.attr === "value" && "value" in element) element.value = patch.value;
           }
           if (patch.attr === "checked" && "checked" in element) element.checked = !removeAttribute;

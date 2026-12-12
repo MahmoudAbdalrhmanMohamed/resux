@@ -277,6 +277,7 @@ export async function enforceBuiltOutputGuard(appRoot: string, outDir?: string):
   }
 
   const { appTexts: outputTexts, dependencyTexts, analyzerFindings } = scanBuiltOutputParts(appRoot, outDir);
+  // A shortcut, not a guard: an empty scan has no findings, so the verdict is clean either way and this only saves the work.
   if (outputTexts.length === 0 && dependencyTexts.length === 0) {
     return;
   }

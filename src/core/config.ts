@@ -32,6 +32,10 @@ export function normalizeResuxGeneratedPath(value: string): string {
  */
 // The top-level keys the framework reads. Modules can add their own keys, so an unknown key is a warning rather than
 // an error: a config typo should never block a deploy, and a module-owned key must not be treated as a mistake.
+// Every top-level key the framework reads itself. A key missing from here is a key the framework reads and then warns
+// its own user about: `halalAI` and `projectType` were both read by the compiler and both printed "is not a recognised
+// Resux config key" on 1.11.1, in the first config a project copies from the halal guide. Keys a module reads belong in
+// that module's `meta.configKey`, not here, and are claimed before this list is consulted.
 const RESUX_KNOWN_CONFIG_KEYS = [
   "app",
   "builder",
@@ -39,9 +43,12 @@ const RESUX_KNOWN_CONFIG_KEYS = [
   "compatibilityDate",
   "css",
   "deploy",
+  "halalAI",
   "i18n",
+  "image",
   "modules",
   "packages",
+  "projectType",
   "routeRules",
   "router",
   "runtimeConfig",
@@ -121,6 +128,32 @@ function readSupportedValue(
   return resolved;
 }
 
+
+/**
+ * A top-level `image` block is what the media guide documents, and the client reads the same settings from
+ * `runtimeConfig.public.image` - `readClientImageConfig` in the client runtime looks there and nowhere else. The block
+ * was therefore a silent no-op: a project that wrote it, as the guide shows, kept every default. Folding it into the
+ * public runtime config is what makes the documented shape the shape that works, and an explicit
+ * `runtimeConfig.public.image` still wins, because that is the more specific setting.
+ */
+function foldImageConfigIntoPublicRuntimeConfig(config: ResuxResolvedConfig): void {
+  const image = (config as Record<string, unknown>).image;
+  if (!image || typeof image !== "object" || Array.isArray(image)) {
+    return;
+  }
+  const runtimeConfig = config.runtimeConfig && typeof config.runtimeConfig === "object" && !Array.isArray(config.runtimeConfig)
+    ? { ...(config.runtimeConfig as Record<string, unknown>) }
+    : {};
+  const publicConfig = runtimeConfig.public && typeof runtimeConfig.public === "object" && !Array.isArray(runtimeConfig.public)
+    ? { ...(runtimeConfig.public as Record<string, unknown>) }
+    : {};
+  if (publicConfig.image === undefined) {
+    publicConfig.image = image;
+  }
+  runtimeConfig.public = publicConfig;
+  (config as Record<string, unknown>).runtimeConfig = runtimeConfig;
+}
+
 export function resolveResuxConfig(
   input: Record<string, unknown>,
   options: { deferUnknownKeyWarning?: boolean } = {},
@@ -129,6 +162,7 @@ export function resolveResuxConfig(
     warnOnUnknownConfigKeys(input);
   }
   const base = { ...input } as ResuxResolvedConfig;
+  foldImageConfigIntoPublicRuntimeConfig(base);
   return {
     ...base,
     builder: readSupportedValue(base.builder, RESUX_SUPPORTED_BUILDERS, "builder", "vite"),

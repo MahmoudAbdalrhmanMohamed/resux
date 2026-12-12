@@ -217,5 +217,65 @@
         "replace": "      centerClickTimer = setTimeout(() => {\n        centerClickTimer = 0;\n        const wasPaused = Boolean(video.paused);\n        /* mutated: the middle of the stage does not toggle playback. */"
       }
     ]
+  },
+  {
+    "check": "the quality selector changes the quality the video plays",
+    "guard": "choosing a quality from the selector changes the source the video plays, not just the menu's own state",
+    "removes": "the selector's call that applies the chosen quality, so the menu updates and the video keeps playing the quality it started with",
+    "edits": [
+      {
+        "file": "dist/runtime/client-source/part-media.js",
+        "find": "        applyManagedVideoQuality(video, shell, qualitySelect.value, {\n          triggerLoad: true,\n          preservePlayback: true,\n          qualitySelect\n        });",
+        "replace": "        /* mutated: the quality selector does not change the quality the video plays. */"
+      }
+    ]
+  },
+  {
+    "check": "double-clicking the middle of the stage enters fullscreen",
+    "guard": "a double-click in the middle third of the stage puts the player in fullscreen, the way the fullscreen control does",
+    "removes": "the stage's call into fullscreen, so a double-click shows the feedback icon and the player stays where it was",
+    "edits": [
+      {
+        "file": "dist/runtime/client-source/part-media.js",
+        "find": "        const ratio = resolveStageClickRatio(event);\n        if (ratio === null || ratio < (1 / 3) || ratio > (2 / 3)) {\n          return;\n        }\n        swallowManagedControlEvent(event);\n        if (centerClickTimer) {\n          clearTimeout(centerClickTimer);\n          centerClickTimer = 0;\n        }\n        toggleManagedVideoFullscreen(shell);",
+        "replace": "        const ratio = resolveStageClickRatio(event);\n        if (ratio === null || ratio < (1 / 3) || ratio > (2 / 3)) {\n          return;\n        }\n        swallowManagedControlEvent(event);\n        if (centerClickTimer) {\n          clearTimeout(centerClickTimer);\n          centerClickTimer = 0;\n        }\n        /* mutated: a double-click on the stage does not enter fullscreen. */"
+      }
+    ]
+  },
+  {
+    "check": "the shipped indicator announces its progress while the page loads",
+    "guard": "the bar a page ships with carries its progress as a value a screen reader can read, and the value advances",
+    "removes": "the bar's accessible value and its text, so the bar moves and announces nothing",
+    "edits": [
+      {
+        "file": "dist/runtime/client-source/part-05.js",
+        "find": "if(bar){bar.setAttribute(\"aria-valuenow\",String(progress));bar.setAttribute(\"aria-valuetext\",message)}",
+        "replace": "if(bar){/* mutated: the bar does not announce its progress. */}"
+      }
+    ]
+  },
+  {
+    "check": "the loading mark waits before it appears, and stays long enough to be seen",
+    "guard": "the mark is held back for the delay a fast route would otherwise flash it through, and once shown it is kept up for the minimum time",
+    "removes": "the show delay, so the mark appears on the first frame of a fast route and a visitor sees it flash",
+    "edits": [
+      {
+        "file": "dist/runtime/client-source/part-05.js",
+        "find": "const loadingShowDelay=120,loadingMinVisible=300;",
+        "replace": "const loadingShowDelay=0,loadingMinVisible=300;"
+      }
+    ]
+  },
+  {
+    "check": "the loading mark waits before it appears, and stays long enough to be seen",
+    "guard": "the mark is held back for the delay a fast route would otherwise flash it through, and once shown it is kept up for the minimum time",
+    "removes": "the minimum visible time, so a mark shown on a slow route is torn down the moment the route settles",
+    "edits": [
+      {
+        "file": "dist/runtime/client-source/part-05.js",
+        "find": "const loadingShowDelay=120,loadingMinVisible=300;",
+        "replace": "const loadingShowDelay=120,loadingMinVisible=0;"
+      }
+    ]
   }
 ]

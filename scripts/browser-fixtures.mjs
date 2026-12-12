@@ -35,6 +35,8 @@ const warm = ref(0)
     <a id="to-video" href="/bc-video">video</a>
     <a id="to-slow" href="/bc-slow">slow</a>
     <a id="to-slow-indicator" href="/bc-slow-indicator">slow with an indicator</a>
+    <a id="to-brief" href="/bc-brief">brief</a>
+    <a id="to-quality" href="/bc-quality">quality</a>
   </main>
 </template>
 `,
@@ -65,6 +67,44 @@ const { data, pending } = useFetch("/api/slow")
 </template>
 `,
   // The same page with the element an app ships itself, which the runtime adopts instead of drawing its own bar.
+  // A request short enough that the mark appears and then has to stay on screen for its minimum time: with a 120ms
+  // show delay and a 260ms request, the bar is up for about 140ms of work and has to remain for 300ms.
+  "pages/bc-brief.vue": `<script setup lang="ts">
+const warm = ref(0)
+const { data, pending } = useFetch("/api/brief")
+</script>
+<template>
+  <main>
+    <h1 id="brief-title">brief</h1>
+    <button id="warm" @click="warm++">{{ warm }}</button>
+    <p id="brief-state">{{ pending ? "pending" : (data ? "loaded" : "empty") }}</p>
+  </main>
+</template>
+`,
+  "server/api/brief.get.ts": `export default defineEventHandler(async () => {
+  await new Promise((resolve) => setTimeout(resolve, 260))
+  return { value: "brief-data" }
+})
+`,
+  // Two renditions, named as files rather than as transform parameters: a quality list of bare numbers makes the
+  // player point at /__resux/video?quality=..., which is a server-side transcode and needs ffmpeg on the machine
+  // serving the app. The check is about the player following the selection, so it should not also depend on a
+  // transcoder being installed: on a runner without one that endpoint answers 501 and the element never gets media.
+  "pages/bc-quality.vue": `<script setup lang="ts">
+const warm = ref(0)
+const qualities = [
+  { id: "360p", label: "360p", src: "/fixtures/clip.mp4", type: "video/mp4" },
+  { id: "720p", label: "720p", src: "/fixtures/clip-720.mp4", type: "video/mp4" },
+]
+</script>
+<template>
+  <main>
+    <h1 id="quality-title">quality</h1>
+    <button id="warm" @click="warm++">{{ warm }}</button>
+    <div id="player"><ResuxVideo src="/fixtures/clip.mp4" controls :qualities="qualities" /></div>
+  </main>
+</template>
+`,
   "pages/bc-slow-indicator.vue": `<script setup lang="ts">
 const warm = ref(0)
 const { data, pending } = useFetch("/api/slow")

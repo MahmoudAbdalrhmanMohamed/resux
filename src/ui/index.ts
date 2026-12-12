@@ -1,5 +1,6 @@
 import { defineComponent, h, mergeProps, onMounted, ref } from "vue";
 import type { ResuxModuleDefinition } from "../kit/index.js";
+import { normalizeIconSize } from "../icons/constants.js";
 import {
   RxVerificationCode,
   verificationCodeAnimationsDisabledStyles,
@@ -437,7 +438,7 @@ export const RxIcon = defineComponent({
       return h("span", {
         ...attrs,
         class: classes,
-        style: { fontSize: typeof props.size === "number" ? `${props.size}px` : props.size, color: props.color }
+        style: { fontSize: normalizeIconSize(props.size), color: props.color }
       }, `[${props.name}]`);
     };
   }

@@ -98,9 +98,10 @@ describe("a file in the built output the analyzers cannot read", () => {
 });
 
 // The guard returns early when the built output produced no text at all and no dependency text, on the reasoning that
-// any file producing an analyzer finding also produces a scan result. That reasoning is what keeps a finding from being
-// swallowed, so it is pinned here rather than remembered: a file with no text sits next to the file the analyzer fails
-// on, and the finding still has to reach the verdict.
+// any file producing an analyzer finding also produces a scan result. The second case below is what that reasoning rests
+// on: an empty file is still a text entry, so a file beside it does not make the output text-less and the early return
+// is not what decides the case. If a change ever dropped empty files from `appTexts`, the assertion here is what fails,
+// and then a real project with an empty file in its output would let the early return swallow a finding.
 describe("the built-output guard's empty-output early return", () => {
   it("still fails the build when the file the analyzer fails on is the only file in the output", async () => {
     const root = await builtProject();
@@ -130,9 +131,12 @@ describe("the built-output guard's empty-output early return", () => {
     await writeFile(path.join(root, ".output", "server", "empty.mjs"), "");
 
     const scan = scanBuiltOutputParts(root);
-    // The analyzer fails on every file in this harness, so both are recorded; what matters is that the file with no
-    // text did not take the finding for the file with text with it.
+    // The analyzer fails on every file in this harness, so both are recorded.
     expect(scan.analyzerFindings.map((finding) => finding.file)).toContain(".output/server/index.mjs");
+    // What this case pins that the one above does not: the empty file is a text entry of its own, with empty text, so
+    // the output is not text-less and the early return never runs here. Drop empty files from `appTexts` and this is the
+    // assertion that fails, which is the shape of change that would let an empty file swallow a finding.
+    expect(scan.appTexts.map((entry) => [entry.file, entry.text])).toContainEqual([".output/server/empty.mjs", ""]);
 
     const codes: number[] = [];
     const errors: string[] = [];
@@ -152,6 +156,47 @@ describe("the built-output guard's empty-output early return", () => {
 
     expect(codes).toEqual([1]);
     expect(errors.join("\n")).toContain(".output/server/index.mjs");
+  }, 30_000);
+});
+
+// The guard returns without a verdict when the built output produced no text and no dependency text. This pins the
+// outcome a project in that state depends on: nothing to scan is not a failure, so the build carries on. It does not pin
+// the early return line itself, and the comment says so because the difference matters: removing that line leaves this
+// case green too, since an empty scan has no findings to report. What would break this is the verdict starting to treat
+// an empty built output as something to review.
+describe("a built output with nothing to scan", () => {
+  it("does not fail the build", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "resux-output-empty-"));
+    roots.push(root);
+    const server = path.join(root, ".output", "server");
+    await mkdir(server, { recursive: true });
+    // A source map is the one kind of file the pass skips on purpose, so this output has no text and no dependency text.
+    await writeFile(path.join(server, "index.mjs.map"), '{"version":3,"sources":[]}');
+    await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "probe-app", version: "0.0.0" }));
+
+    const scan = scanBuiltOutputParts(root);
+    expect(scan.appTexts).toEqual([]);
+    expect(scan.dependencyTexts).toEqual([]);
+    expect(scan.analyzerFindings).toEqual([]);
+
+    const codes: number[] = [];
+    const errors: string[] = [];
+    vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
+      codes.push(code ?? 0);
+      throw new Error(`exit ${code ?? 0}`);
+    }) as never);
+    vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    });
+
+    try {
+      await enforceBuiltOutputGuard(root);
+    } catch (error) {
+      if (!/^exit /.test((error as Error).message)) throw error;
+    }
+
+    expect(codes).toEqual([]);
+    expect(errors).toEqual([]);
   }, 30_000);
 });
 

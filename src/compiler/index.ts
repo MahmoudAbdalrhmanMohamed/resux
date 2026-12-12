@@ -661,10 +661,18 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
       compiledByFile.set(file, component);
       // A package listed in packages.clientOnly must never execute while the server renders, so the server module does
       // not import it: the binding is a stub, and the browser module keeps the real import.
-      component.serverSource = stubClientOnlyPackageImports(
-        component.serverSource,
-        normalizeConfiguredPackageList(readConfiguredPackages(runtimeConfig).clientOnly),
-      );
+      const clientOnlyPackages = normalizeConfiguredPackageList(readConfiguredPackages(runtimeConfig).clientOnly);
+      const stubbedServerSource = stubClientOnlyPackageImports(component.serverSource, clientOnlyPackages);
+      if (stubbedServerSource !== component.serverSource) {
+        const stubbed = clientOnlyPackages.filter((name) =>
+          new RegExp(`from\\s+["']${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:/[^"']*)?["']`).test(component.serverSource));
+        console.warn(
+          `[resux] Warning: ${path.relative(absoluteRoot, file)} statically imports ${stubbed.map((name) => `"${name}"`).join(", ")}, `
+          + `listed in packages.clientOnly. A static import is stubbed on the server and yields no value there. `
+          + `Read the package with useClientPackage instead.`,
+        );
+      }
+      component.serverSource = stubbedServerSource;
       await writeFile(path.join(absoluteOut, "server", `${component.id}.mjs`), component.serverSource, "utf8");
       await writeFile(path.join(absoluteOut, "vite-client", "handlers", `${component.id}.mjs`), component.clientSource, "utf8");
     }

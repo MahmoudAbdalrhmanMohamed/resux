@@ -828,10 +828,13 @@ nav {
 });
 `,
   );
+  // Server-only, because nothing reads `examplePlugin` anywhere in the starter. A plugin that runs on the client makes
+  // every route load the runtime client module and the plugin, so a demo that nothing consumes would cost every page a
+  // script it cannot use.
   await ensureFile(
-    path.join(root, "plugins", "example.ts"),
+    path.join(root, "plugins", "example.server.ts"),
     `export default defineResuxPlugin((app) => {
-  app.provide("examplePlugin", "plugins/example.ts loaded");
+  app.provide("examplePlugin", "plugins/example.server.ts loaded");
 });
 `,
   );

@@ -1,4 +1,4 @@
-import { mkdir, readFile, stat } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -189,6 +189,30 @@ describe("create app", () => {
       expect(resuxConfig).toContain('"resuxjs/i18n"');
       expect(resuxConfig).toContain("seo:");
       expect(resuxConfig).toContain("hreflang: true");
+    } finally {
+      process.chdir(cwd);
+    }
+  });
+
+  it("keeps the default starter's plugins to the two that have to run in the browser", async () => {
+    // A client plugin makes every route load the runtime client module and the plugin module, so the default starter's
+    // static route stops honouring the README's "no Resux client JavaScript" claim. Only two plugins may be non-server:
+    // 01.app.ts, whose provide the home page reads in setup and would lose on the client (it flips from the provided
+    // label to the fallback when the plugin is server-only), and client-only.client.ts, which is the deliberate client
+    // plugin demo. Anything else that ships to the client is a demo costing every page a script.
+    const tempRoot = path.join(os.tmpdir(), `resux-create-default-plugins-${Date.now()}`);
+    const cwd = process.cwd();
+    await mkdir(tempRoot, { recursive: true });
+    try {
+      process.chdir(tempRoot);
+      await runCreateResux(["demo-default", "--yes", "--no-install", "--template", "default"]);
+      const pluginsDir = path.join(tempRoot, "demo-default", "plugins");
+      const files = (await readdir(pluginsDir)).sort();
+      const clientPlugins = files.filter((file) => !file.endsWith(".server.ts"));
+      expect(clientPlugins).toEqual(["01.app.ts", "client-only.client.ts"]);
+      expect(files).toContain("example.server.ts");
+      const homePage = await readFile(path.join(tempRoot, "demo-default", "pages", "index.vue"), "utf8");
+      expect(homePage).toContain("provides.starterPlugin");
     } finally {
       process.chdir(cwd);
     }

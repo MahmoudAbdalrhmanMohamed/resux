@@ -27,6 +27,10 @@ function linkNode(to: string, label: string, extraAttrs: Array<Record<string, un
   };
 }
 
+/** The class tokens of the first class attribute in `html`, in emitted order. Order is not the property under test. */
+const classTokensOf = (html: string): string[] =>
+  (/class="([^"]*)"/.exec(html)?.[1] ?? "").split(/\s+/).filter(Boolean);
+
 async function renderLinks(routePath: string, nodes: Array<Record<string, unknown>>): Promise<string> {
   const page = defineComponent({
     id: "active-link-page",
@@ -96,7 +100,9 @@ describe("active links on the server render", () => {
   it("merges the class into the class the template already writes", async () => {
     const html = await renderLinks("/about", [linkNode("/about", "About", [{ kind: "static", name: "class", value: "nav-link" }])]);
 
-    expect(html).toContain('class="nav-link resux-link-active"');
+    // Sorted, so the case does not depend on where the emitter puts the active class in the list; it asserts exactly
+    // the two tokens, which also catches a duplicate.
+    expect([...classTokensOf(html)].sort()).toEqual(["nav-link", "resux-link-active"]);
   });
 
   it("does not repeat the active class when the template already writes it", async () => {
@@ -107,8 +113,7 @@ describe("active links on the server render", () => {
     // Counted as tokens, not matched as a string with the quote on the end: a string match depends on where the emitter
     // puts the active class in the list, so it would pass a doubled class that landed in another position and fail a
     // correct one that came out reordered. The token count is the property, and the order is not.
-    const classAttribute = /class="([^"]*)"/.exec(html)?.[1] ?? "";
-    const classes = classAttribute.split(/\s+/).filter(Boolean);
+    const classes = classTokensOf(html);
     expect(classes.filter((name) => name === "resux-link-active")).toHaveLength(1);
     expect(classes).toEqual(expect.arrayContaining(["resux-link-active", "nav-link"]));
   });

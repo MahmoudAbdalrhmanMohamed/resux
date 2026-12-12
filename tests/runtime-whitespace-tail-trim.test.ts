@@ -91,6 +91,16 @@ const batchOf = (run: () => void, limitMs: number): number => {
 const bestOfThree = (run: () => void, limitMs: number): number =>
   Math.min(batchOf(run, limitMs), batchOf(run, limitMs), batchOf(run, limitMs));
 
+/**
+ * Nanoseconds per input byte for one call, from a batch of `BATCH` calls. This is the shape a scan has and a
+ * backtracking pattern does not, and it needs no denominator from a second input size: linear trimming measures about
+ * 0.5 ns/byte on the "spaces then x" shape at any size, the pattern this file replaced measured 5 161 at 16k and 41 594
+ * at 128k. An early stop inside `batchOf` reports the limit rather than the true cost, which is still far above the
+ * bound, so the measurement errs toward failing rather than passing.
+ */
+const perByteOf = (run: () => void, byteLength: number, limitMs: number): number =>
+  (bestOfThree(run, limitMs) / BATCH) * 1e6 / byteLength;
+
 /** Bounded warm-up: an unbounded one is where a slow implementation sits silently and no timeout can interrupt it. */
 const warmUp = (run: () => void, budgetMs: number): void => {
   const started = performance.now();
@@ -213,6 +223,27 @@ describe("the whitespace tail trim is a scan, not a backtracking pattern", () =>
       serverRunawayMs,
       `server run-then-x shape: ${serverRunawayMs.toFixed(3)} ms for ${BATCH} calls`,
     ).toBeLessThan(2_000);
+    // The same shape, measured per input byte so the bound does not depend on how fast the runner is. Linear trimming
+    // sits near 0.5 ns/byte here; the backtracking pattern measured 5 161 ns/byte at this size, four orders of magnitude
+    // away, where the ratio assertion this replaces separated 8 from 20.
+    const clientRunawayPerByte = perByteOf(() => clientScan(runaway), runaway.length, 3_000);
+    const serverRunawayPerByte = perByteOf(() => serverScan(runaway), runaway.length, 3_000);
+    reportTiming(
+      "whitespace tail scan cost (client)",
+      `whitespace tail scan cost (client): run-then-x 16k=${clientRunawayPerByte.toFixed(3)} ns/byte`,
+    );
+    reportTiming(
+      "whitespace tail scan cost (server)",
+      `whitespace tail scan cost (server): run-then-x 16k=${serverRunawayPerByte.toFixed(3)} ns/byte`,
+    );
+    expect(
+      clientRunawayPerByte,
+      `client run-then-x 16k: ${clientRunawayPerByte.toFixed(3)} ns/byte over ${runaway.length} bytes`,
+    ).toBeLessThan(500);
+    expect(
+      serverRunawayPerByte,
+      `server run-then-x 16k: ${serverRunawayPerByte.toFixed(3)} ns/byte over ${runaway.length} bytes`,
+    ).toBeLessThan(500);
     // "run at the end": the scan walks the whole run, so this is the shape that carries real work and the ratio.
     const small = "color: red" + " ".repeat(16_000);
     const big = "color: red" + " ".repeat(128_000);
@@ -245,25 +276,20 @@ describe("the whitespace tail trim is a scan, not a backtracking pattern", () =>
       serverBigMs,
       `server run-at-end 128 000 spaces: ${serverBigMs.toFixed(3)} ms for ${BATCH} calls`,
     ).toBeLessThan(9_000);
-    // Eight times the input: about 8x for a scan, about 64x for the pattern this replaced. 20 sits in that gap; the
-    // ratio is a noise-excursion detector, not a quadratic detector, and the absolute bounds above fire first.
+    // The growth from 16k to 128k is reported and not asserted. On an idle box it is 8.0, the input ratio, because the
+    // scan is linear; on a loaded one the big leg absorbs scheduler stall the small leg does not, so the same code reads
+    // 19.77 on a box whose small leg is 1.69 ms and 92.81 on the Windows runner, where it failed. It measures the runner,
+    // not the implementation, and the old pattern passes it anyway: on the run-at-end shape it measures about 8x. The
+    // per-byte check on the run-then-x shape above is what separates a scan from a pattern.
     const clientGrowth = clientBigMs / Math.max(clientSmallMs, 0.05);
     reportTiming(
       "whitespace tail scan growth (client)",
-      `whitespace tail scan growth (client): 16k=${clientSmallMs.toFixed(3)}ms 128k=${clientBigMs.toFixed(3)}ms ratio=${clientGrowth.toFixed(2)}x`,
+      `whitespace tail scan growth (client), reported not asserted: 16k=${clientSmallMs.toFixed(3)}ms 128k=${clientBigMs.toFixed(3)}ms ratio=${clientGrowth.toFixed(2)}x`,
     );
-    expect(
-      clientGrowth,
-      `client run-at-end 16k=${clientSmallMs.toFixed(3)}ms 128k=${clientBigMs.toFixed(3)}ms`,
-    ).toBeLessThan(20);
     const serverGrowth = serverBigMs / Math.max(serverSmallMs, 0.05);
     reportTiming(
       "whitespace tail scan growth (server)",
-      `whitespace tail scan growth (server): 16k=${serverSmallMs.toFixed(3)}ms 128k=${serverBigMs.toFixed(3)}ms ratio=${serverGrowth.toFixed(2)}x`,
+      `whitespace tail scan growth (server), reported not asserted: 16k=${serverSmallMs.toFixed(3)}ms 128k=${serverBigMs.toFixed(3)}ms ratio=${serverGrowth.toFixed(2)}x`,
     );
-    expect(
-      serverGrowth,
-      `server run-at-end 16k=${serverSmallMs.toFixed(3)}ms 128k=${serverBigMs.toFixed(3)}ms`,
-    ).toBeLessThan(20);
   }, 60_000);
 });

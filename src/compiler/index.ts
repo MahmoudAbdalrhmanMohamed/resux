@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { bundleConfiguredCollectionIcons } from "../icons/collection-bundle.js";
 import { createRequire } from "node:module";
 import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync, realpathSync, statSync, writeFileSync, mkdirSync } from "node:fs";
@@ -536,7 +537,13 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
     const { config: runtimeConfig, moduleContainer } = await readRuntimeConfig(absoluteRoot, absoluteOut, hooks);
     const contributions = moduleContainer.contributions;
     await hooks.callHook("config:resolved", { rootDir: absoluteRoot, buildDir: absoluteOut, config: runtimeConfig });
-    setCompileIconsConfig(readCompileIconsConfig(runtimeConfig, absoluteRoot));
+    const compileIcons = readCompileIconsConfig(runtimeConfig, absoluteRoot);
+    if (compileIcons) {
+      // A collection the config names has to render, so the icons it covers are resolved and registered before any
+      // template compiles: the per-template resolution below is synchronous and cannot fetch.
+      await bundleConfiguredCollectionIcons(absoluteRoot, compileIcons);
+    }
+    setCompileIconsConfig(compileIcons);
     await hooks.callHook("app:resolve", { appRoot: absoluteRoot, outDir: absoluteOut });
 
     const routeRules = createRouteRules(runtimeConfig);

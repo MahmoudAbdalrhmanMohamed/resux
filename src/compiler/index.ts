@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { resuxDocsUrl } from "../docs-links.js";
 import { bundleConfiguredCollectionIcons } from "../icons/collection-bundle.js";
 import { createRequire } from "node:module";
 import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
@@ -4718,7 +4719,7 @@ function unsupportedCaptureMessage(handler: string, capture: string): string {
   if (replacement) {
     return unsupportedInstanceMemberMessage(handler, capture, replacement);
   }
-  return `Handler "${handler}" captures "${capture}", which is not resumable in Resux. If this is a client or browser API, access it via "globalThis.${capture}" or move client-only logic into onMounted() or useClientEnhancement(). See https://resux.dev/guide/resumability-handlers for allowed globals and resumability rules.`;
+  return `Handler "${handler}" captures "${capture}", which is not resumable in Resux. If this is a client or browser API, access it via "globalThis.${capture}" or move client-only logic into onMounted() or useClientEnhancement(). See ${resuxDocsUrl("/guide/resumability-handlers")} for allowed globals and resumability rules.`;
 }
 
 function validateTemplateHandlers(events: TemplateEvent[], analysis: ScriptAnalysis, file: string, fullSource: string, templateLocals: string[] = []): void {

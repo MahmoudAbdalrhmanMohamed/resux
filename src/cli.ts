@@ -6125,6 +6125,9 @@ async function renderRoute(
   );
 
   if (middlewareResult) {
+    if (middlewareResult.type === "redirect") {
+      await warnOnMiddlewareRedirectLoop(manifest, requestUrl, middlewareResult.to);
+    }
     return middlewareResult;
   }
 
@@ -6155,6 +6158,66 @@ async function renderRoute(
 
 function resolveManifestPlugins(manifest: LoadedManifest): ResuxPlugin[] {
   return manifest.resuxPlugins ?? manifest.plugins ?? [];
+}
+
+const MIDDLEWARE_REDIRECT_CHAIN_LIMIT = 10;
+const checkedMiddlewareRedirectStarts = new Set<string>();
+
+/**
+ * A page middleware that redirects to a page whose middleware redirects back is a loop the browser ends with its own
+ * "redirected you too many times" page, and nothing on the server said so. The first time a path redirects, follow
+ * the chain through the same middleware (bounded, once per path) and name it when it comes back around.
+ */
+async function warnOnMiddlewareRedirectLoop(
+  manifest: LoadedManifest,
+  requestUrl: URL,
+  firstTarget: string,
+): Promise<void> {
+  if (checkedMiddlewareRedirectStarts.has(requestUrl.pathname)) {
+    return;
+  }
+  checkedMiddlewareRedirectStarts.add(requestUrl.pathname);
+  const chain = [requestUrl.pathname];
+  let target = firstTarget;
+  try {
+    for (let hop = 0; hop < MIDDLEWARE_REDIRECT_CHAIN_LIMIT; hop += 1) {
+      let next: URL;
+      try {
+        next = new URL(target, requestUrl.origin);
+      } catch {
+        return;
+      }
+      if (next.origin !== requestUrl.origin) {
+        return;
+      }
+      chain.push(next.pathname);
+      if (chain.indexOf(next.pathname) !== chain.length - 1) {
+        console.warn(
+          `[resux] Warning: route middleware redirects in a loop: ${chain.join(" -> ")}. `
+          + "The browser will stop with a too-many-redirects error. Change the middleware so one of these pages does not redirect back.",
+        );
+        return;
+      }
+      const matched = manifest.matchRoute(next.pathname);
+      if (!matched) {
+        return;
+      }
+      const result = await runRouteMiddleware(
+        manifest,
+        { path: next.pathname, params: matched.params, query: readQuery(next), origin: requestUrl.origin },
+        matched.route.meta,
+      );
+      if (!result || result.type !== "redirect") {
+        return;
+      }
+      target = result.to;
+    }
+    console.warn(
+      `[resux] Warning: route middleware redirects more than ${MIDDLEWARE_REDIRECT_CHAIN_LIMIT} times in a row: ${chain.join(" -> ")} ...`,
+    );
+  } catch {
+    // Diagnosing a redirect must never change how the request is answered.
+  }
 }
 
 async function runRouteMiddleware(

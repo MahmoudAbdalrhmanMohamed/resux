@@ -2,7 +2,7 @@ import { robotsBypassAgents } from "./geo/crawlers.js";
 import { contentTypeFromImageBytes } from "./media/imageContentType.js";
 import { formatAiDeliveryReport, scanAiDelivery } from "./geo/delivery.js";
 import { spawn, type ChildProcess } from "node:child_process";
-import { readdirSync, realpathSync, statSync, watch } from "node:fs";
+import { readdirSync, realpathSync, statSync } from "node:fs";
 import {
   createServer as createHttpServer,
   type IncomingMessage,
@@ -60,6 +60,12 @@ import {
 } from "./runtime/index.js";
 export * from "./runtime/index.js";
 import { normalizeRequestHeaders } from "./runtime/request-headers.js";
+import {
+  createDevSourceWatcher,
+  describeDevWatchError,
+  devWatchIgnored,
+  devWatchTargets,
+} from "./dev-watch.js";
 
 import {
   enforceDevGuard,
@@ -3102,7 +3108,9 @@ async function startViteDevServer(
         port: hmrPort,
       },
       watch: {
-        ignored: ["**/.resux/**", "**/node_modules/**", "**/.nitro/**", "**/.resux-nitro/**"],
+        // chokidar 4 and 5 dropped glob support, so the glob strings this used to hold ignored nothing: every
+        // directory of the dependency tree was watched, and a low inotify limit crashed `resux dev`.
+        ignored: (watchedPath: string) => devWatchIgnored(watchedPath, appRoot, outDir),
       },
     },
   };
@@ -3146,24 +3154,21 @@ function startDevWatcher(
       });
   };
 
-  vite.watcher.add([appRoot, path.join(appRoot, "**/*")]);
+  // Vite watches the project root itself, and the ignore predicate above keeps the dependency tree out of it. Adding
+  // the root again with a "**/*" glob only re-walked it: chokidar 5 reads a glob as a literal path.
+  vite.watcher.add(devWatchTargets(appRoot));
   vite.watcher.on("all", (_event, changedPath) => {
     handleChange(changedPath);
   });
 
-  try {
-    const nativeWatcher = watch(
-      appRoot,
-      { recursive: true },
-      (_event, filename) => {
-        if (filename) {
-          handleChange(path.join(appRoot, filename.toString()));
-        }
-      },
-    );
-  } catch {
-    // Vite's watcher above is still active on platforms without recursive fs.watch.
-  }
+  // One recursive watcher per source target rather than one over the whole root, and an error from any of them is
+  // reported instead of becoming an unhandled 'error' event that ends the dev server.
+  const sourceWatcher = createDevSourceWatcher(appRoot, {
+    onChange: handleChange,
+    onError: (error, target) => {
+      console.warn(describeDevWatchError(error, target));
+    },
+  });
 
   const poller = setInterval(() => {
     const nextSourceMtime = latestSourceMtime(appRoot, outDir);

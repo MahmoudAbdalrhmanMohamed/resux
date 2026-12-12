@@ -1,9 +1,9 @@
-import { readFile, readdir } from "node:fs/promises";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fetchIconifyIcon } from "./api-fetcher.js";
 import { parseIconName } from "./normalize.js";
 import { getStaticIcon, iconAliases, registerStaticIcon } from "./registry.js";
-import type { ResuxIconsConfig } from "./types.js";
+import type { IconData, ResuxIconsConfig } from "./types.js";
 
 // A collection the config names is a promise: the app asked for `collections: ["mdi", ...]`, so an `<Icon name="mdi:home">`
 // in its templates has to render. The build resolves icons while it compiles each template, and that resolution is
@@ -69,11 +69,51 @@ async function collectTemplateFiles(directory: string, found: string[] = []): Pr
  * them cannot be fetched, because a configured collection that silently renders placeholders is the defect this exists
  * to stop.
  */
+export interface BundleConfiguredCollectionIconsOptions {
+  /**
+   * Where fetched icons are kept between builds, usually `<buildDir>/icons-cache`. The build fetches one icon per
+   * request, about 125 ms each, and an in-memory map dies with the process, so without a disk cache a page of thirty
+   * icons pays four seconds and needs the network on every build. Delete this directory to make the next build fetch
+   * everything again; that is the whole reset, and the build log says where it is when it uses it.
+   */
+  cacheDir?: string;
+  /** Injected in tests. */
+  fetchIcon?: typeof fetchIconifyIcon;
+}
+
+const CACHE_FILE_EXTENSION = ".json";
+
+function cacheFileFor(cacheDir: string, prefix: string, name: string): string {
+  return path.join(cacheDir, encodeURIComponent(prefix), `${encodeURIComponent(name)}${CACHE_FILE_EXTENSION}`);
+}
+
+async function readCachedIcon(cacheDir: string, prefix: string, name: string): Promise<IconData | null> {
+  try {
+    const raw = await readFile(cacheFileFor(cacheDir, prefix, name), "utf8");
+    const parsed = JSON.parse(raw) as IconData;
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeCachedIcon(cacheDir: string, prefix: string, name: string, data: IconData): Promise<void> {
+  const file = cacheFileFor(cacheDir, prefix, name);
+  try {
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, JSON.stringify(data), "utf8");
+  } catch {
+    // A cache that cannot be written is a slower build, not a failed one.
+  }
+}
+
 export async function bundleConfiguredCollectionIcons(
   appRoot: string,
   config: ResuxIconsConfig,
-  fetchIcon: typeof fetchIconifyIcon = fetchIconifyIcon,
+  options: BundleConfiguredCollectionIconsOptions = {},
 ): Promise<void> {
+  const fetchIcon = options.fetchIcon ?? fetchIconifyIcon;
+  const cacheDir = options.cacheDir;
   const collections = new Set(
     (config.collections ?? []).map((entry) => String(entry).trim().toLowerCase()).filter(Boolean),
   );
@@ -93,6 +133,7 @@ export async function bundleConfiguredCollectionIcons(
   const aliases = { ...iconAliases, ...config.aliases };
   const unresolved = new Map<string, Set<string>>();
   let fetched = 0;
+  let fromCache = 0;
   for (const rawName of [...names].sort((left, right) => left.localeCompare(right))) {
     if (getStaticIcon(rawName)) {
       continue;
@@ -102,10 +143,20 @@ export async function bundleConfiguredCollectionIcons(
       // Not a configured collection: the runtime keeps the behaviour it has today.
       continue;
     }
+    const cached = cacheDir ? await readCachedIcon(cacheDir, parsed.prefix, parsed.name) : null;
+    if (cached) {
+      registerStaticIcon(rawName, cached);
+      registerStaticIcon(`${parsed.prefix}:${parsed.name}`, cached);
+      fromCache += 1;
+      continue;
+    }
     const data = await fetchIcon(rawName, config.apiProvider);
     if (data) {
       registerStaticIcon(rawName, data);
       registerStaticIcon(`${parsed.prefix}:${parsed.name}`, data);
+      if (cacheDir) {
+        await writeCachedIcon(cacheDir, parsed.prefix, parsed.name, data);
+      }
       fetched += 1;
       continue;
     }
@@ -125,7 +176,13 @@ export async function bundleConfiguredCollectionIcons(
       + `(@iconify-json/${[...unresolved.keys()][0]}) so the icons resolve offline.`,
     );
   }
-  if (fetched > 0) {
-    console.log(`[resux:icons] resolved ${fetched} icon(s) from configured collection(s) at build time`);
+  if (fetched > 0 || fromCache > 0) {
+    const where = cacheDir && fetched > 0 ? ` (cache: ${path.relative(appRoot, cacheDir)})` : "";
+    const what = fetched > 0 && fromCache > 0
+      ? `fetched ${fetched} icon(s) and resolved ${fromCache} from the cache`
+      : fetched > 0
+        ? `fetched ${fetched} icon(s)`
+        : `resolved ${fromCache} icon(s) from the cache`;
+    console.log(`[resux:icons] ${what} for configured collection(s) at build time${where}`);
   }
 }

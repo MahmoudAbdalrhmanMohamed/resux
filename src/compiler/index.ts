@@ -541,7 +541,9 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
     if (compileIcons) {
       // A collection the config names has to render, so the icons it covers are resolved and registered before any
       // template compiles: the per-template resolution below is synchronous and cannot fetch.
-      await bundleConfiguredCollectionIcons(absoluteRoot, compileIcons);
+      await bundleConfiguredCollectionIcons(absoluteRoot, compileIcons, {
+        cacheDir: path.join(absoluteOut, "icons-cache"),
+      });
     }
     setCompileIconsConfig(compileIcons);
     await hooks.callHook("app:resolve", { appRoot: absoluteRoot, outDir: absoluteOut });

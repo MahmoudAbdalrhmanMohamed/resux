@@ -22,6 +22,7 @@ import {
   type AeoFaqItem,
 } from "./jsonld.js";
 import { buildLlmsFullTxt, buildLlmsTxt, htmlToText, type LlmsTxtEntry } from "./llms.js";
+import { matchesRoutePattern } from "../seo/sitemap.js";
 
 export { buildLlmsFullTxt, buildLlmsTxt, htmlToText } from "./llms.js";
 
@@ -42,6 +43,15 @@ export interface ResuxAeoModuleOptions {
   llmsFullTxt?: boolean;
   /** Per-page summaries for `llms.txt`, keyed by path. */
   pages?: Record<string, { title?: string; description?: string }>;
+  /**
+   * Route patterns to keep, in the same syntax the sitemap takes. Defaults to every route.
+   *
+   * Both files this module writes are an index of the site, so a page the site deliberately keeps out of its sitemap
+   * and disallows in robots.txt must not be advertised here either: on the store that was 10 of 15 entries.
+   */
+  include?: string[];
+  /** Route patterns to drop, checked after `include`. Same syntax and same predicate as the sitemap's `exclude`. */
+  exclude?: string[];
 }
 
 export interface UseAeoInput {
@@ -60,6 +70,18 @@ export interface UseAeoInput {
 interface AeoRuntimeConfig {
   siteUrl?: string;
   name?: string;
+}
+
+/**
+ * Whether this module may advertise a route. The sitemap and this module have to answer that question the same way, or
+ * two files the framework generates disagree about what the site is, so it is the sitemap's own pattern matcher.
+ */
+function routeFilter(options: ResuxAeoModuleOptions): (route: string) => boolean {
+  const include = options.include?.length ? options.include : ["/**"];
+  const exclude = options.exclude ?? [];
+  return (route) =>
+    include.some((pattern) => matchesRoutePattern(route, pattern))
+    && !exclude.some((pattern) => matchesRoutePattern(route, pattern));
 }
 
 // A dynamic route has no single URL, so it is not a link `llms.txt` can give. Same rule as the sitemap.
@@ -160,8 +182,11 @@ export default /* @__PURE__ */ defineResuxModule<ResuxAeoModuleOptions>({
       // the text with the same builder the static path uses, and caches it for the process. On a static target the
       // file written below at build:finished is served as a public asset ahead of this route.
       let routes: string[] = [];
+      const keepRoute = routeFilter(options);
       resux.hook("pages:resolved", (payload) => {
-        routes = pageRecords((payload as { pages?: Array<Record<string, unknown>> }).pages ?? []).map((page) => page.path);
+        routes = pageRecords((payload as { pages?: Array<Record<string, unknown>> }).pages ?? [])
+          .map((page) => page.path)
+          .filter(keepRoute);
       });
       resux.hook("nitro:handlers", (payload) => {
         const appRoot = path.dirname(resux.buildDir);
@@ -235,8 +260,10 @@ export default async function aeoLlmsFullHandler(event) {
     }
     const publicDir = path.join(resux.buildDir, "public");
     mkdirSync(publicDir, { recursive: true });
+    const keepTxtRoute = routeFilter(options);
     resux.hook("pages:resolved", async (payload) => {
-      const pages = pageRecords((payload as { pages?: Array<Record<string, unknown>> }).pages ?? []);
+      const pages = pageRecords((payload as { pages?: Array<Record<string, unknown>> }).pages ?? [])
+        .filter((page) => keepTxtRoute(page.path));
       const entries: LlmsTxtEntry[] = pages.map((page) => {
         const extra = options.pages?.[page.path];
         return { path: page.path, title: extra?.title, description: extra?.description };

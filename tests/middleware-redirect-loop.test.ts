@@ -1,66 +1,90 @@
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { mkdir, writeFile } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { buildProject } from "resuxjs/compiler";
-import { createResuxNodeHandler } from "resuxjs/node";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { warnOnMiddlewareRedirectLoop } from "../src/cli.js";
 
-// Two page middlewares that redirect to each other left the browser on its own "too many redirects" page and the
-// server said nothing. The first redirect from a path now names the loop once. The response itself is unchanged.
+// Two page middlewares that redirect to each other leave the browser on its own "too many redirects" page, and nothing
+// on the server said so. Following the chain means running the middleware again for each page it points at, so the
+// check is development only: a page can rely on its middleware running exactly once per navigation, and a production
+// server answers the plain redirect with nothing in the log. These tests hold both halves, at the seam the redirect
+// reaches, because the production node handler cannot run in development mode.
 
-const closers: Array<() => Promise<void>> = [];
-afterAll(async () => {
-  await Promise.all(closers.map((close) => close()));
+interface MiddlewareRecord {
+  id: string;
+  name: string;
+  mode: string;
+  global: boolean;
+  handler: (to: { path: string }) => unknown;
+}
+
+function manifestWith(middleware: MiddlewareRecord[], pages: string[]) {
+  return {
+    middleware,
+    matchRoute: (pathname: string) => (pages.includes(pathname) ? { params: {}, route: { meta: {} } } : null),
+  } as never;
+}
+
+function redirecting(paths: Record<string, string>, calls: string[]): MiddlewareRecord[] {
+  return Object.keys(paths).map((path) => ({
+    id: path,
+    name: path,
+    mode: "server",
+    global: true,
+    handler: (to: { path: string }) => {
+      calls.push(to.path);
+      return paths[to.path] ? { redirect: paths[to.path] } : undefined;
+    },
+  }));
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
-let origin = "";
-const warnings: string[] = [];
-
-beforeAll(async () => {
-  const root = path.join(os.tmpdir(), `resux-redirect-loop-${Date.now()}`);
-  await mkdir(path.join(root, "pages"), { recursive: true });
-  await mkdir(path.join(root, "middleware"), { recursive: true });
-  await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "loop", private: true, type: "module" }));
-  await writeFile(path.join(root, "middleware", "a.ts"), "export default defineResuxRouteMiddleware(() => navigateTo('/b'));\n");
-  await writeFile(path.join(root, "middleware", "b.ts"), "export default defineResuxRouteMiddleware(() => navigateTo('/a'));\n");
-  await writeFile(path.join(root, "middleware", "c.ts"), "export default defineResuxRouteMiddleware(() => navigateTo('/home'));\n");
-  await writeFile(path.join(root, "pages", "a.vue"), `<script setup>definePageMeta({ middleware: 'a' })</script><template><main>a</main></template>`);
-  await writeFile(path.join(root, "pages", "b.vue"), `<script setup>definePageMeta({ middleware: 'b' })</script><template><main>b</main></template>`);
-  await writeFile(path.join(root, "pages", "old.vue"), `<script setup>definePageMeta({ middleware: 'c' })</script><template><main>old</main></template>`);
-  await writeFile(path.join(root, "pages", "home.vue"), "<template><main>home</main></template>");
-  await buildProject(root);
-  const handler = createResuxNodeHandler({ appRoot: root });
-  const server = createServer((request: IncomingMessage, response: ServerResponse) => {
-    handler(request, response);
-  });
-  const original = console.warn;
-  console.warn = (...args: unknown[]) => {
-    warnings.push(args.map(String).join(" "));
-  };
-  closers.push(async () => {
-    console.warn = original;
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  closers.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
-  const address = server.address();
-  origin = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
-}, 120000);
-
 describe("route middleware redirect loop", () => {
-  it("warns once with the chain that looped and still answers with the redirect", async () => {
-    const first = await fetch(`${origin}/a`, { redirect: "manual" });
-    expect(first.status).toBe(302);
-    expect(first.headers.get("location")).toBe("/b");
-    await fetch(`${origin}/a`, { redirect: "manual" });
-    const loops = warnings.filter((line) => line.includes("redirects in a loop"));
+  it("names the loop in development, following the chain once", async () => {
+    const calls: string[] = [];
+    const manifest = manifestWith(redirecting({ "/a": "/b", "/b": "/a" }, calls), ["/a", "/b"]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    await warnOnMiddlewareRedirectLoop(manifest, new URL("http://app.test/a"), "/b", true);
+
+    const loops = warn.mock.calls.map((call) => call.map(String).join(" ")).filter((line) => line.includes("redirects in a loop"));
     expect(loops).toHaveLength(1);
     expect(loops[0]).toContain("/a -> /b -> /a");
+    // The chain is what costs the extra run, so it is asserted rather than assumed: one consultation of the target.
+    expect(loops[0]).toContain("development check");
+    expect(calls).toEqual(["/b"]);
   });
 
-  it("does not warn for a redirect that ends on a page", async () => {
-    const response = await fetch(`${origin}/old`, { redirect: "manual" });
-    expect(response.status).toBe(302);
-    expect(warnings.some((line) => line.includes("/old"))).toBe(false);
+  it("says nothing and runs no middleware in production", async () => {
+    const calls: string[] = [];
+    const manifest = manifestWith(redirecting({ "/c": "/d", "/d": "/c" }, calls), ["/c", "/d"]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    await warnOnMiddlewareRedirectLoop(manifest, new URL("http://app.test/c"), "/d", false);
+
+    expect(warn).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
+  });
+
+  it("says nothing when the redirect ends on a page", async () => {
+    const calls: string[] = [];
+    const manifest = manifestWith(redirecting({ "/old": "/home" }, calls), ["/old", "/home"]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    await warnOnMiddlewareRedirectLoop(manifest, new URL("http://app.test/old"), "/home", true);
+
+    expect(warn).not.toHaveBeenCalled();
+    expect(calls).toEqual(["/home"]);
+  });
+
+  it("checks a starting path once, however many times it redirects", async () => {
+    const calls: string[] = [];
+    const manifest = manifestWith(redirecting({ "/e": "/f", "/f": "/e" }, calls), ["/e", "/f"]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    await warnOnMiddlewareRedirectLoop(manifest, new URL("http://app.test/e"), "/f", true);
+    await warnOnMiddlewareRedirectLoop(manifest, new URL("http://app.test/e"), "/f", true);
+
+    expect(warn.mock.calls.filter((call) => call.map(String).join(" ").includes("redirects in a loop"))).toHaveLength(1);
   });
 });

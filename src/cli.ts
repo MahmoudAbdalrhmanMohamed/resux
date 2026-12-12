@@ -6126,7 +6126,7 @@ async function renderRoute(
 
   if (middlewareResult) {
     if (middlewareResult.type === "redirect") {
-      await warnOnMiddlewareRedirectLoop(manifest, requestUrl, middlewareResult.to);
+      await warnOnMiddlewareRedirectLoop(manifest, requestUrl, middlewareResult.to, options.dev);
     }
     return middlewareResult;
   }
@@ -6165,15 +6165,17 @@ const checkedMiddlewareRedirectStarts = new Set<string>();
 
 /**
  * A page middleware that redirects to a page whose middleware redirects back is a loop the browser ends with its own
- * "redirected you too many times" page, and nothing on the server said so. The first time a path redirects, follow
- * the chain through the same middleware (bounded, once per path) and name it when it comes back around.
+ * "redirected you too many times" page. Following the chain means running the middleware again for each page it points
+ * at, so this is a development check only: a page can rely on its middleware running exactly once per navigation for
+ * auth, cookies and counters, and a production server keeps that contract and answers the plain redirect.
  */
-async function warnOnMiddlewareRedirectLoop(
+export async function warnOnMiddlewareRedirectLoop(
   manifest: LoadedManifest,
   requestUrl: URL,
   firstTarget: string,
+  dev: boolean,
 ): Promise<void> {
-  if (checkedMiddlewareRedirectStarts.has(requestUrl.pathname)) {
+  if (!dev || checkedMiddlewareRedirectStarts.has(requestUrl.pathname)) {
     return;
   }
   checkedMiddlewareRedirectStarts.add(requestUrl.pathname);
@@ -6193,7 +6195,7 @@ async function warnOnMiddlewareRedirectLoop(
       chain.push(next.pathname);
       if (chain.indexOf(next.pathname) !== chain.length - 1) {
         console.warn(
-          `[resux] Warning: route middleware redirects in a loop: ${chain.join(" -> ")}. `
+          `[resux] Warning (development check): route middleware redirects in a loop: ${chain.join(" -> ")}. `
           + "The browser will stop with a too-many-redirects error. Change the middleware so one of these pages does not redirect back.",
         );
         return;
@@ -6213,7 +6215,7 @@ async function warnOnMiddlewareRedirectLoop(
       target = result.to;
     }
     console.warn(
-      `[resux] Warning: route middleware redirects more than ${MIDDLEWARE_REDIRECT_CHAIN_LIMIT} times in a row: ${chain.join(" -> ")} ...`,
+      `[resux] Warning (development check): route middleware redirects more than ${MIDDLEWARE_REDIRECT_CHAIN_LIMIT} times in a row: ${chain.join(" -> ")} ...`,
     );
   } catch {
     // Diagnosing a redirect must never change how the request is answered.

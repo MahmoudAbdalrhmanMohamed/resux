@@ -21,10 +21,6 @@ afterAll(async () => {
 // answers 404 without reaching it, which is what the docs now say and what this test pins: running middleware in
 // front of every typo'd URL would put arbitrary work there, and a legacy redirect belongs in route rules or server
 // middleware instead. Both halves are asserted so the test cannot pass by making middleware skip everything.
-//
-// The middleware records the paths it was consulted for rather than counting runs: the redirect-loop warning follows a
-// redirect once, to name the chain, so a redirect also consults the middleware for its target. Which paths reach it is
-// the question here, and the answer for an unmatched path is none.
 describe("a path that matches no page", () => {
   it("answers 404 without running global route middleware, and a matched path still redirects", async () => {
     const root = path.join(os.tmpdir(), `resux-unmatched-middleware-${Date.now()}`);
@@ -36,7 +32,7 @@ describe("a path that matches no page", () => {
     await writeFile(
       path.join(root, "middleware", "legacy.global.ts"),
       `export default defineResuxRouteMiddleware((to) => {
-  globalThis.__RESUX_MW_PATHS__ = [...(globalThis.__RESUX_MW_PATHS__ ?? []), to.path]
+  globalThis.__RESUX_UNMATCHED_MW_RUNS__ = (globalThis.__RESUX_UNMATCHED_MW_RUNS__ ?? 0) + 1
   if (to.path === "/legacy") {
     return { redirect: "/shop" }
   }
@@ -53,28 +49,26 @@ describe("a path that matches no page", () => {
     });
     activeServers.push(server);
 
-    const recorded = globalThis as { __RESUX_MW_PATHS__?: string[] };
-    const seen = () => recorded.__RESUX_MW_PATHS__ ?? [];
-    recorded.__RESUX_MW_PATHS__ = [];
+    const counter = globalThis as { __RESUX_UNMATCHED_MW_RUNS__?: number };
+    counter.__RESUX_UNMATCHED_MW_RUNS__ = 0;
 
     // The middleware would redirect this path if it ran, so a redirect here would be the bug.
     const unmatched = await fetch(`${server.origin}/products/giza-vase`, { redirect: "manual" });
     expect(unmatched.status).toBe(404);
     expect(await unmatched.text()).toContain("Not found");
-    expect(seen()).toEqual([]);
+    expect(counter.__RESUX_UNMATCHED_MW_RUNS__).toBe(0);
 
     // The same middleware, on a page that exists: it runs, and its redirect is honoured.
     const matchedRedirect = await fetch(`${server.origin}/legacy`, { redirect: "manual" });
     expect(matchedRedirect.status).toBe(302);
     expect(matchedRedirect.headers.get("location")).toBe("/shop");
-    expect(seen()).toContain("/legacy");
-    expect(seen()).not.toContain("/products/giza-vase");
+    expect(counter.__RESUX_UNMATCHED_MW_RUNS__).toBe(1);
 
     // And a matched path with nothing to redirect still renders through it.
     const matched = await fetch(`${server.origin}/shop`, { redirect: "manual" });
     expect(matched.status).toBe(200);
     expect(await matched.text()).toContain("<main>Shop</main>");
-    expect(seen()).toContain("/shop");
+    expect(counter.__RESUX_UNMATCHED_MW_RUNS__).toBe(2);
   }, 30_000);
 });
 

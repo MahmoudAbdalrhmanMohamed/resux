@@ -10049,6 +10049,12 @@ function nativeAttributeName(node: ElementTemplateNode, name: string): string {
   if (node.tag === "ClientEnhance" || node.tag === "ResuxClientEnhance") {
     return CLIENT_ENHANCE_ATTR_MAP[name] ?? name;
   }
+  // Vue never renders `key`: it is a vnode hint, not an attribute, and a rendered key="1" is markup nobody asked for.
+  // The compiled data keeps it (keyed matching reads it there), and the DOM carries it as data-key so a transition
+  // group, which reads data-key as a fallback, still finds it.
+  if (name === "key") {
+    return "data-key";
+  }
   return name;
 }
 

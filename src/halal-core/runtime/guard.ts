@@ -1,6 +1,8 @@
 import { classifyRuntimeContentWithAi } from "../ai/classifyRuntimeContent.js";
 import { evaluateRules } from "../rules/defaultBlockedRules.js";
 import { scanDomains } from "../scanner/scanDomains.js";
+import { withoutAssetEtags, withoutGeneratedNames } from "../scanner/scanBuiltOutput.js";
+import { blankGeneratedRuns } from "../scanner/neutralizeBlobs.js";
 import type { HalalCheckResult, HalalGuardStatus } from "../status.js";
 import {
   createRuntimeContentFingerprint,
@@ -80,6 +82,12 @@ export async function evaluateHalalRuntimeContent(
   options: HalalRuntimeGuardOptions = {},
 ): Promise<HalalRuntimeDecision> {
   const serialized = prepareRuntimeContent(content, options.maxContentCharacters);
+  // A response carries the hashes the build gave its assets - chunk names, ETag values, the build id - and their
+  // letters are not words anyone wrote. The built-output pass already blanks exactly these shapes for the same reason;
+  // without it a module hash whose letters spell a short rule term refuses a clean page. Only generated shapes are
+  // blanked, in place and at the same length, so every other byte is matched as before.
+  serialized.localText = withoutGeneratedNames(withoutAssetEtags(serialized.localText));
+  serialized.localText = blankGeneratedRuns(serialized.localText);
   const fingerprint = createRuntimeContentFingerprint(content);
   const file = `runtime:${content.kind}:${content.id || content.route || "anonymous"}`;
   const scannedResult = evaluateRules({

@@ -431,20 +431,26 @@ export function findBuildOutputAboveModule(moduleDir: string): ShippedConfigLook
     return { kind: "none" };
   }
   let dir = moduleDir;
-  for (let depth = 0; depth < 10; depth += 1) {
-    for (const buildDir of [".output", ".resux"]) {
-      const serverDir = path.join(dir, buildDir, "server");
-      if (!existsSync(serverDir)) {
-        continue;
-      }
-      const files = shippedConfigFilesIn(serverDir);
-      for (const file of files) {
-        const config = readShippedConfigFile(file);
-        if (config) {
-          return { kind: "found", file, config };
+  for (let depth = 0; depth < 12; depth += 1) {
+    // The application root is the directory that owns a `node_modules`. Only there can a build output belong to the
+    // app: a `.output` or `.resux` beside the framework's own source is the framework's, not the deployment's, and a
+    // repository that has one must not be read as a deployment.
+    if (path.basename(dir) === "node_modules") {
+      const appRoot = path.dirname(dir);
+      for (const buildDir of [".output", ".resux"]) {
+        const serverDir = path.join(appRoot, buildDir, "server");
+        if (!existsSync(serverDir)) {
+          continue;
         }
+        const files = shippedConfigFilesIn(serverDir);
+        for (const file of files) {
+          const config = readShippedConfigFile(file);
+          if (config) {
+            return { kind: "found", file, config };
+          }
+        }
+        return { kind: "unreadable", file: files[0] };
       }
-      return { kind: "unreadable", file: files[0] };
     }
     const parent = path.dirname(dir);
     if (parent === dir) {

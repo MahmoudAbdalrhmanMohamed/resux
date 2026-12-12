@@ -256,19 +256,14 @@ describe("runtime response scanning through the node server", () => {
     vi.restoreAllMocks();
   });
 
-  it("refuses a project that tries to turn runtime scanning off, and keeps scanning", async () => {
-    // The switch promised a bypass and, in a deployment, never took effect. It is now rejected at config load, so a
-    // project that sets it does not get a server that quietly scans anyway: the policy is unknown, and every response
-    // is refused as halal_config_error rather than served uninspected or scanned on defaults.
-    const root = await scaffoldApp("disabled", `export default { halalAI: { runtimeScan: false } };`);
-    const origin = await serve(root);
-
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    const response = await fetch(`${origin}/api/flagged`);
-    expect(response.status).toBe(451);
-    expect(await response.json()).toMatchObject({ error: "halal_config_error" });
-    vi.restoreAllMocks();
-  });
+  it("refuses to build a project that tries to turn runtime scanning off", async () => {
+    // The switch promised a bypass and, in a deployment, never took effect. It is rejected at config load now, which
+    // is the first thing a project that sets it meets: the build stops, naming the key and what the scan is for, so
+    // there is no server to serve a quietly unscanned response from.
+    await expect(scaffoldApp("disabled", `export default { halalAI: { runtimeScan: false } };`)).rejects.toThrow(
+      /"halalAI\.runtimeScan" cannot be set to false/,
+    );
+  }, 60_000);
 
   it("serves flagged content with a warning when the policy downgrades the category", async () => {
     const root = await scaffoldApp("warnonly", `export default { halalAI: { categories: { gambling: "warn" } } };`);

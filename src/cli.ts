@@ -87,6 +87,11 @@ import {
   runHalalVerifyReview
 } from "./halal-core/index.js";
 import {
+  findApplicationRootFromModule,
+  ownModuleDir,
+  resolveBuildDirFromShippedConfig,
+} from "./halal-core/config.js";
+import {
   getHalalResponseScanner,
   type HalalResponseBodyKind,
   type HalalResponseScanVerdict,
@@ -311,6 +316,11 @@ export interface ResuxNodeHandlerOptions {
   hooks?: any;
   /** In-process fetch (for example Nitro's localFetch) used for relative /api requests made while rendering. */
   localFetch?: (input: string, init?: RequestInit) => Promise<Response>;
+  /**
+   * The directory this framework module sits in, when it is not its own. Only tests set it, to place the module inside a
+   * deployment and prove the app root is resolved from the module instead of the working directory.
+   */
+  moduleDir?: string;
 }
 
 // `resux build` always produces production client output. A NODE_ENV of "development" (exported in a shell, CI or
@@ -328,8 +338,13 @@ export function forceProductionForBuild(command: string, env: NodeJS.ProcessEnv 
 }
 
 export function createResuxNodeHandler(options: ResuxNodeHandlerOptions = {}) {
-  const appRoot = path.resolve(options.appRoot ?? process.cwd());
-  const outDir = path.resolve(options.outDir ?? path.join(appRoot, ".resux"));
+  // A deployment's app root is where its build output is, not where the host started the process. Started from `/`, from
+  // a supervisor's directory or by an absolute path, the server still has to find the report and the policy its own
+  // build wrote; resolving from `process.cwd()` refused such a start for a report that was present.
+  const appRoot = path.resolve(
+    options.appRoot ?? findApplicationRootFromModule(options.moduleDir ?? ownModuleDir()) ?? process.cwd(),
+  );
+  const outDir = path.resolve(options.outDir ?? resolveBuildDirFromShippedConfig(appRoot));
   const buildOptions: BuildOptions = {};
 
   if (typeof options.localFetch === "function") {

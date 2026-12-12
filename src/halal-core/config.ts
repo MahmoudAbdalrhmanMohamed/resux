@@ -350,7 +350,7 @@ export function readShippedConfigFile(file: string): Record<string, any> | null 
 }
 
 /** The directory this framework module sits in, or "" when the bundle exposes no module URL. */
-function ownModuleDir(): string {
+export function ownModuleDir(): string {
   try {
     return path.dirname(fileURLToPath(import.meta.url));
   } catch {
@@ -470,6 +470,60 @@ export function findBuildOutputAboveModule(moduleDir: string): ShippedConfigLook
     dir = parent;
   }
   return { kind: "none" };
+}
+
+/**
+ * The application root a deployment belongs to, found from the module's own location rather than from the working
+ * directory. A production server started from anywhere - a supervisor, a container WORKDIR, an absolute path - has to
+ * find the report and the policy its own build wrote, and both live under the app root, not under wherever the host
+ * happened to start the process.
+ */
+export function findApplicationRootFromModule(moduleDir: string = ownModuleDir()): string | null {
+  if (!moduleDir) {
+    return null;
+  }
+  let dir = moduleDir;
+  for (let depth = 0; depth < 12; depth += 1) {
+    // The module sits inside a build output: the root is the directory that owns `.output` or `.resux`.
+    if (isBuildServerDir(dir)) {
+      return path.dirname(path.dirname(dir));
+    }
+    if (path.basename(dir) === "node_modules") {
+      const appRoot = path.dirname(dir);
+      if (existsSync(path.join(appRoot, ".output")) || existsSync(path.join(appRoot, ".resux"))) {
+        return appRoot;
+      }
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) {
+      break;
+    }
+    dir = parent;
+  }
+  return null;
+}
+
+/**
+ * The build directory a deployment's report lives in: the one its own shipped config names, and the default when it
+ * names none. Read from the artifact, so a project with a custom `buildDir` is not asked for a `.resux` it never wrote.
+ */
+export function resolveBuildDirFromShippedConfig(appRoot: string): string {
+  for (const serverDir of [path.join(appRoot, ".output", "server"), path.join(appRoot, ".resux", "server")]) {
+    if (!existsSync(serverDir)) {
+      continue;
+    }
+    for (const file of shippedConfigFilesIn(serverDir)) {
+      const config = readShippedConfigFile(file);
+      const configured = typeof config?.buildDir === "string" ? config.buildDir.trim() : "";
+      if (configured) {
+        return path.resolve(appRoot, configured);
+      }
+      if (config) {
+        break;
+      }
+    }
+  }
+  return path.join(appRoot, ".resux");
 }
 
 /** The build directories a project keeps in its own root, tried only when there is no source config to read. */

@@ -7294,32 +7294,113 @@ export function stubClientOnlyPackageImports(source: string, clientOnly: string[
   const matches = (specifier: string): boolean =>
     clientOnly.some((name) => specifier === name || specifier.startsWith(`${name}/`));
   let used = false;
-  const out = source.replace(
+  const mark = (): void => {
+    used = true;
+  };
+
+  /**
+   * The bindings an import clause asks for, as `const` lines over the stub. Every form the clause can take is handled
+   * by name: a default binding, a namespace binding, or both (`import thing, * as ns from`), which used to reach the
+   * generic branch and emit `const thing * as ns = ...`, a syntax error in the user's build.
+   */
+  const importBindings = (clause: string): string[] => {
+    const lines: string[] = [];
+    let rest = clause.trim();
+    const named = /\{([^}]*)\}/.exec(rest);
+    if (named) {
+      const names = named[1]!
+        .split(",")
+        .map((part) => part.trim())
+        .filter((part) => part && !part.startsWith("type "))
+        .map((part) => part.replace(/\s+as\s+/, ": "));
+      if (names.length) lines.push(`const { ${names.join(", ")} } = __rxClientOnlyStub();`);
+      rest = rest.replace(named[0], "");
+    }
+    for (const part of rest.split(",").map((entry) => entry.trim()).filter(Boolean)) {
+      const namespace = /^\*\s+as\s+([\w$]+)$/.exec(part);
+      if (namespace) {
+        lines.push(`const ${namespace[1]} = __rxClientOnlyStub();`);
+      } else if (/^[\w$]+$/.test(part)) {
+        lines.push(`const ${part} = __rxClientOnlyStub();`);
+      }
+    }
+    return lines;
+  };
+
+  /**
+   * A re-export keeps the module's export surface without evaluating the package: the names are bound to the stub and
+   * exported from the local binding. `export * from` names nothing, so the statement is dropped; the build warning that
+   * names the file and `useClientPackage` is what tells the author to move it.
+   */
+  const reExport = (clause: string): string => {
+    const local: string[] = [];
+    const exported: string[] = [];
+    for (const part of clause.split(",").map((entry) => entry.trim()).filter((entry) => entry && !entry.startsWith("type "))) {
+      const parsed = /^([\w$]+)(?:\s+as\s+([\w$]+))?$/.exec(part);
+      if (!parsed) continue;
+      if (parsed[1] === "default" && !parsed[2]) {
+        local.push("default: __rxClientOnlyDefault");
+        exported.push("__rxClientOnlyDefault as default");
+        continue;
+      }
+      local.push(parsed[2] ? `${parsed[1]}: ${parsed[2]}` : parsed[1]!);
+      exported.push(parsed[2] ?? parsed[1]!);
+    }
+    if (!local.length) return "";
+    return `const { ${local.join(", ")} } = __rxClientOnlyStub();\nexport { ${exported.join(", ")} };`;
+  };
+
+  // A side-effect import runs the package for its side effects; on the server there is nothing to run.
+  let out = source.replace(/^[ \t]*import\s*["']([^"']+)["'];?[ \t]*$/gm, (whole, specifier: string) => {
+    if (!matches(specifier)) return whole;
+    mark();
+    return "";
+  });
+
+  // A static import with bindings.
+  out = out.replace(
     /^[ \t]*import\s+(?!type\b)([^'";]*?)\s+from\s+["']([^"']+)["'];?[ \t]*$/gm,
     (whole, clause: string, specifier: string) => {
       if (!matches(specifier)) return whole;
-      used = true;
-      const lines: string[] = [];
-      let rest = clause.trim();
-      const named = /\{([^}]*)\}/.exec(rest);
-      if (named) {
-        const names = named[1]!
-          .split(",")
-          .map((part) => part.trim())
-          .filter((part) => part && !part.startsWith("type "))
-          .map((part) => part.replace(/\s+as\s+/, ": "));
-        if (names.length) lines.push(`const { ${names.join(", ")} } = __rxClientOnlyStub();`);
-        rest = rest.replace(named[0], "").replace(/,\s*$/, "").trim();
-      }
-      const ns = /^\*\s+as\s+([\w$]+)$/.exec(rest);
-      if (ns) {
-        lines.push(`const ${ns[1]} = __rxClientOnlyStub();`);
-      } else if (rest.replace(/,/g, "").trim()) {
-        lines.push(`const ${rest.replace(/,/g, "").trim()} = __rxClientOnlyStub();`);
-      }
-      return lines.join("\n");
+      mark();
+      return importBindings(clause).join("\n");
     },
   );
+
+  // A named re-export.
+  out = out.replace(
+    /^[ \t]*export\s*\{([^}]*)\}\s*from\s*["']([^"']+)["'];?[ \t]*$/gm,
+    (whole, clause: string, specifier: string) => {
+      if (!matches(specifier)) return whole;
+      mark();
+      return reExport(clause);
+    },
+  );
+
+  // A namespace re-export.
+  out = out.replace(
+    /^[ \t]*export\s*\*\s*as\s+([\w$]+)\s*from\s*["']([^"']+)["'];?[ \t]*$/gm,
+    (whole, name: string, specifier: string) => {
+      if (!matches(specifier)) return whole;
+      mark();
+      return `const ${name} = __rxClientOnlyStub();\nexport { ${name} };`;
+    },
+  );
+
+  // A star re-export names nothing to bind.
+  out = out.replace(/^[ \t]*export\s*\*\s*from\s*["']([^"']+)["'];?[ \t]*$/gm, (whole, specifier: string) => {
+    if (!matches(specifier)) return whole;
+    mark();
+    return "";
+  });
+
+  // A dynamic import of a clientOnly package resolves to the stub instead of loading the package on the server.
+  out = out.replace(/\bimport\s*\(\s*(["'])([^"']+)\1\s*\)/g, (whole, _quote: string, specifier: string) => {
+    if (!matches(specifier)) return whole;
+    mark();
+    return "Promise.resolve(__rxClientOnlyStub())";
+  });
+
   return used ? `${CLIENT_ONLY_SERVER_STUB}\n${out}` : out;
 }
 

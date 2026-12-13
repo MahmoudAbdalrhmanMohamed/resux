@@ -36,7 +36,7 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ### Added
 
-- build: the server logs one warning when route middlewares redirect to each other in a loop (`/a -> /b -> /a`), naming the chain. The response is unchanged; the browser still stops with its own too-many-redirects page. (#660)
+- build: `resux dev` logs one warning when route middlewares redirect to each other in a loop (`/a -> /b -> /a`), naming the chain and marking it a development check. The check follows the redirect, which runs the target page's middleware once for it, so production leaves it out: there the server answers the plain 302 with nothing in the log, and a page's middleware still runs exactly once per navigation. The redirect itself is unchanged, and the browser still stops with its own too-many-redirects page. (#660)
 - build: `resux prepare` warns when a hand-written `prerender.routes` entry matches no page, which is what `"/"` and `"/about"` do under an i18n `prefix` strategy where the pages are `/en` and `/en/about`. The list is not rewritten. (#667)
 
 ## [1.11.1] - 2026-12-12

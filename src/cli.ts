@@ -3994,10 +3994,14 @@ async function handleRequest(
     }
 
     if ("type" in rendered && rendered.type === "abort") {
-      response.writeHead(rendered.statusCode, {
-        "content-type": "text/plain; charset=utf-8",
-      });
-      response.end(rendered.message);
+      await serveErrorDocument(
+        response,
+        options,
+        manifest,
+        rendered.statusCode,
+        rendered.message,
+        normalizeRequestHeaders(request.headers),
+      );
       return;
     }
 
@@ -6421,7 +6425,7 @@ function normalizeMiddlewareResult(
   }
 
   if (result === false) {
-    return { type: "abort", statusCode: 403, message: "Navigation aborted" };
+    return { type: "abort", statusCode: 403, message: "Forbidden" };
   }
 
   if (typeof result === "string") {
@@ -6468,7 +6472,7 @@ function normalizeMiddlewareResult(
     const abort = result as { type: "abort"; message?: string; statusCode?: number };
     return {
       type: "abort",
-      message: abort.message ?? "Navigation aborted",
+      message: abort.message ?? resolveErrorStatusMessage(abort.statusCode ?? 403),
       statusCode: abort.statusCode ?? 403,
     };
   }

@@ -46,7 +46,7 @@ describe("built-output hit locations", () => {
     const located = printBuiltOutputHitLocations(root, { matchedFiles: [file], matchedSnippets: [WORD] }, log);
 
     const text = lines.join("\n");
-    expect(located).toEqual({ located: 2, generatedOnly: true });
+    expect(located).toEqual({ located: 2, generatedOnly: true, unlocated: 0 });
     expect(text).toContain("generated name");
     expect(text).toContain("not written text");
     // The name is shown masked, so the report says where to look without repeating the letters.
@@ -62,7 +62,7 @@ describe("built-output hit locations", () => {
     const located = printBuiltOutputHitLocations(root, { matchedFiles: [file], matchedSnippets: [WORD] }, log);
 
     const text = lines.join("\n");
-    expect(located).toEqual({ located: 1, generatedOnly: false });
+    expect(located).toEqual({ located: 1, generatedOnly: false, unlocated: 0 });
     expect(text).toContain("in written text");
     expect(text).not.toContain("generated name");
   });
@@ -73,7 +73,7 @@ describe("built-output hit locations", () => {
     const { lines, log } = collect();
     const located = printBuiltOutputHitLocations(root, { matchedFiles: [file], matchedSnippets: [WORD] }, log);
 
-    expect(located).toEqual({ located: 0, generatedOnly: true });
+    expect(located).toEqual({ located: 0, generatedOnly: true, unlocated: 1 });
     expect(lines.join("\n")).toContain("no offset in the raw file");
   });
 });

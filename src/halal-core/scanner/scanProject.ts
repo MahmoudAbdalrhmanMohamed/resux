@@ -85,11 +85,17 @@ export function scanProject(appRoot: string, options: ScanProjectOptions = {}) {
   if (configuredBuildDir) {
     ignored.add(configuredBuildDir);
   }
-  // The Nitro output is a second build directory, and the source scan is what reads it when it is not excluded. Only the
-  // directory the project's own Nitro config names is excluded: a rule that skipped any top-level directory whose subtree
-  // holds a build-shaped path also skipped hand-written code, because `app/server/index.mjs` and `api/server/index.mjs`
-  // look exactly like a bundle from the outside. Reading a build directory it was not told about is a false positive;
-  // not reading the project's own source is a fail-open, and that is the worse failure of the two.
+  // The Nitro output is a second build directory, and the source scan is what reads it when it is not excluded. Its name
+  // comes from the project's own Nitro config.
+  //
+  // Only a build directory something declares is excluded: the default names, the resux build directory the caller
+  // resolved, and the Nitro build directory the project configured. An earlier version also excluded any top-level
+  // directory that had the shape of a build output - `server/index.mjs`, `server/chunks`, `prerender/index.mjs`,
+  // `public/__resux` - and that skipped hand-written code: `app/server/index.mjs`, `api/server/index.mjs`,
+  // `functions/prerender/index.mjs` and `src/server/chunks/x.mjs` stopped being scanned at all, which is a fail-open in a
+  // scanner whose whole promise is that it cannot be got past. A directory nobody configured is scanned, and if the build
+  // wrote a bundle into it the project gets a review requirement naming the file: a false positive that stops a build is
+  // the safe failure here, and it is the one this pass chooses.
   const nitroBuildDir = normalizeConfiguredBuildDir(readNitroBuildDir(appRoot) ?? undefined);
   if (nitroBuildDir) {
     ignored.add(nitroBuildDir);

@@ -58,6 +58,9 @@ describe("the policy a build folded in reaches the Nitro output", () => {
     roots.push(root);
     await mkdir(path.join(root, ".build-out", "server"), { recursive: true });
     await writeFile(path.join(root, ".build-out", "server", "config.mjs"), FOLDED, "utf8");
+    // A build output always carries its bundle; the scan reads a directory as a build output only when it carries what a
+    // build writes, so a bare config file beside nothing is not enough to identify one.
+    await writeFile(path.join(root, ".build-out", "server", "index.mjs"), "// bundle\n", "utf8");
     const moduleDir = path.join(root, ".build-out", "server", "node_modules", "resuxjs", "dist", "halal-core");
 
     const policy = await loadProjectPolicy(root, { moduleDir });

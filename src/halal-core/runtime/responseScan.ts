@@ -71,6 +71,19 @@ const DEFAULT_MAX_CONTENT_CHARACTERS = 500_000;
  * anything. When that is the only finding, the refusal says the body was too large to inspect; when a rule matched as
  * well, the content is what the message names, because something really was found.
  */
+/** Attaches why a refusal happened, on the path that decided it and on the path that read it back from the cache. */
+function withRefusal(
+  verdict: HalalResponseScanVerdict,
+  decision: HalalRuntimeDecision,
+  characters: number,
+  limit: number,
+): HalalResponseScanVerdict {
+  if (verdict.outcome === "refuse") {
+    verdict.refusal = refusalFor(decision, characters, limit);
+  }
+  return verdict;
+}
+
 function refusalFor(decision: HalalRuntimeDecision, characters: number, limit: number): HalalRefusal {
   if (decision.status !== "blocked" && decision.categories.includes("runtime_content_truncated")) {
     return { reason: "content_too_large", limit, characters };
@@ -202,7 +215,10 @@ export function createHalalResponseScanner(
       const key = createHash("sha256").update(input.body).digest("hex");
       const cachedDecision = readCache(key);
       if (cachedDecision) {
-        return verdictFor(cachedDecision, true, Date.now() - started);
+        // A cached verdict is the same refusal as the one that produced it, so it needs the same reason on it: the
+        // cache is keyed by body hash, so every repeat of an oversized body lands here, and a verdict that lost its
+        // reason on the way through the cache would answer the second request with the message this fix replaced.
+        return withRefusal(verdictFor(cachedDecision, true, Date.now() - started), cachedDecision, input.body.length, maxContentCharacters);
       }
 
       const decision = await evaluateHalalRuntimeContent(
@@ -219,10 +235,7 @@ export function createHalalResponseScanner(
       );
       writeCache(key, decision);
 
-      const verdict = verdictFor(decision, false, Date.now() - started);
-      if (verdict.outcome === "refuse") {
-        verdict.refusal = refusalFor(decision, input.body.length, maxContentCharacters);
-      }
+      const verdict = withRefusal(verdictFor(decision, false, Date.now() - started), decision, input.body.length, maxContentCharacters);
       if (verdict.outcome !== "allow") {
         log(
           `[resux-halal] runtime response scan ${verdict.outcome === "refuse" ? "withheld" : "allowed with warning"} ` +

@@ -3917,6 +3917,18 @@ async function handleRequest(
       return;
     }
 
+    // A write to a page is 405, but a write to an unknown path still falls through to 404.
+    const pageMethod = (request.method ?? "GET").toUpperCase();
+    if (!["GET", "HEAD", "OPTIONS"].includes(pageMethod) && manifest.matchRoute(requestUrl.pathname)) {
+      response.writeHead(405, {
+        "content-type": "text/plain; charset=utf-8",
+        allow: "GET, HEAD, OPTIONS",
+        "cache-control": "no-store",
+      });
+      response.end("Method Not Allowed");
+      return;
+    }
+
     const rendered = await renderRoute(
       requestUrl,
       options,

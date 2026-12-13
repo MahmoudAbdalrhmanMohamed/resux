@@ -344,7 +344,9 @@ export function createResuxNodeHandler(options: ResuxNodeHandlerOptions = {}) {
   const appRoot = path.resolve(
     options.appRoot ?? findApplicationRootFromModule(options.moduleDir ?? ownModuleDir()) ?? process.cwd(),
   );
-  const outDir = path.resolve(options.outDir ?? resolveBuildDirFromShippedConfig(appRoot));
+  const outDir = path.resolve(
+    options.outDir ?? resolveBuildDirFromShippedConfig(appRoot, options.moduleDir ?? ownModuleDir()),
+  );
   const buildOptions: BuildOptions = {};
 
   if (typeof options.localFetch === "function") {

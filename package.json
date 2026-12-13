@@ -200,7 +200,7 @@
     "test:site-types": "node scripts/test-site-types.mjs",
     "test:browser": "node scripts/run-browser-checks.mjs",
     "test:browser:components": "node scripts/test-browser-components.mjs",
-    "test:browser:mutations": "node scripts/test-browser-mutations.mjs",
+    "test:browser:mutations": "node scripts/run-browser-checks.mjs --chain mutations",
     "test:public-range": "node scripts/test-public-asset-range.mjs",
     "bench": "node scripts/benchmark.mjs",
     "test:build": "npm run build",

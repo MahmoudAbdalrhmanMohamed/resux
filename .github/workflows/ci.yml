@@ -18,6 +18,38 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The sequence no unit test held: build an app that installs the packed framework, with its own build directory, then
+  # start it the way a host starts it and ask for bodies on both sides of the project's own scan limit. Three separate
+  # fixes were green on their own and the interaction still shipped a server that answered 451 on everything, so this
+  # runs the whole thing and asserts behaviour rather than exit codes.
+  halal-builddir-e2e:
+    name: Halal buildDir end to end
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Build the framework
+        run: npm run build
+
+      - name: Build, start and scan a project with its own build directory
+        run: node scripts/halal-builddir-e2e.mjs
+
   checks:
     name: Production Quality Gates
     runs-on: ubuntu-24.04

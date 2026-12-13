@@ -28,6 +28,7 @@ const CHECKS = [
   "scripts/test-import-cache-busting.mjs",
   "scripts/test-nitro-event-contract.mjs",
   "scripts/test-browser-starter-overflow.mjs",
+  "scripts/test-navigation-during-handler.mjs",
 ];
 
 // A second chain shares this reporting: the mutation proof (scripts/test-browser-mutations.mjs) is one long script that
@@ -49,7 +50,7 @@ if (!chain) {
 }
 
 // The override exists so the reporting itself can be exercised on two scripts instead
-// of fourteen, and so a developer can rerun the one that failed.
+// of sixteen, and so a developer can rerun the one that failed.
 const selected = process.env.RESUX_BROWSER_CHECKS
   ? process.env.RESUX_BROWSER_CHECKS.split(",").map((entry) => entry.trim()).filter(Boolean)
   : chain.scripts;

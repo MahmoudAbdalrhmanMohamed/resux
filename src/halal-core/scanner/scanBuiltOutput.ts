@@ -5,6 +5,7 @@ import { scanContentFiles, type ScanResult } from "./scanContent.js";
 import type { DynamicConstructFinding } from "./dynamicConstructs.js";
 import type { ResuxHalalPolicy } from "../config.js";
 import { withoutFrameworkOwnLiterals } from "./frameworkOwnLines.js";
+import { isFrameworkGeneratedAsset } from "./frameworkAssets.js";
 
 // Categories whose default action is "block" in source scans. Built output bundles
 // library code the project does not control, and minified bundles can contain
@@ -76,12 +77,9 @@ export function withoutGeneratedNames(text: string): string {
   return out;
 }
 
-// What the framework itself emits into the public folder: the hashed client runtime entry and its chunks. Everything
-// else under `__resux/` is the project's - module plugin files, island CSS - and is scanned as app code.
-const FRAMEWORK_GENERATED_ASSET = /(^|\/)public\/__resux\/(runtime-client-[^/]*\.mjs|runtime\/)/;
-
-export function isFrameworkGeneratedAsset(relativePath: string): boolean {
-  return FRAMEWORK_GENERATED_ASSET.test(relativePath.replace(/\\/g, "/"));
+/** Drops findings the framework's own generated files produced: they are not app code, and no review can answer them. */
+export function withoutFrameworkGeneratedFindings<T extends { file: string }>(findings: readonly T[]): T[] {
+  return findings.filter((finding) => !isFrameworkGeneratedAsset(finding.file));
 }
 
 export interface BuiltOutputScan {
@@ -176,7 +174,7 @@ export function scanBuiltOutputParts(appRoot: string, outDir?: string): BuiltOut
   // answered by a review of the project's content, and the user has no way to fix it. The keyword rules already leave
   // out the framework's own literals; the construct analyzer has to leave out its files, or every app ships a review
   // requirement nobody can satisfy.
-  const appFindings = analyzerFindings.filter((finding) => !isFrameworkGeneratedAsset(finding.file));
+  const appFindings = withoutFrameworkGeneratedFindings(analyzerFindings);
   return { appTexts: all, dependencyTexts, analyzerFindings: appFindings };
 }
 

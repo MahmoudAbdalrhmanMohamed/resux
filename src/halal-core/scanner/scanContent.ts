@@ -269,6 +269,7 @@ function scanEntry(realDirectory: string, file: string, context: ScanContext): v
     return;
   }
 
+
   if (isAllowedDataFile(fullPath, relativePath, stats.size, context.allowEntries, context.allowOutcome)) {
     return;
   }

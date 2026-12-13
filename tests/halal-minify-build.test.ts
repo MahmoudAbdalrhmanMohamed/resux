@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -24,8 +24,13 @@ async function minifiedProject(): Promise<string> {
   return root;
 }
 
-describe("a build that would deploy without the halal policy", () => {
-  it("refuses a minify: true build whose deployment copy has no config chunk", async () => {
+describe("a minified build and the policy it deploys", () => {
+  // This case used to assert that a `minify: true` build FAILED: Nitro drops the raw config chunk when it minifies, the
+  // deployment had no copy of the policy, and the guard stopped the build rather than shipping a site that would refuse
+  // every request. That expectation is now wrong, and deliberately: the build writes its compiled config into
+  // .output/server/config.mjs, beside the bundle, and the guard and the runtime both read that copy first. So a minified
+  // build ships the policy it was built with, and refusing it would be refusing an artifact that works.
+  it("ships the policy beside the bundle when Nitro drops the raw config chunk", async () => {
     const root = await minifiedProject();
     try {
       const run = spawnSync(process.execPath, [cliEntry, "build"], {
@@ -41,10 +46,13 @@ describe("a build that would deploy without the halal policy", () => {
       expect(existsSync(path.join(rawChunks, "main.mjs"))).toBe(true);
       expect(existsSync(path.join(rawChunks, "config.mjs"))).toBe(false);
 
-      expect(run.status).toBe(1);
-      expect(output).toContain("Built-output guard failed");
-      expect(output).toContain(path.join(rawChunks, "config.mjs"));
-      expect(output).toContain(path.join(root, "resux.halal.config.ts"));
+      expect(run.status, output).toBe(0);
+      // The copy the deployment reads is there, and it carries the policy the project declared.
+      const deployed = path.join(root, ".output", "server", "config.mjs");
+      expect(existsSync(deployed)).toBe(true);
+      const shipped = await readFile(deployed, "utf8");
+      expect(shipped).toContain('"projectType": "portfolio"');
+      expect(shipped).toContain('"gambling": "block"');
     } finally {
       await rm(root, { recursive: true, force: true });
     }

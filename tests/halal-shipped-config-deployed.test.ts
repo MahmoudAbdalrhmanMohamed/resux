@@ -46,8 +46,10 @@ describe("a deployment's policy comes from its own build and nothing else", () =
   it("refuses when the compiled config is missing, naming the file", async () => {
     const dir = await root();
     await mkdir(path.join(dir, ".output", "server"), { recursive: true });
+    // The build's own compiled config comes first now that the build writes it beside the Nitro output, so that is the
+    // file a missing policy is reported against. Nitro's raw chunk is still read when it is the only copy there is.
     await expect(loadProjectPolicy(dir, { moduleDir: outputModuleDir(dir) })).rejects.toThrow(
-      path.join(dir, ".output", "server", "chunks", "raw", "config.mjs"),
+      path.join(dir, ".output", "server", "config.mjs"),
     );
   });
 

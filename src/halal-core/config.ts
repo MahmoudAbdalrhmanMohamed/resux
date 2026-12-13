@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -363,17 +363,30 @@ export function ownModuleDir(): string {
  * source tree does not, which is how the two cases are told apart without trusting the working directory.
  */
 function isBuildServerDir(dir: string): boolean {
-  const parent = path.basename(path.dirname(dir));
-  return path.basename(dir) === "server" && (parent === ".output" || parent === ".resux");
+  if (path.basename(dir) !== "server") {
+    return false;
+  }
+  const buildRoot = path.dirname(dir);
+  const parent = path.basename(buildRoot);
+  if (parent === ".output" || parent === ".resux") {
+    return true;
+  }
+  // A project that sets its own build directory gets `<buildDir>/server`, and the name is the project's. The shape is
+  // what makes it a build server directory: a compiled config, a bundle, or the report the build wrote beside it.
+  return existsSync(path.join(dir, "config.mjs"))
+    || existsSync(path.join(dir, SHIPPED_CONFIG_RELATIVE))
+    || existsSync(path.join(dir, "index.mjs"))
+    || existsSync(path.join(dir, "chunks"))
+    || existsSync(path.join(buildRoot, "halal-report.json"));
 }
 
 /** The compiled config files a build server directory holds, in the order they are tried. */
 function shippedConfigFilesIn(serverDir: string): string[] {
-  // A Nitro output bundles the config as a raw chunk; the compile directory keeps the same module as plain source.
-  if (path.basename(path.dirname(serverDir)) === ".resux") {
-    return [path.join(serverDir, "config.mjs"), path.join(serverDir, SHIPPED_CONFIG_RELATIVE)];
-  }
-  return [path.join(serverDir, SHIPPED_CONFIG_RELATIVE), path.join(serverDir, "config.mjs")];
+  // The build's own copy comes first, in every output directory. That copy is the one with the policy folded in from
+  // `resux.halal.config.ts`; Nitro's raw chunk is the project's config module as Nitro bundled it, and it never carries
+  // that folded policy. Reading the raw chunk first is how a documented setting such as
+  // `halalAI.runtimeScanMaxCharacters` did nothing in a server started from `.output`.
+  return [path.join(serverDir, "config.mjs"), path.join(serverDir, SHIPPED_CONFIG_RELATIVE)];
 }
 
 /**
@@ -419,6 +432,77 @@ export function findShippedConfigFromModule(
 }
 
 /**
+ * Writes the policy a build folded into `<buildDir>/server/config.mjs` beside the Nitro output as well.
+ *
+ * The build folds the policy from `resux.halal.config.ts` into its own compiled config, but Nitro bundles a copy of the
+ * project's config module into `.output/server/chunks/raw/config.mjs`, and that copy is made from the project's file, so
+ * it never carries the folded policy. A server started from `.output` read that copy and enforced the defaults: a
+ * project that set `halalAI.runtimeScanMaxCharacters` still refused bodies at 500,000 characters. Writing the same
+ * compiled config beside the Nitro output leaves the artifact with one policy, in both places, so whichever copy a
+ * deployment reads says the same thing.
+ */
+export function mirrorFoldedPolicyIntoBuiltOutput(appRoot: string, outDir: string): string | null {
+  const source = path.join(outDir, "server", "config.mjs");
+  if (!existsSync(source)) {
+    return null;
+  }
+  // Every build output this build produced gets the same compiled config: the Nitro output when there is one, and the
+  // configured build directory when the bundle itself was written there. Writing only into `.output` left a project with
+  // `buildDir: ".build-out"` and no `.output` with nothing mirrored at all, so the server it started read the defaults.
+  const sourceDir = path.resolve(path.dirname(source));
+  const targets = candidateBuildDirs(appRoot)
+    .map((buildDir) => path.resolve(path.join(appRoot, buildDir, "server")))
+    .filter((serverDir) => existsSync(serverDir) && serverDir !== sourceDir);
+  if (targets.length === 0) {
+    return null;
+  }
+  let first: string | null = null;
+  for (const serverDir of targets) {
+    const target = path.join(serverDir, "config.mjs");
+    try {
+      writeFileSync(target, readFileSync(source, "utf8"));
+      first = first ?? target;
+    } catch (error) {
+      // Two policies that disagree are the defect this exists to prevent, and a deployment would enforce whichever copy
+      // it found. A build that cannot write this is a build that must not ship.
+      throw new Error(
+        `[resux-halal-core] The build could not write the compiled policy into the build output at ${target} (${error instanceof Error ? error.message : String(error)}). A deployment reads its policy from that copy, so this build must not ship.`,
+      );
+    }
+  }
+  return first;
+}
+
+/** Every directory under the app root that could be a build output, default names first. */
+function candidateBuildDirs(appRoot: string): string[] {
+  const found: string[] = [];
+  for (const name of [".output", ".resux"]) {
+    if (existsSync(path.join(appRoot, name, "server"))) {
+      found.push(name);
+    }
+  }
+  const configured = readProjectBuildDir(appRoot);
+  if (configured && !found.includes(configured) && existsSync(path.join(appRoot, configured, "server"))) {
+    found.push(configured);
+  }
+  let entries: { name: string; isDirectory: () => boolean }[] = [];
+  try {
+    entries = readdirSync(appRoot, { withFileTypes: true });
+  } catch {
+    entries = [];
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory() || found.includes(entry.name) || entry.name === "node_modules") {
+      continue;
+    }
+    if (isBuildServerDir(path.join(appRoot, entry.name, "server"))) {
+      found.push(entry.name);
+    }
+  }
+  return found;
+}
+
+/**
  * The build output that sits above this module, if any. A deployment installs the framework under its own
  * `node_modules`, so the module is not *inside* the build output and `findShippedConfigFromModule` finds nothing; the
  * output is one of the directories above it. Without this, the policy a deployment enforces depended on the directory
@@ -437,7 +521,11 @@ export function findBuildOutputAboveModule(moduleDir: string): ShippedConfigLook
     // repository that has one must not be read as a deployment.
     if (path.basename(dir) === "node_modules") {
       const appRoot = path.dirname(dir);
-      for (const buildDir of [".output", ".resux"]) {
+      // The default names, then the directory the project's own config names, then any child that has the shape of a
+      // build output. A project that builds into `.build-out` keeps its policy there, and reading only the default names
+      // found nothing and fell back to the framework defaults - silently scanning with weaker settings than the project
+      // asked for, which is worse than refusing.
+      for (const buildDir of candidateBuildDirs(appRoot)) {
         const serverDir = path.join(appRoot, buildDir, "server");
         if (!existsSync(serverDir)) {
           continue;

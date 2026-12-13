@@ -23,6 +23,7 @@ export default defineResuxRouteMiddleware((to) => {
   if (to.path === "/loop") return navigateTo("loop#section");
   if (to.path === "/query" && !to.query.ready) return navigateTo("?ready=1");
   if (to.path === "/away") return navigateTo("/plain");
+  if (to.path === "/plain" && to.query.origin) return navigateTo("https://other.example/plain?origin=1");
 });
 `);
   await buildProject(root);
@@ -58,7 +59,7 @@ it("rejects a self-redirect for documents and route payloads without serving the
 });
 
 it("still honors redirects to a different query or page", async () => {
-  for (const [from, to] of [["/query", "?ready=1"], ["/away", "/plain"]]) {
+  for (const [from, to] of [["/query", "?ready=1"], ["/away", "/plain"], ["/plain?origin=1", "https://other.example/plain?origin=1"]]) {
     const response = await fetch(`${origin}${from}`, { redirect: "manual" });
     expect(response.status).toBe(302);
     expect(response.headers.get("location")).toBe(to);

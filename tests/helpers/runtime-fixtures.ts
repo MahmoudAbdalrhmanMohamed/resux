@@ -261,18 +261,24 @@ export function managedTeleportCommentRecords(root: Node): ManagedTeleportCommen
  */
 export const SCOPE_CLICK_WAIT_MS = 5000;
 
-const WAIT_ATTEMPTS = 150;
 const WAIT_INTERVAL_MS = 10;
-const WAIT_TIMEOUT_MS = WAIT_ATTEMPTS * WAIT_INTERVAL_MS;
+
+/**
+ * The budget every wait in this file runs on, and the same 5000 ms `waitForCondition` already defaults to. The old value
+ * was 1500 ms - 150 attempts at 10 ms - and it is spent on a first render plus a dynamic module import, both of which a
+ * windows-latest runner pays more for: the client resume loader read "0" instead of "1" there and passed on every other
+ * job. A longer wait is not a looser one: a scope that never mounts still fails, five seconds later.
+ */
+export const WAIT_BUDGET_MS = 5000;
 
 export async function waitForText(
   window: Window,
   expected: string,
   label = "[data-rx-text='s0:b0']",
-  timeoutMs = WAIT_TIMEOUT_MS,
+  timeoutMs = WAIT_BUDGET_MS,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
-  for (let attempt = 0; attempt < WAIT_ATTEMPTS && Date.now() < deadline; attempt++) {
+  for (let attempt = 0; Date.now() < deadline; attempt += 1) {
     if (window.document.querySelector("[data-rx-text='s0:b0']")?.textContent === expected) {
       return;
     }
@@ -289,8 +295,10 @@ export async function waitForHtml(
   window: Window,
   expected: string,
   label = "the page body",
+  timeoutMs = WAIT_BUDGET_MS,
 ): Promise<void> {
-  for (let attempt = 0; attempt < WAIT_ATTEMPTS; attempt++) {
+  const deadline = Date.now() + timeoutMs;
+  for (let attempt = 0; Date.now() < deadline; attempt += 1) {
     if (window.document.body.innerHTML.includes(expected)) {
       return;
     }
@@ -298,19 +306,23 @@ export async function waitForHtml(
   }
   const html = window.document.body.innerHTML;
   throw new Error(
-    `waitForHtml timed out after ${WAIT_TIMEOUT_MS}ms waiting for ${label} to contain ${JSON.stringify(expected)}; `
+    `waitForHtml timed out after ${timeoutMs}ms waiting for ${label} to contain ${JSON.stringify(expected)}; `
     + `the body was ${html.length} characters and did not.`,
   );
 }
 
-export async function waitForSignal(label = "globalThis.__RESUX_TEST_SIGNAL__"): Promise<void> {
-  for (let attempt = 0; attempt < WAIT_ATTEMPTS; attempt++) {
+export async function waitForSignal(
+  label = "globalThis.__RESUX_TEST_SIGNAL__",
+  timeoutMs = WAIT_BUDGET_MS,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (let attempt = 0; Date.now() < deadline; attempt += 1) {
     if ((globalThis as any).__RESUX_TEST_SIGNAL__) {
       return;
     }
     await new Promise((resolve) => setTimeout(resolve, WAIT_INTERVAL_MS));
   }
-  throw new Error(`waitForSignal timed out after ${WAIT_TIMEOUT_MS}ms waiting for ${label} to be set.`);
+  throw new Error(`waitForSignal timed out after ${timeoutMs}ms waiting for ${label} to be set.`);
 }
 
 export async function waitForCondition(

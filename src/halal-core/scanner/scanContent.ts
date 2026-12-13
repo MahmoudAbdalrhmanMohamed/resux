@@ -12,7 +12,6 @@ import path from "node:path";
 import { neutralizeBlobs } from "./neutralizeBlobs.js";
 import { foldDerivedStrings } from "./foldConstants.js";
 import { findDynamicConstructs, type DynamicConstructFinding } from "./dynamicConstructs.js";
-import { isFrameworkGeneratedAsset } from "./frameworkAssets.js";
 import { isAllowedDataFile, type DataAllowEntry, type DataAllowOutcome } from "./dataAllowlist.js";
 import { compareCodeUnits } from "../../core/text.js";
 
@@ -270,12 +269,6 @@ function scanEntry(realDirectory: string, file: string, context: ScanContext): v
     return;
   }
 
-  // The framework's own generated client runtime, wherever a build left it in the project's public folder. Its joined
-  // arrays are framework code: the construct analyzer flagged them as a review requirement the project cannot answer,
-  // which refused a clean build of a fresh app. Nothing the project wrote is skipped by this.
-  if (isFrameworkGeneratedAsset(relativePath)) {
-    return;
-  }
 
   if (isAllowedDataFile(fullPath, relativePath, stats.size, context.allowEntries, context.allowOutcome)) {
     return;

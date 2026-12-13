@@ -9,6 +9,7 @@ import { scanEnvNames } from "./scanEnvNames.js";
 import { scanDependencies, scanDependencyMetadata } from "./scanDependencies.js";
 import { scanTranslations } from "./scanTranslations.js";
 import { scanContentFiles } from "./scanContent.js";
+import { isFrameworkGeneratedAsset } from "./frameworkAssets.js";
 import type { DynamicConstructFinding } from "./dynamicConstructs.js";
 import { scanDomains } from "./scanDomains.js";
 import { DATA_ALLOWLIST_FILE, loadDataAllowlist, type DataAllowOutcome } from "./dataAllowlist.js";
@@ -84,7 +85,19 @@ export function scanProject(appRoot: string, options: ScanProjectOptions = {}) {
   const allowedData: DataAllowOutcome = { applied: [], rejected: [...allowlist.rejected] };
   // A valid allowlist file is owner metadata, shown in the report. Its own path and
   // reason text must not be keyword input, or a path like assets/casino.json would block the project.
-  const contentTexts = scanContentFiles(appRoot, appRoot, ignored, allowlist.entries, allowedData, dynamicFindings)
+  // The framework's own generated client runtime is not project text. A build that writes it into a directory the scan
+  // reads - a custom build directory, or the project's own public folder - used to have its joined arrays reported as a
+  // review requirement the developer could not answer. The built-output pass keeps its own exemption, so its labels and
+  // its scan are unchanged.
+  const contentTexts = scanContentFiles(
+    appRoot,
+    appRoot,
+    ignored,
+    allowlist.entries,
+    allowedData,
+    dynamicFindings,
+    (text, relativePath) => (isFrameworkGeneratedAsset(relativePath) ? null : text),
+  )
     .filter((item) => !(allowlist.valid && item.file === DATA_ALLOWLIST_FILE));
   for (const entry of allowlist.entries.values()) {
     if (!allowedData.applied.some((a) => a.path === entry.path) && !allowedData.rejected.some((r) => r.path === entry.path)) {

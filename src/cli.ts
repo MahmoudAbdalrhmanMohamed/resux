@@ -199,6 +199,7 @@ interface RenderAbort {
   type: "abort";
   message: string;
   statusCode: number;
+  middlewareSelfRedirect?: true;
 }
 
 interface RouteRule {
@@ -3980,6 +3981,18 @@ async function handleRequest(
       return;
     }
 
+    if ("type" in rendered && rendered.type === "abort" && rendered.middlewareSelfRedirect) {
+      await serveErrorDocument(
+        response,
+        options,
+        manifest,
+        rendered.statusCode,
+        rendered.message,
+        normalizeRequestHeaders(request.headers),
+      );
+      return;
+    }
+
     if ("type" in rendered && rendered.type === "abort") {
       response.writeHead(rendered.statusCode, {
         "content-type": "text/plain; charset=utf-8",
@@ -4431,6 +4444,7 @@ async function serveRoutePayload(
   if ("type" in rendered && rendered.type === "abort") {
     response.writeHead(rendered.statusCode, {
       "content-type": "application/json; charset=utf-8",
+      ...(rendered.middlewareSelfRedirect ? { "cache-control": "no-store" } : {}),
     });
     response.end(JSON.stringify({ error: rendered.message }));
     return;
@@ -6217,6 +6231,11 @@ async function renderRoute(
 
   if (middlewareResult) {
     if (middlewareResult.type === "redirect") {
+      if (redirectRepeatsRequest(requestUrl, middlewareResult.to)) {
+        const message = "Route middleware redirected to the same URL. Change the middleware redirect target.";
+        console.warn(`[resux] ${message} Path: ${requestUrl.pathname}`);
+        return { type: "abort", statusCode: 508, message, middlewareSelfRedirect: true };
+      }
       await warnOnMiddlewareRedirectLoop(manifest, requestUrl, middlewareResult.to, options.dev);
     }
     return middlewareResult;
@@ -6252,6 +6271,16 @@ function resolveManifestPlugins(manifest: LoadedManifest): ResuxPlugin[] {
 }
 
 const MIDDLEWARE_REDIRECT_CHAIN_LIMIT = 10;
+function redirectRepeatsRequest(requestUrl: URL, target: string): boolean {
+  try {
+    const next = new URL(target, requestUrl);
+    // Fragments never reach the server; query changes can make the next request succeed.
+    return next.origin === requestUrl.origin && next.pathname === requestUrl.pathname && next.search === requestUrl.search;
+  } catch {
+    return false;
+  }
+}
+
 const checkedMiddlewareRedirectStarts = new Set<string>();
 
 /**

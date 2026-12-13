@@ -1,0 +1,168 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { applyDeploymentPostBuild } from "../src/deploy/index.js";
+import type { ResuxResolvedDeployTarget } from "../src/deploy/types.js";
+
+// #670 taught the deploy helpers to read the configured buildDir, but every test called those helpers directly, so a
+// provider that stopped passing context.outDir would still have passed: the build succeeds, the deploy then copies
+// from the default .resux or finds nothing, and the failure lands on the host. These tests drive each provider's
+// postBuild through the same entry point the build calls.
+//
+// The fixture keeps a decoy in .resux with different content, so the assertion is about which directory was read, not
+// just that something arrived: a provider that ignores outDir copies the decoy and fails here.
+
+const CUSTOM_DIR = ".build-out";
+const FROM_BUILD_DIR = 'export const from = "build-out";\n';
+const FROM_DECOY = 'export const from = "resux-default";\n';
+
+const roots: string[] = [];
+afterEach(async () => {
+  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
+});
+
+async function writeTree(appRoot: string, dir: string, files: Record<string, string>): Promise<void> {
+  for (const [name, content] of Object.entries(files)) {
+    const file = path.join(appRoot, dir, name);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, content, "utf8");
+  }
+}
+
+async function scaffoldFramework(root: string): Promise<void> {
+  const frameworkRoot = path.join(root, "node_modules", "resuxjs");
+  await mkdir(path.join(frameworkRoot, "dist"), { recursive: true });
+  await writeFile(
+    path.join(frameworkRoot, "package.json"),
+    JSON.stringify({
+      name: "resuxjs",
+      version: "1.0.0",
+      type: "module",
+      main: "./dist/index.js",
+      exports: {
+        ".": "./dist/index.js",
+        "./node": "./dist/node.js",
+        "./package.json": "./package.json",
+      },
+    }, null, 2),
+    "utf8",
+  );
+  await writeFile(path.join(frameworkRoot, "dist", "index.js"), "export const runtime = true;\n", "utf8");
+  await writeFile(path.join(frameworkRoot, "dist", "node.js"), "export const nodeRuntime = true;\n", "utf8");
+
+  const sharpRoot = path.join(root, "node_modules", "sharp");
+  await mkdir(sharpRoot, { recursive: true });
+  await writeFile(
+    path.join(sharpRoot, "package.json"),
+    JSON.stringify({ name: "sharp", version: "1.0.0", type: "module", exports: "./index.js" }, null, 2),
+    "utf8",
+  );
+  await writeFile(path.join(sharpRoot, "index.js"), "export default function sharp() {}\n", "utf8");
+}
+
+interface Fixture {
+  appRoot: string;
+  outDir: string;
+}
+
+/** A project whose build wrote to CUSTOM_DIR, with a stale copy of the same files in the default .resux. */
+async function fixture(prefix: string, withReport = false): Promise<Fixture> {
+  const appRoot = await mkdtemp(path.join(os.tmpdir(), `resux-deploy-${prefix}-`));
+  roots.push(appRoot);
+  await writeFile(
+    path.join(appRoot, "package.json"),
+    JSON.stringify({ name: `resux-deploy-${prefix}`, private: true }, null, 2),
+    "utf8",
+  );
+
+  await writeTree(appRoot, path.join(CUSTOM_DIR, "client"), { "runtime-client.mjs": FROM_BUILD_DIR });
+  await writeTree(appRoot, path.join(CUSTOM_DIR, "server"), {
+    "config.mjs": FROM_BUILD_DIR,
+    "manifest.mjs": FROM_BUILD_DIR,
+  });
+  if (withReport) {
+    await writeTree(appRoot, CUSTOM_DIR, { "halal-report.json": JSON.stringify({ status: "pass", signature: "hmac-sha256:test" }) });
+  }
+
+  await writeTree(appRoot, path.join(".resux", "client"), { "runtime-client.mjs": FROM_DECOY });
+  await writeTree(appRoot, path.join(".resux", "server"), { "config.mjs": FROM_DECOY });
+  if (withReport) {
+    await writeTree(appRoot, ".resux", { "halal-report.json": JSON.stringify({ status: "stale-decoy" }) });
+  }
+
+  await scaffoldFramework(appRoot);
+  return { appRoot, outDir: path.join(appRoot, CUSTOM_DIR) };
+}
+
+async function runPostBuild(fixtureValue: Fixture, target: ResuxResolvedDeployTarget, nitroPreset: string): Promise<void> {
+  await applyDeploymentPostBuild({
+    appRoot: fixtureValue.appRoot,
+    outDir: fixtureValue.outDir,
+    env: {} as NodeJS.ProcessEnv,
+    nitroPreset,
+    target,
+  });
+}
+
+const read = (file: string): Promise<string> => readFile(file, "utf8");
+
+describe("each deploy provider reads the configured buildDir", () => {
+  it("node copies the client assets the build wrote, not the stale .resux copy", async () => {
+    const { appRoot, outDir } = await fixture("node");
+    await writeTree(appRoot, path.join(".output", "server"), { "index.mjs": "export {};\n" });
+
+    await runPostBuild({ appRoot, outDir }, "node", "node-server");
+
+    expect(await read(path.join(appRoot, ".output", "public", "__resux", "runtime-client.mjs"))).toContain("build-out");
+  }, 30000);
+
+  it("vercel copies the client, server and report output the build wrote into every function", async () => {
+    const { appRoot, outDir } = await fixture("vercel", true);
+    const functionRoot = path.join(appRoot, ".vercel", "output", "functions", "[...].func");
+    await mkdir(path.join(appRoot, ".vercel", "output", "static"), { recursive: true });
+    await mkdir(functionRoot, { recursive: true });
+
+    await runPostBuild({ appRoot, outDir }, "vercel", "vercel");
+
+    expect(await read(path.join(appRoot, ".vercel", "output", "static", "__resux", "runtime-client.mjs"))).toContain("build-out");
+    expect(await read(path.join(functionRoot, ".resux", "client", "runtime-client.mjs"))).toContain("build-out");
+    expect(await read(path.join(functionRoot, ".resux", "server", "config.mjs"))).toContain("build-out");
+    expect(await read(path.join(functionRoot, ".resux", "halal-report.json"))).toContain("hmac-sha256:test");
+  }, 60000);
+
+  it("netlify copies the client and server output the build wrote into every function", async () => {
+    const { appRoot, outDir } = await fixture("netlify", true);
+    const functionRoot = path.join(appRoot, ".netlify", "functions-internal", "server");
+    await mkdir(functionRoot, { recursive: true });
+    await mkdir(path.join(appRoot, "dist"), { recursive: true });
+    await mkdir(path.join(appRoot, ".output", "public"), { recursive: true });
+
+    await runPostBuild({ appRoot, outDir }, "netlify", "netlify");
+
+    expect(await read(path.join(appRoot, "dist", "__resux", "runtime-client.mjs"))).toContain("build-out");
+    expect(await read(path.join(appRoot, ".output", "public", "__resux", "runtime-client.mjs"))).toContain("build-out");
+    expect(await read(path.join(functionRoot, ".resux", "server", "config.mjs"))).toContain("build-out");
+    expect(await read(path.join(functionRoot, ".resux", "halal-report.json"))).toContain("hmac-sha256:test");
+  }, 60000);
+
+  it("cloudflare copies the client assets the build wrote into both of its outputs", async () => {
+    const { appRoot, outDir } = await fixture("cloudflare");
+    await mkdir(path.join(appRoot, ".output", "public"), { recursive: true });
+    await mkdir(path.join(appRoot, "dist"), { recursive: true });
+
+    await runPostBuild({ appRoot, outDir }, "cloudflare", "cloudflare-pages");
+
+    expect(await read(path.join(appRoot, ".output", "public", "__resux", "runtime-client.mjs"))).toContain("build-out");
+    expect(await read(path.join(appRoot, "dist", "__resux", "runtime-client.mjs"))).toContain("build-out");
+  }, 30000);
+
+  it("static copies the client assets the build wrote", async () => {
+    const { appRoot, outDir } = await fixture("static");
+    await mkdir(path.join(appRoot, ".output", "public"), { recursive: true });
+
+    await runPostBuild({ appRoot, outDir }, "static", "static");
+
+    expect(await read(path.join(appRoot, ".output", "public", "__resux", "runtime-client.mjs"))).toContain("build-out");
+  }, 30000);
+});

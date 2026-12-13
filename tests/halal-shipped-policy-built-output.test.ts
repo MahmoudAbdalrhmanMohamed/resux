@@ -51,9 +51,23 @@ describe("the policy a build folded in reaches the Nitro output", () => {
     expect(after.halalAI).toEqual({ runtimeScanMaxCharacters: 2000000 });
   });
 
-  it("writes nothing when there is no Nitro output to write into", async () => {
+  it("reads the policy from a configured build directory the module sits in", async () => {
+    // `.build-out/server` is neither `.output` nor `.resux`. The recognition is by shape - a compiled config beside the
+    // bundle - so a project's own build directory is a build directory. By name alone this resolved to the defaults.
+    const root = await mkdtemp(path.join(os.tmpdir(), "resux-shipped-policy-custom-"));
+    roots.push(root);
+    await mkdir(path.join(root, ".build-out", "server"), { recursive: true });
+    await writeFile(path.join(root, ".build-out", "server", "config.mjs"), FOLDED, "utf8");
+    const moduleDir = path.join(root, ".build-out", "server", "node_modules", "resuxjs", "dist", "halal-core");
+
+    const policy = await loadProjectPolicy(root, { moduleDir });
+    expect(policy.halalAI).toEqual({ runtimeScanMaxCharacters: 2000000 });
+  });
+
+  it("writes nothing when there is no build output to write into", async () => {
     const root = await builtApp();
     await rm(path.join(root, ".output"), { recursive: true, force: true });
+    await rm(path.join(root, ".resux"), { recursive: true, force: true });
 
     expect(mirrorFoldedPolicyIntoBuiltOutput(root, path.join(root, ".resux"))).toBeNull();
   });
@@ -65,7 +79,7 @@ describe("the policy a build folded in reaches the Nitro output", () => {
     await mkdir(path.join(root, ".output", "server", "config.mjs"), { recursive: true });
 
     expect(() => mirrorFoldedPolicyIntoBuiltOutput(root, path.join(root, ".resux"))).toThrow(
-      /could not write the compiled policy beside the Nitro output/,
+      /could not write the compiled policy into the build output/,
     );
   });
 });

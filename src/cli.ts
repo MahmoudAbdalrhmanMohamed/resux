@@ -2822,7 +2822,7 @@ async function resolveConfiguredPerformanceHeaders(appRoot: string): Promise<Res
   return DEFAULT_PERFORMANCE_HEADERS;
 }
 
-function createNitroConfig(
+export function createNitroConfig(
   compatibilityDate: string = DEFAULT_NITRO_COMPATIBILITY_DATE,
   performance: ResolvedPerformanceHeaders = DEFAULT_PERFORMANCE_HEADERS,
   prerenderRoutes: string[] = [],
@@ -2862,6 +2862,12 @@ export default defineNitroConfig({
   },
   // Writes .br and .gz copies of compressible public files, the runtime client included, at build time.
   compressPublicAssets: true,
+  // Same "@/" and "~/" app-root aliases the Vite client build and resux start use,
+  // so server handlers can import them in the built Nitro output too.
+  alias: {
+    "@": process.cwd(),
+    "~": process.cwd()
+  },
   // Resux uses top-level /plugins, /modules, and /middleware for app features.
   // Nitro auto-scans these folders too. Resux owns api/routes so handlers receive the Resux event shape.
   ignore: ["./plugins/**", "./modules/**", "./middleware/**", "assets/**", "api/**", "routes/**"],

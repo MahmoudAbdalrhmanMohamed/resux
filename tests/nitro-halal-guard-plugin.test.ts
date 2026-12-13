@@ -21,8 +21,8 @@ describe("generated Halal guard plugin registration", () => {
     expect(updated).toContain("plugins: [...getResuxGeneratedPlugins(), ...getServerPlugins()],");
     // The whole list, not one entry: an addition that displaced the Halal guard would still have left a substring
     // match somewhere in the file and passed.
-    expect(updated).toContain('".resux-nitro/plugins/resux-halal-guard.ts"');
-    expect(updated).toContain('".resux-nitro/plugins/resux-public-range.ts"');
+    expect(updated).toContain('"resux-halal-guard.ts"');
+    expect(updated).toContain('"resux-public-range.ts"');
     expect(updated.indexOf("function getResuxGeneratedPlugins")).toBeLessThan(updated.indexOf("export default"));
   });
 

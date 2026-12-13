@@ -2175,6 +2175,26 @@ async function updateNitroConfigPrerenderRoutes(appRoot: string, outDir: string)
   const deployConfig = await loadResuxDeployConfig(appRoot, outDir);
   const isStatic = deployConfig.target === "static";
 
+  let source = await readFile(configFile, "utf8").catch(() => "");
+  if (!source) return;
+
+  const manifest = await readJsonRecord(path.join(outDir, "manifest.json"));
+  const manifestRoutes = manifest && Array.isArray(manifest.routes) ? manifest.routes : [];
+  const manifestRoutePaths: string[] = manifestRoutes
+    .map((route) => (route && typeof route.path === "string" ? route.path : null))
+    .filter((route): route is string => route !== null);
+
+  // Routes the project maintains by hand stay in the file: the generated ones are added, never substituted.
+  const existingRoutes = /prerender\s*:\s*\{[\s\S]*?routes\s*:\s*\[([\s\S]*?)\]/.exec(source)?.[1] ?? "";
+  const handMaintained = [...existingRoutes.matchAll(/["'`]([^"'`]+)["'`]/g)]
+    .map((match) => match[1]!.trim())
+    .filter(Boolean);
+  // Named for every target, not only for the static one. A hand-written route is requested exactly as written wherever
+  // the prerender runs: a static preset on a host that is not `deploy.target: "static"` prerenders it too, and a route
+  // that answers no page prerenders nothing there either. Gating this behind the target is how the warning came to
+  // print nothing in the build it was written for.
+  warnOnPrerenderRoutesWithNoPage(handMaintained, manifestRoutePaths);
+
   if (!isStatic) {
     return;
   }
@@ -2185,36 +2205,20 @@ async function updateNitroConfigPrerenderRoutes(appRoot: string, outDir: string)
   // deployment stalls on a 404 and the page never changes.
   process.env.RESUX_STATIC = "true";
 
-  let source = await readFile(configFile, "utf8").catch(() => "");
-  if (!source) return;
-
   let prerenderRoutes: string[] = [];
-  const manifestRoutePaths: string[] = [];
-  if (isStatic) {
-    const manifestPath = path.join(outDir, "manifest.json");
-    const manifest = await readJsonRecord(manifestPath);
-    if (manifest && Array.isArray(manifest.routes)) {
-      for (const route of manifest.routes) {
-        if (typeof route.path === "string") manifestRoutePaths.push(route.path);
-        if (!route.params || route.params.length === 0) {
-          const rpath = route.path;
-          prerenderRoutes.push(rpath);
-          if (rpath === "/") {
-            prerenderRoutes.push("/__resux/route/payloads/index.json");
-          } else {
-            prerenderRoutes.push("/__resux/route/payloads" + rpath.replace(/\/$/, "") + ".json");
-          }
-        }
+  for (const route of manifestRoutes) {
+    if (!route || typeof route.path !== "string") continue;
+    if (!route.params || route.params.length === 0) {
+      const rpath = route.path;
+      prerenderRoutes.push(rpath);
+      if (rpath === "/") {
+        prerenderRoutes.push("/__resux/route/payloads/index.json");
+      } else {
+        prerenderRoutes.push("/__resux/route/payloads" + rpath.replace(/\/$/, "") + ".json");
       }
     }
   }
 
-  // Routes the project maintains by hand stay in the file: the generated ones are added, never substituted.
-  const existingRoutes = /prerender\s*:\s*\{[\s\S]*?routes\s*:\s*\[([\s\S]*?)\]/.exec(source)?.[1] ?? "";
-  const handMaintained = [...existingRoutes.matchAll(/["'`]([^"'`]+)["'`]/g)]
-    .map((match) => match[1]!.trim())
-    .filter(Boolean);
-  warnOnPrerenderRoutesWithNoPage(handMaintained, manifestRoutePaths);
   const mergedRoutes = [...handMaintained.filter((route) => !prerenderRoutes.includes(route)), ...prerenderRoutes];
   prerenderRoutes = mergedRoutes;
 

@@ -8,7 +8,7 @@ import {
   watch,
   type PropType,
 } from "vue";
-import { DEFAULT_FALLBACK_SVG_PATH, DEFAULT_FALLBACK_VIEWBOX, DEFAULT_ICON_SIZE } from "./constants.js";
+import { DEFAULT_FALLBACK_SVG_PATH, DEFAULT_FALLBACK_VIEWBOX, DEFAULT_ICON_SIZE, normalizeIconSize } from "./constants.js";
 import { renderCssMaskIcon } from "./css-mode.js";
 import { resolveIconAsync, resolveIconSync } from "./resolver.js";
 import { renderSvgIcon } from "./svg-mode.js";
@@ -62,9 +62,7 @@ export const Icon = defineComponent({
     });
 
     const isLazy = computed(() => props.lazy || props.loading === "lazy");
-    const sizeValue = computed(() =>
-      typeof props.size === "number" ? `${props.size}px` : String(props.size || "").trim() || DEFAULT_ICON_SIZE
-    );
+    const sizeValue = computed(() => normalizeIconSize(props.size));
 
     // Initial synchronous resolution
     const initialSyncData = resolveIconSync(props.name, runtimeConfig);

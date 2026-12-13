@@ -13,9 +13,9 @@ async function postBuild(context: DeployBuildContext): Promise<void> {
       root: path.join(context.appRoot, ".output"),
       target: path.join(context.appRoot, ".output", "public", "__resux"),
     },
-  ]);
+  ], context.outDir);
 
-  await assertResuxServerManifest(context.appRoot);
+  await assertResuxServerManifest(context.appRoot, context.outDir);
   await assertRuntimeClientAsset(path.join(context.appRoot, ".output", "public"));
   const serverEntry = path.join(context.appRoot, ".output", "server", "index.mjs");
   if (!(await pathExists(serverEntry))) {

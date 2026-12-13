@@ -35,7 +35,7 @@ async function postBuild(context: DeployBuildContext): Promise<void> {
       root: path.join(context.appRoot, "dist"),
       target: path.join(context.appRoot, "dist", "__resux"),
     },
-  ]);
+  ], context.outDir);
 
   if (await pathExists(path.join(context.appRoot, ".output", "public"))) {
     await assertRuntimeClientAsset(path.join(context.appRoot, ".output", "public"));

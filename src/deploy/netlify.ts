@@ -44,7 +44,7 @@ async function postBuild(context: DeployBuildContext): Promise<void> {
       root: path.join(context.appRoot, ".output"),
       target: path.join(context.appRoot, ".output", "public", "__resux"),
     },
-  ]);
+  ], context.outDir);
 
   const functionRoots = await listInternalFunctionRoots(context.appRoot);
   if (!functionRoots.length) {
@@ -55,12 +55,12 @@ async function postBuild(context: DeployBuildContext): Promise<void> {
   const payloadTargets = functionRoots.map((functionRoot) =>
     path.join(functionRoot, ".resux", "server")
   );
-  await ensureResuxServerPayload(context.appRoot, payloadTargets);
-  await ensureResuxProductionReport(context.appRoot, functionRoots);
+  await ensureResuxServerPayload(context.appRoot, payloadTargets, context.outDir);
+  await ensureResuxProductionReport(context.appRoot, functionRoots, context.outDir);
   await ensureResuxFrameworkRuntime(context.appRoot, functionRoots);
   await ensureServerRuntimeDependencyTrees(
     context.appRoot,
-    path.join(context.appRoot, ".resux", "server"),
+    path.join(context.outDir, "server"),
     functionRoots,
     "Resux Netlify",
   );

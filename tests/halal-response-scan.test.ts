@@ -141,6 +141,12 @@ describe("runtime response scanning through the node server", () => {
       path.join(root, "server", "api", "flagged.get.ts"),
       `export default defineEventHandler(() => ({ offer: ["on", "li", "ne", " ca", "si", "no", " ja", "ck", "pot"].join("") }));\n`,
     );
+    // An ordinary body that is only large: for the projects that set a small scan limit, this is what a list endpoint
+    // looks like, and two requests for it are the same body twice.
+    await writeFile(
+      path.join(root, "server", "api", "big.get.ts"),
+      `export default defineEventHandler(() => ({ items: Array.from({ length: 40 }, (_, index) => \`item-\${index}\`) }));\n`,
+    );
     if (halalConfig) {
       await writeFile(path.join(root, "resux.halal.config.ts"), halalConfig);
     }
@@ -184,6 +190,26 @@ describe("runtime response scanning through the node server", () => {
     expect(body).not.toContain("sino");
     expect(warnSpy.mock.calls.some((call) => String(call[0]).includes("withheld"))).toBe(true);
     warnSpy.mockRestore();
+  });
+
+  it("answers a cached refusal with the reason the first request gave", async () => {
+    // The verdict cache keeps the decision, not the refusal attached to it, so a refusal built only on the deciding path
+    // left the second request for the same body answering the generic "withheld by the Resux halal compliance check"
+    // while the first named the size and the limit. Two requests for one body, and the second says what the first said.
+    const root = await scaffoldApp("cached-limit", `export default { halalAI: { runtimeScanMaxCharacters: 100 } };`);
+    const origin = await serve(root);
+
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const first = await fetch(`${origin}/api/big`);
+    const second = await fetch(`${origin}/api/big`);
+    expect(first.status).toBe(451);
+    expect(second.status).toBe(451);
+    const firstBody = await first.json() as { error: string; message: string };
+    const secondBody = await second.json() as { error: string; message: string };
+    expect(firstBody.error).toBe("content_too_large_to_scan");
+    expect(firstBody.message).toContain("over the 100-character limit");
+    expect(secondBody).toEqual(firstBody);
+    vi.restoreAllMocks();
   });
 
   it("withholds a rendered page when runtime data brings blocked text into the HTML", async () => {

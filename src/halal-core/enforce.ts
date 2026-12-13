@@ -326,9 +326,28 @@ export async function enforceBuiltOutputGuard(appRoot: string, outDir?: string):
     projectName: reviewProjectName,
     evidenceHash: reviewEvidenceHash,
   });
+  // A hit that only exists because a content hash or a build id happens to spell a banned sequence is not a finding
+  // about the project: nobody wrote it, it changes when the chunk's code changes, and failing the build on it makes a
+  // build fail at random on a hash roll. That kind of hit is reported and skipped, and the build says why. Every other
+  // hit still stops the build exactly as before: written text, a hit that came from a normalized form of written text
+  // (it has no offset in the raw file), a file this pass could not read, and a file an analyzer could not analyze.
+  const captured: string[] = [];
+  const located = printBuiltOutputHitLocations(appRoot, report, (message) => captured.push(message));
+  const chanceMatchOnly =
+    located.located > 0
+    && located.generatedOnly
+    && located.unlocated === 0
+    && analyzerFindings.length === 0;
+  if (chanceMatchOnly) {
+    console.warn(captured.join("\n"));
+    console.warn(
+      `\x1b[33m[resux-halal-core] Built output passed: every hit sits inside a generated name (a content hash or build id), not in text anyone wrote, so the scan matched a name by chance. Skipped for that reason; nothing in the project's own code matched.\x1b[0m`,
+    );
+    return;
+  }
   if (!checkReview.approved) {
     console.error(formatTerminalReport(report));
-    const located = printBuiltOutputHitLocations(appRoot, report, console.error);
+    console.error(captured.join("\n"));
     console.error(`[resux-halal-core] A review approval for this build must carry project name "${reviewProjectName ?? ""}" and evidence hash ${reviewEvidenceHash}.`);
     console.error(`\x1b[31m[resux-halal-core] Build failed: the built output needs review (${checkReview.reason}). ${describeBuiltOutputReviewRemedy(located)}\x1b[0m`);
     process.exit(1);
@@ -343,10 +362,41 @@ export interface BuiltOutputHitLocations {
   located: number;
   /** True when every located hit sits inside a longer generated name instead of written text. */
   generatedOnly: boolean;
+  /**
+   * Matched files whose hits have no offset in the raw text, or that could not be read again. A hit the raw file does
+   * not contain came from a normalized form of text somebody wrote, so it is not a chance match inside a name and it
+   * cannot be excused as one.
+   */
+  unlocated: number;
 }
 
 /** Characters that make up a generated name in built output: a hash, a build id, a chunk name. */
 const GENERATED_NAME_CHAR = /[A-Za-z0-9_$-]/;
+
+/**
+ * Whether a run of name characters is a name the build generated rather than something a person typed. The guard
+ * excuses a hit that falls inside one of these, so the test has to be about how the name is built, not about how long it
+ * is: a bundler's content hash is eight to forty characters of letters with digits mixed into them, while written code
+ * is words - `csamDetection` and `csamDetection2024` are identifiers a person wrote, and they must still stop a build.
+ * The signal is a digit with a letter on both sides: a hash mixes them, an identifier keeps its digits in a run at the
+ * end (or has none).
+ */
+function looksGeneratedName(token: string): boolean {
+  if (token.length < 8) {
+    return false;
+  }
+  if (!/[A-Za-z]/.test(token) || !/[0-9]/.test(token)) {
+    return false;
+  }
+  if (!/[A-Za-z][0-9][A-Za-z]/.test(token) && !/[0-9][A-Za-z][0-9]/.test(token)) {
+    return false;
+  }
+  // A mangled name can carry a prefix like `__`; separators inside a name are what written code has.
+  if ((token.replace(/^[_$-]+/, "").match(/[_$-]/g) ?? []).length > 1) {
+    return false;
+  }
+  return new Set(token).size / token.length >= 0.4;
+}
 
 /**
  * Describes one hit offset without printing the matched letters: either it sits inside a
@@ -364,7 +414,7 @@ function describeBuiltOutputSpan(raw: string, offset: number, length: number): {
   let end = offset + length;
   while (end < raw.length && GENERATED_NAME_CHAR.test(raw[end])) end += 1;
   const tokenLength = end - start;
-  if (tokenLength <= length) {
+  if (tokenLength <= length || !looksGeneratedName(raw.slice(start, end))) {
     return { generated: false, text: `offset ${offset} in written text` };
   }
   const masked = `${raw.slice(start, offset)}${"*".repeat(length)}${raw.slice(offset + length, end)}`;
@@ -428,7 +478,7 @@ export function printBuiltOutputHitLocations(
   report: { matchedFiles: string[]; matchedSnippets: string[] },
   log: (message: string) => void,
 ): BuiltOutputHitLocations {
-  const result: BuiltOutputHitLocations = { located: 0, generatedOnly: true };
+  const result: BuiltOutputHitLocations = { located: 0, generatedOnly: true, unlocated: 0 };
   const files = report.matchedFiles.filter((file) => file.startsWith(".output/")).slice(0, MAX_LOCATED_FILES);
   if (files.length === 0) {
     return result;
@@ -441,6 +491,9 @@ export function printBuiltOutputHitLocations(
       raw = readFileSync(path.join(appRoot, file), "utf8").toLowerCase();
     } catch {
       lines.push(`- ${file}: could not be read again`);
+      // A file this pass cannot read is a hit it cannot judge, so nothing here may be excused as generated.
+      result.generatedOnly = false;
+      result.unlocated += 1;
       continue;
     }
     const offsets: number[] = [];
@@ -454,6 +507,7 @@ export function printBuiltOutputHitLocations(
     offsets.sort((a, b) => a - b);
     if (offsets.length === 0) {
       lines.push(`- ${file}: ${describeNormalizedHit(appRoot, file, needles)}`);
+      result.unlocated += 1;
       continue;
     }
     const spans = offsets.map((offset) => {

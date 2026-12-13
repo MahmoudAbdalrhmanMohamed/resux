@@ -323,7 +323,9 @@ function scanEntry(realDirectory: string, file: string, context: ScanContext): v
     }
     : undefined;
   if (context.dynamicFindings) {
-    context.dynamicFindings.push(...findDynamicConstructs(file, text, analyzerFailure));
+    // The relative path, not the entry name: a finding that said "index.mjs" with no directory sent readers looking at
+    // the wrong file for an hour, and the built-output pass filters these findings by the path the build wrote them to.
+    context.dynamicFindings.push(...findDynamicConstructs(relativePath, text, analyzerFailure));
   }
   const derived = foldDerivedStrings(file, text, analyzerFailure);
   if (derived.length > 0) {

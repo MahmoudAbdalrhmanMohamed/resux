@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { scanRoutes } from "./scanRoutes.js";
 import { scanPages } from "./scanPages.js";
@@ -62,11 +62,76 @@ export interface ScanProjectOptions {
   buildDir?: string;
 }
 
+/**
+ * Whether a top-level directory holds what a build writes, whatever it is called. A build directory is not always
+ * `.resux` or `.output`: Nitro takes its own `buildDir`, and a project that sets `.build-out` there got the prerender
+ * bundle the build wrote there read as if the developer had typed it - nitropack's own joined arrays and
+ * `String.fromCharCode` came back as review requirements on code nobody wrote, and build and dev then refused each other.
+ * The names are a fallback, not the rule: the shape is.
+ */
+function looksLikeBuildOutput(appRoot: string, name: string): boolean {
+  if (SOURCE_DIR_NAMES.has(name)) {
+    return false;
+  }
+  const dir = path.join(appRoot, name);
+  return existsSync(path.join(dir, "server", "index.mjs"))
+    || existsSync(path.join(dir, "server", "chunks"))
+    || existsSync(path.join(dir, "prerender", "index.mjs"))
+    || existsSync(path.join(dir, "public", "__resux"));
+}
+
+/** The `buildDir` a project's Nitro config names, when it names one. Nitro's output is not the resux build directory. */
+function readNitroBuildDir(appRoot: string): string | null {
+  for (const name of ["nitro.config.ts", "nitro.config.mjs", "nitro.config.js"]) {
+    let source: string;
+    try {
+      source = readFileSync(path.join(appRoot, name), "utf8");
+    } catch {
+      continue;
+    }
+    const configured = /buildDir\s*:\s*["'`]([^"'`]+)["'`]/.exec(source)?.[1];
+    if (configured) {
+      return configured;
+    }
+  }
+  return null;
+}
+
+/** The directories a project's own source lives in, which are never a build output whatever they contain. */
+const SOURCE_DIR_NAMES = new Set([
+  "pages",
+  "components",
+  "layouts",
+  "server",
+  "plugins",
+  "middleware",
+  "islands",
+  "composables",
+  "utils",
+  "shared",
+  "public",
+  "assets",
+  "types",
+  "tests",
+]);
+
 export function scanProject(appRoot: string, options: ScanProjectOptions = {}) {
   const ignored = getGitignoredPaths(appRoot);
   const configuredBuildDir = normalizeConfiguredBuildDir(options.buildDir);
   if (configuredBuildDir) {
     ignored.add(configuredBuildDir);
+  }
+  // The Nitro output is a second build directory, and the source scan is what reads it when it is not excluded. Its name
+  // comes from the project's own Nitro config; a directory that has the shape of a build output is excluded as well, so
+  // a name this list has never heard of is not read as source.
+  const nitroBuildDir = normalizeConfiguredBuildDir(readNitroBuildDir(appRoot) ?? undefined);
+  if (nitroBuildDir) {
+    ignored.add(nitroBuildDir);
+  }
+  for (const entry of readdirSync(appRoot, { withFileTypes: true })) {
+    if (entry.isDirectory() && looksLikeBuildOutput(appRoot, entry.name)) {
+      ignored.add(entry.name);
+    }
   }
   
   const routes = scanRoutes(appRoot);

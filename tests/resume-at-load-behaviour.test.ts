@@ -77,6 +77,8 @@ type Loaded = {
   window: Window;
   click: (selector: string) => void;
   label: () => string;
+  /** Every answer the client got when it asked the document for the resume-at-load marker. */
+  markerQueries: Array<Element | null>;
 };
 
 // Loads the page the way a browser does: server markup in the document, the payload on the global, the
@@ -131,6 +133,16 @@ export default createClientComponent({ id: "app", name: "App", file: "app.vue", 
 
   const window = new Window({ url: "http://localhost/cart" });
   window.document.body.innerHTML = `<div id="__resux">${html}</div>`;
+  // Both paths that can resume ask the document for this marker before deciding, so recording the answers records the
+  // decision itself. That is a signal, where a sleep only says the page had not done anything yet: a sleep can pass
+  // because the machine was slow and fail because it was fast.
+  const markerQueries: Array<Element | null> = [];
+  const querySelector = window.document.querySelector.bind(window.document);
+  window.document.querySelector = ((selector: string) => {
+    const found = querySelector(selector);
+    if (String(selector).includes("data-rx-resume-at-load")) markerQueries.push(found);
+    return found;
+  }) as typeof window.document.querySelector;
   Object.assign(globalThis, {
     document: window.document,
     window,
@@ -169,7 +181,7 @@ export default createClientComponent({ id: "app", name: "App", file: "app.vue", 
     if (!target) throw new Error(`no ${selector} to click`);
     target.dispatchEvent(new window.MouseEvent("click", { bubbles: true, button: 0 }));
   };
-  return { window, click, label };
+  return { window, click, label, markerQueries };
 }
 
 describe("resumeAtLoad resumes the page's scopes at load", () => {
@@ -205,7 +217,8 @@ describe("resumeAtLoad resumes the page's scopes at load", () => {
     expect(rendered.html).not.toContain("DOMContentLoaded");
 
     const page = await loadPage(undefined);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(page.markerQueries.length).toBeGreaterThan(0);
+    expect(page.markerQueries.every((found) => found === null)).toBe(true);
     expect(mounted).toEqual([]);
     expect(page.label()).toBe("server-value");
 
@@ -216,7 +229,10 @@ describe("resumeAtLoad resumes the page's scopes at load", () => {
 
   it("stays unpatched when the page root loses the marker, so the positive case can fail", async () => {
     const page = await loadPage({ resumeAtLoad: true }, { stripMarker: true });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // The payload still says resumeAtLoad, and only the marker is gone. Every consultation of it answered null, which
+    // is the gate declining; nothing is left that could patch this page.
+    expect(page.markerQueries.length).toBeGreaterThan(0);
+    expect(page.markerQueries.every((found) => found === null)).toBe(true);
     expect(mounted).toEqual([]);
     expect(page.label()).toBe("server-value");
   }, 30000);

@@ -6,8 +6,13 @@ import { scanProject } from "../src/halal-core/scanner/scanProject.js";
 
 // A custom Nitro buildDir is not `.output` and is not the resux build directory either, so nothing excluded it from the
 // SOURCE scan: the prerender bundle the build wrote into `.build-out/prerender/index.mjs` was read as project text, and
-// nitropack's own joined arrays and String.fromCharCode came back as review requirements on code nobody wrote. Build and
-// dev then refused each other, and the only escape was deleting the directory the build had just written.
+// nitropack's own joined arrays and String.fromCharCode came back as review requirements on code nobody wrote.
+//
+// The first fix for that excluded any top-level directory that had the shape of a build output, and it skipped hand-written
+// code: `app/server/index.mjs`, `api/server/index.mjs`, `functions/prerender/index.mjs` and `src/server/chunks/x.mjs`
+// stopped being scanned at all. Shape cannot tell a build output from a source tree, so only a directory something
+// declares is excluded now - the default names, the resux build directory, and the Nitro build directory the project
+// configured - and a directory nobody configured is scanned.
 const NITRO_BUNDLE = 'const p = [_hashedPath, ..._headers].join(":");\nconst c = String.fromCharCode(Number.parseInt(hex, 16));\n';
 
 const roots: string[] = [];
@@ -30,7 +35,25 @@ async function app(files: Record<string, string>): Promise<string> {
   return root;
 }
 
-describe("the source scan and a build directory it was not told about", () => {
+function scanned(root: string, options?: { buildDir?: string }) {
+  const result = scanProject(root, options);
+  return { files: result.contentTexts.map((entry) => entry.file), findings: result.dynamicFindings.map((finding) => finding.file) };
+}
+
+describe("hand-written code that happens to sit in a build-shaped directory", () => {
+  // Each of these was skipped once the shape rule went in, and each is a directory a project writes code in.
+  for (const file of ["app/server/index.mjs", "api/server/index.mjs", "functions/prerender/index.mjs", "src/server/chunks/x.mjs"]) {
+    it(`scans and flags ${file}`, async () => {
+      const root = await app({ [file]: NITRO_BUNDLE, "pages/index.vue": "<template><main>ok</main></template>\n" });
+
+      const result = scanned(root);
+      expect(result.files).toContain(file);
+      expect(result.findings).toContain(file);
+    });
+  }
+});
+
+describe("the build directories a project declares", () => {
   it("does not read the Nitro build directory the project configured", async () => {
     const root = await app({
       "nitro.config.ts": 'export default { buildDir: ".build-out" };\n',
@@ -38,37 +61,61 @@ describe("the source scan and a build directory it was not told about", () => {
       "pages/index.vue": "<template><main>ok</main></template>\n",
     });
 
-    const scanned = scanProject(root);
-    expect(scanned.dynamicFindings).toEqual([]);
-    expect(scanned.contentTexts.some((entry) => entry.file.startsWith(".build-out/"))).toBe(false);
-    // The project's own source is still read.
-    expect(scanned.contentTexts.some((entry) => entry.file === "pages/index.vue")).toBe(true);
+    const result = scanned(root);
+    expect(result.findings).toEqual([]);
+    expect(result.files.some((file) => file.startsWith(".build-out/"))).toBe(false);
+    expect(result.files).toContain("pages/index.vue");
   });
 
-  // The directory a project did not name is read, because the rule that decided by shape alone also skipped the
-  // project's own code: `app/server/index.mjs` and `api/server/index.mjs` look exactly like a bundle from the outside,
-  // and a scan that silently skips source is worse than one that reviews a build it was not told about.
-  it("still reads hand-written code in a directory that looks like a build output", async () => {
+  it("does not read a nested build directory the project configured", async () => {
+    // The case that pins the config read rather than the shape rule: `zzz/app` has no build-shaped layout in the fixture
+    // beyond the bundle itself, so with the read disabled it is scanned and flagged, and with it enabled it is excluded.
     const root = await app({
-      "app/server/index.mjs": NITRO_BUNDLE,
-      "api/server/index.mjs": NITRO_BUNDLE,
+      "nitro.config.ts": 'export default { buildDir: "zzz/app" };\n',
+      "zzz/app/server/index.mjs": NITRO_BUNDLE,
       "pages/index.vue": "<template><main>ok</main></template>\n",
     });
 
-    const scanned = scanProject(root);
-    expect(scanned.contentTexts.some((entry) => entry.file === "app/server/index.mjs")).toBe(true);
-    expect(scanned.contentTexts.some((entry) => entry.file === "api/server/index.mjs")).toBe(true);
-    const flagged = [...new Set(scanned.dynamicFindings.map((finding) => finding.file))].sort();
-    expect(flagged).toEqual(["api/server/index.mjs", "app/server/index.mjs"]);
+    const result = scanned(root);
+    expect(result.findings).toEqual([]);
+    expect(result.files.some((file) => file.startsWith("zzz/app/"))).toBe(false);
   });
 
-  it("still flags a construct the project wrote itself", async () => {
+  it("reads the build directory whatever quotes the config uses", async () => {
+    for (const quoted of ["'zzz/app'", '"zzz/app"', "`zzz/app`"]) {
+      const root = await app({
+        "nitro.config.ts": `export default { buildDir: ${quoted} };\n`,
+        "zzz/app/server/index.mjs": NITRO_BUNDLE,
+        "pages/index.vue": "<template><main>ok</main></template>\n",
+      });
+
+      const result = scanned(root);
+      expect(result.findings, quoted).toEqual([]);
+      expect(result.files.some((file) => file.startsWith("zzz/app/")), quoted).toBe(false);
+    }
+  });
+
+  it("still excludes the resux build directory the caller resolved", async () => {
     const root = await app({
+      "out/server/index.mjs": NITRO_BUNDLE,
       "pages/index.vue": "<template><main>ok</main></template>\n",
-      "utils/build.ts": "export function f(a: string[], b: string[]) { return [a, ...b].join(':'); }\n",
     });
 
-    const scanned = scanProject(root);
-    expect(scanned.dynamicFindings.map((finding) => finding.file)).toContain("utils/build.ts");
+    const result = scanned(root, { buildDir: "out" });
+    expect(result.findings).toEqual([]);
+    expect(result.files.some((file) => file.startsWith("out/"))).toBe(false);
+  });
+
+  it("scans a build-shaped directory nothing declares, and flags what it finds", async () => {
+    // The trade this pass makes: a bundle in a directory nobody configured is read, and the finding names it. A false
+    // positive that stops a build is the safe failure; a directory silently skipped is not.
+    const root = await app({
+      "out-dir/server/index.mjs": NITRO_BUNDLE,
+      "pages/index.vue": "<template><main>ok</main></template>\n",
+    });
+
+    const result = scanned(root);
+    expect(result.files).toContain("out-dir/server/index.mjs");
+    expect(result.findings).toContain("out-dir/server/index.mjs");
   });
 });

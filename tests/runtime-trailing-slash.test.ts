@@ -211,6 +211,7 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
         runawayMs: number;
         smallMs: number;
         bigMs: number;
+        ratios: number[];
         runaway: string;
         small: string;
         big: string | null;
@@ -250,6 +251,7 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
         runawayMs: time(runaway, 2000),
         smallMs: bestOfThree(small, 2000),
         bigMs: 0,
+        ratios: [],
         runaway: runawayTrimmed,
         small: smallTrimmed,
         big: null,
@@ -259,6 +261,12 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
         result.big = activeLinkPathname(big);
         warmUp(big, 500);
         result.bigMs = bestOfThree(big, 9000);
+        // Three ratios rather than one, so the assertion can take the median: see the note there.
+        for (let sample = 0; sample < 3; sample += 1) {
+          const smallLeg = Math.max(time(small, 2000), 0.05);
+          const bigLeg = time(big, 9000);
+          result.ratios.push(bigLeg / smallLeg);
+        }
       }
       return [result];
     `);
@@ -281,14 +289,20 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
     // Eight times the input: about 8x for a scan, about 64x for a backtracking pattern, bound at 20. The ratio is a
     // noise-excursion detector, not a quadratic detector; the absolute bounds and the correctness assertions above
     // catch a real quadratic first. See the server test for the measurements behind that.
-    const growth = entry.bigMs / Math.max(entry.smallMs, 0.05);
+    // The median of three ratios, for the reason the sibling timing test on main records: each leg is a few
+    // milliseconds, close enough to a shared runner's scheduling noise that one pair read 22.52 against this ceiling on
+    // a windows-latest job while the same code measures 1.0-2.0 here. A median still cannot hide a quadratic scan, which
+    // lands near 64, so this is a longer proof, not a looser one. Do not tighten it back to a single sample.
+    const growth = [...entry.ratios].sort((left, right) => left - right)[Math.floor(entry.ratios.length / 2)];
     reportTiming(
       "trailing-slash growth (client)",
-      `trailing-slash growth (client): 16k=${entry.smallMs.toFixed(3)}ms 128k=${entry.bigMs.toFixed(3)}ms ratio=${growth.toFixed(2)}x`,
+      `trailing-slash growth (client): 16k=${entry.smallMs.toFixed(3)}ms 128k=${entry.bigMs.toFixed(3)}ms `
+      + `ratios=${entry.ratios.map((ratio) => ratio.toFixed(2)).join(", ")} median=${growth.toFixed(2)}x`,
     );
     expect(
       growth,
-      `run-at-end 16k=${entry.smallMs.toFixed(3)}ms 128k=${entry.bigMs.toFixed(3)}ms`,
+      `run-at-end 16k=${entry.smallMs.toFixed(3)}ms 128k=${entry.bigMs.toFixed(3)}ms `
+      + `ratios=${entry.ratios.map((ratio) => ratio.toFixed(2)).join(", ")}`,
     ).toBeLessThan(20);
   }, 60_000);
 

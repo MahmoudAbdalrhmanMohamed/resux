@@ -661,6 +661,20 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
         autoImports: componentAutoImports
       });
       compiledByFile.set(file, component);
+      // A package listed in packages.clientOnly must never execute while the server renders, so the server module does
+      // not import it: the binding is a stub, and the browser module keeps the real import.
+      const clientOnlyPackages = normalizeConfiguredPackageList(readConfiguredPackages(runtimeConfig).clientOnly);
+      const stubbedServerSource = stubClientOnlyPackageImports(component.serverSource, clientOnlyPackages);
+      if (stubbedServerSource !== component.serverSource) {
+        const stubbed = clientOnlyPackages.filter((name) =>
+          new RegExp(`from\\s+["']${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:/[^"']*)?["']`).test(component.serverSource));
+        console.warn(
+          `[resux] Warning: ${path.relative(absoluteRoot, file)} statically imports ${stubbed.map((name) => `"${name}"`).join(", ")}, `
+          + `listed in packages.clientOnly. A static import is stubbed on the server and yields no value there. `
+          + `Read the package with useClientPackage instead.`,
+        );
+      }
+      component.serverSource = stubbedServerSource;
       await writeFile(path.join(absoluteOut, "server", `${component.id}.mjs`), component.serverSource, "utf8");
       await writeFile(path.join(absoluteOut, "vite-client", "handlers", `${component.id}.mjs`), component.clientSource, "utf8");
     }
@@ -7263,6 +7277,131 @@ function collectPackageImportsFromSource(source: string): Array<{ specifier: str
   }
 
   return imports;
+}
+
+const CLIENT_ONLY_SERVER_STUB =
+  "const __rxClientOnlyStub = () => new Proxy(function () {}, { get: () => undefined, apply: () => undefined, construct: () => ({}) });";
+
+/**
+ * Replaces static imports of packages.clientOnly packages (and their subpaths) in a server module with stub bindings,
+ * so the package is not evaluated on the server and Nitro does not bundle it. Property reads give undefined, which the
+ * template renders as empty until the browser takes over.
+ */
+export function stubClientOnlyPackageImports(source: string, clientOnly: string[]): string {
+  if (clientOnly.length === 0) {
+    return source;
+  }
+  const matches = (specifier: string): boolean =>
+    clientOnly.some((name) => specifier === name || specifier.startsWith(`${name}/`));
+  let used = false;
+  const mark = (): void => {
+    used = true;
+  };
+
+  /**
+   * The bindings an import clause asks for, as `const` lines over the stub. Every form the clause can take is handled
+   * by name: a default binding, a namespace binding, or both (`import thing, * as ns from`), which used to reach the
+   * generic branch and emit `const thing * as ns = ...`, a syntax error in the user's build.
+   */
+  const importBindings = (clause: string): string[] => {
+    const lines: string[] = [];
+    let rest = clause.trim();
+    const named = /\{([^}]*)\}/.exec(rest);
+    if (named) {
+      const names = named[1]!
+        .split(",")
+        .map((part) => part.trim())
+        .filter((part) => part && !part.startsWith("type "))
+        .map((part) => part.replace(/\s+as\s+/, ": "));
+      if (names.length) lines.push(`const { ${names.join(", ")} } = __rxClientOnlyStub();`);
+      rest = rest.replace(named[0], "");
+    }
+    for (const part of rest.split(",").map((entry) => entry.trim()).filter(Boolean)) {
+      const namespace = /^\*\s+as\s+([\w$]+)$/.exec(part);
+      if (namespace) {
+        lines.push(`const ${namespace[1]} = __rxClientOnlyStub();`);
+      } else if (/^[\w$]+$/.test(part)) {
+        lines.push(`const ${part} = __rxClientOnlyStub();`);
+      }
+    }
+    return lines;
+  };
+
+  /**
+   * A re-export keeps the module's export surface without evaluating the package: the names are bound to the stub and
+   * exported from the local binding. `export * from` names nothing, so the statement is dropped; the build warning that
+   * names the file and `useClientPackage` is what tells the author to move it.
+   */
+  const reExport = (clause: string): string => {
+    const local: string[] = [];
+    const exported: string[] = [];
+    for (const part of clause.split(",").map((entry) => entry.trim()).filter((entry) => entry && !entry.startsWith("type "))) {
+      const parsed = /^([\w$]+)(?:\s+as\s+([\w$]+))?$/.exec(part);
+      if (!parsed) continue;
+      if (parsed[1] === "default" && !parsed[2]) {
+        local.push("default: __rxClientOnlyDefault");
+        exported.push("__rxClientOnlyDefault as default");
+        continue;
+      }
+      local.push(parsed[2] ? `${parsed[1]}: ${parsed[2]}` : parsed[1]!);
+      exported.push(parsed[2] ?? parsed[1]!);
+    }
+    if (!local.length) return "";
+    return `const { ${local.join(", ")} } = __rxClientOnlyStub();\nexport { ${exported.join(", ")} };`;
+  };
+
+  // A side-effect import runs the package for its side effects; on the server there is nothing to run.
+  let out = source.replace(/^[ \t]*import\s*["']([^"']+)["'];?[ \t]*$/gm, (whole, specifier: string) => {
+    if (!matches(specifier)) return whole;
+    mark();
+    return "";
+  });
+
+  // A static import with bindings.
+  out = out.replace(
+    /^[ \t]*import\s+(?!type\b)([^'";]*?)\s+from\s+["']([^"']+)["'];?[ \t]*$/gm,
+    (whole, clause: string, specifier: string) => {
+      if (!matches(specifier)) return whole;
+      mark();
+      return importBindings(clause).join("\n");
+    },
+  );
+
+  // A named re-export.
+  out = out.replace(
+    /^[ \t]*export\s*\{([^}]*)\}\s*from\s*["']([^"']+)["'];?[ \t]*$/gm,
+    (whole, clause: string, specifier: string) => {
+      if (!matches(specifier)) return whole;
+      mark();
+      return reExport(clause);
+    },
+  );
+
+  // A namespace re-export.
+  out = out.replace(
+    /^[ \t]*export\s*\*\s*as\s+([\w$]+)\s*from\s*["']([^"']+)["'];?[ \t]*$/gm,
+    (whole, name: string, specifier: string) => {
+      if (!matches(specifier)) return whole;
+      mark();
+      return `const ${name} = __rxClientOnlyStub();\nexport { ${name} };`;
+    },
+  );
+
+  // A star re-export names nothing to bind.
+  out = out.replace(/^[ \t]*export\s*\*\s*from\s*["']([^"']+)["'];?[ \t]*$/gm, (whole, specifier: string) => {
+    if (!matches(specifier)) return whole;
+    mark();
+    return "";
+  });
+
+  // A dynamic import of a clientOnly package resolves to the stub instead of loading the package on the server.
+  out = out.replace(/\bimport\s*\(\s*(["'])([^"']+)\1\s*\)/g, (whole, _quote: string, specifier: string) => {
+    if (!matches(specifier)) return whole;
+    mark();
+    return "Promise.resolve(__rxClientOnlyStub())";
+  });
+
+  return used ? `${CLIENT_ONLY_SERVER_STUB}\n${out}` : out;
 }
 
 function readConfiguredPackages(runtimeConfig: Record<string, unknown>): ResuxPackagesConfig {

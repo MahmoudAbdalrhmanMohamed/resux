@@ -59,12 +59,17 @@ describe("trimSupportFileSuffixes", () => {
     };
 
     timed(500); // warm-up
-    const small = Math.max(timed(500), 1);
-    const big = timed(4000);
+    // Three samples and the median: each one is a few tens of microseconds, which is close enough to the clock's
+    // resolution that a single pair can read high on a shared runner (22.5 and 22.1 against the ceiling, on two
+    // different jobs, from the same code that measures 1.0 to 2.0 here). The median of three still cannot hide a
+    // quadratic scan, which lands near the square of the size step.
+    const ratios = [0, 1, 2]
+      .map(() => timed(4000) / Math.max(timed(500), 1))
+      .sort((left, right) => left - right);
 
     // Linear work would put the ratio near 8. The pattern sat at roughly the square of the size step, so 20 sits in the
     // gap rather than a hair from the linear ratio, the same shape the other trims in this file are judged by.
-    expect(big / small).toBeLessThan(20);
+    expect(ratios[1]).toBeLessThan(20);
   });
 
   it("strips a run far longer than any filename without stalling", () => {

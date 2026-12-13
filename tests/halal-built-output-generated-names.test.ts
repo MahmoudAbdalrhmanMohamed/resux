@@ -82,4 +82,31 @@ describe("built-output scan and generated names", () => {
     const text = `const a = "app.sections.js"; const b = "report.summary.mjs";`;
     expect(withoutGeneratedNames(text)).toBe(text);
   });
+
+  it("still scans a name-shaped word with digits after a chunk prefix", () => {
+    // Blanking every eight-character segment after `mNN.` took real names out of the scan: a hash carries mixed case, a
+    // name does not. This one is a name, and the word inside it has to be read.
+    const text = `import("./chunks/raw/m68.casino99.mjs");`;
+    expect(withoutGeneratedNames(text)).toBe(text);
+  });
+
+  it("reports a blocked word hidden in a name-shaped chunk name", async () => {
+    const root = await build(`import("./chunks/raw/m68.casino99.mjs");\n`);
+    const results = scanBuiltOutput(root, path.join(root, ".resux"));
+    const report = evaluateRules({
+      routes: [],
+      pages: [],
+      components: [],
+      apiRoutes: [],
+      metadata: {},
+      envNames: [],
+      dependencies: {},
+      i18nWords: [],
+      contentTexts: results,
+      endpoints: [],
+      dynamicFindings: [],
+      allowedData: { applied: [], rejected: [] },
+    }, withBuiltOutputReviewPolicy({}));
+    expect(report.status).not.toBe("allowed");
+  });
 });

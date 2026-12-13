@@ -97,6 +97,7 @@ import {
   type HalalResponseScanVerdict,
 } from "./halal-core/runtime/responseScan.js";
 import { formatHalalRefusal } from "./halal-core/runtime/refusal.js";
+import { mirrorFoldedPolicyIntoBuiltOutput } from "./halal-core/config.js";
 
 /**
  * Code-unit order, written out instead of left implicit. The default array sort compares strings by code unit too, so
@@ -518,6 +519,9 @@ export async function runResuxCli(args: string[]): Promise<void> {
       );
       await ensureNitroBuildFiles(appRoot, { updatePrerender: true });
       await runNitroBuild(appRoot, outDir, buildOptions);
+      // The policy the build enforced, beside the Nitro output too: Nitro's own copy of the config is bundled from the
+      // project's module and does not carry what the build folded in from resux.halal.config.ts.
+      mirrorFoldedPolicyIntoBuiltOutput(appRoot, outDir);
       // Fires after Nitro, when the prerendered HTML and the copied public files exist: a module that needs rendered
       // pages (llms-full.txt, an AI delivery report) cannot act earlier, because Nitro replaces .output/public.
       await buildOptions.hooks?.callHook("build:finished", { appRoot, outDir, mode: "build" });

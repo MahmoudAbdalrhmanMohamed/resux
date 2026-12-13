@@ -369,11 +369,11 @@ function isBuildServerDir(dir: string): boolean {
 
 /** The compiled config files a build server directory holds, in the order they are tried. */
 function shippedConfigFilesIn(serverDir: string): string[] {
-  // A Nitro output bundles the config as a raw chunk; the compile directory keeps the same module as plain source.
-  if (path.basename(path.dirname(serverDir)) === ".resux") {
-    return [path.join(serverDir, "config.mjs"), path.join(serverDir, SHIPPED_CONFIG_RELATIVE)];
-  }
-  return [path.join(serverDir, SHIPPED_CONFIG_RELATIVE), path.join(serverDir, "config.mjs")];
+  // The build's own copy comes first, in every output directory. That copy is the one with the policy folded in from
+  // `resux.halal.config.ts`; Nitro's raw chunk is the project's config module as Nitro bundled it, and it never carries
+  // that folded policy. Reading the raw chunk first is how a documented setting such as
+  // `halalAI.runtimeScanMaxCharacters` did nothing in a server started from `.output`.
+  return [path.join(serverDir, "config.mjs"), path.join(serverDir, SHIPPED_CONFIG_RELATIVE)];
 }
 
 /**
@@ -416,6 +416,37 @@ export function findShippedConfigFromModule(
     dir = parent;
   }
   return { kind: "none" };
+}
+
+/**
+ * Writes the policy a build folded into `<buildDir>/server/config.mjs` beside the Nitro output as well.
+ *
+ * The build folds the policy from `resux.halal.config.ts` into its own compiled config, but Nitro bundles a copy of the
+ * project's config module into `.output/server/chunks/raw/config.mjs`, and that copy is made from the project's file, so
+ * it never carries the folded policy. A server started from `.output` read that copy and enforced the defaults: a
+ * project that set `halalAI.runtimeScanMaxCharacters` still refused bodies at 500,000 characters. Writing the same
+ * compiled config beside the Nitro output leaves the artifact with one policy, in both places, so whichever copy a
+ * deployment reads says the same thing.
+ */
+export function mirrorFoldedPolicyIntoBuiltOutput(appRoot: string, outDir: string): string | null {
+  const source = path.join(outDir, "server", "config.mjs");
+  const serverDir = path.join(appRoot, ".output", "server");
+  // No Nitro output, or no compiled config to mirror: there is nothing a deployment could read instead, and a build
+  // without a Nitro output is not one this concerns.
+  if (!existsSync(source) || !existsSync(serverDir)) {
+    return null;
+  }
+  const target = path.join(serverDir, "config.mjs");
+  try {
+    writeFileSync(target, readFileSync(source, "utf8"));
+  } catch (error) {
+    // Two policies that disagree are the defect this exists to prevent, and a deployment would enforce whichever copy
+    // it found. A build that cannot write this is a build that must not ship.
+    throw new Error(
+      `[resux-halal-core] The build could not write the compiled policy beside the Nitro output at ${target} (${error instanceof Error ? error.message : String(error)}). A deployment reads its policy from that copy, so this build must not ship.`,
+    );
+  }
+  return target;
 }
 
 /**

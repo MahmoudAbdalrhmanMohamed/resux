@@ -88,6 +88,19 @@ export function warnOnUnknownConfigKeys(
     if (!normalized || RESUX_KNOWN_CONFIG_KEYS.includes(normalized) || claimed.has(normalized)) {
       continue;
     }
+    // A policy key in the main config is a dead end: halalAI and projectType are read from resux.halal.config.ts, and
+    // "not a recognised key" left the reader nowhere to go - one project put its policy here and the scan ran on the
+    // defaults. Name the file that is read instead.
+    if (normalized === "halalAI" || normalized === "projectType") {
+      if (warnedConfigKeys.has(`${normalized}:halal-file`)) {
+        continue;
+      }
+      warnedConfigKeys.add(`${normalized}:halal-file`);
+      console.warn(
+        `[resux] Warning: "${normalized}" is read from resux.halal.config.ts, not from this config. A policy set here is ignored and the scan runs on the defaults, so move it there.`,
+      );
+      continue;
+    }
     const suggestion = RESUX_KNOWN_CONFIG_KEYS.find((candidate) =>
       isOneEditApart(normalized.toLowerCase(), candidate.toLowerCase()),
     );

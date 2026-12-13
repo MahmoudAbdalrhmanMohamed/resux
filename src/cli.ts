@@ -4201,7 +4201,7 @@ function serializeErrorCause(cause: unknown): unknown {
   return cause;
 }
 
-function createPlainErrorBody(
+export function createPlainErrorBody(
   error: { statusCode: number; statusMessage: string; message: string; stack?: string },
   dev: boolean,
 ): string {

@@ -11,6 +11,9 @@
 
 body {
   margin: 0;
+  /* An unbroken word or URL in a heading scrolls the whole page sideways at 375px. Breaking it keeps the page inside
+     the viewport; `anywhere` is what lets a long URL break rather than overflow. */
+  overflow-wrap: anywhere;
 }
 
 a {

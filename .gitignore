@@ -21,3 +21,5 @@ docs
 
 # Browser check chain log, written by scripts/run-browser-checks.mjs and uploaded by CI when it fails
 browser-checks.log
+# Mutation proof log, written by the same runner through --chain mutations
+mutation-checks.log

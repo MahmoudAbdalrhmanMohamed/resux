@@ -335,6 +335,16 @@ jobs:
           path: browser-checks.log
           if-no-files-found: warn
           retention-days: 7
+      # The mutation proof has its own log for the same reason: when it dies, the log is the only record of which
+      # mutation failed and why, and the job log needs authentication to read.
+      - name: Upload the mutation check log when it fails
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mutation-check-log
+          path: mutation-checks.log
+          if-no-files-found: warn
+          retention-days: 7
 
   compatibility:
     name: Node ${{ matrix.node-version }} compatibility

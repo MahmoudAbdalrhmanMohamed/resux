@@ -29,17 +29,35 @@ const CHECKS = [
   "scripts/test-nitro-event-contract.mjs",
 ];
 
-// The full chain is what CI runs. The override exists so the reporting itself can be exercised on two scripts instead
+// A second chain shares this reporting: the mutation proof (scripts/test-browser-mutations.mjs) is one long script that
+// builds the artifact, mutates it and runs a check per mutation, so when it dies the job log was the only place that said
+// which mutation and why - the same gap the fourteen-script chain had before this runner existed.
+const CHAINS = {
+  browser: { scripts: CHECKS, log: "browser-checks.log", timeoutSeconds: 300 },
+  mutations: { scripts: ["scripts/test-browser-mutations.mjs"], log: "mutation-checks.log", timeoutSeconds: 1200 },
+};
+
+const chainArgument = (() => {
+  const at = process.argv.indexOf("--chain");
+  return at === -1 ? "browser" : (process.argv[at + 1] ?? "");
+})();
+const chain = CHAINS[chainArgument];
+if (!chain) {
+  process.stderr.write(`[browser-checks] unknown chain "${chainArgument}"; known chains: ${Object.keys(CHAINS).join(", ")}\n`);
+  process.exit(1);
+}
+
+// The override exists so the reporting itself can be exercised on two scripts instead
 // of fourteen, and so a developer can rerun the one that failed.
 const selected = process.env.RESUX_BROWSER_CHECKS
   ? process.env.RESUX_BROWSER_CHECKS.split(",").map((entry) => entry.trim()).filter(Boolean)
-  : CHECKS;
+  : chain.scripts;
 
 /** The exit code scripts/browser-harness.mjs leaves when the app could not be built, started or launched. */
 const NO_VERDICT_EXIT_CODE = 78;
 const TAIL_LINES = 40;
-const logPath = path.resolve(process.env.RESUX_BROWSER_LOG ?? "browser-checks.log");
-const scriptTimeoutMs = Number(process.env.RESUX_BROWSER_SCRIPT_TIMEOUT_MS ?? 300_000);
+const logPath = path.resolve(process.env.RESUX_BROWSER_LOG ?? chain.log);
+const scriptTimeoutMs = Number(process.env.RESUX_BROWSER_SCRIPT_TIMEOUT_MS ?? chain.timeoutSeconds * 1000);
 
 const log = createWriteStream(logPath);
 const logClosed = new Promise((resolve) => log.on("close", resolve));

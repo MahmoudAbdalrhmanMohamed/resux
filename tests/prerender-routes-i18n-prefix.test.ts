@@ -51,6 +51,14 @@ describe("prerender.routes under an i18n prefix strategy", () => {
     expect(output).toContain('"/"');
     expect(output).toContain('"/about"');
     expect(output).toContain("/en/about");
+    // Each line names its route and why it matched nothing: the pages that exist carry a locale prefix.
+    expect(output).toMatch(/"\/about": the pages are [^\n]*"\/en\/about"/);
+  });
+
+  // A route with nothing resembling it at all is a different problem from a prefix mismatch, and the line says which.
+  it("says when nothing answers the path at all", async () => {
+    const output = await prepare(await project(["/missing"], "prefix"));
+    expect(output).toMatch(/"\/missing": no page answers this path/);
   });
 
   it("is quiet when the listed routes are real pages", async () => {

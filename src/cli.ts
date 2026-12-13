@@ -2139,7 +2139,11 @@ async function ensureNitroBuildFiles(appRoot: string, options: { updatePrerender
 /**
  * A route written by hand in prerender.routes is requested exactly as written. With an i18n strategy that puts the
  * locale in the path ("prefix"), "/" and "/about" are not pages any more ("/en", "/en/about" are), so Nitro prerendered
- * nothing for them and nothing said so. Name each such route and the pages that do exist.
+ * nothing for them and nothing said so.
+ *
+ * One line per route, and each line says which route and why it matched nothing: either the pages that exist carry a
+ * locale prefix, or nothing answers that path at all. A warning that only says "no page answers" leaves the reader to
+ * work out which of the two it is, which is the same silence with more words.
  */
 function warnOnPrerenderRoutesWithNoPage(handMaintained: string[], pagePaths: string[]): void {
   if (pagePaths.length === 0) {
@@ -2153,17 +2157,23 @@ function warnOnPrerenderRoutesWithNoPage(handMaintained: string[], pagePaths: st
   if (missing.length === 0) {
     return;
   }
-  const suggestions = missing.flatMap((route) => {
+  const quoted = (routes: string[], limit = 4): string =>
+    [...new Set(routes)].slice(0, limit).map((route) => `"${route}"`).join(", ");
+  const lines = missing.map((route) => {
     const tail = route === "/" ? "" : route;
-    return pagePaths.filter((page) => page === route || (tail !== "" ? page.endsWith(tail) : /^\/[a-z]{2}(?:-[A-Za-z]+)?$/.test(page)));
+    const localized = pagePaths.filter((page) =>
+      page === route || (tail !== "" ? page.endsWith(tail) : /^\/[a-z]{2}(?:-[A-Za-z]+)?$/.test(page)));
+    if (localized.length) {
+      return `  - "${route}": the pages are ${quoted(localized)}. They carry a locale prefix, and this route is only `
+        + "reachable as one of those, so list the localized path here instead.";
+    }
+    return `  - "${route}": no page answers this path. The pages this build has are `
+      + `${quoted(pagePaths, 6) || "none"}; list one of those instead.`;
   });
   console.warn(
-    `[resux] Warning: nitro.config.ts prerender.routes lists ${missing.map((route) => `"${route}"`).join(", ")}, `
-    + "which no page answers, so nothing is prerendered for "
-    + (missing.length === 1 ? "it" : "them")
-    + ". With an i18n strategy that puts the locale in the path, list the localized paths"
-    + (suggestions.length ? ` (for example ${[...new Set(suggestions)].slice(0, 4).map((route) => `"${route}"`).join(", ")})` : "")
-    + ".",
+    `[resux] Warning: nitro.config.ts prerender.routes lists ${missing.length} `
+    + `route${missing.length === 1 ? "" : "s"} that no page answers, so nothing is prerendered for `
+    + `${missing.length === 1 ? "it" : "them"}:\n${lines.join("\n")}`,
   );
 }
 

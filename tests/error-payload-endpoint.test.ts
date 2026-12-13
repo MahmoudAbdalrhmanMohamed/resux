@@ -50,7 +50,12 @@ describe("POST /__resux/error", () => {
     });
     expect(response.status).toBe(200);
     const body = await response.json() as { html?: string; head?: unknown; payload?: unknown };
-    expect(body.html).toContain("The kiln stopped mid-fire.");
+    // The app's own error page, rendered in place. Its message is the generic one: a production server does not hand
+    // the page the message a handler threw, so the wording here is the page's fallback and the internal text must not
+    // appear at all.
+    expect(body.html).toContain('id="error-heading"');
+    expect(body.html).toContain("Something went wrong");
+    expect(body.html).not.toContain("kiln");
     expect(body.payload).toBeTruthy();
     expect(body.head).toBeTruthy();
   }, 120000);

@@ -87,6 +87,8 @@ export async function readHalalBody<T = unknown>(
         policy,
         ai: { enabled: false },
         maxContentCharacters: options.maxContentCharacters,
+        // The ceiling counts the body, the same way the response scan reads it.
+        bodyCharacters: text.length,
       },
     );
 

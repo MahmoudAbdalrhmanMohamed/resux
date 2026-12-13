@@ -81,7 +81,7 @@ export function validatePolicyConfig(config: Record<string, any>): ResuxHalalPol
   for (const field of UNIMPLEMENTED_FIELDS) {
     if (config[field] !== undefined) {
       throw new Error(
-        `[resux-halal-core] Unsupported configuration field "${field}". It is declared in the policy type but no rule reads it, so setting it would not change the scan. Remove it, or use "halalAI.categories" to set a category action.`
+        `[resux-halal-core] Unsupported configuration field "${field}". It is not part of the policy any more, and no rule ever read it, so setting it would not change the scan. Remove it, or use "halalAI.categories" to set a category action.`
       );
     }
   }

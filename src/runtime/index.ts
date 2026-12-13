@@ -1,7 +1,7 @@
 import { readBody as h3ReadBody, setHeader as h3SetHeader } from "h3";
 import { registerNodeIconSources } from "../icons/node-sources.js";
 import { iconRegistry, type IconData } from "../icons/registry.js";
-import { normalizeIconSize } from "../icons/constants.js";
+import { isIconComponentTag, normalizeIconSize } from "../icons/constants.js";
 import { cspAllowsInlineScriptHash } from "../head/csp-hash.js";
 import { cspDirectiveSources, dedupeHeadScripts, escapeScriptContent } from "../head/utils.js";
 import {
@@ -5050,7 +5050,7 @@ function renderElement(node: ElementTemplateNode, context: RenderTemplateContext
     }
     return renderResuxVideo(node, context, locals);
   }
-  if (node.tag === "ResuxIcon" || node.tag === "Icon" || node.tag === "NuxtIcon") {
+  if (isIconComponentTag(node.tag, iconComponentName(context))) {
     const component = resolveComponentDefinition(node.tag, context.components);
     if (component) {
       throw new Error(`Component <${node.tag}> must be rendered by renderTemplateNodesAsync.`);
@@ -5562,7 +5562,7 @@ async function renderElementAsync(
     }
     return renderResuxVideo(node, context, locals);
   }
-  if (node.tag === "ResuxIcon" || node.tag === "Icon" || node.tag === "NuxtIcon") {
+  if (isIconComponentTag(node.tag, iconComponentName(context))) {
     const component = resolveComponentDefinition(node.tag, context.components);
     if (component) {
       return renderResolvedComponent(component);
@@ -6784,6 +6784,14 @@ function renderResuxVideo(
         + `</div>`
       : "";
   return `<div ${shellAttrs.join(" ")}><div class="resux-video__stage" data-rx-video-stage data-rx-video-custom-controls="${customControls ? "true" : "false"}">${videoMarkup}${interactionZonesMarkup}${feedbackMarkup}${controlsMarkup}</div></div>`;
+}
+
+// The icons module's documented `component` option renames the icon component, so the renderer has to accept that
+// name as an icon tag; otherwise <RxIcon> falls through to "Unknown component".
+function iconComponentName(context: RenderTemplateContext): string | undefined {
+  const icons = (context.runtimeConfig as { public?: { icons?: { component?: unknown } } } | undefined)?.public?.icons;
+  const name = icons?.component;
+  return typeof name === "string" && name.length > 0 ? name : undefined;
 }
 
 function renderResuxIcon(node: ElementTemplateNode, context: RenderTemplateContext, locals: Record<string, unknown>): string {

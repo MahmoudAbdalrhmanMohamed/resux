@@ -11,6 +11,20 @@ import { describe, expect, it } from "vitest";
 // A real exception would be added to ALLOWED by file and line text, with its reason.
 const ALLOWED = new Set<string>([]);
 
+// The statement, not the line. Anchoring this at the end of the line let a trailing comment take the whole import out
+// of the sweep, and a trailing comment is exactly how a registration import gets explained:
+// `import "./node-sources.js"; // registers the loaders` passed. Whatever follows the closing quote is ignored, so the
+// import is caught however the statement is finished. The leading `import` and the quote that follows it are what
+// separate a bare import from `import { a } from`, `import type` and `await import(...)`.
+const BARE_SIDE_EFFECT_IMPORT = /^\s*import\s+["'][^"']+["']\s*;?/;
+
+function bareSideEffectImports(source: string): Array<{ line: number; text: string }> {
+  return source.split("\n").flatMap((line, index) => {
+    if (!BARE_SIDE_EFFECT_IMPORT.test(line)) return [];
+    return [{ line: index + 1, text: line.trim() }];
+  });
+}
+
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const full = path.join(dir, entry.name);
@@ -19,17 +33,40 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
+describe("the bare-import check itself", () => {
+  it("catches a bare import however the statement is finished", () => {
+    const shapes = [
+      'import "./constants.js"',
+      "import './constants.js';",
+      'import "./constants.js"; // registers the loaders',
+    ];
+    for (const shape of shapes) {
+      expect(bareSideEffectImports(shape), shape).toHaveLength(1);
+    }
+  });
+
+  it("leaves imports that bind something, dynamic imports and comments alone", () => {
+    const shapes = [
+      'import { a } from "./x.js";',
+      'import type { A } from "./x.js";',
+      'const mod = await import("./x.js");',
+      '// import "./x.js";',
+    ];
+    for (const shape of shapes) {
+      expect(bareSideEffectImports(shape), shape).toHaveLength(0);
+    }
+  });
+});
+
 describe("bare side-effect imports in src", () => {
   it("has none outside the allowlist", () => {
     const offenders: string[] = [];
     for (const file of sourceFiles("src")) {
       const relative = file.split(path.sep).join("/");
-      const lines = readFileSync(file, "utf8").split("\n");
-      lines.forEach((line, index) => {
-        if (/^import\s+["'][^"']+["'];?\s*$/.test(line) && !ALLOWED.has(`${relative}: ${line.trim()}`)) {
-          offenders.push(`${relative}:${index + 1}: ${line.trim()}`);
-        }
-      });
+      for (const found of bareSideEffectImports(readFileSync(file, "utf8"))) {
+        if (ALLOWED.has(`${relative}: ${found.text}`)) continue;
+        offenders.push(`${relative}:${found.line}: ${found.text}`);
+      }
     }
     expect(
       offenders,

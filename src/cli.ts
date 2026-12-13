@@ -3994,8 +3994,6 @@ async function handleRequest(
     }
 
     if ("type" in rendered && rendered.type === "abort") {
-      // A middleware that refuses navigation renders the app's error page, the same way a 404 or a 500 does: a plain
-      // 18-byte "Navigation aborted" left the visitor with no layout, no error.vue and nothing to act on.
       await serveErrorDocument(
         response,
         options,
@@ -6427,7 +6425,7 @@ function normalizeMiddlewareResult(
   }
 
   if (result === false) {
-    return { type: "abort", statusCode: 403, message: "Navigation aborted" };
+    return { type: "abort", statusCode: 403, message: "Forbidden" };
   }
 
   if (typeof result === "string") {
@@ -6474,7 +6472,7 @@ function normalizeMiddlewareResult(
     const abort = result as { type: "abort"; message?: string; statusCode?: number };
     return {
       type: "abort",
-      message: abort.message ?? "Navigation aborted",
+      message: abort.message ?? resolveErrorStatusMessage(abort.statusCode ?? 403),
       statusCode: abort.statusCode ?? 403,
     };
   }

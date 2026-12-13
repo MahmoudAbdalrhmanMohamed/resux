@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { mkdir, writeFile } from "node:fs/promises";
+import { cp, mkdir, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -23,6 +23,7 @@ async function startServer(handler: (request: IncomingMessage, response: ServerR
 }
 
 let origin = "";
+let defaultOrigin = "";
 
 beforeAll(async () => {
   const root = path.join(os.tmpdir(), `resux-mw-abort-${Date.now()}`);
@@ -36,18 +37,25 @@ beforeAll(async () => {
     path.join(root, "middleware", "guard.global.ts"),
     `export default defineResuxRouteMiddleware((to) => {\n  if (to.path === "/blocked") {\n    return false;\n  }\n});\n`,
   );
-  await writeFile(
-    path.join(root, "error.vue"),
-    `<script setup lang="ts">\nconst props = defineProps<{ error: { statusCode: number; statusMessage: string; message: string } }>();\n</script>\n<template><main class="app-error"><h1>{{ props.error.statusCode }} {{ props.error.statusMessage }}</h1><p>{{ props.error.message }}</p></main></template>`,
-  );
   await buildProject(root);
-  const nodeHandler = createResuxNodeHandler({ appRoot: root });
-  origin = await startServer((request, response) => {
-    nodeHandler(request, response);
-  });
+  defaultOrigin = await startServer(createResuxNodeHandler({ appRoot: root }));
+  const customRoot = `${root}-custom`;
+  await cp(root, customRoot, { recursive: true, filter: (source) => path.basename(source) !== ".resux" });
+  await writeFile(
+    path.join(customRoot, "error.vue"),
+    `<script setup lang="ts">\nconst props = defineProps<{ error: { statusCode: number; statusMessage: string; message: string } }>();\n</script>\n<template><main class="app-error"><strong>Access restricted by this app</strong><h1>{{ props.error.statusCode }} {{ props.error.statusMessage }}</h1><p>{{ props.error.message }}</p></main></template>`,
+  );
+  await buildProject(customRoot);
+  origin = await startServer(createResuxNodeHandler({ appRoot: customRoot }));
 }, 120000);
 
 describe("a route middleware that refuses navigation", () => {
+  it("defaults to a neutral Forbidden response when the app has no error page", async () => {
+    const response = await fetch(`${defaultOrigin}/blocked`);
+    expect(response.status).toBe(403);
+    expect(await response.text()).toBe("Forbidden");
+  });
+
   it("renders the app's error page instead of a bare text body", async () => {
     const response = await fetch(`${origin}/blocked`);
     expect(response.status).toBe(403);
@@ -55,6 +63,8 @@ describe("a route middleware that refuses navigation", () => {
     const html = await response.text();
     expect(html).toContain("app-error");
     expect(html).toContain("403");
+    expect(html).toContain("Access restricted by this app");
+    expect(html).not.toContain("Navigation aborted");
   });
 
   it("still serves a page the middleware allows", async () => {

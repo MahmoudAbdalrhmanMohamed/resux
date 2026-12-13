@@ -54,10 +54,13 @@ describe("an array joined with a value the scanner cannot compute", () => {
     );
 
     expect(findings.length).toBeGreaterThan(0);
-    expect(findings[0]!.file).toBe("builder.ts");
+    // The path relative to the project root, not the entry name. The bare name was the defect: a finding that said
+    // "index.mjs" with no directory sent three people looking at the wrong file for an hour while the hit sat in a build
+    // directory nobody could name. Asserting "builder.ts" here would pin that defect as the expected value.
+    expect(findings[0]!.file).toBe("pages/builder.ts");
     expect(findings[0]!.construct).toContain("joined into text");
     expect(report.status).toBe("review_required");
-    expect(JSON.stringify(report)).toContain("builder.ts");
+    expect(JSON.stringify(report)).toContain("pages/builder.ts");
   }, 30_000);
 
   it("stays quiet when every item is a literal, because the fold already scanned it", async () => {

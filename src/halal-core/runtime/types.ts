@@ -35,6 +35,12 @@ export interface HalalRuntimeGuardOptions {
   reviewSecret?: string;
   reviewedDecisions?: SignedHalalRuntimeDecision[];
   maxContentCharacters?: number;
+  /**
+   * The length of the body the caller is scanning, when the limit is meant to count the body rather than the whole
+   * serialization. The serialization also carries the kind, route, id and title - fixed overhead the project cannot see
+   * or control - so charging it to the limit made a 200-character limit refuse a 21-character body.
+   */
+  bodyCharacters?: number;
 }
 
 export type HalalRuntimeDecisionSource =

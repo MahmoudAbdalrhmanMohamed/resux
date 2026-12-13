@@ -10,6 +10,7 @@ import {
 } from "./reviewedMemory.js";
 import {
   prepareRuntimeContent,
+  serializeRuntimeContentCanonical,
   type RuntimeContentInspectionIssue,
 } from "./serializeRuntimeContent.js";
 import type {
@@ -81,7 +82,21 @@ export async function evaluateHalalRuntimeContent(
   content: HalalRuntimeContent,
   options: HalalRuntimeGuardOptions = {},
 ): Promise<HalalRuntimeDecision> {
-  const serialized = prepareRuntimeContent(content, options.maxContentCharacters);
+  // The limit counts the response body, because that is the only part a project can measure or control. The
+  // serialization also carries the kind, route, id and title: fixed overhead of about 180 characters, which used to be
+  // charged to the limit - a documented 200-character limit refused a 21-character body, and the refusal read "body 21
+  // characters, over the 200-character limit". The budget given to the serializer covers that overhead, so the wrapper
+  // is always scanned in full and only a body over the limit is refused.
+  const configuredLimit = options.maxContentCharacters;
+  const overhead = typeof configuredLimit === "number" && Number.isFinite(configuredLimit)
+    ? serializeRuntimeContentCanonical({ ...content, text: "", payload: undefined, url: undefined }).length
+    : 0;
+  const serialized = prepareRuntimeContent(content, typeof configuredLimit === "number" ? configuredLimit + overhead : configuredLimit);
+  if (typeof configuredLimit === "number" && typeof options.bodyCharacters === "number") {
+    // Measured on the body, in the units the project set: the canonical length would drift with quoting and escaping.
+    serialized.truncated = options.bodyCharacters > configuredLimit;
+    serialized.maxCharacters = configuredLimit;
+  }
   // A response carries the hashes the build gave its assets - chunk names, ETag values, the build id - and their
   // letters are not words anyone wrote. The built-output pass already blanks exactly these shapes for the same reason;
   // without it a module hash whose letters spell a short rule term refuses a clean page. Only generated shapes are

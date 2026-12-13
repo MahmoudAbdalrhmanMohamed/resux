@@ -265,6 +265,8 @@ export function createHalalResponseScanner(
           policy,
           ai: { enabled: false },
           maxContentCharacters,
+          // The ceiling counts the body, which is what the project set and what a user can measure.
+          bodyCharacters: input.body.length,
         },
       );
       writeCache(key, decision);

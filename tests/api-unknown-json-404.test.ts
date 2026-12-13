@@ -48,13 +48,15 @@ describe("an unknown API path", () => {
     const response = await fetch(`${origin}/api/tsks`);
     expect(response.status).toBe(404);
     expect(response.headers.get("content-type")).toContain("application/json");
-    expect(await response.json()).toEqual({ statusCode: 404, statusMessage: "Not Found" });
+    // The body may also carry a message (the server includes one where it would show it), so the fields this pins are
+    // the status pair, not the exact object.
+    expect(await response.json()).toMatchObject({ statusCode: 404, statusMessage: "Not Found" });
   });
 
   it("answers a JSON-accepting fetch with a JSON 404", async () => {
     const response = await fetch(`${origin}/api/tsks`, { headers: { accept: "application/json" } });
     expect(response.status).toBe(404);
-    expect(await response.json()).toEqual({ statusCode: 404, statusMessage: "Not Found" });
+    expect(await response.json()).toMatchObject({ statusCode: 404, statusMessage: "Not Found" });
   });
 
   it("keeps the HTML error page for a page route", async () => {

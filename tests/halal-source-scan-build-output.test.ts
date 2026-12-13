@@ -45,17 +45,21 @@ describe("the source scan and a build directory it was not told about", () => {
     expect(scanned.contentTexts.some((entry) => entry.file === "pages/index.vue")).toBe(true);
   });
 
-  it("does not read a build output under a name it has never seen", async () => {
+  // The directory a project did not name is read, because the rule that decided by shape alone also skipped the
+  // project's own code: `app/server/index.mjs` and `api/server/index.mjs` look exactly like a bundle from the outside,
+  // and a scan that silently skips source is worse than one that reviews a build it was not told about.
+  it("still reads hand-written code in a directory that looks like a build output", async () => {
     const root = await app({
-      "out-dir/server/index.mjs": NITRO_BUNDLE,
-      "generated/prerender/index.mjs": NITRO_BUNDLE,
+      "app/server/index.mjs": NITRO_BUNDLE,
+      "api/server/index.mjs": NITRO_BUNDLE,
       "pages/index.vue": "<template><main>ok</main></template>\n",
     });
 
     const scanned = scanProject(root);
-    expect(scanned.dynamicFindings).toEqual([]);
-    expect(scanned.contentTexts.some((entry) => entry.file.startsWith("out-dir/"))).toBe(false);
-    expect(scanned.contentTexts.some((entry) => entry.file.startsWith("generated/"))).toBe(false);
+    expect(scanned.contentTexts.some((entry) => entry.file === "app/server/index.mjs")).toBe(true);
+    expect(scanned.contentTexts.some((entry) => entry.file === "api/server/index.mjs")).toBe(true);
+    const flagged = [...new Set(scanned.dynamicFindings.map((finding) => finding.file))].sort();
+    expect(flagged).toEqual(["api/server/index.mjs", "app/server/index.mjs"]);
   });
 
   it("still flags a construct the project wrote itself", async () => {

@@ -47,13 +47,11 @@ beforeAll(async () => {
 }, 120000);
 
 describe("a request path the server cannot read", () => {
-  for (const bad of ["/tasks/%ff", "/tasks/%", "/tasks/%zz", "/tasks/%00", "/tasks/%0a", "/tasks/1%00", "/tasks/a%0d%0ab"]) {
-    it(`answers ${bad} with 400`, async () => {
-      const { status, body } = await get(bad);
-      expect(status).toBe(400);
-      expect(body).not.toContain("task");
-    });
-  }
+  it("rejects malformed encoding and decoded control characters with the same 400 response", async () => {
+    const malformed = ["/tasks/%ff", "/tasks/%", "/tasks/%zz", "/tasks/%00", "/tasks/%0a", "/tasks/1%00", "/tasks/a%0d%0ab"];
+    const responses = await Promise.all(malformed.map(get));
+    expect(responses).toEqual(malformed.map(() => ({ status: 400, body: "Bad Request" })));
+  });
 
   it("still serves readable paths, including an encoded slash and non-ASCII text", async () => {
     expect((await get("/tasks/1")).status).toBe(200);

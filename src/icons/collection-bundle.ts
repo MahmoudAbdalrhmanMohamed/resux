@@ -102,7 +102,9 @@ export async function bundleConfiguredCollectionIcons(
       // Not a configured collection: the runtime keeps the behaviour it has today.
       continue;
     }
-    const data = await fetchIcon(rawName, config.apiProvider);
+    // The API knows the collection name, not the app's alias, so it is asked for the name the alias points at.
+    const canonicalName = `${parsed.prefix}:${parsed.name}`;
+    const data = await fetchIcon(canonicalName, config.apiProvider);
     if (data) {
       registerStaticIcon(rawName, data);
       registerStaticIcon(`${parsed.prefix}:${parsed.name}`, data);
@@ -110,7 +112,8 @@ export async function bundleConfiguredCollectionIcons(
       continue;
     }
     const forPrefix = unresolved.get(parsed.prefix) ?? new Set<string>();
-    forPrefix.add(parsed.name);
+    // An alias is the name the author wrote, so the message names it next to the target it points at.
+    forPrefix.add(rawName.trim().toLowerCase() === canonicalName ? parsed.name : `${parsed.name} (via alias "${rawName}")`);
     unresolved.set(parsed.prefix, forPrefix);
   }
   if (unresolved.size > 0) {

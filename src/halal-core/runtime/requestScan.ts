@@ -1,4 +1,4 @@
-import { loadProjectPolicy, type ResuxHalalPolicy } from "../config.js";
+import { findApplicationRootFromModule, loadProjectPolicy, type ResuxHalalPolicy } from "../config.js";
 import { createError, readBody, type EventHandlerEvent } from "../../runtime/index.js";
 import { evaluateHalalRuntimeContent } from "./guard.js";
 
@@ -25,7 +25,9 @@ function loadDefaultPolicy(): Promise<ResuxHalalPolicy> {
   if (!defaultPolicyPromise) {
     // A rejected promise cached for the life of the process would keep scanning broken after the config is fixed,
     // so a failure clears the cache and the next call tries again.
-    defaultPolicyPromise = loadProjectPolicy(process.cwd()).catch((error: unknown) => {
+    // The app root a deployment belongs to, found from this module rather than from the working directory: the request
+    // scan and the response scan have to enforce the same policy, and the response scan resolves its own that way.
+    defaultPolicyPromise = loadProjectPolicy(findApplicationRootFromModule() ?? process.cwd()).catch((error: unknown) => {
       defaultPolicyPromise = null;
       throw error;
     });

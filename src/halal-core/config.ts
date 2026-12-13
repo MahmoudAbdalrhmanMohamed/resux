@@ -350,7 +350,7 @@ export function readShippedConfigFile(file: string): Record<string, any> | null 
 }
 
 /** The directory this framework module sits in, or "" when the bundle exposes no module URL. */
-function ownModuleDir(): string {
+export function ownModuleDir(): string {
   try {
     return path.dirname(fileURLToPath(import.meta.url));
   } catch {
@@ -470,6 +470,135 @@ export function findBuildOutputAboveModule(moduleDir: string): ShippedConfigLook
     dir = parent;
   }
   return { kind: "none" };
+}
+
+/**
+ * The build output a module is part of, when it is part of one: the directory that owns the `server` directory the
+ * module sits under. `.output` and `.resux` are only the two names a build uses by default - a project that sets
+ * `buildDir: ".build-out"` gets its bundle and its report there instead, and a start has to look where the build wrote.
+ * The `server` directory has to look like a bundle (`index.mjs` or `chunks/`), not like the project's own `server/`
+ * routes directory, so a source tree is never read as a build output.
+ */
+export function findBuildRootFromModule(moduleDir: string = ownModuleDir()): string | null {
+  if (!moduleDir) {
+    return null;
+  }
+  let dir = moduleDir;
+  for (let depth = 0; depth < 12; depth += 1) {
+    if (path.basename(dir) === "server" && looksLikeBuildServerDirectory(dir)) {
+      const buildRoot = path.dirname(dir);
+      if (
+        isBuildServerDir(dir)
+        || existsSync(path.join(buildRoot, "halal-report.json"))
+        || existsSync(path.join(buildRoot, "public"))
+      ) {
+        return buildRoot;
+      }
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) {
+      break;
+    }
+    dir = parent;
+  }
+  return null;
+}
+
+function looksLikeBuildServerDirectory(serverDir: string): boolean {
+  return existsSync(path.join(serverDir, "index.mjs")) || existsSync(path.join(serverDir, "chunks"));
+}
+
+/** An app root is a directory that has a build output beside it: the default names, or the one its config sets. */
+function looksLikeApplicationRoot(appRoot: string): boolean {
+  return existsSync(path.join(appRoot, ".output"))
+    || existsSync(path.join(appRoot, ".resux"))
+    || readProjectBuildDir(appRoot) !== null;
+}
+
+/**
+ * The `buildDir` a project's own config names, for the case where no artifact is readable - a deployment that ships the
+ * source config beside its output. Read as text, the same way `resux build` reads it, because this runs during server
+ * startup and cannot import a project module.
+ */
+export function readProjectBuildDir(appRoot: string): string | null {
+  for (const name of ["resux.config.ts", "resux.config.mjs", "resux.config.js"]) {
+    let source: string;
+    try {
+      source = readFileSync(path.join(appRoot, name), "utf8");
+    } catch {
+      continue;
+    }
+    const configured = /buildDir\s*:\s*["'`]([^"'`]+)["'`]/.exec(source)?.[1]?.trim();
+    if (configured) {
+      return configured;
+    }
+  }
+  return null;
+}
+
+/**
+ * The application root a deployment belongs to, found from the module's own location rather than from the working
+ * directory. A production server started from anywhere - a supervisor, a container WORKDIR, an absolute path - has to
+ * find the report and the policy its own build wrote, and both live under the app root, not under wherever the host
+ * happened to start the process.
+ */
+export function findApplicationRootFromModule(moduleDir: string = ownModuleDir()): string | null {
+  if (!moduleDir) {
+    return null;
+  }
+  const buildRoot = findBuildRootFromModule(moduleDir);
+  if (buildRoot) {
+    return path.dirname(buildRoot);
+  }
+  let dir = moduleDir;
+  for (let depth = 0; depth < 12; depth += 1) {
+    if (path.basename(dir) === "node_modules") {
+      const appRoot = path.dirname(dir);
+      if (looksLikeApplicationRoot(appRoot)) {
+        return appRoot;
+      }
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) {
+      break;
+    }
+    dir = parent;
+  }
+  return null;
+}
+
+/**
+ * The build directory a deployment's report lives in: the one its own shipped config names, and the default when it
+ * names none. Read from the artifact, so a project with a custom `buildDir` is not asked for a `.resux` it never wrote.
+ */
+export function resolveBuildDirFromShippedConfig(appRoot: string, moduleDir: string = ownModuleDir()): string {
+  const buildRoot = findBuildRootFromModule(moduleDir);
+  const serverDirs = buildRoot
+    ? [path.join(buildRoot, "server")]
+    : [path.join(appRoot, ".output", "server"), path.join(appRoot, ".resux", "server")];
+  for (const serverDir of serverDirs) {
+    if (!existsSync(serverDir)) {
+      continue;
+    }
+    for (const file of shippedConfigFilesIn(serverDir)) {
+      const config = readShippedConfigFile(file);
+      const configured = typeof config?.buildDir === "string" ? config.buildDir.trim() : "";
+      if (configured) {
+        return path.resolve(appRoot, configured);
+      }
+      if (config) {
+        break;
+      }
+    }
+  }
+  // No artifact names a directory. The project's own config is the next thing that knows: a project that builds into
+  // `.build-out` records it there, and a deployment may ship the source config beside its output. Without either, the
+  // default is where a build that names nothing writes its report.
+  const fromProject = readProjectBuildDir(appRoot);
+  if (fromProject) {
+    return path.resolve(appRoot, fromProject);
+  }
+  return path.join(appRoot, ".resux");
 }
 
 /** The build directories a project keeps in its own root, tried only when there is no source config to read. */

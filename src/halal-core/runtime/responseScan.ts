@@ -4,6 +4,7 @@ import { evaluateHalalRuntimeContent } from "./guard.js";
 import type { HalalRefusal } from "./refusal.js";
 import { createRuntimeContentFingerprint } from "./reviewedMemory.js";
 import type { HalalRuntimeContent, HalalRuntimeDecision } from "./types.js";
+import { compareCodeUnits } from "../../core/text.js";
 
 /**
  * Runtime response scanning (keyword layer).
@@ -101,7 +102,9 @@ function stableKeyValue(value: unknown): string {
     if (input && typeof input === "object") {
       const record = input as Record<string, unknown>;
       return Object.keys(record)
-        .sort()
+        // Code-unit order, not locale order: the key has to be the same string on every machine and in every locale, and
+        // a locale-aware comparison would make the cache key depend on the environment the server happens to run in.
+        .sort(compareCodeUnits)
         .reduce<Record<string, unknown>>((sorted, name) => {
           sorted[name] = sort(record[name]);
           return sorted;

@@ -152,8 +152,9 @@ describe("resux-halal-core Unit & System Tests", () => {
       expect(parsed.projectName).toBe("Kids Safe Portal");
     });
 
-    // A setting nothing reads is a silent no-op: the project believes it tightened the scan and nothing changed. The
-    // field stays in the type until it is implemented, and until then the build says so.
+    // A setting nothing reads is a silent no-op: the project believes it tightened the scan and nothing changed. These
+    // three are gone from the policy type, and a JavaScript or JSON config that still sets one is refused here rather
+    // than loading as if it had done something.
     it("should reject the policy fields no rule reads, naming each one", () => {
       for (const field of ["stricterRules", "additionalBlockedCategories", "internalTeamNotes"]) {
         const config = { projectName: "Kids Safe Portal", [field]: field === "additionalBlockedCategories" ? ["gambling"] : field === "internalTeamNotes" ? "notes" : { blockAiChatWithoutModeration: true } };

@@ -16,8 +16,10 @@ import { writeClientRuntimeModule } from "./helpers/runtime-fixtures.js";
 // inside `new Function` fails in this environment with "A dynamic import callback was not specified",
 // which would make every case here fail for a reason that has nothing to do with the page.
 
-const mounted: string[] = [];
-(globalThis as Record<string, unknown>).__RESUX_TEST_MOUNTED__ = mounted;
+// Each load gets its own sink, assigned to the global inside loadPage. This file used to keep one module-level array
+// for every test, which a page from an earlier test could still push into: a late mount then landed in the array the
+// next test asserted on and read as "this page mounted". tests/resume-at-load-scopes-and-ordering.test.ts already
+// captures the sink at import for the same reason.
 
 const template = [{
   type: "element",
@@ -79,12 +81,15 @@ type Loaded = {
   label: () => string;
   /** Every answer the client got when it asked the document for the resume-at-load marker. */
   markerQueries: Array<Element | null>;
+  /** What this page's client mounted, and only this page's: the sink the fixture below captured at import. */
+  mounted: string[];
 };
 
 // Loads the page the way a browser does: server markup in the document, the payload on the global, the
 // runtime module imported, then the inline bootstrap the server emits. Nothing here clicks anything.
 async function loadPage(pageMeta: Record<string, unknown> | undefined, options: { stripMarker?: boolean; inlineBootstrap?: boolean; bootDataBlock?: boolean } = {}): Promise<Loaded> {
-  mounted.length = 0;
+  const mounted: string[] = [];
+  (globalThis as Record<string, unknown>).__RESUX_TEST_MOUNTED__ = mounted;
   const tempDir = path.join(os.tmpdir(), `resux-resume-at-load-${Date.now()}-${Math.random().toString(36).slice(2)}`);
   await mkdir(tempDir, { recursive: true });
   const runtimeFile = path.join(tempDir, "runtime-client.mjs");
@@ -95,10 +100,12 @@ async function loadPage(pageMeta: Record<string, unknown> | undefined, options: 
   await writeFile(
     moduleFile,
     `import { createClientComponent } from ${JSON.stringify(runtimeUrl)};
+// Captured at import: a page that mounts after the next test has replaced the global still pushes into its own sink.
+const sink = globalThis.__RESUX_TEST_MOUNTED__;
 const script = async function (ctx) {
   const label = ctx.ref("server-value");
   ctx.onMounted(() => {
-    globalThis.__RESUX_TEST_MOUNTED__.push("mounted");
+    sink.push("mounted");
     label.value = "mounted-value";
   });
   return { label, probe() {} };
@@ -130,6 +137,11 @@ export default createClientComponent({ id: "app", name: "App", file: "app.vue", 
   const html = options.stripMarker
     ? rendered.html.replace(' data-rx-resume-at-load="true"', "")
     : rendered.html;
+  if (options.stripMarker && html.includes("data-rx-resume-at-load")) {
+    // Without this, a strip that stopped matching the markup would turn this case into the positive one and the
+    // failure would read as "a page without the marker still mounted", which is a different claim entirely.
+    throw new Error("the resume marker was still in the markup after stripping it, so this case is not testing what it says");
+  }
 
   const window = new Window({ url: "http://localhost/cart" });
   window.document.body.innerHTML = `<div id="__resux">${html}</div>`;
@@ -181,7 +193,7 @@ export default createClientComponent({ id: "app", name: "App", file: "app.vue", 
     if (!target) throw new Error(`no ${selector} to click`);
     target.dispatchEvent(new window.MouseEvent("click", { bubbles: true, button: 0 }));
   };
-  return { window, click, label, markerQueries };
+  return { window, click, label, markerQueries, mounted };
 }
 
 describe("resumeAtLoad resumes the page's scopes at load", () => {
@@ -199,7 +211,7 @@ describe("resumeAtLoad resumes the page's scopes at load", () => {
 
     const page = await loadPage({ resumeAtLoad: true });
     await waitFor(() => page.label() === "mounted-value");
-    expect(mounted).toEqual(["mounted"]);
+    expect(page.mounted).toEqual(["mounted"]);
     expect(page.label()).toBe("mounted-value");
   }, 30000);
 
@@ -219,12 +231,12 @@ describe("resumeAtLoad resumes the page's scopes at load", () => {
     const page = await loadPage(undefined);
     expect(page.markerQueries.length).toBeGreaterThan(0);
     expect(page.markerQueries.every((found) => found === null)).toBe(true);
-    expect(mounted).toEqual([]);
+    expect(page.mounted).toEqual([]);
     expect(page.label()).toBe("server-value");
 
     page.click("#probe");
     await waitFor(() => page.label() === "mounted-value");
-    expect(mounted).toEqual(["mounted"]);
+    expect(page.mounted).toEqual(["mounted"]);
   }, 30000);
 
   it("stays unpatched when the page root loses the marker, so the positive case can fail", async () => {
@@ -233,7 +245,7 @@ describe("resumeAtLoad resumes the page's scopes at load", () => {
     // is the gate declining; nothing is left that could patch this page.
     expect(page.markerQueries.length).toBeGreaterThan(0);
     expect(page.markerQueries.every((found) => found === null)).toBe(true);
-    expect(mounted).toEqual([]);
+    expect(page.mounted).toEqual([]);
     expect(page.label()).toBe("server-value");
   }, 30000);
 });
@@ -242,14 +254,14 @@ describe("resumeAtLoad works when the page has no inline bootstrap", () => {
   it("resumes the page's scopes from the runtime module alone, with no interaction", async () => {
     const page = await loadPage({ resumeAtLoad: true }, { inlineBootstrap: false });
     await waitFor(() => page.label() === "mounted-value");
-    expect(mounted).toEqual(["mounted"]);
+    expect(page.mounted).toEqual(["mounted"]);
     expect(page.label()).toBe("mounted-value");
   }, 30000);
 
   it("does not resume a page that did not opt in", async () => {
     const page = await loadPage(undefined, { inlineBootstrap: false });
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(mounted).toEqual([]);
+    expect(page.mounted).toEqual([]);
     expect(page.label()).toBe("server-value");
   }, 30000);
 
@@ -257,7 +269,7 @@ describe("resumeAtLoad works when the page has no inline bootstrap", () => {
     const page = await loadPage({ resumeAtLoad: true });
     await waitFor(() => page.label() === "mounted-value");
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(mounted).toEqual(["mounted"]);
+    expect(page.mounted).toEqual(["mounted"]);
   }, 30000);
 });
 
@@ -267,7 +279,7 @@ describe("the inline bootstrap keeps ownership when it exists", () => {
     // in-flight dedupe can hide that, so this asserts the module stayed out of the way before the bootstrap ran.
     const page = await loadPage({ resumeAtLoad: true }, { inlineBootstrap: false, bootDataBlock: true });
     await new Promise((resolve) => setTimeout(resolve, 60));
-    expect(mounted).toEqual([]);
+    expect(page.mounted).toEqual([]);
     expect(page.label()).toBe("server-value");
   }, 30000);
 });

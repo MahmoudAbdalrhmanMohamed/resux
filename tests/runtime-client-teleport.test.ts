@@ -2229,7 +2229,7 @@ export default createClientComponent({ id: "m0", name: "TransitionList", file: "
     window.document.body.innerHTML = `
       <button id="swap" data-rx-on-click="s0:m0:swap">Swap</button>
       <ul data-rx-transition="list" data-rx-transition-group="true" data-rx-block="s0:b0">
-        <li key="1">1</li><li key="2">2</li>
+        <li data-key="1">1</li><li data-key="2">2</li>
       </ul>
     `;
 
@@ -2240,13 +2240,13 @@ export default createClientComponent({ id: "m0", name: "TransitionList", file: "
       new window.MouseEvent("click", { bubbles: true, button: 0 }),
     );
 
-    await waitForCondition(() => Boolean(window.document.querySelector('li[key="3"]')));
-    expect(window.document.querySelector('li[key="3"]')?.textContent).toContain("3");
-    expect(window.document.querySelector('li[key="1"][data-rx-transition-leaving="true"]')).toBeTruthy();
+    await waitForCondition(() => Boolean(window.document.querySelector('li[data-key="3"]')));
+    expect(window.document.querySelector('li[data-key="3"]')?.textContent).toContain("3");
+    expect(window.document.querySelector('li[data-key="1"][data-rx-transition-leaving="true"]')).toBeTruthy();
 
-    await waitForCondition(() => !window.document.querySelector('li[key="1"]'), 500);
-    expect(window.document.querySelector('li[key="1"]')).toBeNull();
-    expect(window.document.querySelector('li[key="2"]')).toBeTruthy();
-    expect(window.document.querySelector('li[key="3"]')).toBeTruthy();
+    await waitForCondition(() => !window.document.querySelector('li[data-key="1"]'), 500);
+    expect(window.document.querySelector('li[data-key="1"]')).toBeNull();
+    expect(window.document.querySelector('li[data-key="2"]')).toBeTruthy();
+    expect(window.document.querySelector('li[data-key="3"]')).toBeTruthy();
   });
 });

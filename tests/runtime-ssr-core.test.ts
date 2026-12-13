@@ -231,8 +231,9 @@ describe("runtime SSR", () => {
     const groupResult = await renderApp({ page, route: { path: "/", params: {}, query: {} } });
 
     expect(groupResult.html).toContain('<ul data-rx-transition="list" data-rx-transition-group="true" data-rx-block="s0:b-list">');
-    expect(groupResult.html).toContain('<li key="1">');
-    expect(groupResult.html).toContain('<li key="2">');
+    // The key is compiled data, not a DOM attribute: the client needs it to pair items, and a page should not carry it.
+    expect(groupResult.html).toContain('<li data-key="1">');
+    expect(groupResult.html).toContain('<li data-key="2">');
     expect(groupResult.html).not.toContain('<span data-rx-block="s0:b-list"');
     expect(groupResult.html).not.toContain("<TransitionGroup");
     expect(groupResult.html).not.toContain("<transition-group");

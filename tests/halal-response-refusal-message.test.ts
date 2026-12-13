@@ -70,6 +70,32 @@ describe("a body over the scan limit", () => {
   });
 });
 
+describe("a refusal that is replayed from the verdict cache", () => {
+  it("carries the same reason the first scan gave", async () => {
+    const scanner = scannerWith({ halalAI: { runtimeScanMaxCharacters: LIMIT } });
+    const first = await scanner.scanResponse({ kind: "json", route: "/api/products", body: LONG_BODY });
+    const second = await scanner.scanResponse({ kind: "json", route: "/api/products", body: LONG_BODY });
+
+    expect(second.cached).toBe(true);
+    expect(second.outcome).toBe("refuse");
+    // The cache holds the decision, not the refusal built from it, so this one came back with no refusal at all and the
+    // formatter fell back to the generic content message.
+    expect(second.refusal).toEqual(first.refusal);
+    expect(formatHalalRefusal("json", second.refusal).body).toBe(formatHalalRefusal("json", first.refusal).body);
+  });
+
+  it("keeps a content refusal a content refusal when it is replayed", async () => {
+    const scanner = scannerWith({});
+    const body = '{"offer":"online casino jackpot"}';
+    const first = await scanner.scanResponse({ kind: "json", route: "/api/deals", body });
+    const second = await scanner.scanResponse({ kind: "json", route: "/api/deals", body });
+
+    expect(first.refusal?.reason).toBe("content");
+    expect(second.cached).toBe(true);
+    expect(second.refusal).toEqual(first.refusal);
+  });
+});
+
 describe("a refusal that is not about size", () => {
   it("keeps the original content refusal word for word", async () => {
     const scanner = scannerWith({});

@@ -92,6 +92,27 @@ function verdictFor(decision: HalalRuntimeDecision | null, cached: boolean, dura
 }
 
 /**
+ * The verdict for a body together with the refusal it carries. Both paths go through here: the decision the scan just
+ * made and the one a cache hit replays. The cache keeps the decision, not the verdict, so attaching the refusal only on
+ * the deciding path left every repeat of the same body answering the generic "withheld by the Resux halal compliance
+ * check" - the first request said the body was 2,011 characters over a 100-character limit, the second accused the
+ * content. The reason is a function of the decision and the body length, so a replay reproduces it exactly.
+ */
+function verdictWithRefusal(
+  decision: HalalRuntimeDecision | null,
+  cached: boolean,
+  durationMs: number,
+  characters: number,
+  limit: number,
+): HalalResponseScanVerdict {
+  const verdict = verdictFor(decision, cached, durationMs);
+  if (verdict.outcome === "refuse" && decision) {
+    verdict.refusal = refusalFor(decision, characters, limit);
+  }
+  return verdict;
+}
+
+/**
  * What matched, for the log line. A refusal with no record of what matched cannot be answered afterwards: the 451 body
  * never echoes the content, so the server log is the only place that question can be answered from. The snippets are
  * the text the rules already report, quoted and capped so one refusal cannot flood the log.
@@ -202,7 +223,7 @@ export function createHalalResponseScanner(
       const key = createHash("sha256").update(input.body).digest("hex");
       const cachedDecision = readCache(key);
       if (cachedDecision) {
-        return verdictFor(cachedDecision, true, Date.now() - started);
+        return verdictWithRefusal(cachedDecision, true, Date.now() - started, input.body.length, maxContentCharacters);
       }
 
       const decision = await evaluateHalalRuntimeContent(
@@ -219,10 +240,7 @@ export function createHalalResponseScanner(
       );
       writeCache(key, decision);
 
-      const verdict = verdictFor(decision, false, Date.now() - started);
-      if (verdict.outcome === "refuse") {
-        verdict.refusal = refusalFor(decision, input.body.length, maxContentCharacters);
-      }
+      const verdict = verdictWithRefusal(decision, false, Date.now() - started, input.body.length, maxContentCharacters);
       if (verdict.outcome !== "allow") {
         log(
           `[resux-halal] runtime response scan ${verdict.outcome === "refuse" ? "withheld" : "allowed with warning"} ` +

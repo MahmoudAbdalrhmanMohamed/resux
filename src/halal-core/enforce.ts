@@ -212,14 +212,19 @@ function verifyShippedPolicyOrExit(appRoot: string, outDir: string | undefined, 
   // is the one that must carry the policy: a compile copy that matches proves nothing about a deployment whose bundle
   // left the config out (a `minify: true` nitro build drops the raw chunk entirely). A build that emits only a compile
   // directory is still checked against the copy it would deploy.
-  const deployedCopy = existsSync(nitroServerDir)
-    ? path.join(nitroServerDir, SHIPPED_CONFIG_RELATIVE)
+  // The same order the deployment itself reads: the build's compiled config first, because that is the copy with the
+  // policy folded in, then Nitro's raw chunk for a build that has nothing else. Checking only the raw chunk refused a
+  // build whose policy was in the copy beside it, and a `minify: true` Nitro build drops the raw chunk - which the build
+  // now answers by writing the compiled config where the deployment reads it.
+  const candidates = existsSync(nitroServerDir)
+    ? [path.join(nitroServerDir, "config.mjs"), path.join(nitroServerDir, SHIPPED_CONFIG_RELATIVE)]
     : outDir
-      ? path.join(outDir, "server", "config.mjs")
-      : undefined;
-  if (!deployedCopy) {
+      ? [path.join(outDir, "server", "config.mjs")]
+      : [];
+  if (candidates.length === 0) {
     return;
   }
+  const deployedCopy = candidates.find((file) => readShippedConfigFile(file) !== null) ?? candidates[0];
   const shipped = readShippedConfigFile(deployedCopy);
   const same =
     shipped !== null

@@ -72,7 +72,8 @@ describe("shipped halal policy at build time", () => {
     }) as never);
 
     expect(await exitCodeFor(root)).toBe(1);
-    expect(errors.join("\n")).toContain(path.join(root, ".output", "server", "chunks", "raw", "config.mjs"));
+    // The guard reads the compiled copy first, so that is the file it names when neither copy is there.
+    expect(errors.join("\n")).toContain(path.join(root, ".output", "server", "config.mjs"));
   });
 
   it("lets the build through when the compiled config carries the same policy", async () => {
@@ -109,7 +110,7 @@ describe("shipped halal policy at build time", () => {
     }) as never);
 
     expect(await exitCodeFor(root, custom)).toBe(1);
-    expect(errors.join("\n")).toContain(path.join(root, ".output", "server", "chunks", "raw", "config.mjs"));
+    expect(errors.join("\n")).toContain(path.join(root, ".output", "server", "config.mjs"));
   });
 
   it("fails when there is no Nitro output and the compile copy lacks the policy", async () => {

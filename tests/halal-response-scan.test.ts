@@ -57,13 +57,19 @@ describe("halal response scanner unit behavior", () => {
     expect(lines.some((line) => line.includes("allowed with warning"))).toBe(true);
   });
 
-  it("caches verdicts by content hash and refreshes recency", async () => {
+  it("caches verdicts by the content the decision reads, and refreshes recency", async () => {
+    // This used to assert that the same body on two different routes was one cache entry, which is the fail-open: the
+    // decision reads the route, so a body judged clean on one route was served as allowed on another whose path is what
+    // the rules match. The key is the whole content now, so two routes are two entries, and the same request twice is
+    // still one.
     const scanner = createHalalResponseScanner({ appRoot: os.tmpdir(), policy: {} });
     const first = await scanner.scanResponse({ kind: "html", route: "/", body: "<main>same page</main>" });
     const second = await scanner.scanResponse({ kind: "html", route: "/other", body: "<main>same page</main>" });
+    const repeat = await scanner.scanResponse({ kind: "html", route: "/", body: "<main>same page</main>" });
     expect(first.cached).toBe(false);
-    expect(second.cached).toBe(true);
-    expect(scanner.cacheSize()).toBe(1);
+    expect(second.cached).toBe(false);
+    expect(scanner.cacheSize()).toBe(2);
+    expect(repeat.cached).toBe(true);
   });
 
   it("evicts the oldest entry when the cache is full", async () => {

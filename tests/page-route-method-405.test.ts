@@ -42,12 +42,15 @@ beforeAll(async () => {
 }, 120000);
 
 describe("a page route", () => {
-  it("answers a POST with 405 instead of the page", async () => {
-    const response = await fetch(`${origin}/`, { method: "POST" });
-    expect(response.status).toBe(405);
-    expect(response.headers.get("allow")).toContain("GET");
-    const body = await response.text();
-    expect(body).not.toContain("<main>");
+  it.each(["POST", "PUT", "PATCH", "DELETE"])("returns 405 for %s on a page, and 404 on a missing path", async (method) => {
+    const page = await fetch(`${origin}/`, { method });
+    expect(page.status).toBe(405);
+    expect(page.headers.get("allow")).toBe("GET, HEAD, OPTIONS");
+    expect(await page.text()).not.toContain("<main>");
+
+    const missing = await fetch(`${origin}/missing`, { method });
+    expect(missing.status).toBe(404);
+    expect(missing.headers.get("allow")).toBeNull();
   });
 
   it("still renders for GET and HEAD", async () => {

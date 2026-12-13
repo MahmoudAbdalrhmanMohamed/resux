@@ -3917,10 +3917,9 @@ async function handleRequest(
       return;
     }
 
-    // A page route answers a read. A write to a path that has no server handler is not a page render, and answering
-    // 200 with the page's HTML told the caller its POST had been accepted.
+    // A write to a page is 405, but a write to an unknown path still falls through to 404.
     const pageMethod = (request.method ?? "GET").toUpperCase();
-    if (pageMethod !== "GET" && pageMethod !== "HEAD" && pageMethod !== "OPTIONS") {
+    if (!["GET", "HEAD", "OPTIONS"].includes(pageMethod) && manifest.matchRoute(requestUrl.pathname)) {
       response.writeHead(405, {
         "content-type": "text/plain; charset=utf-8",
         allow: "GET, HEAD, OPTIONS",

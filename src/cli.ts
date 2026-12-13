@@ -3719,6 +3719,21 @@ Options:
 `);
 }
 
+/**
+ * A path the server cannot read is a bad request, not a page. Percent-encoding that is not valid UTF-8 (%ff, a lone
+ * %) used to throw out of the route matcher as a 500, and an encoded control character (%00, %0a) reached a page as a
+ * route param. No route means either, so both answer 400 before routing.
+ */
+function isWellFormedRequestPath(pathname: string): boolean {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    return false;
+  }
+  return !/[\u0000-\u001f\u007f]/.test(decoded);
+}
+
 async function handleRequest(
   request: IncomingMessage,
   response: ServerResponse,
@@ -3759,6 +3774,15 @@ async function handleRequest(
         "cache-control": "no-store",
       });
       response.end("Not found");
+      return;
+    }
+
+    if (!isWellFormedRequestPath(requestUrl.pathname)) {
+      response.writeHead(400, {
+        "content-type": "text/plain; charset=utf-8",
+        "cache-control": "no-store",
+      });
+      response.end("Bad Request");
       return;
     }
 

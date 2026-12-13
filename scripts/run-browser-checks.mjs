@@ -27,6 +27,7 @@ const CHECKS = [
   "scripts/test-link-click-handler.mjs",
   "scripts/test-import-cache-busting.mjs",
   "scripts/test-nitro-event-contract.mjs",
+  "scripts/test-browser-starter-overflow.mjs",
 ];
 
 // A second chain shares this reporting: the mutation proof (scripts/test-browser-mutations.mjs) is one long script that

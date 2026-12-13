@@ -60,7 +60,11 @@ export async function startBrowserApp(files, readyRoute, options = {}) {
   const tarballName = (pack.stdout ?? "").split(/\r?\n/).map((line) => line.trim()).findLast(Boolean);
   const tarballPath = path.resolve(repoRoot, tarballName);
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), "resux-browser-"));
-  const projectRoot = path.join(tempRoot, "browser-app");
+  // A check that renders the starter itself passes its template and project name, so the app it measures is the one
+  // the scaffolder gives a stranger rather than a fixture written to look like it.
+  const template = options.template ?? "minimal";
+  const projectName = options.projectName ?? "browser-app";
+  const projectRoot = path.join(tempRoot, projectName);
   let server;
   let browser;
   const close = async (keepFiles) => {
@@ -70,7 +74,7 @@ export async function startBrowserApp(files, readyRoute, options = {}) {
     if (!keepFiles) await rm(tempRoot, { recursive: true, force: true });
   };
   try {
-    const create = run(process.execPath, [distCreate, "browser-app", "--template", "minimal", "--yes", "--no-install"], {
+    const create = run(process.execPath, [distCreate, projectName, "--template", template, "--yes", "--no-install"], {
       cwd: tempRoot,
       stdio: "pipe",
     });

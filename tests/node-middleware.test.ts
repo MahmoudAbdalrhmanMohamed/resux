@@ -72,7 +72,7 @@ describe("route middleware and server middleware integration", () => {
 
     const deniedResponse = await fetch(`${server.origin}/denied`, { redirect: "manual" });
     expect(deniedResponse.status).toBe(403);
-    expect(await deniedResponse.text()).toContain("Navigation aborted");
+    expect(await deniedResponse.text()).toBe("Forbidden");
     expect(deniedResponse.headers.get("x-server-middleware")).toBe("true");
 
     const loginResponse = await fetch(`${server.origin}/login`, { redirect: "manual" });

@@ -4,6 +4,40 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [Unreleased]
+
+### Changed
+
+- server: pages and API responses now carry `cache-control: no-store` by default. The generated `nitro.config.ts` already declared `/**` and `/api/**` as no-store, but `resux start` sent no `cache-control` at all, so a per-user page or a session-bearing `/api` response could be cached by a CDN or proxy in front of the app. Public files and `/__resux` assets keep their own `cache-control`, and a route rule the app declares still wins. If you rely on a CDN caching your pages, give those routes a route rule that caches them. (#635)
+- server: a server error (5xx) no longer shows the message it was thrown with, on the error page or in the plain-text fallback. The visitor sees the reason phrase ("Internal Server Error"). Set `RESUX_DEBUG_ERRORS=1` to keep the message in a production response; development always shows it. A 4xx message a page wrote on purpose still reaches the visitor, and a request that asks for JSON gets a JSON error body instead of the HTML page. (#636)
+- server: a request path the server cannot read now answers `400 Bad Request` instead of reaching the app. That covers percent-encoding that is not valid UTF-8 (`/tasks/%ff`, which used to be a 500 with a stack in the log) and an encoded control character (`/tasks/%00`, `%0a`), which used to arrive on a page as a route param. Readable paths, including `%2F` and UTF-8 text, are unchanged. (#662)
+- server: a page route answers a write (`POST`, `PUT`, `PATCH`, `DELETE`) with `405` and an `Allow` header instead of `200` with the page HTML. `GET`, `HEAD` and `OPTIONS` still render, and a `POST` handler that exists is still handled first. (#654)
+- server: an unknown path under `/api` answers a JSON 404 (`{ "statusCode": 404, "statusMessage": "Not Found" }`) instead of the site's HTML error page, so a `$fetch` to a mistyped endpoint reports not-found and not a parse failure. Page routes keep the HTML 404. (#647)
+- server: a route middleware that refuses navigation (`return false`) now renders the app's error page with its layout, the same as a 404 or a 500, instead of an 18-byte plain-text "Navigation aborted". The status is still 403. (#657)
+- render: `:key` is no longer written into the HTML as `key="1"`. Vue never renders `key`; Resux did. The key is kept for client matching and transition groups and now appears as `data-key`. A stylesheet or test that selects on `[key]` has to select on `[data-key]`. (#645)
+- server: `--no-security-headers` now also removes `x-content-type-options: nosniff` from files served out of `public/` and `assets/`. Before, pages lost the default security headers and static files kept `nosniff`. Without the flag nothing changes. (#669)
+- packages: a package listed in `packages.clientOnly` is no longer evaluated on the server when a component imports it statically, and is no longer bundled into the server output. The import is stubbed there, so it yields no value on the server or in the browser, and the build now warns once per file that does this and names `useClientPackage` as the supported way to read the package. A package that touched `window` at load used to fail the page with a 500. (#658)
+
+### Fixed
+
+- dev: the dev watcher no longer watches `node_modules` and the other dependency trees, and a watcher that fails (for example `ENOSPC`, no inotify watches left) is reported once and the dev server keeps running. On a project with about 8,400 files under `node_modules` the dev process held 10,438 inotify watches; it now holds 51. (#637)
+- icons: a unitless `size` (`size="24"`) becomes pixels, as the docs promise. It used to be written as `font-size: 24`, which a browser ignores, so the icon rendered at its inherited size. `2rem`, `1.5em`, `24px` and `var()` are left alone. (#643)
+- icons: the `component` option of the icons module is honoured. `<RxIcon>` used to fail with "Unknown component" (a 500) while `<Icon>` worked. (#650)
+- icons: an `aliases` entry now resolves for a configured collection. `aliases: { home: 'lucide:check' }` with `<Icon name="home" />` used to fail the build with a message that blamed the collection; the build now fetches the name the alias points at, and a failure names the alias and its target. (#659)
+- icons: a build no longer prints "No Node icon sources are registered" next to "resolved N icon(s)". The loaders for custom SVG collections and installed `@iconify-json` packages were never registered in the published build, because the import that registered them was dropped by the bundler. (#664)
+- i18n: `t("greeting", { name })` with a ref `name` renders the value, not `[object Object]`. (#648)
+- messages: three error messages that sent the reader to `https://resux.dev`, which has no DNS record, now point at the published docs. (#646)
+- template: the starter stylesheets set `overflow-wrap: anywhere` on the body, so an unbroken word or URL in a heading no longer makes the page scroll sideways on a 375px screen. (#651)
+- create: the `nitro.config.ts` a new project ships is exactly what `resux prepare` would write, so `prepare` has nothing left to insert. (#656)
+- client: navigating from a page that opted into `resumeAtLoad` to a page that did not no longer leaves `data-rx-resume-at-load` on the page element. (#668)
+- deploy: with `buildDir` set, the deploy step reads the build output from that directory instead of `.resux` and no longer fails a successful build with "missing .resux/client output". When output is missing, the message names the directory it searched. (#670)
+- build: "Nitro build exited with code unknown" now says why. A build killed by a signal (an out-of-memory kill is `SIGKILL`) names the signal and the usual cause; an ordinary failure gives the exit code and says Nitro's own output is above. (#663)
+
+### Added
+
+- build: the server logs one warning when route middlewares redirect to each other in a loop (`/a -> /b -> /a`), naming the chain. The response is unchanged; the browser still stops with its own too-many-redirects page. (#660)
+- build: `resux prepare` warns when a hand-written `prerender.routes` entry matches no page, which is what `"/"` and `"/about"` do under an i18n `prefix` strategy where the pages are `/en` and `/en/about`. The list is not rewritten. (#667)
+
 ## [1.11.1] - 2026-12-12
 
 ### Fixed

@@ -48,15 +48,21 @@ describe("an unknown API path", () => {
     const response = await fetch(`${origin}/api/tsks`);
     expect(response.status).toBe(404);
     expect(response.headers.get("content-type")).toContain("application/json");
-    // The body may also carry a message (the server includes one where it would show it), so the fields this pins are
-    // the status pair, not the exact object.
-    expect(await response.json()).toMatchObject({ statusCode: 404, statusMessage: "Not Found" });
+    // The wording of the message belongs to the server, so this pins the status pair and that a message is there at
+    // all: an API client that gets a 404 with nothing to show a user has not been helped.
+    const body = (await response.json()) as { statusCode: number; statusMessage: string; message?: unknown };
+    expect(body).toMatchObject({ statusCode: 404, statusMessage: "Not Found" });
+    expect(typeof body.message).toBe("string");
+    expect((body.message as string).length).toBeGreaterThan(0);
   });
 
   it("answers a JSON-accepting fetch with a JSON 404", async () => {
     const response = await fetch(`${origin}/api/tsks`, { headers: { accept: "application/json" } });
     expect(response.status).toBe(404);
-    expect(await response.json()).toMatchObject({ statusCode: 404, statusMessage: "Not Found" });
+    const body = (await response.json()) as { statusCode: number; statusMessage: string; message?: unknown };
+    expect(body).toMatchObject({ statusCode: 404, statusMessage: "Not Found" });
+    expect(typeof body.message).toBe("string");
+    expect((body.message as string).length).toBeGreaterThan(0);
   });
 
   it("keeps the HTML error page for a page route", async () => {

@@ -18,3 +18,6 @@ docs
 .agents/
 # Chunked suite runner output: results file and per-chunk logs
 .suite-chunks/
+
+# Browser check chain log, written by scripts/run-browser-checks.mjs and uploaded by CI when it fails
+browser-checks.log

@@ -2,7 +2,9 @@ import { createHash } from "node:crypto";
 import { loadProjectPolicy, type ResuxHalalPolicy } from "../config.js";
 import { evaluateHalalRuntimeContent } from "./guard.js";
 import type { HalalRefusal } from "./refusal.js";
-import type { HalalRuntimeDecision } from "./types.js";
+import { createRuntimeContentFingerprint } from "./reviewedMemory.js";
+import type { HalalRuntimeContent, HalalRuntimeDecision } from "./types.js";
+import { compareCodeUnits } from "../../core/text.js";
 
 /**
  * Runtime response scanning (keyword layer).
@@ -89,6 +91,28 @@ function refusalFor(decision: HalalRuntimeDecision, characters: number, limit: n
     return { reason: "content_too_large", limit, characters };
   }
   return { reason: "content" };
+}
+
+/** A stable string for the parts of the decision that come from configuration, so key order cannot change the key. */
+function stableKeyValue(value: unknown): string {
+  const sort = (input: unknown): unknown => {
+    if (Array.isArray(input)) {
+      return input.map(sort);
+    }
+    if (input && typeof input === "object") {
+      const record = input as Record<string, unknown>;
+      return Object.keys(record)
+        // Code-unit order, not locale order: the key has to be the same string on every machine and in every locale, and
+        // a locale-aware comparison would make the cache key depend on the environment the server happens to run in.
+        .sort(compareCodeUnits)
+        .reduce<Record<string, unknown>>((sorted, name) => {
+          sorted[name] = sort(record[name]);
+          return sorted;
+        }, {});
+    }
+    return input;
+  };
+  return JSON.stringify(sort(value));
 }
 
 function verdictFor(decision: HalalRuntimeDecision | null, cached: boolean, durationMs: number): HalalResponseScanVerdict {
@@ -212,7 +236,21 @@ export function createHalalResponseScanner(
         );
         return { outcome: "refuse", decision: null, cached: false, durationMs: Date.now() - started, reason: "halal_config_error", refusal: { reason: "halal_config_error" } };
       }
-      const key = createHash("sha256").update(input.body).digest("hex");
+      const content = {
+        kind: (input.kind === "html" ? "dynamic_page" : "api_response") as HalalRuntimeContent["kind"],
+        route: input.route,
+        text: input.body,
+      };
+      // The key is the exact input the decision is made from: the canonical serialization of the content the scan reads
+      // - kind, route, id, title, text, url, payload, metadata - together with the policy and the ceiling that shaped the
+      // decision. Keying it on the body alone let a body judged clean on one route serve an allowed verdict on another
+      // route whose path is what the rules match, because the route was never read again: /clean then /casino-deals with
+      // the same body came back allowed. The same request to the same route still hits, which is what a cache is for.
+      const key = createHash("sha256")
+        .update(createRuntimeContentFingerprint(content))
+        .update("\n")
+        .update(stableKeyValue({ policy, maxContentCharacters }))
+        .digest("hex");
       const cachedDecision = readCache(key);
       if (cachedDecision) {
         // A cached verdict is the same refusal as the one that produced it, so it needs the same reason on it: the
@@ -222,11 +260,7 @@ export function createHalalResponseScanner(
       }
 
       const decision = await evaluateHalalRuntimeContent(
-        {
-          kind: input.kind === "html" ? "dynamic_page" : "api_response",
-          route: input.route,
-          text: input.body,
-        },
+        content,
         {
           policy,
           ai: { enabled: false },

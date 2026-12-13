@@ -362,22 +362,31 @@ export function ownModuleDir(): string {
  * A deployment keeps its compiled config inside the build output's `server` directory. A project running from its own
  * source tree does not, which is how the two cases are told apart without trusting the working directory.
  */
-function isBuildServerDir(dir: string): boolean {
+function isBuildServerDir(dir: string, buildDirs: readonly string[] = [".output", ".resux"]): boolean {
   if (path.basename(dir) !== "server") {
     return false;
   }
   const buildRoot = path.dirname(dir);
-  const parent = path.basename(buildRoot);
-  if (parent === ".output" || parent === ".resux") {
+  if (buildDirs.includes(path.basename(buildRoot))) {
     return true;
   }
-  // A project that sets its own build directory gets `<buildDir>/server`, and the name is the project's. The shape is
-  // what makes it a build server directory: a compiled config, a bundle, or the report the build wrote beside it.
-  return existsSync(path.join(dir, "config.mjs"))
-    || existsSync(path.join(dir, SHIPPED_CONFIG_RELATIVE))
+  // A deployment with its own build directory cannot name that directory to itself: the only place its name is recorded is
+  // the artifact. So an undeclared directory is read as a build output only when it carries what a build writes and
+  // nothing else does - a compiled config in the exact shape the build emits, beside the report or the bundle it wrote.
+  // That is narrower than "looks like a build": a project's own module is not a compiled config, and a directory without
+  // the report or the bundle is source. Widening this again is how a build came to overwrite a project's own file.
+  const artifact = existsSync(path.join(buildRoot, "halal-report.json"))
     || existsSync(path.join(dir, "index.mjs"))
-    || existsSync(path.join(dir, "chunks"))
-    || existsSync(path.join(buildRoot, "halal-report.json"));
+    || existsSync(path.join(dir, "chunks"));
+  if (!artifact) {
+    return false;
+  }
+  for (const candidate of [path.join(dir, "config.mjs"), path.join(dir, "chunks", "raw", "config.mjs")]) {
+    if (existsSync(candidate) && readShippedConfigFile(candidate) !== null) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** The compiled config files a build server directory holds, in the order they are tried. */
@@ -406,13 +415,14 @@ export type ShippedConfigLookup =
  */
 export function findShippedConfigFromModule(
   moduleDir: string = ownModuleDir(),
+  buildDirs: readonly string[] = [".output", ".resux"],
 ): ShippedConfigLookup {
   if (!moduleDir) {
     return { kind: "none" };
   }
   let dir = moduleDir;
   for (let depth = 0; depth < 10; depth += 1) {
-    if (isBuildServerDir(dir)) {
+    if (isBuildServerDir(dir, buildDirs)) {
       const files = shippedConfigFilesIn(dir);
       for (const file of files) {
         const config = readShippedConfigFile(file);
@@ -450,9 +460,17 @@ export function mirrorFoldedPolicyIntoBuiltOutput(appRoot: string, outDir: strin
   // configured build directory when the bundle itself was written there. Writing only into `.output` left a project with
   // `buildDir: ".build-out"` and no `.output` with nothing mirrored at all, so the server it started read the defaults.
   const sourceDir = path.resolve(path.dirname(source));
-  const targets = candidateBuildDirs(appRoot)
-    .map((buildDir) => path.resolve(path.join(appRoot, buildDir, "server")))
-    .filter((serverDir) => existsSync(serverDir) && serverDir !== sourceDir);
+  // Only the directories this build produced: the build directory it wrote to, and the Nitro output. Nothing found by
+  // looking inside a directory, because that is how a build came to overwrite a project's own src/server/config.mjs.
+  const produced = [path.resolve(outDir, "server"), path.resolve(appRoot, ".output", "server")];
+  for (const serverDir of produced) {
+    if (serverDir !== path.resolve(outDir, "server") && serverDir !== path.resolve(appRoot, ".output", "server")) {
+      throw new Error(
+        `[resux-halal-core] The build was asked to write its compiled policy into ${serverDir}, which is not a build directory it produced. Refusing rather than shipping a policy that reaches nothing.`,
+      );
+    }
+  }
+  const targets = produced.filter((serverDir) => existsSync(serverDir) && serverDir !== sourceDir);
   if (targets.length === 0) {
     return null;
   }
@@ -474,6 +492,15 @@ export function mirrorFoldedPolicyIntoBuiltOutput(appRoot: string, outDir: strin
 }
 
 /** Every directory under the app root that could be a build output, default names first. */
+export function declaredBuildDirs(appRoot: string): string[] {
+  const dirs = [".output", ".resux"];
+  const configured = readProjectBuildDir(appRoot);
+  if (configured && !dirs.includes(configured)) {
+    dirs.push(configured);
+  }
+  return dirs;
+}
+
 function candidateBuildDirs(appRoot: string): string[] {
   const found: string[] = [];
   for (const name of [".output", ".resux"]) {
@@ -485,20 +512,9 @@ function candidateBuildDirs(appRoot: string): string[] {
   if (configured && !found.includes(configured) && existsSync(path.join(appRoot, configured, "server"))) {
     found.push(configured);
   }
-  let entries: { name: string; isDirectory: () => boolean }[] = [];
-  try {
-    entries = readdirSync(appRoot, { withFileTypes: true });
-  } catch {
-    entries = [];
-  }
-  for (const entry of entries) {
-    if (!entry.isDirectory() || found.includes(entry.name) || entry.name === "node_modules") {
-      continue;
-    }
-    if (isBuildServerDir(path.join(appRoot, entry.name, "server"))) {
-      found.push(entry.name);
-    }
-  }
+  // Nothing is discovered by looking inside a directory: a build directory is one the project declared, in the default
+  // names or in its own config. Anything else is source, and reading source as a build output both weakened the policy a
+  // deployment enforced and let a build overwrite a file the project wrote.
   return found;
 }
 
@@ -510,7 +526,10 @@ function candidateBuildDirs(appRoot: string): string[] {
  * read no config at all and scanned on the framework defaults, silently ignoring every key the project set - including
  * `halalAI.runtimeScanMaxCharacters`, which then refused large responses at the default ceiling.
  */
-export function findBuildOutputAboveModule(moduleDir: string): ShippedConfigLookup {
+export function findBuildOutputAboveModule(
+  moduleDir: string,
+  buildDirs: readonly string[] = [".output", ".resux"],
+): ShippedConfigLookup {
   if (!moduleDir) {
     return { kind: "none" };
   }
@@ -525,7 +544,7 @@ export function findBuildOutputAboveModule(moduleDir: string): ShippedConfigLook
       // build output. A project that builds into `.build-out` keeps its policy there, and reading only the default names
       // found nothing and fell back to the framework defaults - silently scanning with weaker settings than the project
       // asked for, which is worse than refusing.
-      for (const buildDir of candidateBuildDirs(appRoot)) {
+      for (const buildDir of buildDirs) {
         const serverDir = path.join(appRoot, buildDir, "server");
         if (!existsSync(serverDir)) {
           continue;
@@ -567,21 +586,18 @@ export function findBuildOutputAboveModule(moduleDir: string): ShippedConfigLook
  * The `server` directory has to look like a bundle (`index.mjs` or `chunks/`), not like the project's own `server/`
  * routes directory, so a source tree is never read as a build output.
  */
-export function findBuildRootFromModule(moduleDir: string = ownModuleDir()): string | null {
+export function findBuildRootFromModule(
+  moduleDir: string = ownModuleDir(),
+  buildDirs: readonly string[] = [".output", ".resux"],
+): string | null {
   if (!moduleDir) {
     return null;
   }
   let dir = moduleDir;
   for (let depth = 0; depth < 12; depth += 1) {
-    if (path.basename(dir) === "server" && looksLikeBuildServerDirectory(dir)) {
-      const buildRoot = path.dirname(dir);
-      if (
-        isBuildServerDir(dir)
-        || existsSync(path.join(buildRoot, "halal-report.json"))
-        || existsSync(path.join(buildRoot, "public"))
-      ) {
-        return buildRoot;
-      }
+    // Only a directory the project declared is a build output, never one that merely looks like one.
+    if (isBuildServerDir(dir, buildDirs)) {
+      return path.dirname(dir);
     }
     const parent = path.dirname(dir);
     if (parent === dir) {
@@ -660,7 +676,7 @@ export function findApplicationRootFromModule(moduleDir: string = ownModuleDir()
  * names none. Read from the artifact, so a project with a custom `buildDir` is not asked for a `.resux` it never wrote.
  */
 export function resolveBuildDirFromShippedConfig(appRoot: string, moduleDir: string = ownModuleDir()): string {
-  const buildRoot = findBuildRootFromModule(moduleDir);
+  const buildRoot = findBuildRootFromModule(moduleDir, declaredBuildDirs(appRoot));
   const serverDirs = buildRoot
     ? [path.join(buildRoot, "server")]
     : [path.join(appRoot, ".output", "server"), path.join(appRoot, ".resux", "server")];
@@ -728,13 +744,14 @@ export async function loadProjectPolicy(
   // reads nothing else: not a config lying in the working directory, not a dedicated halal file, not a .env. Halal
   // cannot be weakened by where the host started the process. A source tree keeps reading the project's own config.
   const moduleDir = options.moduleDir ?? ownModuleDir();
-  const shippedFromModule = findShippedConfigFromModule(moduleDir);
+  const buildDirs = declaredBuildDirs(appRoot);
+  const shippedFromModule = findShippedConfigFromModule(moduleDir, buildDirs);
   // A module installed under the deployment's own `node_modules` is not inside the build output; the output is above
   // it. Look there before deciding the project has no config, so a deployment enforces its own policy wherever the
   // process was started from. A project that still has its own config is running from source, and that config stays
   // the policy: a stale `.output` left in the project root must not outrank the file the developer is editing.
   const shipped = shippedFromModule.kind === "none" && !hasSourceConfig
-    ? findBuildOutputAboveModule(moduleDir)
+    ? findBuildOutputAboveModule(moduleDir, buildDirs)
     : shippedFromModule;
   if (shipped.kind === "unreadable") {
     throw new Error(

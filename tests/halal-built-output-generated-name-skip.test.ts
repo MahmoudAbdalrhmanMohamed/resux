@@ -56,6 +56,23 @@ describe("built output, a hit that exists only inside a generated name", () => {
     expect(warnings.join("\n")).toContain("Skipped for that reason");
   });
 
+  it("says it skipped on every build that hits it, not only the first", async () => {
+    const root = await appWith(`const n = "__apoezgtgnum4zxl${TERM}rrf2gayqqraz1xxdm3ek";\nexport default n;\n`);
+
+    const first = await run(root);
+    const second = await run(root);
+
+    expect(first.code).toBeNull();
+    expect(second.code).toBeNull();
+    for (const warnings of [first.warnings, second.warnings]) {
+      const text = warnings.join("\n");
+      expect(text).toContain("generated name");
+      expect(text).toContain("Skipped for that reason");
+      // The location, not only the verdict: a skip has to be checkable.
+      expect(text).toContain(".output/server/index.mjs");
+    }
+  });
+
   it("still stops the build when the same term is in text anyone wrote", async () => {
     const root = await appWith(`export const label = "notes about ${TERM}";\n`);
 

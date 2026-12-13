@@ -124,7 +124,7 @@ function handleCustom() {
         name: "SecretCapture"
       });
     }).toThrowError(
-      /Handler "handleCustom" captures "secretServerData", which is not resumable in Resux[\s\S]*globalThis\.secretServerData[\s\S]*onMounted[\s\S]*useClientEnhancement[\s\S]*https:\/\/resux\.dev\/guide\/resumability-handlers/
+      /Handler "handleCustom" captures "secretServerData", which is not resumable in Resux[\s\S]*globalThis\.secretServerData[\s\S]*onMounted[\s\S]*useClientEnhancement[\s\S]*https:\/\/mahmoudabdalrhmanmohamed\.github\.io\/resux-docs\/guide\/resumability-handlers/
     );
   });
 

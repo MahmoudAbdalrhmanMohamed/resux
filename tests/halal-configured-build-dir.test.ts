@@ -1,8 +1,9 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { scanProject } from "../src/halal-core/scanner/scanProject.js";
+import { runHalalCheck } from "../src/halal-core/cli/check.js";
 
 // The scan knows `.resux`, `.output` and `.nitro` by name. A project that builds into another directory - `buildDir:
 // ".build-out"` - had everything the framework emits read as if the developer wrote it: the client runtime with its
@@ -46,6 +47,33 @@ describe("a project that builds into its own directory", () => {
     expect(files.some((file) => file.startsWith(".build-out/"))).toBe(false);
     // The project's own source is still scanned.
     expect(files).toContain("pages/index.vue");
+  });
+
+  it("takes the build directory with or without a leading ./ and a trailing slash", async () => {
+    // The normalizer strips both, so a caller that passes "./.build-out/" is not silently ignored.
+    const root = await project({ ".build-out/server/index.mjs": "const bundled = 1;\n" });
+    for (const buildDir of [".build-out", "./.build-out", ".build-out/", "./.build-out/"]) {
+      const files = scannedFiles(root, { buildDir });
+      expect(files.some((file) => file.startsWith(".build-out/")), buildDir).toBe(false);
+    }
+  });
+
+  it("is skipped through the real entry point, not only when the function is called directly", async () => {
+    // The wiring is what the original bug needed: `halal check` resolves the build directory and has to pass it on. With
+    // the option dropped at that call site, this project is refused with a review requirement on the framework's own
+    // runtime chunk, which is exactly how the defect survived - it only shows on a second build.
+    const root = await project({
+      ".build-out/public/__resux/chunks/runtime-client-DFf6zzdI.mjs":
+        "const s=[hc(gc(e,`href`),t),n===null?`-`:n,gc(e,`integrity`)||``].join(` `);\n",
+    });
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await runHalalCheck(root, path.join(root, ".build-out"))).toBe(true);
+    } finally {
+      log.mockRestore();
+      error.mockRestore();
+    }
   });
 
   it("reads a directory of that name when it is not the configured build directory", async () => {

@@ -40,6 +40,7 @@ const RESUX_KNOWN_CONFIG_KEYS = [
   "css",
   "deploy",
   "i18n",
+  "image",
   "modules",
   "packages",
   "routeRules",

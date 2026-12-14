@@ -327,8 +327,10 @@ jobs:
     # every one of the twenty attempts while the registry document carried the version at 14:30:41Z and the dist-tag
     # went ok at attempt 16, and the tarball only started serving at about 14:38, roughly fifteen minutes after the
     # publish step reported success. The 1.10.2 tarball had answered 404 for about nine minutes. Twenty minutes per
-    # check is more than twice the worst lag seen so far.
-    timeout-minutes: 45
+    # check is more than twice the worst lag seen so far. Fifty rather than forty-five: forty-five was exactly the
+    # worst-case waiting plus five minutes for checkout and install, so a slow install would have killed the job on its
+    # own timeout and lost the script's message, which is the complaint the old budget already made.
+    timeout-minutes: 50
     # contents: read is what the checkout above needs. This job's permissions replace the workflow's `permissions: {}`
     # entirely, so without it the checkout fails with "Resource not accessible by integration" and the job is back to
     # having no script to run.

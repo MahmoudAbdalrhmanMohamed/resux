@@ -177,6 +177,7 @@ export const vAnimate = vAnime;
 
 export const RxMotion = defineComponent({
   name: "RxMotion",
+  inheritAttrs: false,
   props: {
     tag: { type: String, default: "div" },
     preset: { type: String, default: "fade-up" },
@@ -203,6 +204,7 @@ export const RxMotion = defineComponent({
 
 export const RxReveal = defineComponent({
   name: "RxReveal",
+  inheritAttrs: false,
   props: {
     preset: { type: String, default: "fade-up" },
     duration: { type: Number, default: 400 },
@@ -221,6 +223,7 @@ export const RxReveal = defineComponent({
 
 export const RxAutoAnimate = defineComponent({
   name: "RxAutoAnimate",
+  inheritAttrs: false,
   props: {
     duration: { type: Number, default: 300 },
     unstyled: { type: Boolean, default: false }
@@ -238,6 +241,7 @@ export const RxAutoAnimate = defineComponent({
 
 export const RxButton = defineComponent({
   name: "RxButton",
+  inheritAttrs: false,
   props: {
     variant: { type: String, default: "primary" },
     size: { type: String, default: "md" },
@@ -257,6 +261,7 @@ export const RxButton = defineComponent({
 
 export const RxCard = defineComponent({
   name: "RxCard",
+  inheritAttrs: false,
   props: {
     variant: { type: String, default: "default" },
     unstyled: { type: Boolean, default: false }
@@ -273,6 +278,7 @@ export const RxCard = defineComponent({
 
 export const RxBadge = defineComponent({
   name: "RxBadge",
+  inheritAttrs: false,
   props: {
     variant: { type: String, default: "default" },
     unstyled: { type: Boolean, default: false }
@@ -412,6 +418,7 @@ export const RxDatePicker = defineComponent({
 
 export const RxPopover = defineComponent({
   name: "RxPopover",
+  inheritAttrs: false,
   props: {
     open: { type: Boolean, default: false },
     unstyled: { type: Boolean, default: false }
@@ -421,9 +428,11 @@ export const RxPopover = defineComponent({
     const toggle = () => emit("update:open", !props.open);
     return () => {
       const classes = props.unstyled ? (attrs.class || "") : ["rx-popover", attrs.class].filter(Boolean).join(" ");
-      return h("div", { class: classes }, [
+      return h("div", mergeProps(attrs, { class: classes }), [
         h("div", { onClick: toggle }, slots.trigger ? slots.trigger() : [h("button", "Toggle")]),
-        props.open ? h("div", { class: props.unstyled ? "" : "rx-popover-content", ...attrs }, slots.default ? slots.default() : []) : null
+        props.open
+          ? h("div", { class: props.unstyled ? undefined : "rx-popover-content" }, slots.default ? slots.default() : [])
+          : null
       ]);
     };
   }
@@ -431,6 +440,7 @@ export const RxPopover = defineComponent({
 
 export const RxIcon = defineComponent({
   name: "RxIcon",
+  inheritAttrs: false,
   props: {
     name: { type: String, default: "check" },
     size: { type: [String, Number], default: "1.25rem" },
@@ -439,18 +449,17 @@ export const RxIcon = defineComponent({
   },
   setup(props, { attrs }) {
     return () => {
-      const classes = props.unstyled ? (attrs.class || "") : ["rx-icon", attrs.class].filter(Boolean).join(" ");
-      return h("span", {
-        ...attrs,
-        class: classes,
+      return h("span", mergeProps(attrs, {
+        class: props.unstyled ? undefined : "rx-icon",
         style: { fontSize: normalizeIconSize(props.size), color: props.color }
-      }, `[${props.name}]`);
+      }), `[${props.name}]`);
     };
   }
 });
 
 export const RxAvatar = defineComponent({
   name: "RxAvatar",
+  inheritAttrs: false,
   props: {
     src: { type: String, default: "" },
     alt: { type: String, default: "Avatar" },
@@ -474,6 +483,7 @@ export const RxAvatar = defineComponent({
 
 export const RxAlert = defineComponent({
   name: "RxAlert",
+  inheritAttrs: false,
   props: {
     variant: { type: String, default: "info" },
     title: { type: String, default: "" },
@@ -495,6 +505,7 @@ export const RxAlert = defineComponent({
 
 export const RxAccordion = defineComponent({
   name: "RxAccordion",
+  inheritAttrs: false,
   props: {
     title: { type: String, default: "Accordion Title" },
     open: { type: Boolean, default: false },
@@ -518,6 +529,7 @@ export const RxAccordion = defineComponent({
 
 export const RxTooltip = defineComponent({
   name: "RxTooltip",
+  inheritAttrs: false,
   props: {
     text: { type: String, default: "" },
     placement: { type: String, default: "top" },
@@ -527,14 +539,14 @@ export const RxTooltip = defineComponent({
     const visible = ref(false);
     return () => {
       const classes = props.unstyled ? (attrs.class || "") : ["rx-tooltip-wrapper", attrs.class].filter(Boolean).join(" ");
-      return h("div", {
+      return h("div", mergeProps(attrs, {
         class: classes,
         onMouseenter: () => (visible.value = true),
         onMouseleave: () => (visible.value = false)
-      }, [
+      }), [
         slots.default ? slots.default() : null,
         visible.value && props.text
-          ? h("div", { class: props.unstyled ? "" : `rx-tooltip rx-tooltip-${props.placement}`, ...attrs }, props.text)
+          ? h("div", { class: props.unstyled ? undefined : `rx-tooltip rx-tooltip-${props.placement}` }, props.text)
           : null
       ]);
     };
@@ -543,6 +555,7 @@ export const RxTooltip = defineComponent({
 
 export const RxDropdown = defineComponent({
   name: "RxDropdown",
+  inheritAttrs: false,
   props: {
     items: { type: Array as () => Array<{ label: string; action?: () => void }>, default: () => [] },
     open: { type: Boolean, default: false },
@@ -553,10 +566,10 @@ export const RxDropdown = defineComponent({
     const toggle = () => emit("update:open", !props.open);
     return () => {
       const classes = props.unstyled ? (attrs.class || "") : ["rx-dropdown", attrs.class].filter(Boolean).join(" ");
-      return h("div", { class: classes }, [
+      return h("div", mergeProps(attrs, { class: classes }), [
         h("div", { onClick: toggle }, slots.trigger ? slots.trigger() : [h("button", "Menu")]),
         props.open
-          ? h("ul", { class: props.unstyled ? "" : "rx-dropdown-menu", ...attrs },
+          ? h("ul", { class: props.unstyled ? undefined : "rx-dropdown-menu" },
               props.items.map((item) =>
                 h("li", {
                   class: props.unstyled ? "" : "rx-dropdown-item",
@@ -575,6 +588,7 @@ export const RxDropdown = defineComponent({
 
 export const RxTabs = defineComponent({
   name: "RxTabs",
+  inheritAttrs: false,
   props: {
     items: { type: Array as () => Array<{ label: string; key: string }>, default: () => [] },
     modelValue: { type: String, default: "" },
@@ -652,6 +666,7 @@ export const RxSwitch = defineComponent({
 
 export const RxSkeleton = defineComponent({
   name: "RxSkeleton",
+  inheritAttrs: false,
   props: {
     width: { type: String, default: "100%" },
     height: { type: String, default: "1rem" },
@@ -660,18 +675,17 @@ export const RxSkeleton = defineComponent({
   },
   setup(props, { attrs }) {
     return () => {
-      const classes = props.unstyled ? (attrs.class || "") : ["rx-skeleton", attrs.class].filter(Boolean).join(" ");
-      return h("div", {
-        ...attrs,
-        class: classes,
+      return h("div", mergeProps(attrs, {
+        class: props.unstyled ? undefined : "rx-skeleton",
         style: { width: props.width, height: props.height, borderRadius: props.rounded }
-      });
+      }));
     };
   }
 });
 
 export const RxDivider = defineComponent({
   name: "RxDivider",
+  inheritAttrs: false,
   props: {
     label: { type: String, default: "" },
     orientation: { type: String, default: "horizontal" },
@@ -689,6 +703,7 @@ export const RxDivider = defineComponent({
 
 export const RxKbd = defineComponent({
   name: "RxKbd",
+  inheritAttrs: false,
   props: {
     unstyled: { type: Boolean, default: false }
   },
@@ -702,6 +717,7 @@ export const RxKbd = defineComponent({
 
 export const RxModal = defineComponent({
   name: "RxModal",
+  inheritAttrs: false,
   props: {
     open: { type: Boolean, default: false },
     title: { type: String, default: "" },
@@ -713,12 +729,17 @@ export const RxModal = defineComponent({
       emit("update:open", false);
       emit("close");
     };
+    const stopAndKeepGoing = (e: Event) => e.stopPropagation();
     return () => {
       if (!props.open) return null;
       const backdropClasses = props.unstyled ? "" : "rx-modal-backdrop";
       const contentClasses = props.unstyled ? "" : "rx-modal-content";
-      return h("div", { class: backdropClasses, onClick: close }, [
-        h("div", { class: contentClasses, onClick: (e: Event) => e.stopPropagation(), ...attrs }, [
+      // A click inside the content must not reach the backdrop (which closes the
+      // modal), but the consumer's own handler still runs, exactly once: the
+      // content stops propagation and then calls it, so the backdrop never sees it.
+      const { class: attrClass, onClick: attrClick, ...restAttrs } = attrs as Record<string, any>;
+      return h("div", mergeProps(restAttrs, { class: [backdropClasses, attrClass], onClick: [close, attrClick] }), [
+        h("div", { class: contentClasses, onClick: [stopAndKeepGoing, attrClick] }, [
           props.title ? h("h3", { style: { marginTop: 0 } }, props.title) : null,
           slots.default ? slots.default() : null
         ])

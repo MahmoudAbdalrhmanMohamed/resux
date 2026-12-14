@@ -564,15 +564,21 @@ function normalizeFaces(family: ResuxFontFamilyInput): ResuxFontFaceInput[] {
   if (!family.src) {
     return [];
   }
-  return [{
-    src: family.src,
-    weight: family.weight,
+  // A family with one src and several weights serves each of them from that file, so it needs one @font-face per
+  // weight. Emitting a single face at the first weight left every other weight to the browser's synthetic bold.
+  const src = family.src;
+  const weights = Array.isArray(family.weights) && family.weights.length > 0
+    ? family.weights
+    : [family.weight ?? 400];
+  return weights.map((weight) => ({
+    src,
+    weight,
     style: family.style,
     display: family.display,
     unicodeRange: family.unicodeRange,
     preload: family.preload,
     axes: family.axes,
-  }];
+  }));
 }
 
 function escapeCssString(value: string): string {

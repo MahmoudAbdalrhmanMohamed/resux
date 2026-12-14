@@ -238,14 +238,14 @@ jobs:
             exit 1
           fi
 
-      # macOS runs nightly rather than on every pull request, so a tag must not go out while it is broken. The check
-      # itself lives in scripts/require-recent-macos-nightly.mjs so it can be driven with a payload and shown refusing,
-      # rather than only described as refusing.
+      # macOS runs nightly rather than on every pull request, so a tag must not go out while a nightly is failing. The
+      # check itself lives in scripts/require-recent-macos-nightly.mjs, where a payload drives it and shows it refusing,
+      # rather than being described as refusing.
       - name: Require a recent green macOS portability run
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/require-recent-macos-nightly.mjs --workflow macos-portability.yml --window-days 7
+        run: node scripts/require-recent-macos-nightly.mjs --workflow macos-portability.yml
 
       - name: Validate release metadata
         id: metadata

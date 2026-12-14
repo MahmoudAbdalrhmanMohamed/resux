@@ -40,7 +40,9 @@ export default /* @__PURE__ */ defineResuxModule<ResuxIconsModuleOptions>({
     ssr: true,
     apiProvider: DEFAULT_ICON_API_PROVIDER,
     lazy: false,
-    defaultSize: DEFAULT_ICON_SIZE,
+    // defaultSize is deliberately not a module default: createModuleOptions merges `defaults` into the options the
+    // module receives, so a default here is indistinguishable from a value the project set, and the template renderer
+    // must not treat an unconfigured project as having chosen a size. The internal fallback below still applies.
     aliases: {},
     customCollectionsDir: DEFAULT_CUSTOM_COLLECTIONS_DIR,
   },
@@ -61,9 +63,17 @@ export default /* @__PURE__ */ defineResuxModule<ResuxIconsModuleOptions>({
       customCollectionsDir: options.customCollectionsDir || DEFAULT_CUSTOM_COLLECTIONS_DIR,
     };
 
+    // Publish a defaultSize only when the project set one. The module's own default (DEFAULT_ICON_SIZE) is what the
+    // static transform has always used, but the runtime template renderer treats a published value as the project's
+    // choice, so publishing the default would resize every icon in every app that never asked for a size.
+    const publicIconsConfig: ResuxIconsConfig = { ...normalizedConfig };
+    if (options.defaultSize === undefined || options.defaultSize === null || options.defaultSize === "") {
+      delete publicIconsConfig.defaultSize;
+    }
+
     resux.extendRuntimeConfig({
       public: {
-        icons: normalizedConfig,
+        icons: publicIconsConfig,
       },
     });
 

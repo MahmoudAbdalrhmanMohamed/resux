@@ -177,6 +177,7 @@ export const vAnimate = vAnime;
 
 export const RxMotion = defineComponent({
   name: "RxMotion",
+  inheritAttrs: false,
   props: {
     tag: { type: String, default: "div" },
     preset: { type: String, default: "fade-up" },
@@ -203,6 +204,7 @@ export const RxMotion = defineComponent({
 
 export const RxReveal = defineComponent({
   name: "RxReveal",
+  inheritAttrs: false,
   props: {
     preset: { type: String, default: "fade-up" },
     duration: { type: Number, default: 400 },
@@ -221,6 +223,7 @@ export const RxReveal = defineComponent({
 
 export const RxAutoAnimate = defineComponent({
   name: "RxAutoAnimate",
+  inheritAttrs: false,
   props: {
     duration: { type: Number, default: 300 },
     unstyled: { type: Boolean, default: false }
@@ -238,6 +241,7 @@ export const RxAutoAnimate = defineComponent({
 
 export const RxButton = defineComponent({
   name: "RxButton",
+  inheritAttrs: false,
   props: {
     variant: { type: String, default: "primary" },
     size: { type: String, default: "md" },
@@ -257,6 +261,7 @@ export const RxButton = defineComponent({
 
 export const RxCard = defineComponent({
   name: "RxCard",
+  inheritAttrs: false,
   props: {
     variant: { type: String, default: "default" },
     unstyled: { type: Boolean, default: false }
@@ -273,6 +278,7 @@ export const RxCard = defineComponent({
 
 export const RxBadge = defineComponent({
   name: "RxBadge",
+  inheritAttrs: false,
   props: {
     variant: { type: String, default: "default" },
     unstyled: { type: Boolean, default: false }
@@ -412,6 +418,7 @@ export const RxDatePicker = defineComponent({
 
 export const RxPopover = defineComponent({
   name: "RxPopover",
+  inheritAttrs: false,
   props: {
     open: { type: Boolean, default: false },
     unstyled: { type: Boolean, default: false }
@@ -431,6 +438,7 @@ export const RxPopover = defineComponent({
 
 export const RxIcon = defineComponent({
   name: "RxIcon",
+  inheritAttrs: false,
   props: {
     name: { type: String, default: "check" },
     size: { type: [String, Number], default: "1.25rem" },
@@ -451,6 +459,7 @@ export const RxIcon = defineComponent({
 
 export const RxAvatar = defineComponent({
   name: "RxAvatar",
+  inheritAttrs: false,
   props: {
     src: { type: String, default: "" },
     alt: { type: String, default: "Avatar" },
@@ -474,6 +483,7 @@ export const RxAvatar = defineComponent({
 
 export const RxAlert = defineComponent({
   name: "RxAlert",
+  inheritAttrs: false,
   props: {
     variant: { type: String, default: "info" },
     title: { type: String, default: "" },
@@ -495,6 +505,7 @@ export const RxAlert = defineComponent({
 
 export const RxAccordion = defineComponent({
   name: "RxAccordion",
+  inheritAttrs: false,
   props: {
     title: { type: String, default: "Accordion Title" },
     open: { type: Boolean, default: false },
@@ -518,6 +529,7 @@ export const RxAccordion = defineComponent({
 
 export const RxTooltip = defineComponent({
   name: "RxTooltip",
+  inheritAttrs: false,
   props: {
     text: { type: String, default: "" },
     placement: { type: String, default: "top" },
@@ -543,6 +555,7 @@ export const RxTooltip = defineComponent({
 
 export const RxDropdown = defineComponent({
   name: "RxDropdown",
+  inheritAttrs: false,
   props: {
     items: { type: Array as () => Array<{ label: string; action?: () => void }>, default: () => [] },
     open: { type: Boolean, default: false },
@@ -575,6 +588,7 @@ export const RxDropdown = defineComponent({
 
 export const RxTabs = defineComponent({
   name: "RxTabs",
+  inheritAttrs: false,
   props: {
     items: { type: Array as () => Array<{ label: string; key: string }>, default: () => [] },
     modelValue: { type: String, default: "" },
@@ -652,6 +666,7 @@ export const RxSwitch = defineComponent({
 
 export const RxSkeleton = defineComponent({
   name: "RxSkeleton",
+  inheritAttrs: false,
   props: {
     width: { type: String, default: "100%" },
     height: { type: String, default: "1rem" },
@@ -672,6 +687,7 @@ export const RxSkeleton = defineComponent({
 
 export const RxDivider = defineComponent({
   name: "RxDivider",
+  inheritAttrs: false,
   props: {
     label: { type: String, default: "" },
     orientation: { type: String, default: "horizontal" },
@@ -689,6 +705,7 @@ export const RxDivider = defineComponent({
 
 export const RxKbd = defineComponent({
   name: "RxKbd",
+  inheritAttrs: false,
   props: {
     unstyled: { type: Boolean, default: false }
   },
@@ -702,6 +719,7 @@ export const RxKbd = defineComponent({
 
 export const RxModal = defineComponent({
   name: "RxModal",
+  inheritAttrs: false,
   props: {
     open: { type: Boolean, default: false },
     title: { type: String, default: "" },

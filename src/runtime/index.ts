@@ -6798,8 +6798,14 @@ function renderResuxIcon(node: ElementTemplateNode, context: RenderTemplateConte
   const props = collectComponentProps(node, context.scope, locals);
   const iconName = String(props.name ?? props.icon ?? "").trim().toLowerCase();
   // docs/components/icon.md: a numeric size becomes pixels. A template's size="24" is the string "24".
+  // The icons module publishes defaultSize only when the project set one, so its presence here means the project chose
+  // it. An unset option must render exactly what it rendered before this read existed: no size style at all.
+  const iconsDefaultSize = (context.runtimeConfig as { public?: { icons?: { defaultSize?: unknown } } } | undefined)
+    ?.public?.icons?.defaultSize;
   const iconSize = props.size === undefined || props.size === null || String(props.size).trim() === ""
-    ? ""
+    ? (typeof iconsDefaultSize === "string" || typeof iconsDefaultSize === "number"
+        ? normalizeIconSize(iconsDefaultSize)
+        : "")
     : normalizeIconSize(props.size);
   // The colour the caller asked for is applied to the icon itself, and the glyph inherits it through currentColor, so
   // an icon with a hardcoded fill would silently ignore it.

@@ -554,6 +554,9 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
     }
 
     const vueIslands = await discoverVueIslands(absoluteRoot);
+    if (vueIslands.length > 0) {
+      await warnIslandRuntimeTemplates(absoluteRoot);
+    }
     const allFiles = [...uniqueComponentFiles, ...layoutFiles, ...pageFiles, ...(appFile ? [appFile] : []), ...(errorFile ? [errorFile] : [])];
     const idByFile = new Map<string, string>();
     const compiledByFile = new Map<string, CompiledComponent>();
@@ -7799,6 +7802,38 @@ async function discoverVueIslands(root: string): Promise<VueIslandRecord[]> {
       file
     };
   });
+}
+
+// An island's .vue template is compiled by the Vite plugin, so the build no longer bundles Vue's template compiler. A
+// component that hands Vue a `template:` string needs that compiler, and without it the component fails in the browser
+// rather than at build time. This names the file so the project hears about it here instead of in production.
+//
+// It scans the islands tree, which is where an island's own modules live. A template string in a module outside it, or
+// a template string in a file nothing imports, is not reported: the check is a notice, not a proof.
+const ISLAND_TEMPLATE_STRING = /(?:^|[\s,{])template\s*:\s*["'`]/m;
+
+async function warnIslandRuntimeTemplates(root: string): Promise<void> {
+  const islandRoot = path.join(root, "islands");
+  let entries: string[];
+  try {
+    entries = (await readdir(islandRoot, { recursive: true })) as string[];
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    const file = path.join(islandRoot, entry);
+    if (!/\.(m?[jt]s|jsx|tsx)$/.test(file) || /\.d\.ts$/.test(file)) continue;
+    let source: string;
+    try {
+      source = await readFile(file, "utf8");
+    } catch {
+      continue;
+    }
+    if (!ISLAND_TEMPLATE_STRING.test(source)) continue;
+    console.warn(
+      `\x1b[33m[resux] ${path.relative(root, file)}: a component with a template string needs Vue's template compiler, which an island build does not include, so this component renders nothing. Move the template into a .vue file or write a render function.\x1b[0m`,
+    );
+  }
 }
 
 async function findFirstExisting(files: string[]): Promise<string | null> {

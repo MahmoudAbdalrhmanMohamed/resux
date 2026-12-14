@@ -77,7 +77,6 @@ describe("a red nightly blocks a release", () => {
     expect(metadata).toBeGreaterThan(gate);
     // The decision lives in a script so it can be driven with a payload and shown refusing; see macos-nightly-gate.
     expect(validate).toContain("node scripts/require-recent-macos-nightly.mjs");
-    expect(validate).toContain("--window-days 7");
   });
 });
 

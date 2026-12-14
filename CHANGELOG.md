@@ -4,11 +4,26 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
-## [Unreleased]
+## [1.12.1] - 2026-12-14
 
 ### Changed
 
+- build: `build:before` now dispatches after `resux.config.*` and its modules are loaded, so a `build:before` handler a module registers actually runs. Registered before that point it never fired. The move has a cost worth knowing: by the time the hook fires the output directory has already been cleaned and the config module compiled to `<outDir>/server/config.mjs`, so a module that inspects an empty output directory sees a different world than the reference implies. A module that refuses a build still works. (#730)
+- islands: an island build resolves `vue` to Vue's runtime-only build instead of the full build, which is 52,400 B gzip less on every island page and about 245 ms off the resume median on a throttled profile. What a project could lose: a component that compiles its own template string at runtime. The documentation never offered that shape, and it now warns at build time naming the component instead of failing at runtime with nothing said. (#739)
 - runtime: the size budget now measures the minified artifact instead of the unminified source. That is a change of ruler, not a change of size: nothing about the runtime got smaller, and the figures below are not comparable with any budget number recorded before this release. The build used to budget the client runtime source string, which nobody downloads: on main at 0e70fb4 it read 433,895 bytes raw and 101,537 gzipped, while the same code through the build's own minifier reads 189,277 raw and 60,414 gzipped. The resume bootstrap reads 15,371 raw and 5,576 gzipped as source against 10,306 and 4,671 minified, its JSON data block included in both. The source figure was already past the real 100,000 gzip cap, which is why that cap was raised to 102,000 on 2026-12-11 and the bootstrap to 15,500 raw / 5,650 gzip: on that ruler the next honest change fails whatever it costs, and removing a comment still measured over. No cap is raised here; three are lowered, back to their real values: 100,000 gzip for the client runtime, 14,720 raw and 5,280 gzip for the bootstrap. The source figures are still printed by `npm run report:runtime`, and are not budgeted.
+- publish: the installability check after a publish now waits up to twenty minutes per package instead of ten, and the job's budget is fifty minutes. On 1.12.0 the framework tarball answered 404 for all twenty attempts of the old budget while the registry already carried the version, so a publish that had succeeded went red and the second package was skipped. (#732)
+
+### Fixed
+
+- ui: a consumer's class no longer renders twice on `RxPopover`, `RxTooltip` and `RxDropdown`. The three folded `attrs.class` into their own class string and then merged it again. (#731)
+- media: the documented top-level `image` block in `resux.config.ts` now reaches the client. The key was not recognised, so the build warned and every image shipped untransformed. When both placements are set the merge is one level deep: a key set in `runtimeConfig.public.image` replaces the top-level value for that key, a key set only at the top level still applies, a nested object set in both is replaced wholesale by the public one, and there is no way to unset a top-level key from `public.image`. (#735)
+- icons: `public.icons.defaultSize` is read on the template path, and only when the project set it. An unconfigured icon keeps the size it had: the documented 1em and the code's 1.25rem are unchanged by this release. (#736)
+- ui: `RxMotion` and `RxReveal` read `public.ui.animations.defaultPreset`. The preset resolved to `fade-up` and the module option was read by nothing. (#735)
+- fonts: a family with one `src` and several weights now builds one face per weight instead of one face at the family's own weight, so a 700 heading stops getting synthetic bold. An explicit `faces` list is unchanged. (#735)
+- head: a `noscript` entry takes `textContent`, `innerHTML` or `children` for its content, as a `script` entry does. `children` was silently dropped, so the one entry type that exists to hold content rendered empty. (#735)
+- compiler: a static island `trigger` attribute that is not one of the six accepted values now warns at build time with the value, and a bound `:trigger` that resolves to an unrecognised value warns once per value per page at runtime. Both used to fall back to `immediate` with nothing said. (#735)
+- compiler: a component inside an island that needs Vue's template compiler now warns at build time. The island build no longer ships the compiler, and the warning says the component renders nothing rather than that it may fail. (#739)
+- cli: a Nitro build that ends on a signal now names the signal, and one that ends on an exit code names the code and where its output is. (#738)
 
 ## [1.12.0] - 2026-12-13
 

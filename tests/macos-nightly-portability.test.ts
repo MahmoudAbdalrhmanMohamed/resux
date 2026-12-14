@@ -69,14 +69,26 @@ describe("macOS portability runs nightly, not on every pull request", () => {
 });
 
 describe("a red nightly blocks a release", () => {
-  it("checks for a recent successful nightly on main before validating the release", () => {
+  it("runs the gate script before validating the release", () => {
     const validate = jobBlock(publish, "validate").join("\n");
-    expect(validate).toContain("Require a recent green macOS portability run");
-    expect(validate).toContain("macos-portability.yml");
-    expect(validate).toMatch(/WINDOW_DAYS=\d+/);
     const gate = validate.indexOf("Require a recent green macOS portability run");
     const metadata = validate.indexOf("- name: Validate release metadata");
     expect(gate).toBeGreaterThan(-1);
     expect(metadata).toBeGreaterThan(gate);
+    // The decision lives in a script so it can be driven with a payload and shown refusing; see macos-nightly-gate.
+    expect(validate).toContain("node scripts/require-recent-macos-nightly.mjs");
+    expect(validate).toContain("--window-days 7");
+  });
+});
+
+describe("windows keeps the per-pull-request portability coverage macOS had", () => {
+  it("runs every step the nightly runs, on every pull request", () => {
+    const perPullRequest = stepNames(jobBlock(ci, "portability"));
+    const nightlySteps = stepNames(jobBlock(nightly, "portability"));
+    // The nightly may add steps of its own (the issue it opens), but nothing it runs may be missing from the pull
+    // request path: moving macOS to a nightly must not take a platform out of the merge path.
+    expect(perPullRequest).toEqual(expect.arrayContaining(["Install dependencies without lifecycle scripts", "Build framework", "Run framework tests", "Verify generated starter"]));
+    expect(nightlySteps).toEqual(expect.arrayContaining(perPullRequest));
+    expect(jobBlock(ci, "portability").join("\n")).toContain("runs-on: ${{ matrix.runner }}");
   });
 });

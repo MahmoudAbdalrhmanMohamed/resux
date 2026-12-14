@@ -237,29 +237,14 @@ jobs:
             exit 1
           fi
 
-      # macOS runs nightly rather than on every pull request, so a tag must not go out while it is broken. This asks
-      # for a successful run of that workflow on main inside the last seven days: a red nightly blocks the release even
-      # though it no longer blocks a merge, which is the trade the nightly was accepted on.
+      # macOS runs nightly rather than on every pull request, so a tag must not go out while it is broken. The check
+      # itself lives in scripts/require-recent-macos-nightly.mjs so it can be driven with a payload and shown refusing,
+      # rather than only described as refusing.
       - name: Require a recent green macOS portability run
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          WORKFLOW="macos-portability.yml"
-          WINDOW_DAYS=7
-          RUNS="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/${WORKFLOW}/runs?branch=main&status=success&per_page=1")"
-          CONCLUDED="$(node -e 'const d=JSON.parse(process.argv[1]); const r=(d.workflow_runs||[])[0]; process.stdout.write(r ? String(r.updated_at) : "")' "${RUNS}")"
-          if [ -z "${CONCLUDED}" ]; then
-            echo "No successful ${WORKFLOW} run on main has ever been recorded, and a release needs one."
-            exit 1
-          fi
-          AGE_SECONDS="$(node -e 'process.stdout.write(String(Math.floor((Date.now() - Date.parse(process.argv[1])) / 1000)))' "${CONCLUDED}")"
-          if [ "${AGE_SECONDS}" -gt $(( WINDOW_DAYS * 86400 )) ]; then
-            echo "The last successful ${WORKFLOW} run on main finished ${AGE_SECONDS}s ago, more than ${WINDOW_DAYS} days. Re-run it before publishing."
-            exit 1
-          fi
-          echo "Last successful ${WORKFLOW} run on main finished ${CONCLUDED}."
+        run: node scripts/require-recent-macos-nightly.mjs --workflow macos-portability.yml --window-days 7
 
       - name: Validate release metadata
         id: metadata

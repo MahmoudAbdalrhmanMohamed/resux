@@ -175,12 +175,51 @@ export const vAnimate = vAnime;
 
 // --- UI & Motion Primitive Components ---
 
+// The UI module documents `animations.defaultPreset` as the preset a motion primitive uses when it is not given one.
+// It was written into public runtime config and read by nothing, so a configured preset appeared in the manifest and
+// changed nothing. Components read it the way the icon component reads its module config: whichever runtime config the
+// app exposes on the global.
+function readUiDefaultPreset(): string | undefined {
+  if (typeof globalThis === "undefined") {
+    return undefined;
+  }
+  try {
+    const g = globalThis as Record<string, any>;
+    const runtimeHookConfig = typeof g.useRuntimeConfig === "function" ? g.useRuntimeConfig() : undefined;
+    // The client runtime publishes the resolved runtime config as `__RESUX_APP__.$config`, and exposes a
+    // `useRuntimeConfig` hook inside a setup context; a test or an embed may also set the config global directly.
+    const candidates = [
+      g.__RESUX_APP__?.$config,
+      runtimeHookConfig,
+      g.__RESUX__?.config,
+      g.__RESUX_APP__?.config,
+      g.__RESUX_RUNTIME_CONFIG__
+    ];
+    for (const candidate of candidates) {
+      const preset = candidate?.public?.ui?.animations?.defaultPreset;
+      if (typeof preset === "string" && preset.trim()) {
+        return preset;
+      }
+    }
+  } catch {
+    // Outside a Resux runtime context there is no config to read.
+  }
+  return undefined;
+}
+
+function resolveAnimationPreset(explicit: unknown): string {
+  if (typeof explicit === "string" && explicit.trim()) {
+    return explicit;
+  }
+  return readUiDefaultPreset() ?? "fade-up";
+}
+
 export const RxMotion = defineComponent({
   name: "RxMotion",
   inheritAttrs: false,
   props: {
     tag: { type: String, default: "div" },
-    preset: { type: String, default: "fade-up" },
+    preset: { type: String, default: undefined },
     duration: { type: Number, default: 400 },
     delay: { type: Number, default: 0 },
     easing: { type: String, default: "cubic-bezier(0.16, 1, 0.3, 1)" },
@@ -191,7 +230,7 @@ export const RxMotion = defineComponent({
     onMounted(() => {
       if (elRef.value && !props.unstyled && !isReducedMotion()) {
         useAnimate(elRef.value, {
-          type: props.preset,
+          type: resolveAnimationPreset(props.preset),
           duration: props.duration,
           delay: props.delay,
           easing: props.easing
@@ -206,7 +245,7 @@ export const RxReveal = defineComponent({
   name: "RxReveal",
   inheritAttrs: false,
   props: {
-    preset: { type: String, default: "fade-up" },
+    preset: { type: String, default: undefined },
     duration: { type: Number, default: 400 },
     unstyled: { type: Boolean, default: false }
   },
@@ -214,7 +253,7 @@ export const RxReveal = defineComponent({
     const elRef = ref<HTMLElement | null>(null);
     onMounted(() => {
       if (elRef.value && !props.unstyled && !isReducedMotion()) {
-        useAnimate(elRef.value, { type: props.preset, duration: props.duration });
+        useAnimate(elRef.value, { type: resolveAnimationPreset(props.preset), duration: props.duration });
       }
     });
     return () => h("div", { ref: elRef, ...attrs }, slots.default ? slots.default() : []);

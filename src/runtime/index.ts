@@ -9507,9 +9507,13 @@ function renderHeadNoscript(entry: Record<string, unknown> | string): string {
       .map((link) => `<link ${renderAttributes(link)}>`)
       .join("")
     : "";
-  const raw = entry.innerHTML === undefined
+  // A script entry reads textContent, innerHTML or children, and a style entry reads children too, so a noscript entry
+  // does the same: children was silently dropped, which made the documented head list a no-op for the one entry type
+  // that exists to hold content.
+  const content = entry.textContent ?? entry.innerHTML ?? entry.children;
+  const raw = content === undefined || content === null
     ? ""
-    : escapeNoscriptContent(String(entry.innerHTML));
+    : escapeNoscriptContent(String(content));
   return `<noscript data-rx-head="true">${links}${raw}</noscript>`;
 }
 

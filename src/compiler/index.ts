@@ -2144,6 +2144,25 @@ function warnClientPlacedTeleport(node: TemplateNode & { type: "element" }, file
   );
 }
 
+// The triggers an island understands. An unrecognised value falls back to "immediate" at runtime, which is the most
+// expensive behaviour a trigger can have: the island mounts, and downloads, at load. A typo should say so at build time
+// rather than cost every visitor the download.
+const VUE_ISLAND_TRIGGERS = ["immediate", "visible", "interaction", "idle", "page-load", "manual"] as const;
+
+function warnUnknownIslandTrigger(node: TemplateNode & { type: "element" }, file: string, seen: Set<string>): void {
+  if (node.tag.toLowerCase() !== "vueisland") return;
+  const trigger = node.attrs.find((attr) => attr.name === "trigger");
+  if (!trigger || trigger.kind !== "static") return;
+  const value = trigger.value.trim();
+  if (!value || (VUE_ISLAND_TRIGGERS as readonly string[]).includes(value)) return;
+  const key = `${file}:${value}`;
+  if (seen.has(key)) return;
+  seen.add(key);
+  console.warn(
+    `\x1b[33m[resux] ${file}: <VueIsland trigger="${value}"> is not a trigger Resux knows, so it falls back to "immediate" and the island mounts, and downloads, at page load. Use one of: ${VUE_ISLAND_TRIGGERS.join(", ")}.\x1b[0m`,
+  );
+}
+
 // A component inside v-for without :key is matched by position (like Vue without :key), so reordering or
 // removing items moves its state onto the wrong item. Built-in tags are skipped: they hold no state of their own.
 const UNKEYED_FOR_WARNING_SKIP = /^(Resux|Nuxt|Router|Icon$|ClientOnly$|Teleport$|Transition|KeepAlive$|Suspense$)/;
@@ -2155,10 +2174,12 @@ function warnUnkeyedForComponents(
   seen: Set<string> = new Set<string>(),
   seenSlots: Set<string> = new Set<string>(),
   seenTeleports: Set<string> = new Set<string>(),
+  seenIslandTriggers: Set<string> = new Set<string>(),
 ): void {
   for (const node of nodes) {
     if (!node || node.type !== "element") continue;
     warnClientPlacedTeleport(node, file, seenTeleports);
+    warnUnknownIslandTrigger(node, file, seenIslandTriggers);
     const nowInsideFor = insideFor || Boolean(node.for);
     const isStatefulComponent =
       nowInsideFor && ((/^[A-Z]/.test(node.tag) && !UNKEYED_FOR_WARNING_SKIP.test(node.tag)) || node.tag === "component");
@@ -2174,10 +2195,10 @@ function warnUnkeyedForComponents(
         `\x1b[33m[resux] ${file}: <${node.tag}> inside v-for has slot content. Its local state restarts when that slot content changes, and always when a scoped slot is used. Keep state that must survive in the parent.\x1b[0m`,
       );
     }
-    if (Array.isArray(node.children)) warnUnkeyedForComponents(node.children, file, nowInsideFor, seen, seenSlots, seenTeleports);
+    if (Array.isArray(node.children)) warnUnkeyedForComponents(node.children, file, nowInsideFor, seen, seenSlots, seenTeleports, seenIslandTriggers);
     // Slot content of a component is moved out of children into slots.
     for (const slot of Object.values(node.slots ?? {})) {
-      if (Array.isArray(slot.children)) warnUnkeyedForComponents(slot.children, file, nowInsideFor, seen, seenSlots, seenTeleports);
+      if (Array.isArray(slot.children)) warnUnkeyedForComponents(slot.children, file, nowInsideFor, seen, seenSlots, seenTeleports, seenIslandTriggers);
     }
   }
 }
@@ -5583,6 +5604,12 @@ function createRuntimeConfig(config: Record<string, unknown>): Record<string, un
   const videoConfig = isPlainObject((config as ResuxConfig).video)
     ? (config as ResuxConfig).video as Record<string, unknown>
     : null;
+  // The media reference documents the image defaults at the top level of resux.config.ts. They were only ever read from
+  // runtimeConfig.public.image, so the documented placement was inert; hoisting it here makes both placements work, and
+  // a project that sets both keeps the public value, which is the more specific of the two.
+  const imageConfig = isPlainObject((config as ResuxConfig).image)
+    ? (config as ResuxConfig).image as Record<string, unknown>
+    : null;
   const routerConfig = isPlainObject(config.router)
     ? config.router
     : null;
@@ -5595,6 +5622,14 @@ function createRuntimeConfig(config: Record<string, unknown>): Record<string, un
       ...publicConfig,
       ...(packagesConfig ? { packages: packagesConfig } : {}),
       ...(videoConfig ? { video: videoConfig } : {}),
+      ...(imageConfig || isPlainObject(publicConfig.image)
+        ? {
+            image: {
+              ...(imageConfig ?? {}),
+              ...(isPlainObject(publicConfig.image) ? publicConfig.image as Record<string, unknown> : {})
+            }
+          }
+        : {}),
       ...(routerConfig ? { router: routerConfig } : {}),
     }
   };

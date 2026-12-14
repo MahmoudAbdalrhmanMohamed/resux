@@ -23,11 +23,13 @@ The server scans its own responses at request time with the same keyword rules t
 ```ts
 export default {
   halalAI: {
-    runtimeScan: true,              // default; set false to turn response scanning off
+    runtimeScan: true,              // the only accepted value; false is refused at config load
     runtimeScanMaxCharacters: 500000, // default; bodies beyond this are refused
   },
 };
 ```
+
+The runtime scan cannot be turned off: `halalAI.runtimeScan: false` is refused when the policy loads. `runtimeScanMaxCharacters` is the only lever, and raising it makes the scan read more of a body, not less.
 
 Response scanning is the deterministic keyword layer only. The AI classification described below is not applied to responses yet, and handler results returned as a raw `Response` object are not scanned in this version.
 

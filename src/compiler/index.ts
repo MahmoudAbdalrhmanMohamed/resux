@@ -12,6 +12,7 @@ import { compileStyle, parse as parseSfc, type SFCStyleBlock } from "@vue/compil
 import vuePlugin from "@vitejs/plugin-vue";
 import ts from "typescript";
 import { describeIslandBrowserGlobalReads } from "./islandBrowserGlobals.js";
+import { resetVueRuntimeFallbackWarning, vueRuntimeEntry } from "./vueRuntimeEntry.js";
 import { normalizeSnapshotEntries } from "../runtime/snapshot.js";
 import { getBuiltinStyleCspHash, getResumeBootstrapCspHashes, getVideoStyleCspHash } from "../runtime/resume-csp.js";
 import { collectH3ExportNames, warnUnsupportedHelperGlobals } from "./serverHelperDiagnostics.js";
@@ -430,6 +431,7 @@ interface ServerUtilExports {
 }
 
 export async function buildProject(appRoot: string, outDir = path.join(appRoot, ".resux"), options: BuildOptions = {}): Promise<BuildResult> {
+  resetVueRuntimeFallbackWarning();
   const absoluteRoot = path.resolve(appRoot);
   const absoluteOut = path.resolve(outDir);
   const buildOptions = {
@@ -1143,7 +1145,7 @@ async function buildServerBundle(root: string, outDir: string, compilesVueIsland
       // between the two: the browser build serves assets under /__resux/ and resolves "vue", "@" and "~" itself, so the
       // server build does the same. Left alone for an app without islands, whose output must not change.
       ...(compilesVueIslands
-        ? { base: "/__resux/", resolve: { alias: { vue: require.resolve("vue"), "@": normalizePath(root), "~": normalizePath(root) } } }
+        ? { base: "/__resux/", resolve: { alias: { vue: vueRuntimeEntry(), "@": normalizePath(root), "~": normalizePath(root) } } }
         : {}),
       clearScreen: false,
       logLevel: "warn",
@@ -1487,7 +1489,7 @@ async function buildClientAssets(
       ],
       resolve: {
         alias: {
-          vue: require.resolve("vue"),
+          vue: vueRuntimeEntry(),
           "@": normalizePath(root),
           "~": normalizePath(root)
         }

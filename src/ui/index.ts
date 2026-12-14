@@ -299,13 +299,16 @@ export const RxInput = defineComponent({
   },
   emits: ["update:modelValue"],
   setup(props, { emit, attrs }) {
-    return () => h("input", mergeProps(attrs, {
+    // The component's own listener runs before the consumer's so a listener passed on the tag sees the value the
+    // user chose, the way a native input with v-model does. mergeProps calls handlers in argument order.
+    return () => h("input", mergeProps({
+      onInput: (event: Event) => emit("update:modelValue", (event.target as HTMLInputElement).value)
+    }, attrs, {
       type: props.type,
       value: props.modelValue,
       placeholder: props.placeholder,
       disabled: props.disabled,
-      class: props.unstyled ? undefined : "rx-input",
-      onInput: (event: Event) => emit("update:modelValue", (event.target as HTMLInputElement).value)
+      class: props.unstyled ? undefined : "rx-input"
     }));
   }
 });
@@ -332,9 +335,7 @@ export const RxSelect = defineComponent({
       const { class: attrClass, style: attrStyle, ...controlAttrs } = attrs as Record<string, unknown>;
       const selectedIndex = normalizedOptions.findIndex((option) => Object.is(option.value, props.modelValue));
       const placeholderOffset = props.placeholder ? 1 : 0;
-      const select = h("select", mergeProps(controlAttrs, {
-        disabled: props.disabled,
-        class: props.unstyled ? attrClass : "rx-select-native",
+      const select = h("select", mergeProps({
         onChange: (event: Event) => {
           const optionIndex = (event.target as HTMLSelectElement).selectedIndex - placeholderOffset;
           const selected = normalizedOptions[optionIndex];
@@ -342,6 +343,9 @@ export const RxSelect = defineComponent({
             emit("update:modelValue", selected.value);
           }
         }
+      }, controlAttrs, {
+        disabled: props.disabled,
+        class: props.unstyled ? attrClass : "rx-select-native"
       }), [
         props.placeholder
           ? h("option", {
@@ -394,13 +398,14 @@ export const RxDatePicker = defineComponent({
   },
   emits: ["update:modelValue"],
   setup(props, { emit, attrs }) {
-    return () => h("input", mergeProps(attrs, {
+    return () => h("input", mergeProps({
+      onInput: (event: Event) => emit("update:modelValue", (event.target as HTMLInputElement).value)
+    }, attrs, {
       type: "date",
       value: formatDatePickerValue(props.modelValue),
       placeholder: props.placeholder,
       disabled: props.disabled,
-      class: props.unstyled ? undefined : ["rx-input", "rx-datepicker"],
-      onInput: (event: Event) => emit("update:modelValue", (event.target as HTMLInputElement).value)
+      class: props.unstyled ? undefined : ["rx-input", "rx-datepicker"]
     }));
   }
 });
@@ -605,13 +610,14 @@ export const RxTextarea = defineComponent({
   },
   emits: ["update:modelValue"],
   setup(props, { emit, attrs }) {
-    return () => h("textarea", mergeProps(attrs, {
+    return () => h("textarea", mergeProps({
+      onInput: (event: Event) => emit("update:modelValue", (event.target as HTMLTextAreaElement).value)
+    }, attrs, {
       rows: props.rows,
       value: props.modelValue,
       placeholder: props.placeholder,
       disabled: props.disabled,
-      class: props.unstyled ? undefined : ["rx-input", "rx-textarea"],
-      onInput: (event: Event) => emit("update:modelValue", (event.target as HTMLTextAreaElement).value)
+      class: props.unstyled ? undefined : ["rx-input", "rx-textarea"]
     }));
   }
 });
@@ -629,14 +635,15 @@ export const RxSwitch = defineComponent({
     const toggle = () => {
       if (!props.disabled) emit("update:modelValue", !props.modelValue);
     };
-    return () => h("button", mergeProps(attrs, {
+    return () => h("button", mergeProps({
+      onClick: toggle
+    }, attrs, {
       type: "button",
       role: "switch",
       "aria-checked": String(props.modelValue),
       "data-state": props.modelValue ? "checked" : "unchecked",
       disabled: props.disabled,
-      class: props.unstyled ? undefined : ["rx-switch", props.modelValue ? "checked" : ""],
-      onClick: toggle
+      class: props.unstyled ? undefined : ["rx-switch", props.modelValue ? "checked" : ""]
     }), [
       h("span", { class: props.unstyled ? undefined : "rx-switch-thumb", "aria-hidden": "true" })
     ]);

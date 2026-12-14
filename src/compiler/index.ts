@@ -7808,8 +7808,11 @@ async function discoverVueIslands(root: string): Promise<VueIslandRecord[]> {
 // component that hands Vue a `template:` string needs that compiler, and without it the component fails in the browser
 // rather than at build time. This names the file so the project hears about it here instead of in production.
 //
-// It scans the islands tree, which is where an island's own modules live. A template string in a module outside it, or
-// a template string in a file nothing imports, is not reported: the check is a notice, not a proof.
+// It scans the islands tree, which is where an island's own modules live. A .vue file is scanned too: an island whose
+// script builds a component with defineComponent({ template: "..." }) renders nothing for that component, and the
+// <template> block of the island itself cannot match, because the pattern needs `template` followed by a colon and a
+// quote. A template string in a module outside the islands tree, or in a file nothing imports, is not reported: the
+// check is a notice, not a proof.
 const ISLAND_TEMPLATE_STRING = /(?:^|[\s,{])template\s*:\s*["'`]/m;
 
 async function warnIslandRuntimeTemplates(root: string): Promise<void> {
@@ -7822,7 +7825,7 @@ async function warnIslandRuntimeTemplates(root: string): Promise<void> {
   }
   for (const entry of entries) {
     const file = path.join(islandRoot, entry);
-    if (!/\.(m?[jt]s|jsx|tsx)$/.test(file) || /\.d\.ts$/.test(file)) continue;
+    if (!/\.(m?[jt]s|jsx|tsx|vue)$/.test(file) || /\.d\.ts$/.test(file)) continue;
     let source: string;
     try {
       source = await readFile(file, "utf8");

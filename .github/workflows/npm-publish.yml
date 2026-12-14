@@ -162,6 +162,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
+      actions: read
       contents: read
     outputs:
       package_name: ${{ steps.metadata.outputs.package_name }}

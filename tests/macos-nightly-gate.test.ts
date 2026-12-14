@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assertRecentMacosRun } from "../scripts/require-recent-macos-nightly.mjs";
+import { assertRecentMacosRun, checkGateInputs } from "../scripts/require-recent-macos-nightly.mjs";
 
 // A gate that is only described as refusing is not a gate. These drive the decision the release workflow makes with a
 // payload instead of a live API and a clock: no run at all, a run older than the window, and a run inside it.
@@ -32,5 +32,28 @@ describe("the release gate on macOS portability", () => {
     const older = new Date(now - 1 * day).toISOString();
     // The API asks for the newest successful run; a stale newest means the recent successes are not there.
     expect(() => assertRecentMacosRun([runAt(newest), runAt(older)], { now })).toThrow(/more than 7 days/);
+  });
+});
+
+// The gate builds a request URL out of two environment-driven values, so both are checked rather than interpolated. A
+// repository that is not owner/repo, a workflow that is a path, or no token at all stops the release with a message.
+describe("the gate refuses inputs it cannot build a request from", () => {
+  const token = "token";
+  it("refuses a repository that is not owner/repo", () => {
+    expect(() => checkGateInputs({ repository: undefined, workflow: "macos-portability.yml", token })).toThrow(/owner\/repo/);
+    expect(() => checkGateInputs({ repository: "owner", workflow: "macos-portability.yml", token })).toThrow(/owner\/repo/);
+    expect(() => checkGateInputs({ repository: "owner/repo/extra", workflow: "macos-portability.yml", token })).toThrow(/owner\/repo/);
+    expect(() => checkGateInputs({ repository: "owner/repo?x=1", workflow: "macos-portability.yml", token })).toThrow(/owner\/repo/);
+  });
+
+  it("refuses a workflow that is not a file name", () => {
+    expect(() => checkGateInputs({ repository: "owner/repo", workflow: "../secrets.yml", token })).toThrow(/workflow file name/);
+    expect(() => checkGateInputs({ repository: "owner/repo", workflow: "", token })).toThrow(/workflow file name/);
+  });
+
+  it("refuses a missing token, and accepts the shape the workflow passes", () => {
+    expect(() => checkGateInputs({ repository: "owner/repo", workflow: "macos-portability.yml", token: undefined })).toThrow(/GITHUB_TOKEN/);
+    expect(() => checkGateInputs({ repository: "owner/repo", workflow: "macos-portability.yml", token })).not.toThrow();
+    expect(() => checkGateInputs({ repository: "MahmoudAbdalrhmanMohamed/resux", workflow: "macos-portability.yml", token })).not.toThrow();
   });
 });

@@ -92,3 +92,19 @@ describe("windows keeps the per-pull-request portability coverage macOS had", ()
     expect(jobBlock(ci, "portability").join("\n")).toContain("runs-on: ${{ matrix.runner }}");
   });
 });
+
+// The gate is only worth what it can see. Reading the nightly's runs needs `actions: read` on the token, and a job that
+// asks for none of it answers 403 to every release, so a gate nobody can satisfy would refuse a good release forever.
+describe("the release gate can read the runs it judges", () => {
+  it("grants the validate job actions: read", () => {
+    expect(jobBlock(publish, "validate").join("\n")).toMatch(/^\s+actions: read$/m);
+  });
+
+  it("hands the gate a token, so the request is authenticated", () => {
+    const validate = jobBlock(publish, "validate");
+    // Match the step that runs it, not a comment that names it, and read the env block directly above that step.
+    const index = validate.findIndex((line) => /^\s+run: .*require-recent-macos-nightly\.mjs/.test(line));
+    expect(index).toBeGreaterThan(-1);
+    expect(validate.slice(Math.max(0, index - 6), index).join("\n")).toMatch(/GH_TOKEN: \$\{\{ github\.token \}\}/);
+  });
+});

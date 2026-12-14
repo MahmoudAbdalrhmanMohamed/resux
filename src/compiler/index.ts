@@ -444,7 +444,6 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
   const hooks = buildOptions.hooks ?? createResux({ rootDir: absoluteRoot, buildDir: absoluteOut, config: {} }).hooks;
 
   try {
-    await hooks.callHook("build:before", { appRoot: absoluteRoot, outDir: absoluteOut, mode });
     if (!incrementalDevBuild) {
       await cleanGeneratedOutput(absoluteOut);
     }
@@ -452,6 +451,12 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
 
     const { config: runtimeConfig, moduleContainer } = await readRuntimeConfig(absoluteRoot, absoluteOut, hooks);
     const contributions = moduleContainer.contributions;
+    // After readRuntimeConfig, because that is where resux.config.* and its modules are loaded: a module's
+    // build:before handler registered earlier than this never ran. The cost of the move is that the output
+    // directory has already been cleaned and the config module compiled to <outDir>/server/config.mjs by the
+    // time the hook fires, so a module inspecting an empty output directory sees a different world than the
+    // reference implies. A module refusing a build still works.
+    await hooks.callHook("build:before", { appRoot: absoluteRoot, outDir: absoluteOut, mode });
     await hooks.callHook("config:resolved", { rootDir: absoluteRoot, buildDir: absoluteOut, config: runtimeConfig });
     const compileIcons = readCompileIconsConfig(runtimeConfig, absoluteRoot);
     if (compileIcons) {

@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildProject } from "../src/compiler/index.js";
 import { runResuxCli } from "../src/cli.ts";
+import { AUTO_IMPORTED_GLOBAL_NAMES, BUILTIN_AUTO_IMPORTS, RUNTIME_AUTO_IMPORT_NAMES } from "../src/auto-imports.js";
 
 const tempRoots: string[] = [];
 
@@ -84,5 +85,32 @@ describe("auto-import type globals", () => {
     const envDts = await readFile(path.join(root, "env.d.ts"), "utf8");
     expect(envDts.match(/imports\.d\.ts/g)).toHaveLength(1);
     expect(envDts.match(/resuxjs\/globals/g)).toHaveLength(1);
+  }, 120000);
+});
+
+describe("auto-import names match the shipped declarations", () => {
+  it("declares every runtime auto-import in src/globals.ts", async () => {
+    const source = await readFile(new URL("../src/globals.ts", import.meta.url), "utf8");
+    const declared = new Set([...source.matchAll(/^\s*const ([\w$]+):/gm)].map((match) => match[1]));
+    const missing = RUNTIME_AUTO_IMPORT_NAMES.filter((name) => !declared.has(name));
+    expect(missing).toEqual([]);
+  }, 30000);
+
+  it("only lists names the compiler actually auto-imports", () => {
+    const autoImported = new Set<string>(AUTO_IMPORTED_GLOBAL_NAMES);
+    expect(RUNTIME_AUTO_IMPORT_NAMES.filter((name) => !autoImported.has(name))).toEqual([]);
+  }, 30000);
+
+  it("writes every builtin auto-import into the generated registry", async () => {
+    const root = await createProject("resux-auto-import-registry");
+    const outDir = path.join(root, ".resux");
+
+    await buildProject(root, outDir, { vite: "build", server: "modules" });
+
+    const importsDts = await readFile(path.join(outDir, "types", "imports.d.ts"), "utf8");
+    const missing = BUILTIN_AUTO_IMPORTS.map((entry) => entry.as ?? entry.name).filter(
+      (name) => !importsDts.includes(`"${name}": typeof import(`)
+    );
+    expect(missing).toEqual([]);
   }, 120000);
 });

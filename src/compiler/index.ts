@@ -12,6 +12,7 @@ import { compileStyle, parse as parseSfc, type SFCStyleBlock } from "@vue/compil
 import vuePlugin from "@vitejs/plugin-vue";
 import ts from "typescript";
 import { describeIslandBrowserGlobalReads } from "./islandBrowserGlobals.js";
+import { resetVueRuntimeFallbackWarning, vueRuntimeEntry } from "./vueRuntimeEntry.js";
 import { normalizeSnapshotEntries } from "../runtime/snapshot.js";
 import { getBuiltinStyleCspHash, getResumeBootstrapCspHashes, getVideoStyleCspHash } from "../runtime/resume-csp.js";
 import { collectH3ExportNames, warnUnsupportedHelperGlobals } from "./serverHelperDiagnostics.js";
@@ -430,6 +431,7 @@ interface ServerUtilExports {
 }
 
 export async function buildProject(appRoot: string, outDir = path.join(appRoot, ".resux"), options: BuildOptions = {}): Promise<BuildResult> {
+  resetVueRuntimeFallbackWarning();
   const absoluteRoot = path.resolve(appRoot);
   const absoluteOut = path.resolve(outDir);
   const buildOptions = {
@@ -552,6 +554,9 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
     }
 
     const vueIslands = await discoverVueIslands(absoluteRoot);
+    if (vueIslands.length > 0) {
+      await warnIslandRuntimeTemplates(absoluteRoot);
+    }
     const allFiles = [...uniqueComponentFiles, ...layoutFiles, ...pageFiles, ...(appFile ? [appFile] : []), ...(errorFile ? [errorFile] : [])];
     const idByFile = new Map<string, string>();
     const compiledByFile = new Map<string, CompiledComponent>();
@@ -1143,7 +1148,7 @@ async function buildServerBundle(root: string, outDir: string, compilesVueIsland
       // between the two: the browser build serves assets under /__resux/ and resolves "vue", "@" and "~" itself, so the
       // server build does the same. Left alone for an app without islands, whose output must not change.
       ...(compilesVueIslands
-        ? { base: "/__resux/", resolve: { alias: { vue: require.resolve("vue"), "@": normalizePath(root), "~": normalizePath(root) } } }
+        ? { base: "/__resux/", resolve: { alias: { vue: vueRuntimeEntry(), "@": normalizePath(root), "~": normalizePath(root) } } }
         : {}),
       clearScreen: false,
       logLevel: "warn",
@@ -1487,7 +1492,7 @@ async function buildClientAssets(
       ],
       resolve: {
         alias: {
-          vue: require.resolve("vue"),
+          vue: vueRuntimeEntry(),
           "@": normalizePath(root),
           "~": normalizePath(root)
         }
@@ -7797,6 +7802,41 @@ async function discoverVueIslands(root: string): Promise<VueIslandRecord[]> {
       file
     };
   });
+}
+
+// An island's .vue template is compiled by the Vite plugin, so the build no longer bundles Vue's template compiler. A
+// component that hands Vue a `template:` string needs that compiler, and without it the component fails in the browser
+// rather than at build time. This names the file so the project hears about it here instead of in production.
+//
+// It scans the islands tree, which is where an island's own modules live. A .vue file is scanned too: an island whose
+// script builds a component with defineComponent({ template: "..." }) renders nothing for that component, and the
+// <template> block of the island itself cannot match, because the pattern needs `template` followed by a colon and a
+// quote. A template string in a module outside the islands tree, or in a file nothing imports, is not reported: the
+// check is a notice, not a proof.
+const ISLAND_TEMPLATE_STRING = /(?:^|[\s,{])template\s*:\s*["'`]/m;
+
+async function warnIslandRuntimeTemplates(root: string): Promise<void> {
+  const islandRoot = path.join(root, "islands");
+  let entries: string[];
+  try {
+    entries = (await readdir(islandRoot, { recursive: true })) as string[];
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    const file = path.join(islandRoot, entry);
+    if (!/\.(m?[jt]s|jsx|tsx|vue)$/.test(file) || /\.d\.ts$/.test(file)) continue;
+    let source: string;
+    try {
+      source = await readFile(file, "utf8");
+    } catch {
+      continue;
+    }
+    if (!ISLAND_TEMPLATE_STRING.test(source)) continue;
+    console.warn(
+      `\x1b[33m[resux] ${path.relative(root, file)}: a component with a template string needs Vue's template compiler, which an island build does not include, so this component renders nothing. Move the template into a .vue file or write a render function.\x1b[0m`,
+    );
+  }
 }
 
 async function findFirstExisting(files: string[]): Promise<string | null> {

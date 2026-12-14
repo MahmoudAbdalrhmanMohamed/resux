@@ -1,45 +1,22 @@
 #!/usr/bin/env node
 /**
- * Refuse a release when macOS portability has not passed on main recently.
+ * Decide whether a release may go out given what the macOS nightly last reported on main.
  *
  * macOS runs nightly rather than on every pull request (see .github/workflows/macos-portability.yml), so a macOS break
- * no longer blocks a merge. It still blocks a release: this exits non-zero unless the newest successful run of that
- * workflow on main finished inside the window, so a red nightly cannot reach a tag.
+ * no longer blocks a merge. It still blocks a release, but only on a run that concluded and was not green: a nightly
+ * that never got a runner, or that has not finished, is not evidence about macOS and does not stop a tag.
+ *
+ * The decision reads the newest ten runs in the order the API returns them and counts what they are. There is no window
+ * and no date arithmetic, because every way this check has been wrong so far came out of the dates rather than out of
+ * the classification: a release during the nightly's own window, a cancelled run read as broken, an undated record
+ * dropped so an older green decided instead.
  *
  * Usage:
- *   GITHUB_REPOSITORY=owner/repo GITHUB_TOKEN=... node scripts/require-recent-macos-nightly.mjs [--workflow macos-portability.yml] [--window-days 7] [--now ISO]
- *
- * The runs are read over the REST API with the workflow's own token, so the check needs no shell and no `gh` on the
- * runner. --now exists so the decision can be tested without waiting seven days.
+ *   GITHUB_REPOSITORY=owner/repo GITHUB_TOKEN=... node scripts/require-recent-macos-nightly.mjs [--workflow macos-portability.yml]
  */
 
 export const DEFAULT_WORKFLOW = "macos-portability.yml";
-export const DEFAULT_WINDOW_DAYS = 7;
-
-/**
- * Throws when the newest successful run is missing or too old. Pure, so the test can drive it with a payload rather
- * than a clock and a live API.
- */
-export function assertRecentMacosRun(workflowRuns, { workflow = DEFAULT_WORKFLOW, windowDays = DEFAULT_WINDOW_DAYS, now = Date.now() } = {}) {
-  const newest = Array.isArray(workflowRuns) ? workflowRuns[0] : undefined;
-  if (!newest) {
-    throw new Error(`No successful ${workflow} run on main has ever been recorded, and a release needs one.`);
-  }
-  const concludedAt = Date.parse(String(newest.updated_at ?? ""));
-  if (!Number.isFinite(concludedAt)) {
-    throw new Error(`The newest successful ${workflow} run on main has no readable updated_at, so its age cannot be checked.`);
-  }
-  const ageSeconds = Math.floor((now - concludedAt) / 1000);
-  if (ageSeconds > windowDays * 86400) {
-    throw new Error(`The last successful ${workflow} run on main finished ${ageSeconds}s ago, more than ${windowDays} days. Re-run it before publishing.`);
-  }
-  return `Last successful ${workflow} run on main finished ${new Date(concludedAt).toISOString()}.`;
-}
-
-function argument(name, fallback) {
-  const index = process.argv.indexOf(`--${name}`);
-  return index > -1 && process.argv[index + 1] ? process.argv[index + 1] : fallback;
-}
+export const MAX_RUNS = 10;
 
 const REPOSITORY_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const WORKFLOW_FILE_PATTERN = /^[A-Za-z0-9_.-]+\.ya?ml$/;
@@ -60,12 +37,145 @@ export function checkGateInputs({ repository, workflow, token }) {
   }
 }
 
-/** The newest successful run of `workflow` on main, newest first. Separated so a test can hand in a fake fetch. */
-export async function readRecentRuns({ workflow, repository, token, fetchImpl = fetch }) {
+/**
+ * What one run is. "failed" is the only state that carries evidence about macOS: it concluded, it was not green, and
+ * steps ran. A cancellation before any step ran says no runner was ever assigned; a run with no conclusion has not
+ * finished. Neither is a statement about this code.
+ */
+export function classifyRun(run) {
+  const conclusion = run?.conclusion == null ? "" : String(run.conclusion);
+  const status = run?.status == null ? "" : String(run.status);
+  if (conclusion === "" || (status !== "" && status !== "completed")) return "unfinished";
+  if (conclusion === "success") return "green";
+  if (conclusion === "cancelled" && run?.job_steps === 0) return "provisioning";
+  return "failed";
+}
+
+const runId = (run) => `#${run?.id ?? "unknown"}`;
+const conclusionOf = (run) => String(run?.conclusion ?? "no conclusion");
+
+/**
+ * A date in plain words, for the log only. Nothing is decided from it. A record whose date cannot be read is printed as
+ * it arrived rather than dropped, because the age of the newest green is the one signal that a nightly has quietly
+ * stopped running: GitHub disables a scheduled workflow in a public repository after sixty days without activity, and
+ * the file stays in place looking healthy.
+ */
+export function plainDate(run) {
+  const raw = run?.updated_at ?? run?.created_at;
+  if (typeof raw !== "string" || !raw.trim()) return "an unrecorded date";
+  const parsed = Date.parse(raw);
+  if (!Number.isFinite(parsed)) return raw.trim();
+  return new Date(parsed).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+}
+
+/**
+ * Why the release stops, in the terms of the state that stopped it. Only a failure that concluded is evidence macOS is
+ * broken: a cancellation is not, whether it had run steps or the gate could not read them, and saying otherwise would
+ * claim more than the payload does.
+ */
+function refusalMessage(workflow, run) {
+  const conclusion = conclusionOf(run);
+  const head = "The newest concluded " + workflow + " run on main, " + runId(run) + ', finished "' + conclusion + '" on ' + plainDate(run) + ".";
+  const tail = " Dispatch the nightly and re-run the release.";
+  if (conclusion === "cancelled") {
+    const steps = run?.job_steps;
+    if (typeof steps === "number" && Number.isFinite(steps)) {
+      return head + " It was cancelled after " + steps + " steps had run, so it is not green and the gate cannot treat it as a pass." + tail;
+    }
+    return head + " It was cancelled and its steps could not be read, so the gate cannot tell whether macOS ran at all, and it cannot treat the run as a pass." + tail;
+  }
+  if (conclusion === "failure" || conclusion === "timed_out") {
+    return head + " That is evidence macOS is broken, so the release stops. Fix macOS, or dispatch the nightly once it is fixed, and re-run the release.";
+  }
+  // Anything else concluded without getting as far as running the portability steps: a workflow that failed to start is
+  // the runner side, not macOS, so the refusal says that instead of pointing at the wrong thing.
+  return head + " That is the workflow failing to start rather than macOS failing: a run that ends " + JSON.stringify(conclusion) + " never got as far as running the portability steps, so it says nothing about macOS itself, but the check did not run and the release cannot treat it as a pass." + tail;
+}
+
+function countLabel(count, singular) {
+  const plural = singular + "s";
+  return count + " " + (count === 1 ? singular : plural);
+}
+
+/**
+ * The whole decision, pure, so a test can drive every state with a payload instead of a live API. The newest ten runs
+ * arrive newest first. The newest run that concluded decides: a failure refuses, a green passes, and runs that have not
+ * concluded or never got a runner are counted but decide nothing. No window, no threshold, no date arithmetic.
+ */
+export function decideReleaseGate(runs, { workflow = DEFAULT_WORKFLOW, maxRuns = MAX_RUNS } = {}) {
+  const ordered = (Array.isArray(runs) ? runs : []).filter((run) => run && typeof run === "object").slice(0, maxRuns);
+  const counts = { green: 0, provisioning: 0, unfinished: 0 };
+  const concluded = [];
+
+  for (const run of ordered) {
+    const state = classifyRun(run);
+    if (state === "green") {
+      counts.green += 1;
+      concluded.push({ run, state });
+    } else if (state === "failed") {
+      concluded.push({ run, state });
+    } else {
+      counts[state] += 1;
+    }
+  }
+
+  const newestConcluded = concluded[0];
+  if (newestConcluded && newestConcluded.state === "failed") {
+    return { proceed: false, message: refusalMessage(workflow, newestConcluded.run) };
+  }
+
+  if (ordered.length === 0) {
+    return {
+      proceed: true,
+      message: `The release proceeds: no ${workflow} run on main has been recorded.`,
+      warning: `No ${workflow} run on main has ever been recorded, so macOS is unverified and the release proceeds anyway. Dispatch the nightly once so the next release has something to check.`,
+    };
+  }
+
+  const newestGreen = concluded.find((entry) => entry.state === "green");
+  const greenAge = newestGreen ? `the newest green is from ${plainDate(newestGreen.run)}` : "no run in that set was green";
+  const failures = concluded.filter((entry) => entry.state === "failed").map((entry) => entry.run);
+  const evidence = `${countLabel(counts.green, "green run")}, ${countLabel(failures.length, "failed run")}, ${countLabel(counts.provisioning, "cancellation")} before a runner was assigned, ${countLabel(counts.unfinished, "run")} still unfinished`;
+  let below = "";
+  if (failures.length > 0) {
+    const named = failures.map((run) => `${runId(run)} on ${plainDate(run)}`).join(", ");
+    const one = failures.length === 1;
+    below = ` The ${countLabel(failures.length, "failed run")} ${one ? "sits" : "sit"} below that green (${named}), so ${one ? "it does" : "they do"} not block this release.`;
+  }
+  return {
+    proceed: true,
+    message: `The release proceeds on the newest ${countLabel(ordered.length, "run")} of ${workflow} on main: ${evidence}. ${greenAge[0].toUpperCase()}${greenAge.slice(1)}.`,
+    warning: `macOS is only as verified as those runs: ${evidence}, and ${greenAge}.${below} That is not proof macOS is green, it is proof that no run in that set failed more recently than a green one.`,
+  };
+}
+
+function argument(name, fallback) {
+  const index = process.argv.indexOf(`--${name}`);
+  return index > -1 && process.argv[index + 1] ? process.argv[index + 1] : fallback;
+}
+
+/** The newest runs of `workflow` on main, in the order the API returns them. Separated so a test can fake the fetch. */
+export async function readRecentRuns({ workflow, repository, token, maxRuns = MAX_RUNS, fetchImpl = fetch }) {
   const url = new URL(`https://api.github.com/repos/${repository}/actions/workflows/${encodeURIComponent(workflow)}/runs`);
   url.searchParams.set("branch", "main");
-  url.searchParams.set("status", "success");
-  url.searchParams.set("per_page", "1");
+  url.searchParams.set("per_page", String(maxRuns));
+  const payload = await readJson(url, token, fetchImpl);
+  return Array.isArray(payload?.workflow_runs) ? payload.workflow_runs : [];
+}
+
+/** How many steps a run recorded, summed over its jobs. Zero is what makes a cancellation a provisioning cancellation. */
+export async function readRunSteps({ repository, runId: id, token, fetchImpl = fetch }) {
+  const url = new URL(`https://api.github.com/repos/${repository}/actions/runs/${encodeURIComponent(String(id))}/jobs`);
+  url.searchParams.set("per_page", "100");
+  const payload = await readJson(url, token, fetchImpl);
+  const jobs = Array.isArray(payload?.jobs) ? payload.jobs : [];
+  // An empty list is not zero steps: it is a list the gate could not read, and the cancellation it belongs to counts
+  // against the release rather than being explained away as provisioning.
+  if (jobs.length === 0) return null;
+  return jobs.reduce((total, job) => total + (Array.isArray(job?.steps) ? job.steps.length : 0), 0);
+}
+
+async function readJson(url, token, fetchImpl) {
   const response = await fetchImpl(url, {
     headers: {
       accept: "application/vnd.github+json",
@@ -74,35 +184,55 @@ export async function readRecentRuns({ workflow, repository, token, fetchImpl = 
     },
   });
   if (!response.ok) {
-    throw new Error(`GitHub answered HTTP ${response.status} for ${workflow} runs on main`);
+    throw new Error(`GitHub answered HTTP ${response.status} for ${url.pathname}`);
   }
-  const payload = await response.json();
-  return Array.isArray(payload?.workflow_runs) ? payload.workflow_runs : [];
+  return response.json();
 }
 
 async function main() {
   const workflow = argument("workflow", DEFAULT_WORKFLOW);
-  const windowDays = Number(argument("window-days", DEFAULT_WINDOW_DAYS));
-  const nowArgument = argument("now", "");
-  const settings = { workflow, windowDays, now: nowArgument ? Date.parse(nowArgument) : Date.now() };
   const repository = process.env.GITHUB_REPOSITORY;
   const token = process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN;
   checkGateInputs({ repository, workflow, token });
+
   let runs;
   try {
     runs = await readRecentRuns({ workflow, repository, token });
   } catch (error) {
-    // A workflow that has never run on main answers 404, and the raw message for that says nothing a reader can act on.
-    // Either way the release stops, which is the point; the message is what makes it fixable.
+    // A gate that cannot read its own evidence has not passed, and saying so is the point: this refusal is about the
+    // check failing, not about macOS.
     const detail = error instanceof Error ? error.message.split("\n")[0] : String(error);
-    throw new Error(`Could not read ${workflow} runs on main from GitHub (${detail}). Dispatch the nightly once and re-run the release.`);
+    console.error(`Could not read ${workflow} runs on main from GitHub (${detail}). Dispatch the nightly once and re-run the release.`);
+    return 1;
   }
-  console.log(assertRecentMacosRun(runs, settings));
+
+  const annotated = [];
+  for (const run of runs) {
+    if (String(run?.conclusion ?? "") !== "cancelled" || run?.id == null) {
+      annotated.push(run);
+      continue;
+    }
+    try {
+      annotated.push({ ...run, job_steps: await readRunSteps({ repository, runId: run.id, token }) });
+    } catch {
+      // Unknown step count is not zero steps: the run counts as failed rather than being explained away.
+      annotated.push(run);
+    }
+  }
+
+  const decision = decideReleaseGate(annotated, { workflow });
+  if (decision.warning) {
+    console.error(`::warning::${decision.warning}`);
+  }
+  console.log(decision.message);
+  return decision.proceed ? 0 : 1;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  main().catch((error) => {
+  try {
+    process.exitCode = await main();
+  } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
-    process.exit(1);
-  });
+    process.exitCode = 1;
+  }
 }

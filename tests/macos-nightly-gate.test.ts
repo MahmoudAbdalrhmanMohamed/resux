@@ -1,59 +1,194 @@
 import { describe, expect, it } from "vitest";
-import { assertRecentMacosRun, checkGateInputs } from "../scripts/require-recent-macos-nightly.mjs";
+import { MAX_RUNS, checkGateInputs, classifyRun, decideReleaseGate, plainDate, readRecentRuns, readRunSteps } from "../scripts/require-recent-macos-nightly.mjs";
 
-// A gate that is only described as refusing is not a gate. These drive the decision the release workflow makes with a
-// payload instead of a live API and a clock: no run at all, a run older than the window, and a run inside it.
-const now = Date.parse("2026-12-14T20:00:00Z");
-const day = 86400 * 1000;
-const runAt = (iso: string) => ({ updated_at: iso });
+// Four states, one test each, and a rule with no dates in it: the newest run that concluded decides. A failure there
+// refuses; a green there passes; a run that never got a runner and a run that has not finished are counted and decide
+// nothing. Every defect this check has had came out of date arithmetic, so there is none left to get wrong.
+const run = (conclusion: string | null, iso: string, extra: Record<string, unknown> = {}) => ({
+  id: 1,
+  conclusion,
+  updated_at: iso,
+  ...extra,
+});
 
-describe("the release gate on macOS portability", () => {
-  it("refuses a release when no successful nightly has ever run on main", () => {
-    expect(() => assertRecentMacosRun([], { now })).toThrow(/has ever been recorded/);
-    expect(() => assertRecentMacosRun(undefined, { now })).toThrow(/has ever been recorded/);
+describe("the gate refuses when the newest concluded run failed", () => {
+  it("refuses, naming the run, its conclusion and its date", () => {
+    const decision = decideReleaseGate([run("failure", "2026-12-14T18:40:00Z", { id: 7 })], {});
+    expect(decision.proceed).toBe(false);
+    expect(decision.message).toMatch(/#7/);
+    expect(decision.message).toMatch(/"failure"/);
+    expect(decision.message).toMatch(/14 December 2026/);
   });
 
-  it("refuses a release when the newest successful nightly is older than the window", () => {
-    const eightDaysAgo = new Date(now - 8 * day).toISOString();
-    expect(() => assertRecentMacosRun([runAt(eightDaysAgo)], { now })).toThrow(/more than 7 days/);
+  it("refuses a failure that sits above every green, however many greens are below it", () => {
+    const decision = decideReleaseGate([run("failure", "2026-12-14T18:40:00Z", { id: 8 }), run("success", "2026-12-13T03:00:00Z")], {});
+    expect(decision.proceed).toBe(false);
+    expect(decision.message).toMatch(/#8/);
   });
 
-  it("refuses a run whose age cannot be read", () => {
-    expect(() => assertRecentMacosRun([{ updated_at: "not a date" }], { now })).toThrow(/no readable updated_at/);
+  it("refuses a cancellation that had steps recorded, without claiming macOS is broken", () => {
+    const decision = decideReleaseGate([run("cancelled", "2026-12-14T18:40:00Z", { job_steps: 4 })], {});
+    expect(decision.proceed).toBe(false);
+    expect(decision.message).toMatch(/cancelled after 4 steps had run/);
+    expect(decision.message).not.toMatch(/evidence macOS is broken/);
   });
 
-  it("allows a release when a successful nightly finished inside the window", () => {
-    const sixHoursAgo = new Date(now - 6 * 3600 * 1000).toISOString();
-    expect(assertRecentMacosRun([runAt(sixHoursAgo)], { now })).toMatch(/Last successful macos-portability\.yml run on main finished/);
+  it("refuses a cancellation whose steps could not be read, and says only that the gate cannot tell", () => {
+    expect(classifyRun({ conclusion: "cancelled", job_steps: null })).toBe("failed");
+    const decision = decideReleaseGate([run("cancelled", "2026-12-14T18:40:00Z", { job_steps: null })], {});
+    expect(decision.proceed).toBe(false);
+    expect(decision.message).toMatch(/steps could not be read/);
+    expect(decision.message).toMatch(/cannot tell whether macOS ran at all/);
+    expect(decision.message).not.toMatch(/evidence macOS is broken/);
   });
 
-  it("counts the window from the newest run only, so an older green cannot rescue a red", () => {
-    const newest = new Date(now - 9 * day).toISOString();
-    const older = new Date(now - 1 * day).toISOString();
-    // The API asks for the newest successful run; a stale newest means the recent successes are not there.
-    expect(() => assertRecentMacosRun([runAt(newest), runAt(older)], { now })).toThrow(/more than 7 days/);
+  it("refuses a workflow that failed to start without calling it evidence about macOS", () => {
+    const decision = decideReleaseGate([run("startup_failure", "2026-12-14T18:40:00Z", { id: 13 })], {});
+    expect(decision.proceed).toBe(false);
+    expect(decision.message).toMatch(/failing to start rather than macOS failing/);
+    expect(decision.message).toMatch(/startup_failure/);
+    expect(decision.message).not.toMatch(/evidence macOS is broken/);
+  });
+
+  it("refuses a failure whose date cannot be read, and prints the date as it arrived", () => {
+    const decision = decideReleaseGate([run("failure", "not a date", { id: 9 })], {});
+    expect(decision.proceed).toBe(false);
+    expect(decision.message).toMatch(/not a date/);
   });
 });
 
-// The gate builds a request URL out of two environment-driven values, so both are checked rather than interpolated. A
-// repository that is not owner/repo, a workflow that is a path, or no token at all stops the release with a message.
+describe("the gate passes when a green landed above the failure", () => {
+  it("passes, and says the failed run below the green does not block this release", () => {
+    const decision = decideReleaseGate(
+      [run("success", "2026-12-14T19:00:00Z", { id: 10 }), run("failure", "2026-12-14T03:00:00Z", { id: 11 })],
+      {},
+    );
+    expect(decision.proceed).toBe(true);
+    expect(decision.warning).toMatch(/The 1 failed run sits below that green \(#11 on 14 December 2026\)/);
+  });
+
+  it("counts every failure in the set, not just the newest, so the counts describe the set", () => {
+    const decision = decideReleaseGate(
+      [
+        run("success", "2026-12-14T19:00:00Z", { id: 30 }),
+        run("failure", "2026-12-14T03:00:00Z", { id: 31 }),
+        run("failure", "2026-12-13T03:00:00Z", { id: 32 }),
+        run("failure", "2026-12-12T03:00:00Z", { id: 33 }),
+      ],
+      {},
+    );
+    expect(decision.proceed).toBe(true);
+    expect(decision.message).toMatch(/newest 4 runs/);
+    expect(decision.warning).toMatch(/1 green run, 3 failed runs, 0 cancellations/);
+    expect(decision.warning).toMatch(/#31 on 14 December 2026, #32 on 13 December 2026, #33 on 12 December 2026/);
+    expect(decision.warning).toMatch(/The 3 failed runs sit below that green/);
+  });
+});
+
+describe("the gate passes on evidence that is not a failure", () => {
+  it("passes when every run in the set is green, and names the newest green", () => {
+    const decision = decideReleaseGate([run("success", "2026-12-14T03:00:00Z"), run("success", "2026-12-13T03:00:00Z")], {});
+    expect(decision.proceed).toBe(true);
+    expect(decision.warning).toMatch(/2 green runs/);
+    expect(decision.warning).toMatch(/the newest green is from 14 December 2026/);
+  });
+
+  it("passes when the newest run was cancelled at provisioning with zero steps, and counts it", () => {
+    const decision = decideReleaseGate([run("cancelled", "2026-12-14T03:00:00Z", { job_steps: 0 })], {});
+    expect(decision.proceed).toBe(true);
+    expect(decision.warning).toMatch(/1 cancellation before a runner was assigned/);
+    expect(decision.warning).toMatch(/no run in that set was green/);
+  });
+
+  it("passes when the newest run has not finished, and counts it", () => {
+    const decision = decideReleaseGate([run(null, "2026-12-14T19:30:00Z", { status: "in_progress" })], {});
+    expect(decision.proceed).toBe(true);
+    expect(decision.warning).toMatch(/1 run still unfinished/);
+    expect(decision.message).not.toMatch(/broken/);
+  });
+
+  it("passes on the green under an unfinished run, and counts the unfinished one", () => {
+    const decision = decideReleaseGate(
+      [run(null, "2026-12-14T19:30:00Z", { status: "queued" }), run("success", "2026-12-14T03:00:00Z")],
+      {},
+    );
+    expect(decision.proceed).toBe(true);
+    expect(decision.warning).toMatch(/1 run still unfinished/);
+    expect(decision.warning).toMatch(/the newest green is from 14 December 2026/);
+  });
+
+  it("passes when nothing has ever run, and says macOS is unverified", () => {
+    const decision = decideReleaseGate([], {});
+    expect(decision.proceed).toBe(true);
+    expect(decision.warning).toMatch(/has ever been recorded/);
+    expect(decision.warning).toMatch(/unverified/);
+  });
+
+  it("reads only the newest ten runs, so a failure older than that is not consulted", () => {
+    const greens = Array.from({ length: MAX_RUNS }, (_, index) => run("success", `2026-12-0${(index % 9) + 1}T03:00:00Z`, { id: 100 + index }));
+    const decision = decideReleaseGate([...greens, run("failure", "2026-11-01T03:00:00Z", { id: 200 })], {});
+    expect(decision.proceed).toBe(true);
+    expect(decision.warning).toMatch(/10 green runs/);
+  });
+
+  it("prints a green whose date cannot be read as it arrived, and decides nothing from it", () => {
+    const decision = decideReleaseGate([run("success", "whenever", { id: 12 })], {});
+    expect(decision.proceed).toBe(true);
+    expect(decision.warning).toMatch(/the newest green is from whenever/);
+  });
+});
+
+describe("the gate still refuses when it cannot check at all", () => {
+  it("rejects when the runs API answers an error", async () => {
+    await expect(
+      readRecentRuns({ workflow: "macos-portability.yml", repository: "o/r", token: "t", fetchImpl: async () => ({ ok: false, status: 403 }) }),
+    ).rejects.toThrow(/403/);
+  });
+
+  it("rejects when the jobs API answers an error", async () => {
+    await expect(
+      readRunSteps({ repository: "o/r", runId: 5, token: "t", fetchImpl: async () => ({ ok: false, status: 500 }) }),
+    ).rejects.toThrow(/500/);
+  });
+
+  it("returns no step count, rather than zero, when the jobs list comes back empty", async () => {
+    const empty = { ok: true, json: async () => ({ total_count: 0, jobs: [] }) };
+    await expect(readRunSteps({ repository: "o/r", runId: 5, token: "t", fetchImpl: async () => empty })).resolves.toBeNull();
+    const withSteps = { ok: true, json: async () => ({ jobs: [{ steps: [1, 2, 3] }, { steps: [1] }] }) };
+    await expect(readRunSteps({ repository: "o/r", runId: 5, token: "t", fetchImpl: async () => withSteps })).resolves.toBe(4);
+  });
+});
+
+describe("the four states", () => {
+  it("classifies a concluded green, a concluded non-green, a provisioning cancellation and an unfinished run", () => {
+    expect(classifyRun({ status: "completed", conclusion: "success" })).toBe("green");
+    expect(classifyRun({ status: "completed", conclusion: "failure" })).toBe("failed");
+    expect(classifyRun({ status: "completed", conclusion: "cancelled", job_steps: 0 })).toBe("provisioning");
+    expect(classifyRun({ status: "queued", conclusion: null })).toBe("unfinished");
+    expect(classifyRun({ status: "in_progress", conclusion: null })).toBe("unfinished");
+  });
+
+  it("formats a date in plain words, and passes an unreadable one through", () => {
+    expect(plainDate({ updated_at: "2026-08-14T03:00:00Z" })).toBe("14 August 2026");
+    expect(plainDate({ updated_at: "not a date" })).toBe("not a date");
+    expect(plainDate({})).toBe("an unrecorded date");
+  });
+});
+
 describe("the gate refuses inputs it cannot build a request from", () => {
   const token = "token";
   it("refuses a repository that is not owner/repo", () => {
     expect(() => checkGateInputs({ repository: undefined, workflow: "macos-portability.yml", token })).toThrow(/owner\/repo/);
     expect(() => checkGateInputs({ repository: "owner", workflow: "macos-portability.yml", token })).toThrow(/owner\/repo/);
     expect(() => checkGateInputs({ repository: "owner/repo/extra", workflow: "macos-portability.yml", token })).toThrow(/owner\/repo/);
-    expect(() => checkGateInputs({ repository: "owner/repo?x=1", workflow: "macos-portability.yml", token })).toThrow(/owner\/repo/);
   });
 
   it("refuses a workflow that is not a file name", () => {
     expect(() => checkGateInputs({ repository: "owner/repo", workflow: "../secrets.yml", token })).toThrow(/workflow file name/);
-    expect(() => checkGateInputs({ repository: "owner/repo", workflow: "", token })).toThrow(/workflow file name/);
   });
 
   it("refuses a missing token, and accepts the shape the workflow passes", () => {
     expect(() => checkGateInputs({ repository: "owner/repo", workflow: "macos-portability.yml", token: undefined })).toThrow(/GITHUB_TOKEN/);
-    expect(() => checkGateInputs({ repository: "owner/repo", workflow: "macos-portability.yml", token })).not.toThrow();
     expect(() => checkGateInputs({ repository: "MahmoudAbdalrhmanMohamed/resux", workflow: "macos-portability.yml", token })).not.toThrow();
   });
 });

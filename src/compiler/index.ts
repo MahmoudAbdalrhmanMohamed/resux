@@ -5583,6 +5583,12 @@ function createRuntimeConfig(config: Record<string, unknown>): Record<string, un
   const videoConfig = isPlainObject((config as ResuxConfig).video)
     ? (config as ResuxConfig).video as Record<string, unknown>
     : null;
+  // The media reference documents the image defaults at the top level of resux.config.ts. They were only ever read from
+  // runtimeConfig.public.image, so the documented placement was inert; hoisting it here makes both placements work, and
+  // a project that sets both keeps the public value, which is the more specific of the two.
+  const imageConfig = isPlainObject((config as ResuxConfig).image)
+    ? (config as ResuxConfig).image as Record<string, unknown>
+    : null;
   const routerConfig = isPlainObject(config.router)
     ? config.router
     : null;
@@ -5595,6 +5601,14 @@ function createRuntimeConfig(config: Record<string, unknown>): Record<string, un
       ...publicConfig,
       ...(packagesConfig ? { packages: packagesConfig } : {}),
       ...(videoConfig ? { video: videoConfig } : {}),
+      ...(imageConfig || isPlainObject(publicConfig.image)
+        ? {
+            image: {
+              ...(imageConfig ?? {}),
+              ...(isPlainObject(publicConfig.image) ? publicConfig.image as Record<string, unknown> : {})
+            }
+          }
+        : {}),
       ...(routerConfig ? { router: routerConfig } : {}),
     }
   };

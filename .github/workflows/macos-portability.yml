@@ -1,0 +1,78 @@
+name: macOS portability
+
+# macOS runs here rather than in the pull request matrix. Four times on 2026-12-14 a macos-15 job was cancelled with
+# zero steps recorded - no runner was ever assigned - and each one cost a pull request a full matrix re-run before it
+# could merge. The steps below are the ones the portability job runs on every other OS, unchanged, so the coverage is
+# the same; what changes is that a provisioning hiccup lands on one scheduled run instead of on every pull request.
+#
+# A red here is not advisory. npm-publish.yml refuses to publish when there is no successful run of this workflow on
+# main in the last seven days, so a macOS break stops a release even though it no longer stops a merge. And a red here
+# opens an issue, because a scheduled red nobody reads is the same as no check at all.
+on:
+  schedule:
+    # 03:00 UTC, when the macOS runner pool is quiet.
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-portability
+  cancel-in-progress: false
+
+jobs:
+  portability:
+    name: macos-latest portability
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Install dependencies without lifecycle scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Build framework
+        run: npm run build
+
+      - name: Run framework tests
+        run: npm test
+
+      - name: Verify generated starter
+        run: npm run test:templates
+        env:
+          RESUX_TEMPLATE_FILTER: minimal
+
+      # The point of the nightly is that somebody finds out. A scheduled run that goes red in a tab nobody opens is
+      # worth no more than the check it replaced, so a failure opens an issue, and a later failure comments on the open
+      # one rather than filing a second.
+      - name: Open or update an issue when the nightly fails
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          label="macos-portability"
+          title="macOS portability is failing on main"
+          body="$(printf 'The scheduled macOS portability run failed.\n\nRun: %s/%s/actions/runs/%s\nCommit: %s\n\nThe steps are the ones the per-pull-request portability job used to run, so a red here is a real macOS break until proven otherwise. npm-publish.yml refuses to publish while this is failing.\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_SHA")"
+          existing="$(gh api "repos/${GITHUB_REPOSITORY}/issues?state=open&labels=${label}&per_page=1" --jq '.[0].number // empty')"
+          if [ -n "$existing" ]; then
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${existing}/comments" -f body="$body" >/dev/null
+            echo "Commented on #${existing}."
+          else
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/issues" -f title="$title" -f body="$body" -f "labels[]=${label}" >/dev/null
+            echo "Opened an issue."
+          fi

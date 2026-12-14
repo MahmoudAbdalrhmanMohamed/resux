@@ -449,6 +449,14 @@ jobs:
           node-version: 22
           package-manager-cache: false
 
+      # A message that sends the reader to a host with no DNS record, or to a path the documentation does not publish,
+      # strands them the same way, and no build step noticed either. This reads the links out of the framework's own
+      # builder rather than a list kept here, and requires every one of them to be a page this checkout of the
+      # documentation actually serves. It runs before the two parity steps so it is not skipped when they fail.
+      - name: Every documentation link the framework emits is a page the docs serve
+        working-directory: framework
+        run: node scripts/check-doc-links-served.mjs ../docs
+
       - name: Capture the framework's main branch for comparison
         working-directory: framework
         run: |

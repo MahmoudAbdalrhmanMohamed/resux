@@ -368,6 +368,12 @@ function isBuildServerDir(dir: string, buildDirs: readonly string[] = [".output"
   // nothing else does - a compiled config in the exact shape the build emits, beside the report or the bundle it wrote.
   // That is narrower than "looks like a build": a project's own module is not a compiled config, and a directory without
   // the report or the bundle is source. Widening this again is how a build came to overwrite a project's own file.
+  //
+  // Why this trade and not the strict one: requiring a declared name here made every deployment with a custom build
+  // directory fall back to the default policy without saying so, which is weaker scanning than the project configured -
+  // the fail-open this file exists to prevent. What this reading costs is a source folder that reproduces a build
+  // output's layout exactly, which no project arrives at by accident. Between a risk that needs a coincidence and a cost
+  // that lands on every deployment, this takes the coincidence.
   const artifact = existsSync(path.join(buildRoot, "halal-report.json"))
     || existsSync(path.join(dir, "index.mjs"))
     || existsSync(path.join(dir, "chunks"));

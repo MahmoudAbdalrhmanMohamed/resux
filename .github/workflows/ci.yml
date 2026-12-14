@@ -509,14 +509,18 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    # macOS runs nightly instead of here. Four times on 2026-12-14 a macos-15 job was cancelled with zero steps
+    # recorded, which means no runner was ever assigned, and each one cost a pull request a full matrix re-run to get a
+    # green: cancelled in seconds at setup, cancelled after nineteen minutes with no runner, and cancelled after fifteen
+    # minutes with no steps, against one success in between. Windows stays, because windows-2025 has been reliable and
+    # a Windows break is worth catching on the pull request. macOS keeps every step and the same runner in
+    # macos-portability.yml, which also gates a release.
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-latest
             runner: windows-2025
-          - os: macos-latest
-            runner: macos-15
 
     steps:
       - name: Checkout

@@ -1,0 +1,82 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+// macOS moved off the per-pull-request matrix on 2026-12-14 after four macos-15 jobs were cancelled with zero steps
+// recorded - no runner was ever assigned - and each one cost a pull request a full matrix re-run before it could merge.
+// The coverage did not go away with the queue cost: the nightly runs the same steps on the same runner, opens an issue
+// when it fails, and gates a release. These hold all three, because a nightly that quietly stops covering macOS, or a
+// gate that quietly stops gating, is worse than the per-pull-request job it replaced.
+const repoRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const read = (file: string) => readFileSync(path.join(repoRoot, file), "utf8").split(/\r?\n/);
+
+const ci = read(".github/workflows/ci.yml");
+const nightly = read(".github/workflows/macos-portability.yml");
+const publish = read(".github/workflows/npm-publish.yml");
+
+/** The lines of the job whose header is `  <name>:` at the given indent, up to the next job. */
+function jobBlock(lines: string[], name: string): string[] {
+  const start = lines.findIndex((line) => line === `  ${name}:`);
+  if (start < 0) throw new Error(`no job named "${name}"`);
+  let end = lines.length;
+  for (let index = start + 1; index < lines.length; index += 1) {
+    if (/^ {2}[A-Za-z0-9_-]+:$/.test(lines[index])) {
+      end = index;
+      break;
+    }
+  }
+  return lines.slice(start, end);
+}
+
+function stepNames(block: string[]): string[] {
+  return block
+    .map((line) => /^ {6}- name: (.+)$/.exec(line)?.[1]?.trim())
+    .filter((name): name is string => Boolean(name));
+}
+
+describe("macOS portability runs nightly, not on every pull request", () => {
+  it("no longer lists macos in the pull request portability matrix", () => {
+    // Comments in that job explain why macOS left, so compare the configuration rather than the prose around it.
+    const portability = jobBlock(ci, "portability")
+      .filter((line) => !line.trim().startsWith("#"))
+      .join("\n");
+    expect(portability).toContain("windows-2025");
+    expect(portability).not.toMatch(/macos/i);
+  });
+
+  it("runs the same steps on the same runner in the nightly", () => {
+    const perPullRequest = stepNames(jobBlock(ci, "portability"));
+    const scheduled = stepNames(jobBlock(nightly, "portability"));
+    expect(scheduled).toEqual(expect.arrayContaining(perPullRequest));
+    expect(scheduled).toContain("Verify generated starter");
+    expect(jobBlock(nightly, "portability").join("\n")).toContain("runs-on: macos-15");
+  });
+
+  it("is scheduled, and can be run by hand", () => {
+    const text = nightly.join("\n");
+    expect(text).toMatch(/^\s+schedule:/m);
+    expect(text).toMatch(/cron: "\d+ \d+ \* \* \*"/);
+    expect(text).toMatch(/^\s+workflow_dispatch:/m);
+  });
+
+  it("opens an issue when the nightly fails, so a scheduled red is not silent", () => {
+    const block = jobBlock(nightly, "portability").join("\n");
+    expect(block).toMatch(/issues: write/);
+    expect(block).toMatch(/if: failure\(\)/);
+    expect(block).toContain("repos/${GITHUB_REPOSITORY}/issues");
+  });
+});
+
+describe("a red nightly blocks a release", () => {
+  it("checks for a recent successful nightly on main before validating the release", () => {
+    const validate = jobBlock(publish, "validate").join("\n");
+    expect(validate).toContain("Require a recent green macOS portability run");
+    expect(validate).toContain("macos-portability.yml");
+    expect(validate).toMatch(/WINDOW_DAYS=\d+/);
+    const gate = validate.indexOf("Require a recent green macOS portability run");
+    const metadata = validate.indexOf("- name: Validate release metadata");
+    expect(gate).toBeGreaterThan(-1);
+    expect(metadata).toBeGreaterThan(gate);
+  });
+});

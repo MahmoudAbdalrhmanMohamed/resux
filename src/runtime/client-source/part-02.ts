@@ -1122,13 +1122,35 @@ async function scanClientEnhancements(root = document) {
   await activateDeclaredClientEnhancements(root);
 }
 
+// Triggers an island or an enhancement understands, in the order the reference lists them.
+const KNOWN_ENHANCEMENT_TRIGGERS = ["immediate", "visible", "interaction", "idle", "page-load", "manual"];
+// One warning per value per page: twenty islands sharing a typo say it once.
+const warnedEnhancementTriggerValues = new Set();
+
+function warnUnknownEnhancementTrigger(value, fallback) {
+  if (warnedEnhancementTriggerValues.has(value)) {
+    return;
+  }
+  warnedEnhancementTriggerValues.add(value);
+  try {
+    console.warn('[resux] Warning: trigger "' + value + '" is not a trigger Resux knows, so it falls back to "' + fallback + '". Use one of: ' + KNOWN_ENHANCEMENT_TRIGGERS.join(", ") + ".");
+  } catch (error) {
+    // A console that throws must not break the mount.
+  }
+}
+
 function normalizeEnhancementTrigger(value, fallback = "visible") {
   if (typeof value !== "string") {
     return fallback;
   }
   const normalized = value.trim();
-  if (normalized === "visible" || normalized === "interaction" || normalized === "idle" || normalized === "immediate" || normalized === "page-load" || normalized === "manual") {
+  if (KNOWN_ENHANCEMENT_TRIGGERS.indexOf(normalized) >= 0) {
     return normalized;
+  }
+  if (normalized) {
+    // A static attribute is checked at build time; a bound one resolves here and nowhere else, so this is the only
+    // place a typo in a computed trigger can be reported.
+    warnUnknownEnhancementTrigger(normalized, fallback);
   }
   return fallback;
 }

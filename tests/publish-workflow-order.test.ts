@@ -97,6 +97,17 @@ describe("the publish job verifies a package after it publishes it", () => {
     expect(timeoutMinutes * 60_000).toBeGreaterThanOrEqual(worstCaseMs + 5 * 60_000);
   });
 
+  it("keeps a retry budget per check that a slow tarball cannot outlast", () => {
+    const { steps } = publishJobSteps();
+    const verifies = steps.filter((step) => step.name.startsWith("Verify the ") && step.name.endsWith(" is installable"));
+    for (const step of verifies) {
+      // 1.12.0: the publish step reported success at 14:23:33Z and the framework tarball answered 404 for every attempt
+      // of a ten minute budget, only starting to serve at about 14:38. A budget shorter than that lag fails a publish
+      // that already happened, which is a red run for a registry that was merely slow.
+      expect(retryBudgetMs(step), `${step.name} waits long enough for a slow registry`).toBeGreaterThanOrEqual(15 * 60_000);
+    }
+  });
+
   it("finds the publish steps, so an empty read cannot pass for a correct one", () => {
     const { steps } = publishJobSteps();
     expect(steps.length).toBeGreaterThan(8);

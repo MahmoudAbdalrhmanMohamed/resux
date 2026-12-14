@@ -321,11 +321,16 @@ jobs:
     name: Publish validated npm artifacts
     needs: validate
     runs-on: ubuntu-latest
-    # Two installability checks share this budget, and each one waits up to twenty attempts thirty seconds apart (the
-    # 1.10.2 tarball answered 404 for about nine minutes), so the worst case is about twenty minutes of waiting plus the
-    # publish itself. Ten minutes could only ever have failed the job by timeout instead of reporting a registry that
-    # had not caught up.
-    timeout-minutes: 30
+    # Two installability checks share this budget, and each one waits up to forty attempts thirty seconds apart, so the
+    # worst case is about forty minutes of waiting plus the publish itself. The old twenty-attempt budget was ten
+    # minutes, and on 1.12.0 it failed a publish that had already succeeded: the framework tarball answered 404 for
+    # every one of the twenty attempts while the registry document carried the version at 14:30:41Z and the dist-tag
+    # went ok at attempt 16, and the tarball only started serving at about 14:38, roughly fifteen minutes after the
+    # publish step reported success. The 1.10.2 tarball had answered 404 for about nine minutes. Twenty minutes per
+    # check is more than twice the worst lag seen so far. Fifty rather than forty-five: forty-five was exactly the
+    # worst-case waiting plus five minutes for checkout and install, so a slow install would have killed the job on its
+    # own timeout and lost the script's message, which is the complaint the old budget already made.
+    timeout-minutes: 50
     # contents: read is what the checkout above needs. This job's permissions replace the workflow's `permissions: {}`
     # entirely, so without it the checkout fails with "Resource not accessible by integration" and the job is back to
     # having no script to run.
@@ -458,7 +463,7 @@ jobs:
             --name "$PACKAGE_NAME" \
             --version "$PACKAGE_VERSION" \
             --dist-tag "$DIST_TAG" \
-            --attempts 20 \
+            --attempts 40 \
             --delay-ms 30000
 
       - name: Publish create package with provenance
@@ -488,5 +493,5 @@ jobs:
             --name "$PACKAGE_NAME" \
             --version "$PACKAGE_VERSION" \
             --dist-tag "$DIST_TAG" \
-            --attempts 20 \
+            --attempts 40 \
             --delay-ms 30000

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { AUTO_IMPORTED_GLOBAL_NAMES, BUILTIN_AUTO_IMPORTS, RUNTIME_AUTO_IMPORT_NAMES } from "../auto-imports.js";
 import { resuxDocsUrl } from "../docs-links.js";
 import { bundleConfiguredCollectionIcons } from "../icons/collection-bundle.js";
 import { createRequire } from "node:module";
@@ -387,38 +388,6 @@ export const RESUMABLE_HANDLER_ALLOWED_GLOBALS = new Set([
   "defineProps"
 ]);
 
-const BUILTIN_AUTO_IMPORTS: Array<{ from: string; name: string; as?: string }> = [
-  { from: "resuxjs", name: "useRoute" },
-  { from: "resuxjs", name: "useRouter" },
-  { from: "resuxjs", name: "useLocalePath" },
-  { from: "resuxjs", name: "useSwitchLocalePath" },
-  { from: "resuxjs", name: "useI18n" },
-  { from: "resuxjs", name: "useResuxApp" },
-  { from: "resuxjs", name: "useDevice" },
-  { from: "resuxjs", name: "navigateTo" },
-  { from: "resuxjs", name: "abortNavigation" },
-  { from: "resuxjs", name: "useHead" },
-  { from: "resuxjs", name: "useSeoMeta" },
-  { from: "resuxjs", name: "useRuntimeConfig" },
-  { from: "resuxjs", name: "useState" },
-  { from: "resuxjs", name: "useGlobalState" },
-  { from: "resuxjs", name: "useFetch" },
-  { from: "resuxjs", name: "useRequestHeaders" },
-  { from: "resuxjs", name: "useAsyncData" },
-  { from: "resuxjs", name: "$fetch" },
-  { from: "resuxjs", name: "useError" },
-  { from: "resuxjs", name: "clearError" },
-  { from: "resuxjs", name: "showError" },
-  { from: "resuxjs", name: "createError" },
-  { from: "resuxjs", name: "useLazyPackage" },
-  { from: "resuxjs", name: "useClientPackage" },
-  { from: "resuxjs", name: "usePackageReady" },
-  { from: "resuxjs", name: "defineLazyPackage" },
-  { from: "resuxjs", name: "defineClientOnlyPackage" },
-  { from: "resuxjs", name: "definePackageAdapter" },
-  { from: "resuxjs", name: "defineClientEnhancement" },
-  { from: "resuxjs", name: "useClientEnhancement" }
-];
 
 const SUPPORT_CLIENT_RUNTIME_HELPERS = [
   "useLazyPackage",
@@ -436,66 +405,7 @@ const SUPPORT_CLIENT_RUNTIME_HELPERS = [
 /** Runtime helpers the compiler writes into a template expression itself. A template read of one is never a scope lookup. */
 const COMPILER_INJECTED_HELPERS = new Set<string>(["unref"]);
 
-const COMPONENT_SETUP_GLOBALS = [
-  "ref",
-  "reactive",
-  "computed",
-  "watch",
-  "watchEffect",
-  "readonly",
-  "toRef",
-  "toRefs",
-  "unref",
-  "isRef",
-  "isReactive",
-  "isReadonly",
-  "nextTick",
-  "useState",
-  "useGlobalState",
-  "useAsyncData",
-  "useRoute",
-  "useRouter",
-  "useHead",
-  "useSeoMeta",
-  "useRuntimeConfig",
-  "useResuxApp",
-  "useResuxImage",
-  "apiURL",
-  "useFetch",
-  "useRequestHeaders",
-  "$fetch",
-  "useError",
-  "clearError",
-  "showError",
-  "createError",
-  "useLazyPackage",
-  "useClientPackage",
-  "usePackageReady",
-  "defineLazyPackage",
-  "defineClientOnlyPackage",
-  "definePackageAdapter",
-  "defineClientEnhancement",
-  "useClientEnhancement",
-  "onMounted",
-  "definePageMeta",
-  "defineProps",
-  "defineEmits",
-  "defineExpose",
-  "defineSlots",
-  "defineOptions",
-  "defineModel",
-  "useLocalePath",
-  "useSwitchLocalePath",
-  "useI18n",
-  "useAeo",
-  "useDevice",
-  "$device",
-  "useViewTransition",
-  "importComponent",
-  "scopeCache",
-  "devImportRevision",
-  "applyPatches",
-] as const;
+const COMPONENT_SETUP_GLOBALS = AUTO_IMPORTED_GLOBAL_NAMES;
 
 const CLIENT_ENHANCEMENT_DIR_CANDIDATES = [
   "client-enhancements",

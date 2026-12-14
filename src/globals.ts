@@ -71,6 +71,13 @@ declare global {
   const useFetch: <T = unknown>(url: string, init?: ResuxFetchInit) => AsyncDataResource<T>;
   const useRequestHeaders: (include?: string[]) => Record<string, string>;
   const $fetch: <T = unknown>(url: string, init?: ResuxFetchInit) => Promise<T>;
+  const useI18n: typeof import("./i18n/index.js")["useI18n"];
+  const useLocalePath: typeof import("./i18n/index.js")["useLocalePath"];
+  const useSwitchLocalePath: typeof import("./i18n/index.js")["useSwitchLocalePath"];
+  const useAeo: typeof import("./aeo/index.js")["useAeo"];
+  const useDevice: typeof import("./runtime/index.js")["useDevice"];
+  const $device: import("./runtime/index.js").DeviceInfo;
+  const useViewTransition: typeof import("./runtime/index.js")["useViewTransition"];
   const useError: () => Ref<ResuxError | null>;
   const clearError: () => void;
   const showError: (input: string | Partial<ResuxError>) => never;

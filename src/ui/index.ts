@@ -427,8 +427,7 @@ export const RxPopover = defineComponent({
   setup(props, { slots, emit, attrs }) {
     const toggle = () => emit("update:open", !props.open);
     return () => {
-      const classes = props.unstyled ? (attrs.class || "") : ["rx-popover", attrs.class].filter(Boolean).join(" ");
-      return h("div", mergeProps(attrs, { class: classes }), [
+      return h("div", mergeProps(attrs, { class: props.unstyled ? undefined : "rx-popover" }), [
         h("div", { onClick: toggle }, slots.trigger ? slots.trigger() : [h("button", "Toggle")]),
         props.open
           ? h("div", { class: props.unstyled ? undefined : "rx-popover-content" }, slots.default ? slots.default() : [])
@@ -538,9 +537,8 @@ export const RxTooltip = defineComponent({
   setup(props, { slots, attrs }) {
     const visible = ref(false);
     return () => {
-      const classes = props.unstyled ? (attrs.class || "") : ["rx-tooltip-wrapper", attrs.class].filter(Boolean).join(" ");
       return h("div", mergeProps(attrs, {
-        class: classes,
+        class: props.unstyled ? undefined : "rx-tooltip-wrapper",
         onMouseenter: () => (visible.value = true),
         onMouseleave: () => (visible.value = false)
       }), [
@@ -565,8 +563,7 @@ export const RxDropdown = defineComponent({
   setup(props, { slots, emit, attrs }) {
     const toggle = () => emit("update:open", !props.open);
     return () => {
-      const classes = props.unstyled ? (attrs.class || "") : ["rx-dropdown", attrs.class].filter(Boolean).join(" ");
-      return h("div", mergeProps(attrs, { class: classes }), [
+      return h("div", mergeProps(attrs, { class: props.unstyled ? undefined : "rx-dropdown" }), [
         h("div", { onClick: toggle }, slots.trigger ? slots.trigger() : [h("button", "Menu")]),
         props.open
           ? h("ul", { class: props.unstyled ? undefined : "rx-dropdown-menu" },

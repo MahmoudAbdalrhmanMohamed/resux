@@ -18,6 +18,21 @@ function mount(component: unknown, props: Record<string, unknown>): HTMLElement 
   return container;
 }
 
+// Counting elements that match a selector is not enough: one element carrying
+// the token twice still matches once, and so does classList.contains. Count the
+// token inside every class attribute instead.
+function classTokenCount(root: HTMLElement, token: string): number {
+  let count = 0;
+  for (const element of Array.from(root.querySelectorAll("*"))) {
+    const value = element.getAttribute("class");
+    if (!value) continue;
+    for (const part of value.split(/\s+/)) {
+      if (part === token) count += 1;
+    }
+  }
+  return count;
+}
+
 type Case = { name: string; props?: Record<string, unknown> };
 
 // Every component the UI entry exports. A consumer puts attributes on the tag;
@@ -71,7 +86,7 @@ describe("every component hands a consumer's attributes to the DOM", () => {
       expect(probe?.id, `${c.name} renders the consumer's id on the same element`).toBe("consumer-id");
       expect(probe?.getAttribute("aria-label"), `${c.name} renders the consumer's aria-label`).toBe("consumer label");
 
-      expect(container.querySelectorAll(".probe-class").length, `${c.name} renders the consumer's class exactly once`).toBe(1);
+      expect(classTokenCount(container, "probe-class"), `${c.name} renders the consumer's class exactly once, counted in the class attribute`).toBe(1);
 
       (probe as HTMLElement).click();
       expect(clicks, `${c.name} runs the consumer's click listener exactly once`).toBe(1);

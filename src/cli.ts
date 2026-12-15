@@ -392,7 +392,15 @@ export async function runResuxCli(args: string[]): Promise<void> {
   }
 
   if (command === "init" || command === "create") {
-    await runCreateResux(commandArgs);
+    // The creator writes its own answers: an unknown flag, a template name that does not exist, a target directory it
+    // refuses to empty. Print the message it wrote and stop, the way the halal branch below does for a policy it
+    // rejected, instead of unwinding a Node stack trace at someone who typed one word wrong.
+    try {
+      await runCreateResux(commandArgs);
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : String(error));
+      process.exitCode = 1;
+    }
     return;
   }
 

@@ -636,6 +636,9 @@ export function declaredBuildDirs(appRoot: string): string[] {
   // The directory the project's own config names comes first, then the defaults. A project that now builds into
   // `.build-out` keeps a stale `.output` from an earlier build beside it, and reading the defaults first enforced the
   // older, possibly laxer policy the stale copy carries - silently.
+  // Nothing here is discovered by looking inside a directory: a build directory is one the project declared, in the
+  // default names or in its own config. Anything else is source, and reading source as a build output both weakened the
+  // policy a deployment enforced and let a build overwrite a file the project wrote.
   const configured = readProjectBuildDir(appRoot);
   const dirs = configured ? [configured] : [];
   for (const name of [".output", ".resux"]) {
@@ -644,23 +647,6 @@ export function declaredBuildDirs(appRoot: string): string[] {
     }
   }
   return dirs;
-}
-
-function candidateBuildDirs(appRoot: string): string[] {
-  const found: string[] = [];
-  for (const name of [".output", ".resux"]) {
-    if (existsSync(path.join(appRoot, name, "server"))) {
-      found.push(name);
-    }
-  }
-  const configured = readProjectBuildDir(appRoot);
-  if (configured && !found.includes(configured) && existsSync(path.join(appRoot, configured, "server"))) {
-    found.push(configured);
-  }
-  // Nothing is discovered by looking inside a directory: a build directory is one the project declared, in the default
-  // names or in its own config. Anything else is source, and reading source as a build output both weakened the policy a
-  // deployment enforced and let a build overwrite a file the project wrote.
-  return found;
 }
 
 /**
@@ -780,10 +766,6 @@ export function findBuildRootFromModule(
     dir = parent;
   }
   return null;
-}
-
-function looksLikeBuildServerDirectory(serverDir: string): boolean {
-  return existsSync(path.join(serverDir, "index.mjs")) || existsSync(path.join(serverDir, "chunks"));
 }
 
 /** An app root is a directory that has a build output beside it: the default names, or the one its config sets. */

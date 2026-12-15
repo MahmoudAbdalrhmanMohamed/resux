@@ -4,6 +4,36 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [1.12.2] - 2026-12-15
+
+### Fixed
+
+- create: a fresh `default` app no longer fetches the client runtime before the first interaction. Both of its plugins counted as client plugins because of their file names, so `hasEagerClientRuntimeWork` treated them as client work on every page and the served HTML pointed at `/__resux/runtime/runtime-client.<hash>.mjs`, a 1,298 B re-export shim whose chunk is 58 KB gzip (measured on a freshly scaffolded `default` app at 8ff9c6e). The plugins are `.server.ts` now, and the starter island declares `trigger="visible"`, because an island's trigger defaults to `immediate` and an immediate island is eager client work too. (#746)
+- create: `--features` was accepted and then dropped on the `minimal` template, which returned before the feature files were written, and its summary named `tests`, `server-api`, `tailwind` and `package-compatibility` while the project had none of them. Every template now runs the same feature step. (#746)
+- create: the wizard's summary called the template's own features a selection the user had made, and a "no" to a feature the template ships put it back, because the answers were merged with those defaults a second time. The summary now names the template's share and the flag's share on their own lines. (#746)
+- create: Ctrl+D at any prompt ended the run with `AbortError: Aborted with Ctrl+D` and a Node stack printed over the prompt. It now prints `Cancelled.` and exits 1, and because every prompt runs before the target directory is touched, nothing is created. (#750)
+- create: an error from the creator, such as an unknown flag, a template that does not exist or a directory it refuses to empty, reached the terminal as an unhandled rejection with a stack under it, from all three entry points: `resux init`, the standalone bin and the published wrapper. Each prints the creator's message once and exits 1. (#750)
+- prerender: the warning for a hand-written route in `nitro.config.ts` that no page answers printed only when `deploy.target` was `"static"`, so a project prerendering through a static preset on a host, or prerendering while building for node, was asked for the same routes and told nothing. It now prints for every target, one line per route, saying whether the pages that exist carry a locale prefix or nothing answers the path at all. (#691)
+- cli: `npm run start` printed "Resux preview server running at ..." because start and preview share one server. The banner names the command that was run, so start reads as the production server it is. (#747)
+
+### Changed
+
+- package: `CHANGELOG.md` is in the published files now. The README pointed at a changelog the tarball did not ship. (#747)
+
+### Documentation
+
+- readme: `full` is named as the one starter that is not resume-first, and the sentence says the cause is the two client plugins it ships, not its island: the island's trigger is `visible`, so a reader who deferred it would have changed nothing. The README and the scaffolder's `full` row say the same words and a test holds the two together. (#748, #749)
+- readme: two figures the `full` sentence arrived with are gone rather than published unmeasured. A freshly scaffolded `full` app does not build here without its dependencies installed, `tailwindcss` among them, so what a real `full` page fetches is not something this repository can produce on its own. The claim that matters stands without them: `full` fetches the runtime and `default` does not. (#748)
+- readme: what counts as client work is written down, in the README and on the resume-first page, and a test reads the paragraph out of both files and requires them to match. A resumable event handler, a deferred enhancement or island, lazy media, a teleport, client middleware or a client plugin; a client plugin counts on every page, and a `.server.ts` name is how a project keeps a page script-free. (#747)
+- readme: the links to `CHANGELOG.md`, `docs/resume-first.md` and `LICENSE` are absolute, because the README is also the npm package page, where a relative link resolves against the registry and goes nowhere. (#748)
+- readme: the version statement no longer carries a number that can go stale, and a Halal Core section gives the report-signing fix a fresh build warns about: one secret of at least 32 characters, the same value for build and start. (#747)
+- create-resuxjs: a row per template, per feature and per flag, compared with the creator's own lists by a test, so a template or feature added without a row fails in CI. (#746)
+
+### Tests
+
+- ui: nine cases pin the exact class attribute for `RxPopover`, `RxTooltip` and `RxDropdown` in unstyled and styled modes. Six of the nine fail against the source before #731, including the unstyled cases that rendered `class=""`; the three unstyled cases with a consumer class pass on both, which is the point of them. (#733)
+- errors: a 5xx message is withheld from the response, including `showError`'s string form. (#745)
+
 ## [1.12.1] - 2026-12-14
 
 ### Changed

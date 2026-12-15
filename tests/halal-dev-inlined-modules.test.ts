@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createDevVitePlugins } from "../src/cli.js";
-import { createDevHalalInlinedModuleGuard, halalInlinedModuleGuard } from "../src/compiler/halalInlinedModuleGuard.js";
+import { createDevHalalInlinedModuleGuard, halalInlinedModuleGuard, rootRelativeSpecifierPath } from "../src/compiler/halalInlinedModuleGuard.js";
 
 // `resux dev` compiles the client modules with a vite dev server instead of the production bundler, so the guard that
 // stops the build on an unreadable module has to sit in that config as well. Otherwise the dev report says allowed for
@@ -102,6 +102,14 @@ describe("a module the content scan never reads, served by the dev server", () =
 });
 
 describe("a root-relative specifier", () => {
+  // The rule itself, as a rule: a leading separator is dropped and the rest is joined to the project root. This fails on
+  // POSIX too if the code ever hands a rooted specifier to path.resolve, because resolve discards the root and answers
+  // with the specifier alone, while join answers with the path inside the project.
+  it("is joined to the project root, never resolved against the drive", () => {
+    expect(rootRelativeSpecifierPath("/tmp/app", "/handlers/m0.mjs")).toBe(path.join("/tmp/app", "handlers", "m0.mjs"));
+    expect(rootRelativeSpecifierPath("/tmp/app", "/")).toBe(path.join("/tmp/app"));
+  });
+
   it("resolves inside the project root rather than at the drive root", async () => {
     // The compiler writes "/handlers/m0.mjs" for the client modules it emits. That is a URL path into the project, not
     // a path on a drive, and on Windows path.resolve reads the leading separator as absolute on the current drive: the

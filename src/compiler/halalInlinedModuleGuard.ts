@@ -45,10 +45,28 @@ function isInsideNodeModules(value: string): boolean {
 function canonicalPath(value: string): string {
   const resolved = path.resolve(value);
   try {
-    return realpathSync(resolved);
+    // `realpathSync.native` is the platform's own realpath. On Windows the JavaScript implementation resolves links and
+    // junctions but leaves an 8.3 short name alone, so one directory comes back as `C:\Users\RUNNER~1\...` from one
+    // side and `C:\Users\runneradmin\...` from the other, and no containment test on those strings can agree. The
+    // native call expands the short name, which is what makes both sides name the same directory.
+    return realpathSync.native ? realpathSync.native(resolved) : realpathSync(resolved);
   } catch {
     return resolved;
   }
+}
+
+/**
+ * The file a root-relative specifier names inside the project: exactly one leading separator is dropped and the rest is
+ * joined to the project root.
+ *
+ * A join, never a resolve. `path.resolve` discards everything before an argument that is rooted, and on Windows a
+ * leading separator makes a specifier rooted, so `path.resolve(appRoot, "/handlers/m0.mjs")` answers
+ * `C:\handlers\m0.mjs`: the build's own file, outside the project. Exported so the rule can be tested as a rule on
+ * every platform, because the resolve form gives the right answer on POSIX and only Windows disagrees.
+ */
+export function rootRelativeSpecifierPath(projectRoot: string, source: string): string {
+  const withoutSeparator = source.replace(/^[/\\]/, "");
+  return canonicalPath(path.join(projectRoot, withoutSeparator));
 }
 
 /**
@@ -156,7 +174,7 @@ export function halalInlinedModuleGuard(
       // like any other id; the bundler still answers for a root-relative path that names nothing in the project.
       let id: string | null = null;
       if (isRootRelativeSpecifier(source)) {
-        const candidate = canonicalPath(path.join(projectRoot, source));
+        const candidate = rootRelativeSpecifierPath(projectRoot, source);
         if (existsOnDisk(candidate)) {
           id = candidate;
         }

@@ -829,21 +829,30 @@ nav {
 `,
   );
   await ensureFile(
-    path.join(root, "plugins", "example.ts"),
+    // Server-only, because a plugin that is not `.server.ts` counts as client work on every page: the resume bootstrap
+    // cannot run a plugin, so one plugin sends the whole app down the eager path. This example does nothing in the
+    // browser, so it says so in its name and a fresh app stays resume-first.
+    path.join(root, "plugins", "example.server.ts"),
     `export default defineResuxPlugin((app) => {
-  app.provide("examplePlugin", "plugins/example.ts loaded");
+  app.provide("examplePlugin", "plugins/example.server.ts loaded");
 });
 `,
   );
-  await ensureFile(
-    path.join(root, "plugins", "client-only.client.ts"),
-    `export default defineResuxPlugin(() => {
+  // Only the full template ships a client plugin. A client plugin imports the client runtime, so a page that has one
+  // loads the runtime module on page load instead of resuming from the inlined bootstrap: the default app answered
+  // every page with a 58 KB gzip runtime module before any interaction, which is the opposite of what the README
+  // promises. The example is worth keeping, so it moves to the template that is meant to show everything.
+  if (template === "full") {
+    await ensureFile(
+      path.join(root, "plugins", "client-only.client.ts"),
+      `export default defineResuxPlugin(() => {
   if (typeof window !== "undefined") {
     console.debug("[resux] client-only plugin ready");
   }
 });
 `,
-  );
+    );
+  }
   await ensureFile(
     path.join(root, "plugins", "server-only.server.ts"),
     `export default defineResuxPlugin(() => {

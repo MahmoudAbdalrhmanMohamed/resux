@@ -8,7 +8,7 @@ import { scanMetadata } from "./scanMetadata.js";
 import { scanEnvNames } from "./scanEnvNames.js";
 import { scanDependencies, scanDependencyMetadata } from "./scanDependencies.js";
 import { scanTranslations } from "./scanTranslations.js";
-import { scanContentFiles } from "./scanContent.js";
+import { scanContentFiles, type ScanSkip } from "./scanContent.js";
 import { isFrameworkGeneratedAsset } from "./frameworkAssets.js";
 import type { DynamicConstructFinding } from "./dynamicConstructs.js";
 import { scanDomains } from "./scanDomains.js";
@@ -81,9 +81,13 @@ function readNitroBuildDir(appRoot: string): string | null {
 
 export function scanProject(appRoot: string, options: ScanProjectOptions = {}) {
   const ignored = getGitignoredPaths(appRoot);
+  // A build directory is excluded like a `.gitignore` entry and is not one. The scan keeps the two apart so the report
+  // can say "generated output" for a folder the framework wrote and "gitignored" for one the project decided to leave
+  // out, because those are different answers to "why was this not read".
+  const generatedPaths: string[] = [];
   const configuredBuildDir = normalizeConfiguredBuildDir(options.buildDir);
   if (configuredBuildDir) {
-    ignored.add(configuredBuildDir);
+    generatedPaths.push(configuredBuildDir);
   }
   // The Nitro output is a second build directory, and the source scan is what reads it when it is not excluded. Its name
   // comes from the project's own Nitro config.
@@ -98,7 +102,7 @@ export function scanProject(appRoot: string, options: ScanProjectOptions = {}) {
   // the safe failure here, and it is the one this pass chooses.
   const nitroBuildDir = normalizeConfiguredBuildDir(readNitroBuildDir(appRoot) ?? undefined);
   if (nitroBuildDir) {
-    ignored.add(nitroBuildDir);
+    generatedPaths.push(nitroBuildDir);
   }
   
   const routes = scanRoutes(appRoot);
@@ -121,6 +125,7 @@ export function scanProject(appRoot: string, options: ScanProjectOptions = {}) {
   // reads - a custom build directory, or the project's own public folder - used to have its joined arrays reported as a
   // review requirement the developer could not answer. The built-output pass keeps its own exemption, so its labels and
   // its scan are unchanged.
+  const scanSkips: ScanSkip[] = [];
   const contentTexts = scanContentFiles(
     appRoot,
     appRoot,
@@ -129,6 +134,8 @@ export function scanProject(appRoot: string, options: ScanProjectOptions = {}) {
     allowedData,
     dynamicFindings,
     (text, relativePath) => (isFrameworkGeneratedAsset(relativePath) ? null : text),
+    undefined,
+    { skips: scanSkips, generatedPaths },
   )
     .filter((item) => !(allowlist.valid && item.file === DATA_ALLOWLIST_FILE));
   for (const entry of allowlist.entries.values()) {
@@ -152,5 +159,6 @@ export function scanProject(appRoot: string, options: ScanProjectOptions = {}) {
     endpoints,
     allowedData,
     dynamicFindings,
+    scanSkips,
   };
 }

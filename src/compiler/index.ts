@@ -35,6 +35,7 @@ import { trimSupportFileSuffixes } from "../core/text.js";
 import { resolveIconSync } from "../icons/resolver.js";
 import type { ResuxIconsConfig } from "../icons/types.js";
 import { isPathWithinBoundary } from "../security/path-boundary.js";
+import { halalInlinedModuleGuard } from "./halalInlinedModuleGuard.js";
 import { isHalalScannedJsonFile } from "../halal-core/scanner/scanContent.js";
 import {
   getClientRuntimeMediaSource,
@@ -1099,6 +1100,13 @@ async function findUnresolvedAssetQueryInServerBundle(outDir: string): Promise<{
   return null;
 }
 
+/** Stops the build on the first module the content scan would not have read, with the sentence the guard wrote. */
+function assertNoUnscannedInlinedModules(violations: string[]): void {
+  if (violations.length > 0) {
+    throw new ResuxCompileError(violations[0]);
+  }
+}
+
 function serverAssetQueryGuard(): Plugin {
   return {
     name: "resux-server-asset-query-guard",
@@ -1136,6 +1144,7 @@ function isIslandServerBuildFailure(error: unknown, islands: VueIslandRecord[], 
 }
 
 async function buildServerBundle(root: string, outDir: string, compilesVueIslands = false): Promise<void> {
+  const serverInlinedModuleViolations: string[] = [];
   try {
     await viteBuild({
       root,
@@ -1143,7 +1152,9 @@ async function buildServerBundle(root: string, outDir: string, compilesVueIsland
       publicDir: false,
       appType: "custom",
       // An app with islands compiles their .vue files for the server too; an app without any builds exactly as before.
-      plugins: compilesVueIslands ? [serverAssetQueryGuard(), vuePlugin()] : [serverAssetQueryGuard()],
+      plugins: compilesVueIslands
+        ? [halalInlinedModuleGuard(root, outDir, serverInlinedModuleViolations), serverAssetQueryGuard(), vuePlugin()]
+        : [halalInlinedModuleGuard(root, outDir, serverInlinedModuleViolations), serverAssetQueryGuard()],
       // An island compiles for the server through the same resolvers the browser build uses, or its markup differs
       // between the two: the browser build serves assets under /__resux/ and resolves "vue", "@" and "~" itself, so the
       // server build does the same. Left alone for an app without islands, whose output must not change.
@@ -1193,6 +1204,7 @@ async function buildServerBundle(root: string, outDir: string, compilesVueIsland
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`Vite server build failed. Ensure vite is installed. ${message}`);
   }
+  assertNoUnscannedInlinedModules(serverInlinedModuleViolations);
   const unresolved = await findUnresolvedAssetQueryInServerBundle(outDir);
   if (unresolved) {
     const found = await findUnsupportedAssetQueryInProject(root, unresolved.specifier);
@@ -1385,6 +1397,7 @@ async function buildClientAssets(
   }
 
   try {
+    const inlinedModuleViolations: string[] = [];
     const viteConfig: Record<string, unknown> = {
       root,
       configFile: false,
@@ -1394,6 +1407,7 @@ async function buildClientAssets(
       clearScreen: false,
       logLevel: "warn",
       plugins: [
+        halalInlinedModuleGuard(root, outDir, inlinedModuleViolations),
         vuePlugin(),
         {
           name: "resux:emitted-entry-source-dir",
@@ -1523,6 +1537,7 @@ async function buildClientAssets(
       await hooks.callHook("vite:extendConfig", { config: viteConfig, dev: false });
     }
     const clientBuildResult = await viteBuild(viteConfig as Parameters<typeof viteBuild>[0]);
+    assertNoUnscannedInlinedModules(inlinedModuleViolations);
     // `/__resux/assets/**` is served immutable, which is only safe while every file there has a content hash in its name.
     const unhashedAssets = await findUnhashedClientAssets(
       path.join(outDir, "client", "assets"),

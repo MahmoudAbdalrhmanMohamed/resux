@@ -134,8 +134,15 @@ describe("halal constant folding", () => {
     expect(Date.now() - started).toBeLessThan(5000);
   });
 
-  it("ignores unsupported file types and oversize source", () => {
+  it("ignores unsupported file types, and reports oversize source instead of passing it", () => {
     expect(foldDerivedStrings("a.css", 'a { content: "ca" + "sino" }')).toEqual([]);
-    expect(foldDerivedStrings("a.ts", `const x = "a" + "b"; ${" ".repeat(2_100_000)}`)).toEqual([]);
+    // Past the analysis budget the assembled strings are unseen, so a caller that takes findings gets the reason,
+    // naming the file and the budget: returning nothing there is what let a 2 MB file be reported clean. A caller with
+    // nowhere to record it keeps the old fallback rather than stopping the scan on a size limit.
+    const oversize = `const x = "a" + "b"; ${" ".repeat(2_100_000)}`;
+    const failures: string[] = [];
+    expect(foldDerivedStrings("a.ts", oversize, (message) => failures.push(message))).toEqual([]);
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toContain("the strings it assembles were not analyzed");
   });
 });

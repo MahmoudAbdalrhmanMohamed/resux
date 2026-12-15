@@ -14,16 +14,30 @@ import { foldDerivedStrings } from "./foldConstants.js";
 import { findDynamicConstructs, type DynamicConstructFinding } from "./dynamicConstructs.js";
 import { isAllowedDataFile, type DataAllowEntry, type DataAllowOutcome } from "./dataAllowlist.js";
 import { compareCodeUnits } from "../../core/text.js";
+import { isMissingPathError } from "./readErrors.js";
 
-const IGNORE_DIRS = new Set([
-  "node_modules",
-  ".resux",
-  ".nitro",
-  ".output",
-  "dist",
-  "build",
-  ".git",
-  ".github",
+/**
+ * Why a path was left out of the scan. A skip is legitimate - a gitignored folder is not part of what ships - but a skip
+ * that leaves no trace is indistinguishable from a folder that was read and found clean, and the two are not the same
+ * claim. Every skip is recorded in the report with one of these reasons.
+ */
+export type ScanSkipReason = "gitignored" | "generated output" | "node_modules" | "version control" | "symlink";
+
+export interface ScanSkip {
+  /** Path relative to the project root, with forward slashes. */
+  path: string;
+  reason: ScanSkipReason;
+}
+
+const IGNORE_DIR_REASONS = new Map<string, ScanSkipReason>([
+  ["node_modules", "node_modules"],
+  [".resux", "generated output"],
+  [".nitro", "generated output"],
+  [".output", "generated output"],
+  ["dist", "generated output"],
+  ["build", "generated output"],
+  [".git", "version control"],
+  [".github", "version control"],
 ]);
 
 // Folders the build bundles. Inside them the scanner ignores neither .gitignore
@@ -41,13 +55,14 @@ const SOURCE_DIRS = new Set([
   "utils",
   "shared",
 ]);
-const ALWAYS_IGNORE_DIRS = new Set([
-  "node_modules",
-  ".resux",
-  ".nitro",
-  ".output",
-  ".git",
-  ".github",
+// The same folders, minus `dist` and `build`: inside a bundled source folder those two are real source folders.
+const ALWAYS_IGNORED_DIR_REASONS = new Map<string, ScanSkipReason>([
+  ["node_modules", "node_modules"],
+  [".resux", "generated output"],
+  [".nitro", "generated output"],
+  [".output", "generated output"],
+  [".git", "version control"],
+  [".github", "version control"],
 ]);
 
 const SCAN_EXTENSIONS = new Set([
@@ -117,20 +132,38 @@ interface IgnoreRule {
   anchored: boolean;
   hasSlash: boolean;
   hasGlob: boolean;
+  /** Why a path this rule excludes is excluded: a `.gitignore` entry, or a build directory the project declared. */
+  reason: ScanSkipReason;
 }
 
 interface ScanContext {
   realRoot: string;
   ignoreRules: IgnoreRule[];
   visitedDirectories: Set<string>;
+  /** Real paths already read through a symlink, so one target is scanned once however many links reach it. */
+  visitedFiles: Set<string>;
   results: ScanResult[];
   allowEntries: Map<string, DataAllowEntry>;
   allowOutcome: DataAllowOutcome;
+  skips: ScanSkip[];
   // Turns the dynamic-construct check on and collects what it finds. Left undefined, the check does not run.
   dynamicFindings?: DynamicConstructFinding[];
   // Carries only "this file could not be analyzed", so a caller can record that without turning the construct check on.
   analyzerFindings?: DynamicConstructFinding[];
   textFilter?: (text: string, relativePath: string) => string | null;
+}
+
+export interface ScanContentOptions {
+  /**
+   * Collects every path the scan left out, with the reason. A caller that passes no sink gets the same files it got
+   * before; the record exists so the report can say what was not read instead of saying nothing about it.
+   */
+  skips?: ScanSkip[];
+  /**
+   * Paths excluded because a build wrote them: the build directory the project configured, and the Nitro output. They
+   * are excluded like a `.gitignore` entry, but they are not one, and the record says which.
+   */
+  generatedPaths?: Iterable<string>;
 }
 
 export function scanContentFiles(
@@ -142,6 +175,7 @@ export function scanContentFiles(
   dynamicFindings?: DynamicConstructFinding[],
   textFilter?: (text: string, relativePath: string) => string | null,
   analyzerFindings?: DynamicConstructFinding[],
+  options: ScanContentOptions = {},
 ): ScanResult[] {
   const results: ScanResult[] = [];
   const roots = resolveScanRoots(dir, appRoot);
@@ -151,11 +185,16 @@ export function scanContentFiles(
 
   const context: ScanContext = {
     realRoot: roots.realRoot,
-    ignoreRules: createIgnoreRules(ignoredPaths),
+    ignoreRules: [
+      ...createIgnoreRules(ignoredPaths, "gitignored"),
+      ...createIgnoreRules(options.generatedPaths ?? [], "generated output"),
+    ],
     visitedDirectories: new Set<string>(),
+    visitedFiles: new Set<string>(),
     results,
     allowEntries,
     allowOutcome,
+    skips: options.skips ?? [],
     dynamicFindings,
     analyzerFindings,
     textFilter,
@@ -254,11 +293,19 @@ function describeError(error: unknown): string {
 function scanEntry(realDirectory: string, file: string, context: ScanContext): void {
   const fullPath = path.join(realDirectory, file);
   const relativePath = normalizeRelativePath(path.relative(context.realRoot, fullPath));
-  const stats = readStats(fullPath);
+  let stats = readStats(fullPath);
   if (stats.isSymbolicLink()) {
-    return;
+    const target = resolveLinkTarget(fullPath, relativePath, context);
+    if (!target) {
+      return;
+    }
+    stats = target;
   }
-  if (shouldIgnoreEntry(file, relativePath, context.ignoreRules, stats.isDirectory())) {
+  const skipReason = ignoreReasonFor(file, relativePath, context.ignoreRules, stats.isDirectory());
+  if (skipReason) {
+    // Recorded, not just dropped: a folder that is skipped by rule and a folder that was read and found clean both
+    // leave the same report, and the reader cannot tell them apart without this line.
+    context.skips.push({ path: relativePath, reason: skipReason });
     return;
   }
   if (stats.isDirectory()) {
@@ -268,6 +315,13 @@ function scanEntry(realDirectory: string, file: string, context: ScanContext): v
   if (!isScannableFile(stats, file, fullPath)) {
     return;
   }
+  // One target is read once, whichever path reached it first: a file and a symlink to it are the same content, and a
+  // scan that counted it twice would report the same text twice.
+  const realFile = realpathSync(fullPath);
+  if (context.visitedFiles.has(realFile)) {
+    return;
+  }
+  context.visitedFiles.add(realFile);
 
 
   if (isAllowedDataFile(fullPath, relativePath, stats.size, context.allowEntries, context.allowOutcome)) {
@@ -378,27 +432,110 @@ function readStats(file: string): Stats {
   }
 }
 
-function shouldIgnoreEntry(
+/**
+ * What a symlink contributes to the scan.
+ *
+ * A symlink used to be dropped without a word, and a module imported through one is still bundled and shipped by the
+ * build: content nothing read, in a report that says the project is clean. So a link whose target is inside the project
+ * is followed and its content is scanned, deduplicated by the target's real path; a link that leaves the project is
+ * recorded as a skip and its content is not read, and the build refuses to inline a module through it.
+ */
+function resolveLinkTarget(fullPath: string, relativePath: string, context: ScanContext): Stats | null {
+  let target: string;
+  try {
+    target = realpathSync(fullPath);
+  } catch (error) {
+    if (isMissingPathError(error)) {
+      // A dangling link ships nothing, so there is no content to read and the record says why it was left out.
+      context.skips.push({ path: relativePath, reason: "symlink" });
+      return null;
+    }
+    throw new Error(
+      `[resux-halal-core] Cannot scan ${relativePath}: the symlink could not be resolved (${describeError(error)}). `
+      + "Halal Core does not skip a link it could not resolve, because whatever it points at would go unscanned.",
+    );
+  }
+
+  if (!isPathInside(context.realRoot, target)) {
+    context.skips.push({ path: relativePath, reason: "symlink" });
+    return null;
+  }
+
+  return readStats(target);
+}
+
+function ignoreReasonFor(
   file: string,
   relativePath: string,
   ignoreRules: IgnoreRule[],
   isDirectory: boolean,
-): boolean {
+): ScanSkipReason | null {
   if (isInsideSourceDir(relativePath)) {
-    return ALWAYS_IGNORE_DIRS.has(file);
+    return ALWAYS_IGNORED_DIR_REASONS.get(file) ?? null;
   }
 
-  if (IGNORE_DIRS.has(file)) {
-    return true;
+  const directoryReason = IGNORE_DIR_REASONS.get(file);
+  if (directoryReason) {
+    return directoryReason;
   }
 
-  if (!isIgnoredPath(relativePath, ignoreRules)) {
-    return false;
+  const rule = effectiveIgnoreRule(relativePath, ignoreRules);
+  if (!rule) {
+    return null;
   }
 
   // A later negated rule may re-include a descendant. Continue traversing
   // ignored user directories in that case, while still filtering each entry.
-  return !isDirectory || !ignoreRules.some((rule) => rule.negated);
+  if (isDirectory && ignoreRules.some((candidate) => candidate.negated)) {
+    return null;
+  }
+
+  return rule.reason;
+}
+
+/**
+ * Why the content scan does not read this file, or null when it does.
+ *
+ * The build asks this before it inlines a module. A module the scan never reads would ship in a bundle while the report
+ * says the project is clean, which is the one thing this scanner exists to prevent, so the answer is used to refuse the
+ * build rather than to describe it afterwards. The rules are the scan's own: the same ignore reasons, the same root, the
+ * same idea of a readable file.
+ */
+export function contentScanSkipReasonFor(
+  projectRoot: string,
+  file: string,
+  ignoredPaths: Iterable<string> = [],
+  generatedPaths: Iterable<string> = [],
+): string | null {
+  const realRoot = realpathSync(projectRoot);
+  const absolute = path.resolve(file);
+  const relativePath = normalizeRelativePath(path.relative(path.resolve(projectRoot), absolute));
+  const realFile = realpathSync(absolute);
+
+  if (!isPathInside(realRoot, realFile)) {
+    return "it resolves outside the project root, through a symlink";
+  }
+
+  const rules = [
+    ...createIgnoreRules(ignoredPaths, "gitignored"),
+    ...createIgnoreRules(generatedPaths, "generated output"),
+  ];
+  // Every ancestor is judged the way traversal judges it: a rule that skips a folder skips everything below it.
+  const segments = relativePath.split("/").filter(Boolean);
+  for (let index = 0; index < segments.length; index += 1) {
+    const prefix = segments.slice(0, index + 1).join("/");
+    const isLast = index === segments.length - 1;
+    const reason = ignoreReasonFor(segments[index], prefix, rules, !isLast);
+    if (reason) {
+      return `it is ${reason === "gitignored" ? "inside a folder the project's .gitignore excludes" : `in ${reason} content`}`;
+    }
+  }
+
+  const stats = readStats(realFile);
+  if (!isScannableFile(stats, path.basename(realFile), realFile)) {
+    return "it is not a file the content scan reads";
+  }
+  return null;
 }
 
 /**
@@ -421,7 +558,7 @@ export function isHalalScannedJsonFile(projectRoot: string, file: string): boole
     if (lexical !== relativePath || !isInsideSourceDir(relativePath)) {
       return false;
     }
-    if (relativePath.split("/").some((segment) => ALWAYS_IGNORE_DIRS.has(segment))) {
+    if (relativePath.split("/").some((segment) => ALWAYS_IGNORED_DIR_REASONS.has(segment))) {
       return false;
     }
     const stats = lstatSync(realFile);
@@ -523,7 +660,7 @@ function isPathInside(root: string, candidate: string): boolean {
     || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
 
-function createIgnoreRules(ignoredPaths: Iterable<string>): IgnoreRule[] {
+function createIgnoreRules(ignoredPaths: Iterable<string>, reason: ScanSkipReason): IgnoreRule[] {
   const rules: IgnoreRule[] = [];
   for (const rawEntry of ignoredPaths) {
     const trimmed = String(rawEntry || "").trim();
@@ -552,6 +689,7 @@ function createIgnoreRules(ignoredPaths: Iterable<string>): IgnoreRule[] {
       anchored,
       hasSlash: normalized.includes("/"),
       hasGlob: !unsupportedToken && (normalized.includes("*") || normalized.includes("?")),
+      reason,
     });
   }
   return rules;
@@ -574,14 +712,15 @@ function normalizeRelativePath(value: string): string {
   return normalized.slice(start, end);
 }
 
-function isIgnoredPath(relativePath: string, rules: IgnoreRule[]): boolean {
-  let ignored = false;
+/** The last rule that matches, which is the one that decides: a later negated rule re-includes a path. */
+function effectiveIgnoreRule(relativePath: string, rules: IgnoreRule[]): IgnoreRule | null {
+  let matched: IgnoreRule | null = null;
   for (const rule of rules) {
     if (matchesIgnoreRule(relativePath, rule)) {
-      ignored = !rule.negated;
+      matched = rule;
     }
   }
-  return ignored;
+  return matched && !matched.negated ? matched : null;
 }
 
 function matchesIgnoreRule(relativePath: string, rule: IgnoreRule): boolean {

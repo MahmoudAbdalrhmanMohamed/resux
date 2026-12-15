@@ -84,7 +84,7 @@ describe("a source directory that looks like a build output", () => {
     await writeFile(path.join(outDir, "server", "index.mjs"), "// bundle\n");
     await writeFile(path.join(outDir, "server", "config.mjs"), 'export default { halalScan: { enabled: true } };\n');
 
-    expect(declaredBuildDirs(root)).toEqual([".output", ".resux", ".build-out"]);
+    expect(declaredBuildDirs(root)).toEqual([".build-out", ".output", ".resux"]);
     mirrorFoldedPolicyIntoBuiltOutput(root, outDir);
 
     expect(await readFile(path.join(root, "src", "server", "config.mjs"))).toEqual(before);

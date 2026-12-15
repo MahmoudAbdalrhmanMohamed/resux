@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -251,10 +252,10 @@ async function importFromTempDir(compiledSource: string, configPath: string, app
  * that write fails, which is what a read-only app root does, does it fall back to a directory in the OS temp area.
  */
 async function importTranspiledConfig(compiledSource: string, configPath: string, appRoot: string): Promise<Record<string, any>> {
-  const tempPath = path.join(
-    path.dirname(configPath),
-    `.resux-temp-config-${Date.now()}-${Math.random().toString(36).slice(2)}.mjs`,
-  );
+  // The name is a random UUID rather than a timestamp with a Math.random suffix: this file is written into a directory
+  // the project owns, so its name must not be something another process can predict and plant a module under. The
+  // timestamp added nothing once the name is unpredictable, so it is gone.
+  const tempPath = path.join(path.dirname(configPath), `.resux-temp-config-${randomUUID()}.mjs`);
   try {
     writeFileSync(tempPath, compiledSource, "utf8");
   } catch {
@@ -342,6 +343,107 @@ export function readShippedConfigFile(file: string): Record<string, any> | null 
   }
 }
 
+/** The file a build writes beside its compiled config, recording that it wrote it and which file it wrote. */
+export const POLICY_PROVENANCE_FILE = "halal-policy-provenance.json";
+
+/**
+ * What a build records beside the compiled config it wrote. A directory is read as a deployment only when it carries
+ * this, so a project directory that happens to hold a `server` folder with an `index.mjs` and a `config.mjs` is never
+ * mistaken for a build output and can never supply the policy.
+ */
+export interface BuildPolicyProvenance {
+  appRoot: string;
+  buildDir: string;
+  config: string | null;
+  configSha256: string | null;
+}
+
+export function policyProvenancePath(serverDir: string): string {
+  return path.join(serverDir, POLICY_PROVENANCE_FILE);
+}
+
+function sha256OfFile(file: string): string | null {
+  try {
+    return createHash("sha256").update(readFileSync(file)).digest("hex");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Records that this build produced `serverDir`. Written for every server directory the build produced, including one with
+ * no config at all, so that a deployment built today never depends on the shape test that a source tree can also pass.
+ */
+export function recordBuildPolicyProvenance(appRoot: string, serverDir: string): void {
+  const resolvedRoot = path.resolve(appRoot);
+  const configFile = path.join(serverDir, "config.mjs");
+  const present = existsSync(configFile);
+  const provenance: BuildPolicyProvenance = {
+    appRoot: resolvedRoot,
+    buildDir: path.relative(resolvedRoot, path.resolve(path.dirname(serverDir))),
+    config: present ? "config.mjs" : null,
+    configSha256: present ? sha256OfFile(configFile) : null,
+  };
+  try {
+    writeFileSync(policyProvenancePath(serverDir), `${JSON.stringify(provenance, null, 2)}\n`, "utf8");
+  } catch (error) {
+    // Without it a deployment built here falls back to the shape test and has to warn at every start. A build that
+    // cannot say what it wrote is a build whose artifact cannot be identified, so it stops rather than ships that.
+    throw new Error(
+      `[resux-halal-core] The build could not record the provenance of the policy it wrote at ${policyProvenancePath(serverDir)} (${error instanceof Error ? error.message : String(error)}). A deployment identifies its own policy by that record, so this build must not ship.`,
+    );
+  }
+}
+
+function readBuildPolicyProvenance(serverDir: string): BuildPolicyProvenance | null {
+  try {
+    const parsed = JSON.parse(readFileSync(policyProvenancePath(serverDir), "utf8")) as Partial<BuildPolicyProvenance>;
+    if (!parsed || typeof parsed.appRoot !== "string" || typeof parsed.buildDir !== "string") {
+      return null;
+    }
+    return {
+      appRoot: parsed.appRoot,
+      buildDir: parsed.buildDir,
+      config: typeof parsed.config === "string" ? parsed.config : null,
+      configSha256: typeof parsed.configSha256 === "string" ? parsed.configSha256 : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The policy this build wrote into `serverDir`, when the marker says so and the hash still matches the config beside it.
+ * `"mismatch"` means the directory carries a marker but the config was changed after the build: that is not this build's
+ * artifact any more, so the caller must not read a policy out of it.
+ */
+function verifiedPolicyConfig(
+  serverDir: string,
+): { file: string; config: Record<string, any> } | "mismatch" | null {
+  const provenance = readBuildPolicyProvenance(serverDir);
+  if (!provenance) {
+    return null;
+  }
+  const files = shippedConfigFilesIn(serverDir).filter((file) => existsSync(file));
+  if (files.length === 0) {
+    return provenance.config === null ? null : "mismatch";
+  }
+  for (const file of files) {
+    if (provenance.configSha256 && sha256OfFile(file) === provenance.configSha256) {
+      const config = readShippedConfigFile(file);
+      if (config) {
+        return { file, config };
+      }
+    }
+  }
+  return "mismatch";
+}
+
+/** A `server` directory whose own name a project or a build declares: the only names a build is allowed to write into. */
+function isDeclaredBuildServerDir(dir: string, buildDirs: readonly string[]): boolean {
+  return path.basename(dir) === "server" && buildDirs.includes(path.basename(path.dirname(dir)));
+}
+
 /** The directory this framework module sits in, or "" when the bundle exposes no module URL. */
 export function ownModuleDir(): string {
   try {
@@ -404,8 +506,12 @@ function shippedConfigFilesIn(serverDir: string): string[] {
  */
 export type ShippedConfigLookup =
   | { kind: "none" }
-  | { kind: "found"; file: string; config: Record<string, any> }
-  | { kind: "unreadable"; file: string };
+  | { kind: "found"; file: string; config: Record<string, any>; warning?: string }
+  | { kind: "unreadable"; file: string }
+  // Shaped like a build output, but nothing says this build wrote it: no provenance marker, and no name a project or a
+  // build declares. A source tree can pass the shape test, so the caller decides - the project's own config when there is
+  // one, a refusal when there is not.
+  | { kind: "unverified"; dir: string; file: string };
 
 /**
  * The config a deployment ships, found from the framework module itself and not from the working directory. When the
@@ -422,11 +528,31 @@ export function findShippedConfigFromModule(
   let dir = moduleDir;
   for (let depth = 0; depth < 10; depth += 1) {
     if (isBuildServerDir(dir, buildDirs)) {
+      // Provenance first: a directory is this build's output only when the build said so beside the config it wrote, and
+      // the config still hashes to what it wrote. Anything else shaped like an output is either a source tree or an
+      // artifact whose policy was changed after the build, and neither may supply the policy silently.
+      const verified = verifiedPolicyConfig(dir);
+      if (verified === "mismatch") {
+        return { kind: "unverified", dir, file: shippedConfigFilesIn(dir).find((file) => existsSync(file)) ?? dir };
+      }
+      if (verified) {
+        return { kind: "found", file: verified.file, config: verified.config };
+      }
+      if (!isDeclaredBuildServerDir(dir, buildDirs)) {
+        return { kind: "unverified", dir, file: shippedConfigFilesIn(dir).find((file) => existsSync(file)) ?? dir };
+      }
+      // A declared build directory with no marker: an artifact written before builds recorded provenance. Its policy is
+      // read, and the start says so, because dropping to the defaults would be the silent weakening this file prevents.
       const files = shippedConfigFilesIn(dir);
       for (const file of files) {
         const config = readShippedConfigFile(file);
         if (config) {
-          return { kind: "found", file, config };
+          return {
+            kind: "found",
+            file,
+            config,
+            warning: `[resux-halal-core] The Halal policy is being read from ${dir}, which has no provenance marker: it was built before the framework recorded which build wrote it. The policy is enforced as it was shipped, but the build output cannot be told apart from a source directory that looks like one. Rebuild the site to record the marker.`,
+          };
         }
       }
       return { kind: "unreadable", file: files[0] };
@@ -453,6 +579,9 @@ export function findShippedConfigFromModule(
 export function mirrorFoldedPolicyIntoBuiltOutput(appRoot: string, outDir: string): string | null {
   const source = path.join(outDir, "server", "config.mjs");
   if (!existsSync(source)) {
+    // A project with no config gets no compiled policy, but the directories are still this build's output: recording that
+    // is what lets a deployment of such a project identify its own artifact instead of falling back to the shape test.
+    recordProducedServerDirs(appRoot, outDir);
     return null;
   }
   // Every build output this build produced gets the same compiled config: the Nitro output when there is one, and the
@@ -478,6 +607,7 @@ export function mirrorFoldedPolicyIntoBuiltOutput(appRoot: string, outDir: strin
     const target = path.join(serverDir, "config.mjs");
     try {
       writeFileSync(target, readFileSync(source, "utf8"));
+      recordBuildPolicyProvenance(appRoot, serverDir);
       first = first ?? target;
     } catch (error) {
       // Two policies that disagree are the defect this exists to prevent, and a deployment would enforce whichever copy
@@ -487,34 +617,36 @@ export function mirrorFoldedPolicyIntoBuiltOutput(appRoot: string, outDir: strin
       );
     }
   }
+  // The build's own directory is an output too, and its marker is the one a server started from it reads.
+  recordBuildPolicyProvenance(appRoot, path.resolve(outDir, "server"));
   return first;
+}
+
+/** Records provenance for the server directories a build produced, whether or not it had a policy to write into them. */
+function recordProducedServerDirs(appRoot: string, outDir: string): void {
+  for (const serverDir of [path.resolve(outDir, "server"), path.resolve(appRoot, ".output", "server")]) {
+    if (existsSync(serverDir)) {
+      recordBuildPolicyProvenance(appRoot, serverDir);
+    }
+  }
 }
 
 /** Every directory under the app root that could be a build output, default names first. */
 export function declaredBuildDirs(appRoot: string): string[] {
-  const dirs = [".output", ".resux"];
+  // The directory the project's own config names comes first, then the defaults. A project that now builds into
+  // `.build-out` keeps a stale `.output` from an earlier build beside it, and reading the defaults first enforced the
+  // older, possibly laxer policy the stale copy carries - silently.
+  // Nothing here is discovered by looking inside a directory: a build directory is one the project declared, in the
+  // default names or in its own config. Anything else is source, and reading source as a build output both weakened the
+  // policy a deployment enforced and let a build overwrite a file the project wrote.
   const configured = readProjectBuildDir(appRoot);
-  if (configured && !dirs.includes(configured)) {
-    dirs.push(configured);
-  }
-  return dirs;
-}
-
-function candidateBuildDirs(appRoot: string): string[] {
-  const found: string[] = [];
+  const dirs = configured ? [configured] : [];
   for (const name of [".output", ".resux"]) {
-    if (existsSync(path.join(appRoot, name, "server"))) {
-      found.push(name);
+    if (!dirs.includes(name)) {
+      dirs.push(name);
     }
   }
-  const configured = readProjectBuildDir(appRoot);
-  if (configured && !found.includes(configured) && existsSync(path.join(appRoot, configured, "server"))) {
-    found.push(configured);
-  }
-  // Nothing is discovered by looking inside a directory: a build directory is one the project declared, in the default
-  // names or in its own config. Anything else is source, and reading source as a build output both weakened the policy a
-  // deployment enforced and let a build overwrite a file the project wrote.
-  return found;
+  return dirs;
 }
 
 /**
@@ -539,34 +671,63 @@ export function findBuildOutputAboveModule(
     // repository that has one must not be read as a deployment.
     if (path.basename(dir) === "node_modules") {
       const appRoot = path.dirname(dir);
-      // The default names, then the directory the project's own config names, then any child that has the shape of a
-      // build output. A project that builds into `.build-out` keeps its policy there, and reading only the default names
-      // found nothing and fell back to the framework defaults - silently scanning with weaker settings than the project
-      // asked for, which is worse than refusing.
-      for (const buildDir of buildDirs) {
-        const serverDir = path.join(appRoot, buildDir, "server");
+      const declaredServerDirs = buildDirs.map((buildDir) => path.join(appRoot, buildDir, "server"));
+      // Pass one: the names the project declares, in the order it declares them. A project that now builds into
+      // `.build-out` keeps a stale `.output` from an earlier build beside it, and the stale copy carries the older,
+      // possibly laxer policy: the declared name is asked first so the current build wins.
+      for (const serverDir of declaredServerDirs) {
+        const verified = verifiedPolicyConfig(serverDir);
+        if (verified === "mismatch") {
+          // The marker names a config that is no longer the one beside it: the policy was changed after the build, and
+          // enforcing it would enforce something no build produced.
+          return { kind: "unreadable", file: shippedConfigFilesIn(serverDir).find((file) => existsSync(file)) ?? serverDir };
+        }
+        if (verified) {
+          return { kind: "found", file: verified.file, config: verified.config };
+        }
+      }
+      // Pass two: a build directory nothing declares, found by the marker the build wrote. The marker is the build's own
+      // record, so a directory carrying one is this app's output and no source directory can claim to be.
+      for (const child of readdirSync(appRoot, { withFileTypes: true })) {
+        if (!child.isDirectory()) {
+          continue;
+        }
+        const serverDir = path.join(appRoot, child.name, "server");
+        if (declaredServerDirs.includes(serverDir) || !existsSync(serverDir)) {
+          continue;
+        }
+        const verified = verifiedPolicyConfig(serverDir);
+        if (verified && verified !== "mismatch") {
+          return { kind: "found", file: verified.file, config: verified.config };
+        }
+      }
+      // Pass three: a declared name with no marker - an artifact from a build that predates provenance. Read, and said
+      // out loud, so an old deployment keeps enforcing the policy it shipped instead of dropping to the defaults. It
+      // goes last: a real artifact anywhere under the app root outranks it.
+      for (const serverDir of declaredServerDirs) {
         if (!existsSync(serverDir)) {
           continue;
         }
-        const files = shippedConfigFilesIn(serverDir);
-        const present = files.filter((file) => existsSync(file));
+        // Two states look alike from here and mean opposite things, so they are told apart by whether the file is there.
+        // No config file at all: a project with no resux.config.ts never gets one written, and a build that is still
+        // running has not written its copy yet. That is "no policy here", and the next declared name is tried.
+        // A config file that is there and cannot be read: a finished output whose copy is corrupt. That is a broken
+        // artifact, and running on the defaults would silently drop the policy the project shipped, so it refuses.
+        const present = shippedConfigFilesIn(serverDir).filter((file) => existsSync(file));
         for (const file of present) {
           const config = readShippedConfigFile(file);
           if (config) {
-            return { kind: "found", file, config };
+            return {
+              kind: "found",
+              file,
+              config,
+              warning: `[resux-halal-core] The Halal policy is being read from ${serverDir}, which has no provenance marker: it was built before the framework recorded which build wrote it. The policy is enforced as it was shipped, but that directory cannot be told apart from a source directory that looks like one. Rebuild the site to record the marker.`,
+            };
           }
         }
-        // Two states look alike from here and mean opposite things, so they are told apart by whether the file is there.
-        // No config file at all: a project with no resux.config.ts never gets one written, and a build that is still
-        // running has not written its copy yet. That is "no policy here" - the module is installed beside the output, not
-        // inside it, so the project's own config, when it has one, is still the policy, and a project without one runs on
-        // the defaults. Refusing that state broke every build of an app with no config.
-        // A config file that is there and cannot be read: a finished output whose copy is corrupt or unreadable. That is
-        // a broken artifact, and running on defaults would silently drop the policy the project shipped, so it refuses.
-        if (present.length === 0) {
-          return { kind: "none" };
+        if (present.length > 0) {
+          return { kind: "unreadable", file: present[0] };
         }
-        return { kind: "unreadable", file: present[0] };
       }
     }
     const parent = path.dirname(dir);
@@ -605,10 +766,6 @@ export function findBuildRootFromModule(
     dir = parent;
   }
   return null;
-}
-
-function looksLikeBuildServerDirectory(serverDir: string): boolean {
-  return existsSync(path.join(serverDir, "index.mjs")) || existsSync(path.join(serverDir, "chunks"));
 }
 
 /** An app root is a directory that has a build output beside it: the default names, or the one its config sets. */
@@ -739,19 +896,37 @@ export async function loadProjectPolicy(
   // A config that exists and cannot be loaded throws here, and the caller must refuse: the dedicated
   // resux.halal.config.ts path below has always rethrown, and the main config now follows the same rule.
   const hasSourceConfig = ["resux.config.ts", "resux.config.js", "resux.config.mjs"].some((name) => existsSync(path.join(appRoot, name)));
+  // The dedicated halal file is a source config too: a project that has one has declared its policy in the tree it is
+  // running from, and a directory that only looks like a build output must not outrank it.
+  const hasSourceHalalFile = ["resux.halal.config.ts", "resux.halal.config.js", "resux.halal.config.mjs"]
+    .some((name) => existsSync(path.join(appRoot, name)));
   // A deployment resolves its policy from the compiled copy the build shipped, found from where this module sits, and
   // reads nothing else: not a config lying in the working directory, not a dedicated halal file, not a .env. Halal
   // cannot be weakened by where the host started the process. A source tree keeps reading the project's own config.
   const moduleDir = options.moduleDir ?? ownModuleDir();
   const buildDirs = declaredBuildDirs(appRoot);
-  const shippedFromModule = findShippedConfigFromModule(moduleDir, buildDirs);
+  let shippedFromModule = findShippedConfigFromModule(moduleDir, buildDirs);
+  // A directory shaped like a build output that no build claimed: either the project's own source tree, which its config
+  // speaks for, or a directory nothing identifies. It is never read as a policy silently.
+  if (shippedFromModule.kind === "unverified") {
+    if (hasSourceConfig || hasSourceHalalFile) {
+      shippedFromModule = { kind: "none" };
+    } else {
+      throw new Error(
+        `[resux-halal-core] Halal policy could not be resolved: the framework module sits inside ${shippedFromModule.dir}, which is shaped like a build output but carries no record of a build writing it, and no resux.config or resux.halal.config exists to say what the policy is. Reading a policy out of that directory would enforce whatever it happens to hold, and running on the defaults would drop every category the project hardened. Rebuild the site into a directory the project declares, or remove the directory that looks like an output.`,
+      );
+    }
+  }
   // A module installed under the deployment's own `node_modules` is not inside the build output; the output is above
   // it. Look there before deciding the project has no config, so a deployment enforces its own policy wherever the
   // process was started from. A project that still has its own config is running from source, and that config stays
   // the policy: a stale `.output` left in the project root must not outrank the file the developer is editing.
-  const shipped = shippedFromModule.kind === "none" && !hasSourceConfig
+  const shipped = shippedFromModule.kind === "none" && !hasSourceConfig && !hasSourceHalalFile
     ? findBuildOutputAboveModule(moduleDir, buildDirs)
     : shippedFromModule;
+  if (shipped.kind === "found" && shipped.warning) {
+    console.warn(shipped.warning);
+  }
   if (shipped.kind === "unreadable") {
     throw new Error(
       `[resux-halal-core] Halal policy could not be read from the config this build shipped at ${shipped.file}. A deployment has no resux.config, so that file is the only copy of the policy: the build output is incomplete or corrupt, and running on the defaults would drop every category the project hardened. Rebuild the site.`,

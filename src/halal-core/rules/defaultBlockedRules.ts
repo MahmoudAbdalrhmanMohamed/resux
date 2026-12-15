@@ -50,6 +50,7 @@ export function evaluateRules(
       applied: Array<{ path: string; sha256: string; reason: string }>;
       rejected: Array<{ path: string; reason: string }>;
     };
+    scanSkips?: Array<{ path: string; reason: string }>;
   },
   policy: ResuxHalalPolicy
 ): HalalCheckResult {
@@ -320,6 +321,9 @@ export function evaluateRules(
     ...(scannedData.allowedData && scannedData.allowedData.rejected.length > 0
       ? { allowlistNotes: scannedData.allowedData.rejected }
       : {}),
+    // Always present, empty or not: a report that carries no skip list cannot be told apart from one whose scan
+    // recorded nothing, and the difference is the whole point of recording them.
+    scanSkips: scannedData.scanSkips ?? [],
     recommendedAction:
       status === "blocked"
         ? "Block all official Resux commands for this project."

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { loadMainResuxConfig, loadProjectPolicy } from "../src/halal-core/config.js";
@@ -243,5 +243,32 @@ describe("the temp module keeps the config's own imports working", () => {
 
     const config = await loadMainResuxConfig(root);
     expect(config.projectName).toBe("BareApp");
+  });
+});
+
+// The loader writes the transpiled config into the project's own directory and imports it from there, which is what makes
+// every import form the project supports resolve as it does for the project. Two things follow that nothing checked: the
+// file must not be left behind, and its name must not be one another process can predict and plant a module under.
+describe("the temp module the loader writes beside the config", () => {
+  it("is gone once the config has loaded", async () => {
+    const root = await appRoot("temp-cleanup");
+    await writeFile(path.join(root, "resux.config.ts"), 'export default { projectName: "TempCleanup" };\n');
+
+    const config = await loadMainResuxConfig(root);
+    expect(config.projectName).toBe("TempCleanup");
+    expect((await readdir(root)).filter((name) => name.startsWith(".resux-temp-config-"))).toEqual([]);
+  });
+
+  it("is named by a random uuid, different on every load", async () => {
+    const root = await appRoot("temp-name");
+    // The config reports the path it was imported from, which is the temp file itself.
+    await writeFile(path.join(root, "resux.config.ts"), "export default { tempUrl: import.meta.url };\n");
+
+    const first = await loadMainResuxConfig(root);
+    const second = await loadMainResuxConfig(root);
+    const uuidName = /\.resux-temp-config-([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.mjs$/;
+    expect(first.tempUrl).toMatch(uuidName);
+    expect(second.tempUrl).toMatch(uuidName);
+    expect(first.tempUrl).not.toBe(second.tempUrl);
   });
 });

@@ -26,6 +26,7 @@ import {
 } from "./security/path-boundary.js";
 import type { ViteDevServer } from "vite";
 import type { BuildOptions } from "./compiler/index.js";
+import { createDevHalalInlinedModuleGuard } from "./compiler/halalInlinedModuleGuard.js";
 import type { ResuxModuleContributions } from "./core/module-container.js";
 import { createResux } from "./core/resux.js";
 import { isOneEditApart, normalizeResuxGeneratedPath, resolveResuxConfig } from "./core/config.js";
@@ -561,6 +562,8 @@ export async function runResuxCli(args: string[]): Promise<void> {
       });
       await ensureGeneratedDirectories(appRoot, outDir, { debug: cliOptions.debug === true });
       await ensureGeneratedPlaceholders(appRoot, outDir);
+      // The same record a build leaves: a start identifies the output it enforces by it, not by the directory's shape.
+      mirrorFoldedPolicyIntoBuiltOutput(appRoot, outDir);
       console.log(
         `Compiled ${result.routes.length} route(s) into ${path.relative(process.cwd(), outDir)}`,
       );
@@ -684,6 +687,8 @@ export async function runResuxCli(args: string[]): Promise<void> {
         await runCompilerBuild(appRoot, outDir, { ...buildOptions, vite: "build" });
         await ensureGeneratedDirectories(appRoot, outDir, { debug: cliOptions.debug === true });
         await ensureGeneratedPlaceholders(appRoot, outDir);
+        // A start reads its policy from the output this just wrote, and identifies it by the record the build leaves.
+        mirrorFoldedPolicyIntoBuiltOutput(appRoot, outDir);
       }
       await startServer({
         appRoot,
@@ -3192,6 +3197,23 @@ dist
 `;
 }
 
+/**
+ * The dev server's plugin list. The Halal guard sits here as well as in the production bundler: a module the content
+ * scan never reads has to fail in dev too, or the dev verdict says allowed for a file the build refuses.
+ */
+export function createDevVitePlugins(
+  appRoot: string,
+  outDir: string,
+  vuePlugin: unknown,
+  contributions?: ResuxModuleContributions,
+): unknown[] {
+  return [
+    vuePlugin,
+    createDevHalalInlinedModuleGuard(appRoot, outDir),
+    ...(contributions?.vitePlugins ?? []),
+  ];
+}
+
 async function startViteDevServer(
   outDir: string,
   buildOptions: BuildOptions,
@@ -3212,7 +3234,7 @@ async function startViteDevServer(
     appType: "custom",
     clearScreen: false,
     logLevel: "warn",
-    plugins: [vuePlugin(), ...(contributions?.vitePlugins ?? [])],
+    plugins: createDevVitePlugins(appRoot, outDir, vuePlugin(), contributions),
     resolve: {
       alias: {
         "/__resux/runtime-client.mjs": path.join(

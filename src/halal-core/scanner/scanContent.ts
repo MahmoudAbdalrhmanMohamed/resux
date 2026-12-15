@@ -15,15 +15,28 @@ import { findDynamicConstructs, type DynamicConstructFinding } from "./dynamicCo
 import { isAllowedDataFile, type DataAllowEntry, type DataAllowOutcome } from "./dataAllowlist.js";
 import { compareCodeUnits } from "../../core/text.js";
 
-const IGNORE_DIRS = new Set([
-  "node_modules",
-  ".resux",
-  ".nitro",
-  ".output",
-  "dist",
-  "build",
-  ".git",
-  ".github",
+/**
+ * Why a path was left out of the scan. A skip is legitimate - a gitignored folder is not part of what ships - but a skip
+ * that leaves no trace is indistinguishable from a folder that was read and found clean, and the two are not the same
+ * claim. Every skip is recorded in the report with one of these reasons.
+ */
+export type ScanSkipReason = "gitignored" | "generated output" | "node_modules" | "version control";
+
+export interface ScanSkip {
+  /** Path relative to the project root, with forward slashes. */
+  path: string;
+  reason: ScanSkipReason;
+}
+
+const IGNORE_DIR_REASONS = new Map<string, ScanSkipReason>([
+  ["node_modules", "node_modules"],
+  [".resux", "generated output"],
+  [".nitro", "generated output"],
+  [".output", "generated output"],
+  ["dist", "generated output"],
+  ["build", "generated output"],
+  [".git", "version control"],
+  [".github", "version control"],
 ]);
 
 // Folders the build bundles. Inside them the scanner ignores neither .gitignore
@@ -41,13 +54,14 @@ const SOURCE_DIRS = new Set([
   "utils",
   "shared",
 ]);
-const ALWAYS_IGNORE_DIRS = new Set([
-  "node_modules",
-  ".resux",
-  ".nitro",
-  ".output",
-  ".git",
-  ".github",
+// The same folders, minus `dist` and `build`: inside a bundled source folder those two are real source folders.
+const ALWAYS_IGNORED_DIR_REASONS = new Map<string, ScanSkipReason>([
+  ["node_modules", "node_modules"],
+  [".resux", "generated output"],
+  [".nitro", "generated output"],
+  [".output", "generated output"],
+  [".git", "version control"],
+  [".github", "version control"],
 ]);
 
 const SCAN_EXTENSIONS = new Set([
@@ -117,6 +131,8 @@ interface IgnoreRule {
   anchored: boolean;
   hasSlash: boolean;
   hasGlob: boolean;
+  /** Why a path this rule excludes is excluded: a `.gitignore` entry, or a build directory the project declared. */
+  reason: ScanSkipReason;
 }
 
 interface ScanContext {
@@ -126,11 +142,25 @@ interface ScanContext {
   results: ScanResult[];
   allowEntries: Map<string, DataAllowEntry>;
   allowOutcome: DataAllowOutcome;
+  skips: ScanSkip[];
   // Turns the dynamic-construct check on and collects what it finds. Left undefined, the check does not run.
   dynamicFindings?: DynamicConstructFinding[];
   // Carries only "this file could not be analyzed", so a caller can record that without turning the construct check on.
   analyzerFindings?: DynamicConstructFinding[];
   textFilter?: (text: string, relativePath: string) => string | null;
+}
+
+export interface ScanContentOptions {
+  /**
+   * Collects every path the scan left out, with the reason. A caller that passes no sink gets the same files it got
+   * before; the record exists so the report can say what was not read instead of saying nothing about it.
+   */
+  skips?: ScanSkip[];
+  /**
+   * Paths excluded because a build wrote them: the build directory the project configured, and the Nitro output. They
+   * are excluded like a `.gitignore` entry, but they are not one, and the record says which.
+   */
+  generatedPaths?: Iterable<string>;
 }
 
 export function scanContentFiles(
@@ -142,6 +172,7 @@ export function scanContentFiles(
   dynamicFindings?: DynamicConstructFinding[],
   textFilter?: (text: string, relativePath: string) => string | null,
   analyzerFindings?: DynamicConstructFinding[],
+  options: ScanContentOptions = {},
 ): ScanResult[] {
   const results: ScanResult[] = [];
   const roots = resolveScanRoots(dir, appRoot);
@@ -151,11 +182,15 @@ export function scanContentFiles(
 
   const context: ScanContext = {
     realRoot: roots.realRoot,
-    ignoreRules: createIgnoreRules(ignoredPaths),
+    ignoreRules: [
+      ...createIgnoreRules(ignoredPaths, "gitignored"),
+      ...createIgnoreRules(options.generatedPaths ?? [], "generated output"),
+    ],
     visitedDirectories: new Set<string>(),
     results,
     allowEntries,
     allowOutcome,
+    skips: options.skips ?? [],
     dynamicFindings,
     analyzerFindings,
     textFilter,
@@ -258,7 +293,11 @@ function scanEntry(realDirectory: string, file: string, context: ScanContext): v
   if (stats.isSymbolicLink()) {
     return;
   }
-  if (shouldIgnoreEntry(file, relativePath, context.ignoreRules, stats.isDirectory())) {
+  const skipReason = ignoreReasonFor(file, relativePath, context.ignoreRules, stats.isDirectory());
+  if (skipReason) {
+    // Recorded, not just dropped: a folder that is skipped by rule and a folder that was read and found clean both
+    // leave the same report, and the reader cannot tell them apart without this line.
+    context.skips.push({ path: relativePath, reason: skipReason });
     return;
   }
   if (stats.isDirectory()) {
@@ -378,27 +417,33 @@ function readStats(file: string): Stats {
   }
 }
 
-function shouldIgnoreEntry(
+function ignoreReasonFor(
   file: string,
   relativePath: string,
   ignoreRules: IgnoreRule[],
   isDirectory: boolean,
-): boolean {
+): ScanSkipReason | null {
   if (isInsideSourceDir(relativePath)) {
-    return ALWAYS_IGNORE_DIRS.has(file);
+    return ALWAYS_IGNORED_DIR_REASONS.get(file) ?? null;
   }
 
-  if (IGNORE_DIRS.has(file)) {
-    return true;
+  const directoryReason = IGNORE_DIR_REASONS.get(file);
+  if (directoryReason) {
+    return directoryReason;
   }
 
-  if (!isIgnoredPath(relativePath, ignoreRules)) {
-    return false;
+  const rule = effectiveIgnoreRule(relativePath, ignoreRules);
+  if (!rule) {
+    return null;
   }
 
   // A later negated rule may re-include a descendant. Continue traversing
   // ignored user directories in that case, while still filtering each entry.
-  return !isDirectory || !ignoreRules.some((rule) => rule.negated);
+  if (isDirectory && ignoreRules.some((candidate) => candidate.negated)) {
+    return null;
+  }
+
+  return rule.reason;
 }
 
 /**
@@ -421,7 +466,7 @@ export function isHalalScannedJsonFile(projectRoot: string, file: string): boole
     if (lexical !== relativePath || !isInsideSourceDir(relativePath)) {
       return false;
     }
-    if (relativePath.split("/").some((segment) => ALWAYS_IGNORE_DIRS.has(segment))) {
+    if (relativePath.split("/").some((segment) => ALWAYS_IGNORED_DIR_REASONS.has(segment))) {
       return false;
     }
     const stats = lstatSync(realFile);
@@ -523,7 +568,7 @@ function isPathInside(root: string, candidate: string): boolean {
     || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
 
-function createIgnoreRules(ignoredPaths: Iterable<string>): IgnoreRule[] {
+function createIgnoreRules(ignoredPaths: Iterable<string>, reason: ScanSkipReason): IgnoreRule[] {
   const rules: IgnoreRule[] = [];
   for (const rawEntry of ignoredPaths) {
     const trimmed = String(rawEntry || "").trim();
@@ -552,6 +597,7 @@ function createIgnoreRules(ignoredPaths: Iterable<string>): IgnoreRule[] {
       anchored,
       hasSlash: normalized.includes("/"),
       hasGlob: !unsupportedToken && (normalized.includes("*") || normalized.includes("?")),
+      reason,
     });
   }
   return rules;
@@ -574,14 +620,15 @@ function normalizeRelativePath(value: string): string {
   return normalized.slice(start, end);
 }
 
-function isIgnoredPath(relativePath: string, rules: IgnoreRule[]): boolean {
-  let ignored = false;
+/** The last rule that matches, which is the one that decides: a later negated rule re-includes a path. */
+function effectiveIgnoreRule(relativePath: string, rules: IgnoreRule[]): IgnoreRule | null {
+  let matched: IgnoreRule | null = null;
   for (const rule of rules) {
     if (matchesIgnoreRule(relativePath, rule)) {
-      ignored = !rule.negated;
+      matched = rule;
     }
   }
-  return ignored;
+  return matched && !matched.negated ? matched : null;
 }
 
 function matchesIgnoreRule(relativePath: string, rule: IgnoreRule): boolean {

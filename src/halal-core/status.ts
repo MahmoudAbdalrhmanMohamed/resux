@@ -13,6 +13,13 @@ export interface HalalCheckResult {
   allowedDataFiles?: Array<{ path: string; sha256: string; reason: string }>;
   /** Allowlist entries that were not applied, with the reason. */
   allowlistNotes?: Array<{ path: string; reason: string }>;
+  /**
+   * Every path the content scan left out, and why: a `.gitignore` entry, generated output, `node_modules`, or version
+   * control metadata. The skip is legitimate - a gitignored folder is not part of what ships - but it is recorded,
+   * because a report that says nothing about a folder is indistinguishable from one that read it and found it clean.
+   * Part of the signed report.
+   */
+  scanSkips?: Array<{ path: string; reason: string }>;
   explanation?: string;
   /**
    * The report format this file was written at. Format 2 always records `requireAuthenticated`, true or false, so a

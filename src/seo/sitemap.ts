@@ -1,3 +1,8 @@
+import {
+  keepIndexableRoutes,
+  matchesRoutePattern,
+  normalizeIndexPath as normalizePath,
+} from "../core/indexability.js";
 import { trimTrailingSlashes } from "../core/text.js";
 /**
  * Sitemap and robots.txt text for a Resux app, built from the routes the compiler already knows.
@@ -47,34 +52,8 @@ export interface RobotsOptions {
 
 const normalizeOrigin = (siteUrl: string): string => trimTrailingSlashes(siteUrl.trim());
 
-const normalizePath = (route: string): string => {
-  const trimmed = route.trim();
-  if (!trimmed) {
-    return "/";
-  }
-  return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
-};
-
-/**
- * Same shape as a route rule pattern: `**` spans segments, `*` stays inside one. A pattern that ends in `/**` also
- * matches the prefix itself, so `/blog/**` covers `/blog` and `/blog/post`.
- */
-export function matchesRoutePattern(path: string, pattern: string): boolean {
-  const target = normalizePath(path);
-  const normalized = normalizePath(pattern);
-  if (normalized.endsWith("/**")) {
-    const base = normalized.slice(0, -3);
-    if (!base || base === "/") {
-      return true;
-    }
-    return target === base || target.startsWith(`${base}/`);
-  }
-  const source = `^${normalized
-    .split("**")
-    .map((part) => part.split("*").map((segment) => segment.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[^/]*"))
-    .join(".*")}$`;
-  return new RegExp(source).test(target);
-}
+// The route-pattern matcher and the indexability rule live in core/indexability, which llms.txt reads too.
+export { matchesRoutePattern };
 
 const escapeXml = (value: string): string =>
   value
@@ -90,14 +69,10 @@ const escapeXml = (value: string): string =>
  * in `routes` instead.
  */
 export function resolveSitemapPaths(routes: string[], options: SitemapOptions): string[] {
-  const include = options.include?.length ? options.include : ["/**"];
-  const exclude = options.exclude ?? [];
-  const known = [...routes, ...(options.routes ?? [])]
-    .map(normalizePath)
-    .filter((route) => !route.includes("[") && !route.includes(":"))
-    .filter((route) => include.some((pattern) => matchesRoutePattern(route, pattern)))
-    .filter((route) => !exclude.some((pattern) => matchesRoutePattern(route, pattern)));
-  return [...new Set(known)].sort((left, right) => left.localeCompare(right));
+  return keepIndexableRoutes([...routes, ...(options.routes ?? [])], {
+    include: options.include,
+    exclude: options.exclude,
+  });
 }
 
 const absoluteUrl = (origin: string, route: string): string => `${origin}${route === "/" ? "/" : route}`;

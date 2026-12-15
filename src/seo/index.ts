@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { defineResuxModule, type ResuxModuleContext } from "../runtime/index.js";
 import { normalizeI18nRuntimeConfig, resolveI18nRoute } from "../i18n/shared.js";
+import { DEFAULT_INDEXABILITY_EXCLUDE, DEFAULT_INDEXABILITY_INCLUDE } from "../core/indexability.js";
 import { claimRobotsWriter, readRobotsGroups } from "./robots-registry.js";
 import {
   buildRobotsTxt,
@@ -83,8 +84,9 @@ export default /* @__PURE__ */ defineResuxModule<ResuxSeoModuleOptions>({
     siteUrl: "",
     sitemap: undefined as boolean | undefined,
     robots: undefined as boolean | undefined,
-    include: ["/**"],
-    exclude: ["/404", "/500"],
+    // The same lists llms.txt falls back to when it reads this config: one source for both files.
+    include: [...DEFAULT_INDEXABILITY_INCLUDE],
+    exclude: [...DEFAULT_INDEXABILITY_EXCLUDE],
     routes: [],
     lastmod: undefined as string | false | undefined,
     disallow: [],

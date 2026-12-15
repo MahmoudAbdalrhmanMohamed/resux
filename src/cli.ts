@@ -2,7 +2,7 @@ import { robotsBypassAgents } from "./geo/crawlers.js";
 import { contentTypeFromImageBytes } from "./media/imageContentType.js";
 import { formatAiDeliveryReport, scanAiDelivery } from "./geo/delivery.js";
 import { spawn, type ChildProcess } from "node:child_process";
-import { readdirSync, realpathSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import {
   createServer as createHttpServer,
   type IncomingMessage,
@@ -2448,12 +2448,78 @@ interface NitroProgrammaticApi {
  * install that owns the app's config. A strict installer need not expose it there at all - pnpm's store keeps the
  * framework's dependencies out of the app root - and then the framework's own resolution is the only one there is.
  */
-function resolveNitroEntry(appRoot: string): string {
-  try {
-    return createRequire(path.join(appRoot, "package.json")).resolve("nitropack");
-  } catch {
-    return require.resolve("nitropack");
+interface ResolvedNitro {
+  /** Filesystem path of the package's programmatic entry. */
+  entry: string;
+  /** Filesystem path of the package's own package.json. */
+  packageJson: string;
+  version: string;
+}
+
+/**
+ * Reads the ESM entry out of a Nitro package's own exports. nitropack is ESM-only: its package.json exports "." as
+ * `{ types, import }`, with no `require` and no default, so a CommonJS resolve of "nitropack" throws
+ * ERR_PACKAGE_PATH_NOT_EXPORTED. The entry is taken from the manifest instead, and stays a filesystem path because the
+ * import at the call site wraps it in a file URL.
+ */
+function nitroFromPackageJson(packageJsonPath: string): ResolvedNitro {
+  const manifest = JSON.parse(readFileSync(packageJsonPath, "utf8")) as {
+    version?: string;
+    exports?: unknown;
+  };
+  const dot = typeof manifest.exports === "object" && manifest.exports !== null
+    ? (manifest.exports as Record<string, unknown>)["."]
+    : undefined;
+  const importPath = typeof dot === "string"
+    ? dot
+    : typeof dot === "object" && dot !== null && typeof (dot as Record<string, unknown>).import === "string"
+      ? String((dot as Record<string, unknown>).import)
+      : null;
+  if (!importPath) {
+    throw new Error(`${packageJsonPath} exports no ESM entry for ".", so this build cannot load Nitro from it.`);
   }
+  return {
+    entry: path.resolve(path.dirname(packageJsonPath), importPath),
+    packageJson: packageJsonPath,
+    version: String(manifest.version ?? ""),
+  };
+}
+
+/**
+ * The Nitro this build runs, resolved once so the CLI spawn and the in-process build cannot disagree.
+ *
+ * The project's own install comes first: it is the install that owns the app's Nitro config, and running the
+ * framework's copy against it is the two-install boundary that fails as `Cannot resolve
+ * "<framework>/node_modules/nitropack/dist/runtime//meta" from "<app>/node_modules/nitropack/dist/core/index.mjs"`.
+ * The framework's own install is the fallback for a strict installer, where the framework's dependencies are not
+ * reachable from the app root at all - pnpm's store keeps them out - and then there is no other copy to use.
+ */
+function resolveNitro(appRoot: string): ResolvedNitro {
+  try {
+    return nitroFromPackageJson(createRequire(path.join(appRoot, "package.json")).resolve("nitropack/package.json"));
+  } catch {
+    const entry = fileURLToPath(import.meta.resolve("nitropack"));
+    return { ...nitroFromPackageJson(require.resolve("nitropack/package.json")), entry };
+  }
+}
+
+/**
+ * A duplicate install at the app root is only ever right when it is the same major as the framework's: a hoisted
+ * plugin dependency that brings its own Nitro must not silently become the Nitro this build runs.
+ */
+function assertSupportedNitro(resolved: ResolvedNitro): void {
+  const frameworkVersion = String(
+    (JSON.parse(readFileSync(require.resolve("nitropack/package.json"), "utf8")) as { version?: string }).version ?? "",
+  );
+  const major = (value: string): string => value.split(".")[0] ?? "";
+  if (major(resolved.version) === major(frameworkVersion)) {
+    return;
+  }
+  throw new Error(
+    `This build resolved Nitro ${resolved.version} from ${resolved.packageJson}, but the framework runs Nitro `
+    + `${frameworkVersion}. A hoisted or plugin-provided Nitro must not replace the app's: remove the duplicate install, `
+    + `or install Nitro ${major(frameworkVersion)}.x at the app root.`,
+  );
 }
 
 /**
@@ -2465,11 +2531,11 @@ async function buildNitroWithModuleHandlers(
   appRoot: string,
   handlers: NitroHandlerContribution[],
   env: NodeJS.ProcessEnv,
+  nitroEntry: string,
 ): Promise<void> {
-  // The project's own install, resolved from the app root and imported by path. A bare `import("nitropack")` here
-  // resolves the framework's copy, which is a different install in a project that has its own, and a build that loads
-  // the framework's Nitro while the app's config loads the app's Nitro fails on the two-install boundary.
-  const nitro = (await import(pathToFileURL(resolveNitroEntry(appRoot)).href)) as NitroProgrammaticApi;
+  // Imported by path, from the resolution runNitroBuild already made, so this build and the CLI spawn cannot pick
+  // different installs of the same package.
+  const nitro = (await import(pathToFileURL(nitroEntry).href)) as NitroProgrammaticApi;
   // The CLI path hands the preset to the child through its environment; in this process it has to be this process's.
   const previousPreset = process.env.NITRO_PRESET;
   const previousCompat = process.env.NITRO_COMPATIBILITY_DATE;
@@ -2615,9 +2681,11 @@ async function runNitroBuild(
 ): Promise<void> {
   await buildOptions.hooks?.callHook("nitro:init", { appRoot });
   const moduleHandlers = await collectModuleHandlers(appRoot, buildOptions);
-  const nitroPackageJson = require.resolve("nitropack/package.json");
+  // One resolution for both paths: a build with a module handler and a build without must run the same Nitro.
+  const resolvedNitro = resolveNitro(appRoot);
+  assertSupportedNitro(resolvedNitro);
   const nitroCli = path.join(
-    path.dirname(nitroPackageJson),
+    path.dirname(resolvedNitro.packageJson),
     "dist",
     "cli",
     "index.mjs",
@@ -2648,7 +2716,7 @@ async function runNitroBuild(
     // written into the app's nitro.config.ts, and the build runs in this process exactly as the CLI's own build command
     // would: prepare, public assets, prerender, build, close.
     try {
-      await buildNitroWithModuleHandlers(appRoot, moduleHandlers, nitroEnv);
+      await buildNitroWithModuleHandlers(appRoot, moduleHandlers, nitroEnv, resolvedNitro.entry);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       throw new Error(`Nitro build failed: ${detail}`, { cause: error });

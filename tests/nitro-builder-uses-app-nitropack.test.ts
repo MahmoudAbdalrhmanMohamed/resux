@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -10,11 +10,10 @@ import { afterAll, describe, expect, it } from "vitest";
 // fixture reported as
 //   Cannot resolve "<framework>/node_modules/nitropack/dist/runtime//meta" from
 //   "<app>/node_modules/nitropack/dist/core/index.mjs" and externals are not allowed!
-// A strict installer need not expose the framework's dependency to the app root at all, and then the framework's own
-// resolution is the only one there is. Both are covered here by building a real project through the built CLI.
 //
-// The stub is the app's copy and it says so when its build is called. A build that loads the framework's copy instead
-// never prints that sentence.
+// nitropack is ESM-only, so the entry has to come out of its exports map rather than a CommonJS resolve, and the app
+// root is not always able to answer: a package that does not export "./package.json" cannot be resolved that way, and
+// then the framework's own install is the only copy there is. Both are built here through the real CLI.
 
 const roots: string[] = [];
 afterAll(async () => {
@@ -23,20 +22,33 @@ afterAll(async () => {
   }
 });
 
+// A stand-in for the app's own Nitro. It records that it was the install this build ran, and it does enough of the
+// programmatic API for the build to finish, so a green run means the build really went through it.
 const STUB = [
+  'import { mkdirSync, writeFileSync } from "node:fs";',
   "export async function createNitro(config) {",
+  '  writeFileSync(process.env.PROBE_MARKER, JSON.stringify({ called: "createNitro" }));',
   "  return { options: { handlers: config.handlers }, close: async () => {} };",
   "}",
   "export async function prepare() {}",
   "export async function copyPublicAssets() {}",
   "export async function prerender() {}",
   "export async function build() {",
-  '  throw new Error("probe nitropack stub was used");',
+  '  mkdirSync(".output/server", { recursive: true });',
+  '  mkdirSync(".output/public", { recursive: true });',
+  '  writeFileSync(".output/server/index.mjs", "export default {};");',
   "}",
   "",
 ].join("\n");
 
-async function createFixture(options: { withOwnNitro: boolean }): Promise<string> {
+const CONFIG_STUB = "export function defineNitroConfig(config) {\n  return config;\n}\n";
+
+interface Fixture {
+  root: string;
+  marker: string;
+}
+
+async function createFixture(options: { nitro: "own" | "no-package-json-export" | "none" }): Promise<Fixture> {
   const root = await mkdtemp(path.join(os.tmpdir(), "resux-app-nitropack-"));
   roots.push(root);
   await mkdir(path.join(root, "pages"), { recursive: true });
@@ -67,30 +79,30 @@ async function createFixture(options: { withOwnNitro: boolean }): Promise<string
   );
   await writeFile(path.join(root, "resux.config.ts"), 'export default { modules: ["./modules/probe.ts"] };\n');
 
-  if (options.withOwnNitro) {
-    await mkdir(path.join(root, "node_modules", "nitropack"), { recursive: true });
+  if (options.nitro !== "none") {
+    const nitroDir = path.join(root, "node_modules", "nitropack");
+    await mkdir(nitroDir, { recursive: true });
+    // Same major as the framework's own Nitro, because a different one is refused on purpose.
+    const exportsMap = options.nitro === "own"
+      ? { ".": { import: "./index.mjs" }, "./package.json": "./package.json" }
+      : { ".": { import: "./index.mjs" }, "./config": "./config.mjs" };
     await writeFile(
-      path.join(root, "node_modules", "nitropack", "package.json"),
-      JSON.stringify({
-        name: "nitropack",
-        version: "0.0.0-probe",
-        type: "module",
-        main: "./index.mjs",
-        exports: { ".": "./index.mjs" },
-      }),
+      path.join(nitroDir, "package.json"),
+      JSON.stringify({ name: "nitropack", version: "2.14.0", type: "module", exports: exportsMap }),
     );
-    await writeFile(path.join(root, "node_modules", "nitropack", "index.mjs"), STUB);
+    await writeFile(path.join(nitroDir, "index.mjs"), STUB);
+    await writeFile(path.join(nitroDir, "config.mjs"), CONFIG_STUB);
   }
 
-  return root;
+  return { root, marker: path.join(root, "stub-used.json") };
 }
 
-function runBuild(root: string): Promise<{ code: number | null; output: string }> {
+function runBuild(root: string, marker: string): Promise<{ code: number | null; output: string }> {
   const bin = path.resolve("dist", "bin.js");
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [bin, "build"], {
       cwd: root,
-      env: { ...process.env, NO_COLOR: "1" },
+      env: { ...process.env, NO_COLOR: "1", PROBE_MARKER: marker },
     });
     let output = "";
     child.stdout.on("data", (chunk) => { output += String(chunk); });
@@ -100,19 +112,38 @@ function runBuild(root: string): Promise<{ code: number | null; output: string }
   });
 }
 
+async function exists(target: string): Promise<boolean> {
+  return access(target).then(() => true, () => false);
+}
+
 describe("the in-process Nitro builder", () => {
-  it("runs the project's own nitropack when the project has one", async () => {
-    const root = await createFixture({ withOwnNitro: true });
-    const { output } = await runBuild(root);
-    expect(output).toContain("probe nitropack stub was used");
+  it("runs the project's own nitropack when the app root can resolve it", async () => {
+    const { root, marker } = await createFixture({ nitro: "own" });
+    const { code, output } = await runBuild(root, marker);
+    expect(output).toContain("Registered 1 module Nitro handler(s): /probe.txt");
+    expect(code).toBe(0);
+    expect(await exists(marker), "the build ran the app's own nitropack").toBe(true);
+    expect(JSON.parse(await readFile(marker, "utf8"))).toEqual({ called: "createNitro" });
   }, 180_000);
 
-  it("falls back to the framework's nitropack when the app root cannot see one", async () => {
-    const root = await createFixture({ withOwnNitro: false });
-    const { output } = await runBuild(root);
-    expect(output).not.toContain("probe nitropack stub was used");
-    expect(output).not.toContain("Cannot find module 'nitropack'");
-    expect(output).not.toContain("Cannot find package 'nitropack'");
-    expect(output).toContain("Building Nitro output into");
+  it("falls back to the framework's nitropack when the app root cannot resolve the package manifest", async () => {
+    const { root, marker } = await createFixture({ nitro: "no-package-json-export" });
+    const { code, output } = await runBuild(root, marker);
+    expect(code).toBe(0);
+    expect(await exists(marker), "the app's copy was not the builder").toBe(false);
+    expect(output).not.toContain("Nitro build failed");
+    expect(await exists(path.join(root, ".output", "server")), "the build produced its output tree").toBe(true);
+  }, 180_000);
+
+  it("refuses a Nitro from the app root that is a different major from the framework's", async () => {
+    const { root, marker } = await createFixture({ nitro: "own" });
+    const manifest = path.join(root, "node_modules", "nitropack", "package.json");
+    const parsed = JSON.parse(await readFile(manifest, "utf8")) as Record<string, unknown>;
+    await writeFile(manifest, JSON.stringify({ ...parsed, version: "3.0.0" }));
+    const { code, output } = await runBuild(root, marker);
+    expect(code).not.toBe(0);
+    expect(output).toContain("resolved Nitro 3.0.0");
+    expect(output).toContain("but the framework runs Nitro");
+    expect(await exists(marker)).toBe(false);
   }, 180_000);
 });

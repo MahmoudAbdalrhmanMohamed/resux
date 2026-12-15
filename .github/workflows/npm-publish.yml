@@ -4,6 +4,14 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      target:
+        description: "full-release runs validate and publish as well; dist-tag-only moves the next dist-tag and nothing else"
+        type: choice
+        options:
+          - full-release
+          - dist-tag-only
+        default: full-release
   push:
     branches:
       - main
@@ -36,7 +44,7 @@ jobs:
       - name: Setup release metadata Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 24.21.0
+          node-version: 24.23.0
           package-manager-cache: false
 
       - name: Validate prerelease metadata
@@ -157,7 +165,7 @@ jobs:
           gh workflow run "npm-publish.yml" --ref "v$VERSION"
 
   validate:
-    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.event.inputs.target != 'dist-tag-only')
     name: Validate release artifact
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -181,7 +189,7 @@ jobs:
       - name: Setup release validation Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 24.21.0
+          node-version: 24.23.0
           package-manager-cache: false
 
       - name: Verify release tag and main ancestry
@@ -327,7 +335,7 @@ jobs:
           retention-days: 1
 
   publish:
-    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.event.inputs.target != 'dist-tag-only')
     name: Publish validated npm artifacts
     needs: validate
     runs-on: ubuntu-latest
@@ -355,7 +363,7 @@ jobs:
       - name: Setup Node for npm Trusted Publishing
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 24.21.0
+          node-version: 24.23.0
           registry-url: "https://registry.npmjs.org/"
           package-manager-cache: false
 
@@ -507,15 +515,21 @@ jobs:
             --delay-ms 30000
 
   # The `next` dist-tag never moves on its own: the publish job picks its tag from the version string (`next` only for a
-  # prerelease), so a stable release leaves `next` where it was. npm allows dist-tag management over the same OIDC
-  # trusted publishing the release uses, so this job needs no token - only the trusted publisher for this workflow file
-  # to have "Allow npm dist-tag" enabled in the package settings on npmjs.com. With that off, the job fails on the first
+  # prerelease), so a stable release leaves `next` where it was. npm manages dist-tags over the same OIDC trusted
+  # publishing the release uses, so this needs no token - only the trusted publisher for this workflow file to have
+  # "Allow npm dist-tag" enabled in the package settings on npmjs.com. With that off, the job fails on the first
   # `npm dist-tag add` and changes nothing.
+  #
+  # A failure after the first `npm dist-tag add` leaves one package moved and the other not. Re-running the job is how
+  # that is repaired: both adds are idempotent, and latest is asserted rather than touched.
   dist-tag-next:
     name: Point the next dist-tag at this version
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    concurrency:
+      group: npm-dist-tag-next
+      cancel-in-progress: false
     permissions:
       contents: read
       id-token: write
@@ -529,13 +543,31 @@ jobs:
       - name: Setup Node for npm Trusted Publishing
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 24.21.0
+          node-version: 24.23.0
           registry-url: "https://registry.npmjs.org/"
           package-manager-cache: false
 
-      # npm manages dist-tags over OIDC from 11.21.0, and the trusted publishing handshake needs Node 22.14 or later.
-      # Both are checked rather than assumed, because an older npm fails with an authentication error that reads like a
-      # missing permission.
+      # The version comes from package.json, so the ref has to be the tag for that version. Dispatching this from main
+      # would move `next` for whatever version main happens to carry, which is not the release anyone dispatched.
+      - name: Require the release tag for this version
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          REF_TYPE="${GITHUB_REF_TYPE:-<unset>}"
+          REF_NAME="${GITHUB_REF_NAME:-<unset>}"
+          if [ "$REF_TYPE" != "tag" ] || [ "$REF_NAME" != "v${VERSION}" ]; then
+            echo "This job moves the tag for the version in package.json, so it has to run on that release tag."
+            echo "  ref type: ${REF_TYPE}"
+            echo "  ref name: ${REF_NAME}"
+            echo "  expected: tag v${VERSION}"
+            exit 1
+          fi
+          echo "running on ${REF_NAME} for version ${VERSION}"
+
+      # npm manages dist-tags over OIDC from 11.21.0, and 12.2.0 on the 12.x line; the trusted publishing handshake needs
+      # Node 22.14 or later. All three are checked rather than assumed, because an older npm fails with an authentication
+      # error that reads like a missing permission.
       - name: Require npm with dist-tag support over OIDC
         shell: bash
         run: |
@@ -544,12 +576,16 @@ jobs:
           node <<'NODE'
           const { execFileSync } = require('node:child_process');
           const npmVersion = execFileSync('npm', ['--version'], { encoding: 'utf8' }).trim();
-          const [major, minor, patch] = npmVersion.split('.').map(Number);
-          const tooOld = !Number.isInteger(major) || major < 11
-            || (major === 11 && minor < 21)
-            || (major === 11 && minor === 21 && patch < 0);
-          if (tooOld) {
-            throw new Error(`npm ${npmVersion} is too old to manage dist-tags over OIDC; require >=11.21.0`);
+          const parts = npmVersion.split('.');
+          const [major, minor, patch] = parts.map(Number);
+          if (parts.length !== 3 || ![major, minor, patch].every(Number.isInteger)) {
+            throw new Error(`npm ${npmVersion} is not a three-part version this gate can read`);
+          }
+          const supported = major >= 13
+            || (major === 12 && minor >= 2)
+            || (major === 11 && minor >= 21);
+          if (!supported) {
+            throw new Error(`npm ${npmVersion} is too old to manage dist-tags over OIDC; require >=11.21.0, or >=12.2.0 on the 12.x line`);
           }
           const [nodeMajor, nodeMinor] = process.versions.node.split('.').map(Number);
           if (nodeMajor < 22 || (nodeMajor === 22 && nodeMinor < 14)) {

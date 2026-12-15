@@ -101,6 +101,30 @@ describe("a module the content scan never reads, served by the dev server", () =
   }, 180000);
 });
 
+describe("the root and the file are compared in the same form", () => {
+  // The guard was handed an output directory in one spelling and a file in another, compared them as strings, and judged
+  // the build's own generated module outside the build. On POSIX both realpath implementations agree, so what this pins
+  // is the symmetry: a trailing separator, a path reached through a symlinked parent, and the plain form all have to
+  // reach the same verdict for a file that really is inside the output directory.
+  it("exempts a generated module whatever spelling the output directory arrives in", async () => {
+    const root = await project("root-spelling");
+    const generated = path.join(root, ".resux", "vite-client", "handlers", "m0.mjs");
+    const linkedParent = path.join(path.dirname(root), "linked-parent");
+    await symlink(path.dirname(root), linkedParent, "dir");
+    const spellings = [root, `${root}${path.sep}`, path.join(linkedParent, "app")];
+
+    for (const spelling of spellings) {
+      const violations: string[] = [];
+      const plugin = halalInlinedModuleGuard(root, path.join(spelling, ".resux"), violations) as {
+        resolveId: (this: unknown, source: string, importer: string) => Promise<unknown>;
+      };
+      const context = { resolve: async () => ({ id: generated }) };
+      await plugin.resolveId.call(context, "./handlers/m0.mjs", path.join(root, ".resux", "vite-client", "index.html"));
+      expect(violations, `output directory spelled ${spelling}`).toEqual([]);
+    }
+  }, 180000);
+});
+
 describe("a root-relative specifier", () => {
   // The rule itself, as a rule: a leading separator is dropped and the rest is joined to the project root. This fails on
   // POSIX too if the code ever hands a rooted specifier to path.resolve, because resolve discards the root and answers

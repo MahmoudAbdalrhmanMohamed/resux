@@ -75,7 +75,15 @@ export function rootRelativeSpecifierPath(projectRoot: string, source: string): 
  * and with an empty string for the boundary itself. No separator is assumed and no case is folded by hand.
  */
 function isWithin(boundary: string, target: string): boolean {
-  const relative = path.relative(canonicalPath(boundary), canonicalPath(target));
+  let from = canonicalPath(boundary);
+  let to = canonicalPath(target);
+  if (process.platform === "win32") {
+    // Windows filesystems are case-insensitive, and the two spellings of one directory can differ in the case of a drive
+    // letter or a user name. Comparing folded copies is the only way both are the same directory.
+    from = from.toLowerCase();
+    to = to.toLowerCase();
+  }
+  const relative = path.relative(from, to);
   return relative === ""
     || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
@@ -108,8 +116,12 @@ export function halalInlinedModuleGuard(
   violations: string[],
   mode: "collect" | "throw" = "collect",
 ) {
-  const projectRoot = realpathSync(root);
-  const realOutDir = realpathSync(outDir);
+  // The root and the output directory stay as they were handed in, and every comparison canonicalises both sides through
+  // the same helper at the moment it compares. Canonicalising one side at startup and the other later is what let a root
+  // and a file name the same directory in two spellings and be judged apart.
+  const projectRootInput = root;
+  const outDirInput = outDir;
+  const projectRoot = canonicalPath(projectRootInput);
   const gitignored = getGitignoredPaths(projectRoot);
   // Every module this build has resolved from a package. A package's own relative imports are the package, and the
   // dependency scan judges a package as a whole, so nothing inside one is this guard's finding. The set is needed
@@ -122,24 +134,13 @@ export function halalInlinedModuleGuard(
       return;
     }
     dependencyModules.add(id);
-    try {
-      dependencyModules.add(realpathSync(id));
-    } catch {
-      // An id that cannot be realpathed is still recorded as the bundler spelled it.
-    }
+    dependencyModules.add(canonicalPath(id));
   };
   const isDependencyModule = (value: string): boolean => {
     if (!value) {
       return false;
     }
-    if (dependencyModules.has(value) || isInsideNodeModules(value)) {
-      return true;
-    }
-    try {
-      return isInsideNodeModules(realpathSync(value));
-    } catch {
-      return false;
-    }
+    return dependencyModules.has(value) || isInsideNodeModules(value) || isInsideNodeModules(canonicalPath(value));
   };
   return {
     name: "resux:halal-inlined-module",
@@ -200,14 +201,14 @@ export function halalInlinedModuleGuard(
         rememberDependency(id);
         return null;
       }
-      if (isWithin(realOutDir, id)) {
+      if (isWithin(outDirInput, id)) {
         // This build's own output: the runtime, the emitted client modules, the staged files. The scan skips the build
         // directory by rule, and refusing the framework's own generated modules would refuse every project.
         return null;
       }
       let reason: string | null;
       try {
-        reason = contentScanSkipReasonFor(projectRoot, realId, gitignored);
+        reason = contentScanSkipReasonFor(canonicalPath(projectRootInput), realId, gitignored);
       } catch {
         // A path that cannot be resolved is not this guard's finding: the bundler reports it.
         return null;
@@ -219,11 +220,11 @@ export function halalInlinedModuleGuard(
       // vite's aggregate. The build stops after it, with the sentence intact.
       // The importer as the project sees it, and the specifier exactly as the project wrote it: a URL path or a package
       // name is not a filesystem path, and rewriting one into a relative path is what made the sentence unreadable.
-      const importerLabel = normalizePath(path.relative(projectRoot, canonicalPath(importer.split("?")[0])));
+      const importerLabel = normalizePath(path.relative(canonicalPath(projectRootInput), canonicalPath(importer.split("?")[0])));
       // A file URL is made relative as it was spelled, not as it resolves: the reader needs the path they wrote, and
       // the real path is what the sentence's reason already describes.
       const sourceLabel = source.startsWith("file://")
-        ? normalizePath(path.relative(projectRoot, fileURLToPath(source)))
+        ? normalizePath(path.relative(canonicalPath(projectRootInput), fileURLToPath(source)))
         : source;
       const message =
         `[resux] ${importerLabel} imports "${sourceLabel}", a module Halal Core does not scan: ${reason}. `

@@ -96,7 +96,7 @@ function increment() {
     </section>
 
     <section class="vue-panel">
-      <VueIsland name="CounterIsland" :props="{ label: 'Vue island' }" />
+      <VueIsland name="CounterIsland" trigger="visible" :props="{ label: 'Vue island' }" />
     </section>
   </main>
 </template>

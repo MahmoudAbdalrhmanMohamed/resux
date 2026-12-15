@@ -6,26 +6,18 @@ import path from "node:path";
 import { stdin, stdout } from "node:process";
 import { createInterface, type Interface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
+import {
+  defaultFeaturesForTemplate,
+  resolveStarterFeatureSelection,
+  starterFeatures,
+  starterTemplates,
+  type StarterFeature,
+  type StarterFeatureAnswers,
+  type StarterFeatureSelection,
+  type StarterTemplate,
+} from "./create-features.js";
 
 type PackageManager = "npm" | "pnpm" | "yarn" | "bun";
-type StarterTemplate =
-  | "minimal"
-  | "default"
-  | "full"
-  | "i18n"
-  | "pwa"
-  | "media"
-  | "package-compatibility"
-  | "dashboard";
-type StarterFeature =
-  | "seo"
-  | "i18n"
-  | "media"
-  | "pwa"
-  | "tailwind"
-  | "package-compatibility"
-  | "server-api"
-  | "tests";
 
 interface CliOptions {
   targetDir?: string;
@@ -41,26 +33,6 @@ interface CliOptions {
 
 const defaultProjectName = "resux-app";
 const packageManagers = new Set<PackageManager>(["npm", "pnpm", "yarn", "bun"]);
-const starterTemplates: StarterTemplate[] = [
-  "minimal",
-  "default",
-  "full",
-  "i18n",
-  "pwa",
-  "media",
-  "package-compatibility",
-  "dashboard",
-];
-const starterFeatures: StarterFeature[] = [
-  "seo",
-  "i18n",
-  "media",
-  "pwa",
-  "tailwind",
-  "package-compatibility",
-  "server-api",
-  "tests",
-];
 
 if (isMainModule()) {
   runCreateResux(process.argv.slice(2)).catch((error) => {
@@ -86,11 +58,11 @@ export async function runCreateResux(args: string[] = process.argv.slice(2)): Pr
     const title = toTitle(projectName);
     const frameworkPackage = await readFrameworkPackage();
     const template = await readStarterTemplate(options, prompts);
-    const templateDefaults = defaultFeaturesForTemplate(template);
-    const features = uniqueFeatures([
-      ...templateDefaults,
-      ...await readStarterFeatures(options, prompts, template),
-    ]);
+    const featureSelection = resolveStarterFeatureSelection(
+      defaultFeaturesForTemplate(template),
+      await readStarterFeatures(options, prompts, template),
+    );
+    const features = featureSelection.features;
     const hreflang = await readHreflangSupport(options, prompts, features);
     const install = options.install ?? await promptConfirm(prompts, "Install dependencies?", canPrompt(), options.yes);
     const packageManager = options.packageManager ?? detectPackageManager();
@@ -164,7 +136,7 @@ button {
       await installDependencies(root, packageManager);
     }
 
-    printNextSteps({ root, packageManager, installed: install, features, template });
+    printNextSteps({ root, packageManager, installed: install, selection: featureSelection, template });
   } finally {
     prompts.close();
   }
@@ -259,35 +231,6 @@ function normalizeFeatureList(raw: string | undefined): StarterFeature[] {
   return selected;
 }
 
-function uniqueFeatures(features: StarterFeature[]): StarterFeature[] {
-  return [...new Set(features)];
-}
-
-function defaultFeaturesForTemplate(template: StarterTemplate): StarterFeature[] {
-  if (template === "minimal") {
-    return [];
-  }
-  if (template === "full") {
-    return ["seo", "i18n", "media", "pwa", "tailwind", "package-compatibility", "server-api", "tests"];
-  }
-  if (template === "i18n") {
-    return ["i18n"];
-  }
-  if (template === "pwa") {
-    return ["pwa"];
-  }
-  if (template === "media") {
-    return ["media"];
-  }
-  if (template === "package-compatibility") {
-    return ["package-compatibility"];
-  }
-  if (template === "dashboard") {
-    return ["seo", "tailwind", "server-api"];
-  }
-  return ["seo"];
-}
-
 async function readStarterTemplate(options: CliOptions, prompts: Interface): Promise<StarterTemplate> {
   if (options.template) {
     return options.template;
@@ -302,13 +245,21 @@ async function readStarterTemplate(options: CliOptions, prompts: Interface): Pro
   return readTemplate(answer);
 }
 
-async function readStarterFeatures(options: CliOptions, prompts: Interface, template: StarterTemplate): Promise<StarterFeature[]> {
+/**
+ * The features the user asked for, or `null` when nobody was asked and nothing was passed: the template's own defaults
+ * are then the whole answer.
+ */
+async function readStarterFeatures(
+  options: CliOptions,
+  prompts: Interface,
+  template: StarterTemplate,
+): Promise<StarterFeatureAnswers | null> {
   if (Array.isArray(options.features)) {
-    return options.features;
+    return { source: "flags", features: options.features };
   }
 
   if (options.yes || !canPrompt()) {
-    return [];
+    return null;
   }
 
   const selected: StarterFeature[] = [];
@@ -347,7 +298,7 @@ async function readStarterFeatures(options: CliOptions, prompts: Interface, temp
     }
   }
 
-  return selected;
+  return { source: "prompts", features: selected };
 }
 
 async function readHreflangSupport(
@@ -693,6 +644,9 @@ async function ensureStarterProjectStructure(
   template: StarterTemplate,
 ): Promise<void> {
   const selected = new Set(features);
+  const shouldIncludeTests = selected.has("tests") || template === "default" || template === "full";
+  const shouldIncludeServerApi = selected.has("server-api") || template === "default" || template === "full";
+  const shouldIncludePackageExamples = selected.has("package-compatibility") || template === "package-compatibility" || template === "full";
 
   if (template === "minimal") {
     const minimalDirs = [
@@ -716,12 +670,15 @@ async function ensureStarterProjectStructure(
 </svg>
 `,
     );
+    // A feature asked for with `--features` is written for every template, the minimal one included. It used to be
+    // dropped here without a word: the next-steps summary named it and the project did not have it.
+    await ensureSelectedFeatureFiles(root, selected, {
+      tests: shouldIncludeTests,
+      serverApi: shouldIncludeServerApi,
+      packageExamples: shouldIncludePackageExamples,
+    });
     return;
   }
-
-  const shouldIncludeTests = selected.has("tests") || template === "default" || template === "full";
-  const shouldIncludeServerApi = selected.has("server-api") || template === "default" || template === "full";
-  const shouldIncludePackageExamples = selected.has("package-compatibility") || template === "package-compatibility" || template === "full";
 
   const requiredDirs = [
     "pages",
@@ -829,21 +786,30 @@ nav {
 `,
   );
   await ensureFile(
-    path.join(root, "plugins", "example.ts"),
+    // Server-only, because a plugin that is not `.server.ts` counts as client work on every page: the resume bootstrap
+    // cannot run a plugin, so one plugin sends the whole app down the eager path. This example does nothing in the
+    // browser, so it says so in its name and a fresh app stays resume-first.
+    path.join(root, "plugins", "example.server.ts"),
     `export default defineResuxPlugin((app) => {
-  app.provide("examplePlugin", "plugins/example.ts loaded");
+  app.provide("examplePlugin", "plugins/example.server.ts loaded");
 });
 `,
   );
-  await ensureFile(
-    path.join(root, "plugins", "client-only.client.ts"),
-    `export default defineResuxPlugin(() => {
+  // Only the full template ships a client plugin. A client plugin imports the client runtime, so a page that has one
+  // loads the runtime module on page load instead of resuming from the inlined bootstrap: the default app answered
+  // every page with a 58 KB gzip runtime module before any interaction, which is the opposite of what the README
+  // promises. The example is worth keeping, so it moves to the template that is meant to show everything.
+  if (template === "full") {
+    await ensureFile(
+      path.join(root, "plugins", "client-only.client.ts"),
+      `export default defineResuxPlugin(() => {
   if (typeof window !== "undefined") {
     console.debug("[resux] client-only plugin ready");
   }
 });
 `,
-  );
+    );
+  }
   await ensureFile(
     path.join(root, "plugins", "server-only.server.ts"),
     `export default defineResuxPlugin(() => {
@@ -887,7 +853,23 @@ export default defineEventHandler((event) => {
 `,
   );
 
-  if (shouldIncludeServerApi) {
+  await ensureSelectedFeatureFiles(root, selected, {
+    tests: shouldIncludeTests,
+    serverApi: shouldIncludeServerApi,
+    packageExamples: shouldIncludePackageExamples,
+  });
+}
+
+/**
+ * The files a feature adds that are not part of any template's own layout: the server examples, the starter test and
+ * the Tailwind setup. Every template goes through here, so `--features` means the same thing on all eight of them.
+ */
+async function ensureSelectedFeatureFiles(
+  root: string,
+  selected: Set<StarterFeature>,
+  flags: { tests: boolean; serverApi: boolean; packageExamples: boolean },
+): Promise<void> {
+  if (flags.serverApi) {
     await ensureFile(
       path.join(root, "server", "api", "hello.get.ts"),
       `import { defineEventHandler } from "h3";
@@ -914,7 +896,7 @@ export default defineNitroPlugin(() => {
     );
   }
 
-  if (shouldIncludeTests) {
+  if (flags.tests) {
     await ensureFile(
       path.join(root, "tests", "basic.test.ts"),
       `import { describe, expect, it } from "vitest";
@@ -967,7 +949,7 @@ export default {
     );
   }
 
-  if (shouldIncludePackageExamples) {
+  if (flags.packageExamples) {
     await ensurePackageCompatibilityPages(root);
   }
 }
@@ -1448,7 +1430,7 @@ function printNextSteps(options: {
   root: string;
   packageManager: PackageManager;
   installed: boolean;
-  features: StarterFeature[];
+  selection: StarterFeatureSelection;
   template: StarterTemplate;
 }): void {
   const relative = path.relative(process.cwd(), options.root) || ".";
@@ -1467,8 +1449,17 @@ function printNextSteps(options: {
   }
 
   console.log(`  ${runCommand(options.packageManager, "dev")}`);
-  if (options.features.length > 0) {
-    console.log(`\nSelected optional features: ${options.features.join(", ")}`);
+  // The summary names where each feature came from. It used to print one "Selected optional features" line for the
+  // merged set, so a project that passed `--features i18n` was told it had selected the SEO the template ships.
+  const { features, templateDefaults, added, source } = options.selection;
+  if (features.length > 0) {
+    console.log(`\nOptional features: ${features.join(", ")}`);
+    if (source === "flags" && templateDefaults.length > 0) {
+      console.log(`  included by the ${options.template} template: ${templateDefaults.join(", ")}`);
+    }
+    if (source === "flags" && added.length > 0) {
+      console.log(`  added with --features: ${added.join(", ")}`);
+    }
   }
 }
 

@@ -505,3 +505,91 @@ jobs:
             --dist-tag "$DIST_TAG" \
             --attempts 40 \
             --delay-ms 30000
+
+  # The `next` dist-tag never moves on its own: the publish job picks its tag from the version string (`next` only for a
+  # prerelease), so a stable release leaves `next` where it was. npm allows dist-tag management over the same OIDC
+  # trusted publishing the release uses, so this job needs no token - only the trusted publisher for this workflow file
+  # to have "Allow npm dist-tag" enabled in the package settings on npmjs.com. With that off, the job fails on the first
+  # `npm dist-tag add` and changes nothing.
+  dist-tag-next:
+    name: Point the next dist-tag at this version
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Checkout the dispatched ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node for npm Trusted Publishing
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24.21.0
+          registry-url: "https://registry.npmjs.org/"
+          package-manager-cache: false
+
+      # npm manages dist-tags over OIDC from 11.21.0, and the trusted publishing handshake needs Node 22.14 or later.
+      # Both are checked rather than assumed, because an older npm fails with an authentication error that reads like a
+      # missing permission.
+      - name: Require npm with dist-tag support over OIDC
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm --version
+          node <<'NODE'
+          const { execFileSync } = require('node:child_process');
+          const npmVersion = execFileSync('npm', ['--version'], { encoding: 'utf8' }).trim();
+          const [major, minor, patch] = npmVersion.split('.').map(Number);
+          const tooOld = !Number.isInteger(major) || major < 11
+            || (major === 11 && minor < 21)
+            || (major === 11 && minor === 21 && patch < 0);
+          if (tooOld) {
+            throw new Error(`npm ${npmVersion} is too old to manage dist-tags over OIDC; require >=11.21.0`);
+          }
+          const [nodeMajor, nodeMinor] = process.versions.node.split('.').map(Number);
+          if (nodeMajor < 22 || (nodeMajor === 22 && nodeMinor < 14)) {
+            throw new Error(`Node ${process.versions.node} is too old for trusted publishing; require >=22.14.0`);
+          }
+          NODE
+
+      # latest is recorded before and compared after, rather than assumed to equal this version: the job must be able to
+      # run against a version that is not the current latest, and it must never move latest in any case.
+      - name: Move next, leaving latest alone
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          CREATE_VERSION="$(node -p "require('./packages/create-resuxjs/package.json').version")"
+          test "$CREATE_VERSION" = "$VERSION" || { echo "package.json is $VERSION but create-resuxjs is $CREATE_VERSION"; exit 1; }
+          echo "moving next to $VERSION for resuxjs and create-resuxjs"
+
+          LATEST_BEFORE_FRAMEWORK="$(npm view resuxjs dist-tags.latest)"
+          LATEST_BEFORE_CREATE="$(npm view create-resuxjs dist-tags.latest)"
+          echo "latest before: resuxjs=$LATEST_BEFORE_FRAMEWORK create-resuxjs=$LATEST_BEFORE_CREATE"
+
+          echo "--- dist-tags before"
+          npm dist-tag ls resuxjs
+          npm dist-tag ls create-resuxjs
+
+          npm dist-tag add "resuxjs@${VERSION}" next
+          npm dist-tag add "create-resuxjs@${VERSION}" next
+
+          echo "--- dist-tags after"
+          npm dist-tag ls resuxjs
+          npm dist-tag ls create-resuxjs
+
+          LATEST_AFTER_FRAMEWORK="$(npm view resuxjs dist-tags.latest)"
+          LATEST_AFTER_CREATE="$(npm view create-resuxjs dist-tags.latest)"
+          test "$LATEST_AFTER_FRAMEWORK" = "$LATEST_BEFORE_FRAMEWORK" || { echo "latest for resuxjs moved from $LATEST_BEFORE_FRAMEWORK to $LATEST_AFTER_FRAMEWORK"; exit 1; }
+          test "$LATEST_AFTER_CREATE" = "$LATEST_BEFORE_CREATE" || { echo "latest for create-resuxjs moved from $LATEST_BEFORE_CREATE to $LATEST_AFTER_CREATE"; exit 1; }
+
+          NEXT_FRAMEWORK="$(npm view resuxjs dist-tags.next)"
+          NEXT_CREATE="$(npm view create-resuxjs dist-tags.next)"
+          test "$NEXT_FRAMEWORK" = "$VERSION" || { echo "next for resuxjs is $NEXT_FRAMEWORK, expected $VERSION"; exit 1; }
+          test "$NEXT_CREATE" = "$VERSION" || { echo "next for create-resuxjs is $NEXT_CREATE, expected $VERSION"; exit 1; }
+          echo "next is $VERSION for both packages; latest is unchanged"

@@ -130,8 +130,19 @@ describe("a root-relative specifier", () => {
   // POSIX too if the code ever hands a rooted specifier to path.resolve, because resolve discards the root and answers
   // with the specifier alone, while join answers with the path inside the project.
   it("is joined to the project root, never resolved against the drive", () => {
-    expect(rootRelativeSpecifierPath("/tmp/app", "/handlers/m0.mjs")).toBe(path.join("/tmp/app", "handlers", "m0.mjs"));
-    expect(rootRelativeSpecifierPath("/tmp/app", "/")).toBe(path.join("/tmp/app"));
+    // What this pins: a rooted specifier is joined to the root, not resolved away from it. A resolve would answer
+    // "/handlers/m0.mjs" on POSIX and "C:\\handlers\\m0.mjs" on Windows, and both are rejected by the joined expectation
+    // below. The root is built with the platform's own helpers and never written as a POSIX literal: a literal like
+    // "/tmp/app" comes back drive-qualified on Windows, and the case then fails over the spelling of the test's own
+    // fixture instead of over the rule. Do not replace appRoot with a hardcoded path.
+    const appRoot = path.join(os.tmpdir(), "resux-guard-rule-app");
+    expect(rootRelativeSpecifierPath(appRoot, "/handlers/m0.mjs")).toBe(path.join(appRoot, "handlers", "m0.mjs"));
+    expect(rootRelativeSpecifierPath(appRoot, "/")).toBe(path.join(appRoot));
+    if (process.platform === "win32") {
+      // A backslash is a separator only on Windows; on POSIX it is a character in a file name, so the case is asserted
+      // where it means what it says.
+      expect(rootRelativeSpecifierPath(appRoot, "\\handlers\\m0.mjs")).toBe(path.join(appRoot, "handlers", "m0.mjs"));
+    }
   });
 
   it("resolves inside the project root rather than at the drive root", async () => {

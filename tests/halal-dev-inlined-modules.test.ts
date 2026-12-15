@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createDevVitePlugins } from "../src/cli.js";
-import { createDevHalalInlinedModuleGuard } from "../src/compiler/halalInlinedModuleGuard.js";
+import { createDevHalalInlinedModuleGuard, halalInlinedModuleGuard } from "../src/compiler/halalInlinedModuleGuard.js";
 
 // `resux dev` compiles the client modules with a vite dev server instead of the production bundler, so the guard that
 // stops the build on an unreadable module has to sit in that config as well. Otherwise the dev report says allowed for
@@ -98,5 +98,29 @@ describe("a module the content scan never reads, served by the dev server", () =
 
     // Read by the scan, so the dev server serves it: the two paths agree.
     expect(await devRequest(root, "/handlers/m0.mjs")).toBe("");
+  }, 180000);
+});
+
+describe("a root-relative specifier", () => {
+  it("resolves inside the project root rather than at the drive root", async () => {
+    // The compiler writes "/handlers/m0.mjs" for the client modules it emits. That is a URL path into the project, not
+    // a path on a drive, and on Windows path.resolve reads the leading separator as absolute on the current drive: the
+    // file lands outside the root and the guard refuses the build's own output. Resolved against the project root it is
+    // inside, on both platforms, which is what this pins.
+    const root = await project("root-relative");
+    await write(root, ".gitignore", "handlers\n");
+    await write(root, "handlers/m0.mjs", "export const text = 'x';\n");
+
+    const violations: string[] = [];
+    const plugin = halalInlinedModuleGuard(root, path.join(root, ".resux"), violations) as {
+      resolveId: (this: unknown, source: string, importer: string) => Promise<unknown>;
+    };
+    // A bundler that hands the specifier back unresolved, which is the shape that broke: the guard has to place it.
+    const context = { resolve: async () => ({ id: "/handlers/m0.mjs" }) };
+    await plugin.resolveId.call(context, "/handlers/m0.mjs", path.join(root, ".resux", "vite-client", "index.html"));
+
+    expect(violations).toHaveLength(1);
+    expect(violations[0]).toContain("handlers/m0.mjs");
+    expect(violations[0]).not.toContain("resolves outside the project root");
   }, 180000);
 });

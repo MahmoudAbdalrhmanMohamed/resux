@@ -18,6 +18,17 @@ function isPathSpecifier(source: string): boolean {
     || source.startsWith("file://") || path.isAbsolute(source);
 }
 
+/**
+ * True when the specifier is a root-relative URL path: one leading separator, and neither a file URL nor a
+ * protocol-relative `//host` reference. The compiler writes these for the client modules it emits, and they name a file
+ * inside the project rather than a path on a drive.
+ */
+function isRootRelativeSpecifier(source: string): boolean {
+  return (source.startsWith("/") || source.startsWith("\\"))
+    && !source.startsWith("//")
+    && !source.startsWith("\\\\");
+}
+
 /** True when a path sits inside some `node_modules` directory, inside the project or anywhere else. */
 function isInsideNodeModules(value: string): boolean {
   return normalizePath(value).includes("/node_modules/");
@@ -139,11 +150,24 @@ export function halalInlinedModuleGuard(
         }
         return null;
       }
-      const resolved = await this.resolve(source, importer, { skipSelf: true });
-      if (!resolved) {
-        return null;
+      // A root-relative specifier is a URL path, not a filesystem path. On Windows path.resolve treats a leading
+      // separator as absolute on the current drive, so the file the compiler wrote inside the project lands outside it
+      // and the guard refuses the build's own output. Resolve it against the project root first, then canonicalise it
+      // like any other id; the bundler still answers for a root-relative path that names nothing in the project.
+      let id: string | null = null;
+      if (isRootRelativeSpecifier(source)) {
+        const candidate = canonicalPath(path.join(projectRoot, source));
+        if (existsOnDisk(candidate)) {
+          id = candidate;
+        }
       }
-      const id = resolved.id.split("?")[0];
+      if (!id) {
+        const resolved = await this.resolve(source, importer, { skipSelf: true });
+        if (!resolved) {
+          return null;
+        }
+        id = resolved.id.split("?")[0];
+      }
       if (!path.isAbsolute(id) || !INLINED_MODULE_EXTENSIONS.has(path.extname(id).toLowerCase())) {
         return null;
       }

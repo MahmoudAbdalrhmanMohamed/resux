@@ -14,6 +14,10 @@ import type { HalalCheckResult } from "../src/halal-core/status.js";
 // The folder in this fixture is both gitignored and unreadable, which is the case a stranger met: nothing throws,
 // nothing is scanned, and nothing says so.
 
+// A mode bit is not a permission model on Windows, so a fixture that denies reads by chmod denies nothing there. The
+// cases that need the denial are posixOnly; the skip list itself is decided by rule, so it reads the same on win32.
+const posixOnly = it.skipIf(process.platform === "win32");
+
 const roots: string[] = [];
 
 afterEach(async () => {
@@ -36,9 +40,12 @@ async function project(): Promise<string> {
   await write(root, "resux.config.ts", "export default defineResuxConfig({})\n");
   await write(root, "pages/index.vue", "<template><main>Home</main></template>\n");
   await write(root, ".gitignore", "private-cache\nnotes\n");
-  // Gitignored and unreadable: the scan never opens it, so nothing throws and nothing is reported.
+  // Gitignored and unreadable: the scan never opens it, so nothing throws and nothing is reported. On win32 the chmod
+  // grants nothing away, and the folder is skipped for being gitignored, which is the same entry in the same list.
   await write(root, "private-cache/ledger.md", "casino roulette blackjack\n");
-  await chmod(path.join(root, "private-cache"), 0o000);
+  if (process.platform !== "win32") {
+    await chmod(path.join(root, "private-cache"), 0o000);
+  }
   // Gitignored and readable, which is the ordinary case.
   await write(root, "notes/todo.md", "buy milk\n");
   // The two folders every project has and no report ever named.
@@ -79,7 +86,7 @@ describe("paths the content scan skips", () => {
     expect(markdown).toContain("node_modules (node_modules)");
   }, 60000);
 
-  it("does not turn an unreadable folder that is not ignored into a skip", async () => {
+  posixOnly("does not turn an unreadable folder that is not ignored into a skip", async () => {
     const root = await project();
     await write(root, "readable/.keep", "");
     await mkdir(path.join(root, "unreadable"), { recursive: true });

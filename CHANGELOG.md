@@ -4,6 +4,12 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [Unreleased]
+
+### Changed
+
+- build: the Nitro a build runs is resolved once, before either build path, and its major version is checked against the framework's own. On a project that has its own `nitropack`, the build now runs that copy - the one that loads the app's Nitro config - instead of the framework's, which is the two-install boundary that failed as `Cannot resolve "<framework>/node_modules/nitropack/dist/runtime//meta" from "<app>/node_modules/nitropack/dist/core/index.mjs" and externals are not allowed!`. The check runs on every build, including the ones that register no module route and keep the Nitro CLI spawn, so a hoisted or plugin-provided Nitro on a different major is refused there too, with both versions named. A manifest with no readable version is named in a warning instead of being refused, and a manifest that exports no ESM entry for `.` is reported instead of being replaced by the framework's copy in silence. (#759)
+
 ## [1.13.0] - 2026-12-15
 
 ### Fixed

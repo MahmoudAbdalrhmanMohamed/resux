@@ -2,7 +2,7 @@ import { robotsBypassAgents } from "./geo/crawlers.js";
 import { contentTypeFromImageBytes } from "./media/imageContentType.js";
 import { formatAiDeliveryReport, scanAiDelivery } from "./geo/delivery.js";
 import { spawn, type ChildProcess } from "node:child_process";
-import { readdirSync, realpathSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import {
   createServer as createHttpServer,
   type IncomingMessage,
@@ -32,7 +32,7 @@ import { createResux } from "./core/resux.js";
 import { isOneEditApart, normalizeResuxGeneratedPath, resolveResuxConfig } from "./core/config.js";
 import { runCreateResux } from "./create.js";
 import { createServerHandlerErrorResponse, resolveErrorStatusCode, resolveErrorStatusMessage } from "./server-handler-error.js";
-import { upgradeLegacyNitroHandler, assertUniqueModuleHandlers, withModuleHandlers, withResuxGeneratedPlugins, type NitroHandlerContribution } from "./nitro-handler-upgrade.js";
+import { upgradeLegacyNitroHandler, assertUniqueModuleHandlers, withResuxGeneratedPlugins, type NitroHandlerContribution } from "./nitro-handler-upgrade.js";
 import { withResuxRouteOwnership } from "./nitro-route-ownership.js";
 import {
   applyDeploymentPostBuild,
@@ -2400,17 +2400,17 @@ function withResuxGeneratedPublicAssets(source: string): string {
 // Modules register Nitro routes through the `nitro:handlers` hook. The entries are written into nitro.config.ts before
 // the Nitro CLI runs, because that file is the only place Nitro reads route handlers from. Handler paths inside the app
 // root become relative so the config stays portable.
-async function applyModuleHandlers(appRoot: string, buildOptions: BuildOptions): Promise<void> {
+// Modules register Nitro routes through the `nitro:handlers` hook. The entries are handed to Nitro as an inline config
+// rather than written into the app's nitro.config.ts: a build that edits a file the project owns and commits leaves the
+// tree dirty, which fails any CI step that checks for a clean tree after a build, and a generated block in a tracked
+// file is a change the author has to review and keep. Handler paths inside the app root become relative so the entries
+// read the same way the config would.
+async function collectModuleHandlers(appRoot: string, buildOptions: BuildOptions): Promise<NitroHandlerContribution[]> {
   const handlers: NitroHandlerContribution[] = [];
   await buildOptions.hooks?.callHook("nitro:handlers", { handlers });
-  const configFile = path.join(appRoot, "nitro.config.ts");
-  if (!(await exists(configFile))) {
-    if (handlers.length === 0) {
-      return;
-    }
-    throw new Error("nitro.config.ts is missing, so module Nitro handlers cannot be registered.");
+  if (handlers.length === 0) {
+    return [];
   }
-  const source = await readFile(configFile, "utf8");
   const entries = handlers.map((entry) => {
     const relative = path.relative(appRoot, entry.handler);
     const inside = !relative.startsWith("..") && !path.isAbsolute(relative);
@@ -2420,21 +2420,193 @@ async function applyModuleHandlers(appRoot: string, buildOptions: BuildOptions):
     };
   });
   assertUniqueModuleHandlers(entries);
-  const updated = withModuleHandlers(source, entries);
-  if (entries.length > 0 && !updated.includes("resux:module-handlers:start")) {
-    // The config has no line-start `handlers: [` array to put the block in. Say so instead of reporting a route that
-    // was never registered.
-    throw new Error(
-      `nitro.config.ts has no multi-line "handlers: [" array, so the module route(s) ${entries.map((entry) => entry.route).join(", ")} `
-      + "could not be registered. Put `handlers: [` on its own line in nitro.config.ts and rebuild.",
-    );
+  console.log(`Registered ${entries.length} module Nitro handler(s): ${entries.map((entry) => entry.route).join(", ")}`);
+  return entries;
+}
+
+/**
+ * The slice of Nitro's programmatic API this build uses. Written out here rather than imported: Nitro's own types bring
+ * its global `$fetch` declaration into this program, which collides with the framework's, and the build only needs
+ * these five calls.
+ */
+interface NitroInstance {
+  close(): Promise<void>;
+  options?: { handlers?: Array<{ route?: string }> };
+}
+
+interface NitroProgrammaticApi {
+  createNitro(config: Record<string, unknown>, options?: Record<string, unknown>): Promise<NitroInstance>;
+  prepare(nitro: unknown): Promise<void>;
+  copyPublicAssets(nitro: unknown): Promise<void>;
+  prerender(nitro: unknown): Promise<void>;
+  build(nitro: unknown): Promise<void>;
+}
+
+/**
+ * The Nitro install this build runs in-process: the project's own, found from the app root, and the framework's when the
+ * project cannot see one. A project that installs the framework gets its dependencies beside it, so the app root is the
+ * install that owns the app's config. A strict installer need not expose it there at all - pnpm's store keeps the
+ * framework's dependencies out of the app root - and then the framework's own resolution is the only one there is.
+ */
+interface ResolvedNitro {
+  /** Filesystem path of the package's programmatic entry. */
+  entry: string;
+  /** Filesystem path of the package's own package.json. */
+  packageJson: string;
+  version: string;
+}
+
+/**
+ * Reads the ESM entry out of a Nitro package's own exports. nitropack is ESM-only: its package.json exports "." as
+ * `{ types, import }`, with no `require` and no default, so a CommonJS resolve of "nitropack" throws
+ * ERR_PACKAGE_PATH_NOT_EXPORTED. The entry is taken from the manifest instead, and stays a filesystem path because the
+ * import at the call site wraps it in a file URL.
+ */
+function nitroFromPackageJson(packageJsonPath: string): ResolvedNitro {
+  const manifest = JSON.parse(readFileSync(packageJsonPath, "utf8")) as {
+    version?: string;
+    exports?: unknown;
+  };
+  const dot = typeof manifest.exports === "object" && manifest.exports !== null
+    ? (manifest.exports as Record<string, unknown>)["."]
+    : undefined;
+  const importPath = typeof dot === "string"
+    ? dot
+    : typeof dot === "object" && dot !== null && typeof (dot as Record<string, unknown>).import === "string"
+      ? String((dot as Record<string, unknown>).import)
+      : null;
+  if (!importPath) {
+    throw new Error(`${packageJsonPath} exports no ESM entry for ".", so this build cannot load Nitro from it.`);
   }
-  if (updated === source) {
+  return {
+    entry: path.resolve(path.dirname(packageJsonPath), importPath),
+    packageJson: packageJsonPath,
+    version: String(manifest.version ?? ""),
+  };
+}
+
+/**
+ * The Nitro this build runs, resolved once so the CLI spawn and the in-process build cannot disagree.
+ *
+ * The project's own install comes first: it is the install that owns the app's Nitro config, and running the
+ * framework's copy against it is the two-install boundary that fails as `Cannot resolve
+ * "<framework>/node_modules/nitropack/dist/runtime//meta" from "<app>/node_modules/nitropack/dist/core/index.mjs"`.
+ * The framework's own install is the fallback for a strict installer, where the framework's dependencies are not
+ * reachable from the app root at all - pnpm's store keeps them out - and then there is no other copy to use.
+ */
+function isResolutionFailure(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return code === "MODULE_NOT_FOUND"
+    || code === "ERR_MODULE_NOT_FOUND"
+    || code === "ERR_PACKAGE_PATH_NOT_EXPORTED"
+    || code === "ERR_PACKAGE_IMPORT_NOT_DEFINED";
+}
+
+function resolveNitro(appRoot: string): ResolvedNitro {
+  let appManifest: string;
+  try {
+    appManifest = createRequire(path.join(appRoot, "package.json")).resolve("nitropack/package.json");
+  } catch (error) {
+    // Only "the app has no Nitro this way" falls back. A package that resolves but cannot be read or exported from is
+    // the app's own install being wrong, and it says so rather than being replaced by the framework's copy in silence.
+    if (!isResolutionFailure(error)) {
+      throw error;
+    }
+    const entry = fileURLToPath(import.meta.resolve("nitropack"));
+    return { ...nitroFromPackageJson(require.resolve("nitropack/package.json")), entry };
+  }
+  return nitroFromPackageJson(appManifest);
+}
+
+/**
+ * A duplicate install at the app root is only ever right when it is the same major as the framework's: a hoisted
+ * plugin dependency that brings its own Nitro must not silently become the Nitro this build runs.
+ */
+function assertSupportedNitro(resolved: ResolvedNitro): void {
+  const frameworkVersion = String(
+    (JSON.parse(readFileSync(require.resolve("nitropack/package.json"), "utf8")) as { version?: string }).version ?? "",
+  );
+  const major = (value: string): string => value.split(".")[0] ?? "";
+  if (major(resolved.version) === "") {
+    // A manifest without a readable version is not evidence of a wrong Nitro, so it is named rather than refused.
+    console.warn(
+      `[resux] The Nitro at ${resolved.packageJson} carries no readable version, so this build cannot check it against `
+      + `the framework's Nitro ${frameworkVersion}.`,
+    );
     return;
   }
-  await writeFile(configFile, updated, "utf8");
-  if (entries.length > 0) {
-    console.log(`Registered ${entries.length} module Nitro handler(s): ${entries.map((entry) => entry.route).join(", ")}`);
+  if (major(resolved.version) === major(frameworkVersion)) {
+    return;
+  }
+  throw new Error(
+    `This build resolved Nitro ${resolved.version} from ${resolved.packageJson}, but the framework runs Nitro `
+    + `${frameworkVersion}. A hoisted or plugin-provided Nitro must not replace the app's: remove the duplicate install, `
+    + `or install Nitro ${major(frameworkVersion)}.x at the app root.`,
+  );
+}
+
+/**
+ * Builds Nitro in this process with the module handlers in the config, the way the Nitro CLI's own `build` command does
+ * it (prepare, public assets, prerender, build, close), so the only difference from the CLI path is the inline config.
+ * Used only when a module contributes a handler; a build with none keeps the CLI spawn it has always had.
+ */
+async function buildNitroWithModuleHandlers(
+  appRoot: string,
+  handlers: NitroHandlerContribution[],
+  env: NodeJS.ProcessEnv,
+  nitroEntry: string,
+): Promise<void> {
+  // Imported by path, from the resolution runNitroBuild already made, so this build and the CLI spawn cannot pick
+  // different installs of the same package.
+  const nitro = (await import(pathToFileURL(nitroEntry).href)) as NitroProgrammaticApi;
+  // The CLI path hands the preset to the child through its environment; in this process it has to be this process's.
+  const previousPreset = process.env.NITRO_PRESET;
+  const previousCompat = process.env.NITRO_COMPATIBILITY_DATE;
+  if (env.NITRO_PRESET) {
+    process.env.NITRO_PRESET = env.NITRO_PRESET;
+  }
+  if (env.NITRO_COMPATIBILITY_DATE) {
+    process.env.NITRO_COMPATIBILITY_DATE = env.NITRO_COMPATIBILITY_DATE;
+  }
+  let instance: NitroInstance | undefined;
+  try {
+    instance = await nitro.createNitro({
+      rootDir: appRoot,
+      dev: false,
+      handlers,
+    });
+    // A config an earlier build wrote into still carries its own resux:module-handlers block, and the merged list would
+    // then register every module route twice. Ours wins, once, and the leftover block is named rather than edited: the
+    // project owns that file.
+    const merged = instance.options?.handlers;
+    if (Array.isArray(merged)) {
+      const ours = new Set(handlers.map((entry) => entry.route));
+      instance.options!.handlers = [...handlers, ...merged.filter((entry) => !ours.has(entry.route ?? ""))];
+    }
+    const configFile = path.join(appRoot, "nitro.config.ts");
+    const configSource = await readFile(configFile, "utf8").catch(() => "");
+    if (configSource.includes("resux:module-handlers:start")) {
+      console.warn(
+        "[resux] nitro.config.ts still carries a resux:module-handlers block from an earlier build. Module routes are "
+        + "registered by the build itself now, so that block can be deleted; it is ignored for this build.",
+      );
+    }
+    await nitro.prepare(instance);
+    await nitro.copyPublicAssets(instance);
+    await nitro.prerender(instance);
+    await nitro.build(instance);
+  } finally {
+    await instance?.close().catch(() => {});
+    if (previousPreset === undefined) {
+      delete process.env.NITRO_PRESET;
+    } else {
+      process.env.NITRO_PRESET = previousPreset;
+    }
+    if (previousCompat === undefined) {
+      delete process.env.NITRO_COMPATIBILITY_DATE;
+    } else {
+      process.env.NITRO_COMPATIBILITY_DATE = previousCompat;
+    }
   }
 }
 
@@ -2531,10 +2703,12 @@ async function runNitroBuild(
   buildOptions: BuildOptions,
 ): Promise<void> {
   await buildOptions.hooks?.callHook("nitro:init", { appRoot });
-  await applyModuleHandlers(appRoot, buildOptions);
-  const nitroPackageJson = require.resolve("nitropack/package.json");
+  const moduleHandlers = await collectModuleHandlers(appRoot, buildOptions);
+  // One resolution for both paths: a build with a module handler and a build without must run the same Nitro.
+  const resolvedNitro = resolveNitro(appRoot);
+  assertSupportedNitro(resolvedNitro);
   const nitroCli = path.join(
-    path.dirname(nitroPackageJson),
+    path.dirname(resolvedNitro.packageJson),
     "dist",
     "cli",
     "index.mjs",
@@ -2560,22 +2734,33 @@ async function runNitroBuild(
     preset: deployment.nitroPreset ?? undefined,
   });
 
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn(process.execPath, [nitroCli, "build"], {
-      cwd: appRoot,
-      stdio: "inherit",
-      env: nitroEnv,
+  if (moduleHandlers.length > 0) {
+    // A module contributed a route, so the config Nitro reads has to carry it. It is handed over inline instead of
+    // written into the app's nitro.config.ts, and the build runs in this process exactly as the CLI's own build command
+    // would: prepare, public assets, prerender, build, close.
+    try {
+      await buildNitroWithModuleHandlers(appRoot, moduleHandlers, nitroEnv, resolvedNitro.entry);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(`Nitro build failed: ${detail}`, { cause: error });
+    }
+  } else {
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(process.execPath, [nitroCli, "build"], {
+        cwd: appRoot,
+        stdio: "inherit",
+        env: nitroEnv,
+      });
+      child.on("error", reject);
+      child.on("exit", (code, signal) => {
+        if (code === 0) {
+          resolve();
+        } else {
+          reject(new Error(describeNitroBuildExit(code, signal)));
+        }
+      });
     });
-
-    child.on("error", reject);
-    child.on("exit", (code, signal) => {
-      if (code === 0) {
-        resolve();
-      } else {
-        reject(new Error(describeNitroBuildExit(code, signal)));
-      }
-    });
-  });
+  }
 
   await applyDeploymentPostBuild({
     appRoot,

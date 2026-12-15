@@ -137,9 +137,30 @@ button {
     }
 
     printNextSteps({ root, packageManager, installed: install, selection: featureSelection, template });
+  } catch (error) {
+    if (!isPromptAbort(error)) {
+      throw error;
+    }
+    // Ctrl+D at any prompt, or the terminal going away underneath it, rejects the pending question with an AbortError.
+    // Nobody caught it, so the wizard ended in a Node stack trace over the prompt the user was reading. Changing your
+    // mind is a decision, not a fault: one line, and a code that says nothing was created.
+    console.log("\nCancelled.");
+    process.exitCode = 1;
   } finally {
     prompts.close();
   }
+}
+
+/**
+ * A prompt the user cancelled. Node's readline rejects the pending `question()` with an `AbortError` whose code is
+ * `ABORT_ERR`; the name is checked as well because the code has moved between Node versions.
+ */
+function isPromptAbort(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) {
+    return false;
+  }
+  const candidate = error as { name?: unknown; code?: unknown };
+  return candidate.name === "AbortError" || candidate.code === "ABORT_ERR";
 }
 
 function parseArgs(args: string[]): CliOptions {

@@ -44,6 +44,36 @@ export function halalInlinedModuleGuard(
   const projectRoot = realpathSync(root);
   const realOutDir = realpathSync(outDir);
   const gitignored = getGitignoredPaths(projectRoot);
+  // Every module this build has resolved from a package. A package's own relative imports are the package, and the
+  // dependency scan judges a package as a whole, so nothing inside one is this guard's finding. The set is needed
+  // because a linked package's real path is outside node_modules: `npm link`, pnpm and a packed tarball all put the
+  // framework itself there, and its `dist/fonts/index.js` imports `../core/text.js` like any package does.
+  const dependencyModules = new Set<string>();
+  const rememberDependency = (value: string): void => {
+    const id = value.split("?")[0];
+    if (!id) {
+      return;
+    }
+    dependencyModules.add(id);
+    try {
+      dependencyModules.add(realpathSync(id));
+    } catch {
+      // An id that cannot be realpathed is still recorded as the bundler spelled it.
+    }
+  };
+  const isDependencyModule = (value: string): boolean => {
+    if (!value) {
+      return false;
+    }
+    if (dependencyModules.has(value) || isInsideNodeModules(value)) {
+      return true;
+    }
+    try {
+      return isInsideNodeModules(realpathSync(value));
+    } catch {
+      return false;
+    }
+  };
   return {
     name: "resux:halal-inlined-module",
     enforce: "pre" as const,
@@ -55,10 +85,20 @@ export function halalInlinedModuleGuard(
       if (!importer || !source || source.startsWith("\0")) {
         return null;
       }
-      // A package name is not this guard's business. Where a package really lives depends on how it was installed: npm
-      // link, a pnpm store, a workspace install and a packed tarball all put the real path outside the app root, and
-      // the framework itself is imported that way by the deployment fixtures. The dependency scan judges packages.
+      // The guard is for the project's own source. An importer that is itself inside a dependency is the dependency
+      // talking, including the relative imports it makes inside itself, so nothing here is this guard's finding.
+      if (isDependencyModule(importer.split("?")[0])) {
+        return null;
+      }
+      // A package name is not this guard's business either. Where a package really lives depends on how it was
+      // installed: npm link, a pnpm store, a workspace install and a packed tarball all put the real path outside the
+      // app root, and the framework itself is imported that way by the deployment fixtures. Resolving it once records
+      // it, so its own internal imports are exempt below.
       if (!isPathSpecifier(source)) {
+        const packageEntry = await this.resolve(source, importer, { skipSelf: true });
+        if (packageEntry) {
+          rememberDependency(packageEntry.id);
+        }
         return null;
       }
       const resolved = await this.resolve(source, importer, { skipSelf: true });
@@ -71,12 +111,14 @@ export function halalInlinedModuleGuard(
       }
       if (isInsideNodeModules(id)) {
         // A dependency is judged by the dependency scan, not by the content scan.
+        rememberDependency(id);
         return null;
       }
       // The same rule after resolution: a relative or absolute specifier that lands in a node_modules directory is a
       // package too, and the link that reached it does not change that.
       try {
         if (isInsideNodeModules(realpathSync(id))) {
+          rememberDependency(id);
           return null;
         }
       } catch {

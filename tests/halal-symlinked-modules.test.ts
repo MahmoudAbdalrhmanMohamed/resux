@@ -121,7 +121,10 @@ describe("a bare package specifier that resolves outside the project", () => {
       type: "module",
       exports: { ".": "./index.js" },
     }));
-    await write(packageDir, "index.js", 'export const label = "Casino roulette blackjack";\n');
+    // The package imports its own file with a relative specifier, which is what a real package does: the framework's
+    // `resuxjs/fonts` entry imports `../core/text.js`, and both files live inside the linked package.
+    await write(packageDir, "index.js", 'export { label } from "./label.js";\n');
+    await write(packageDir, "label.js", 'export const label = "Casino roulette blackjack";\n');
     await mkdir(path.join(root, "node_modules"), { recursive: true });
     await symlink(packageDir, path.join(root, "node_modules", "linked-pkg"), "dir");
     await write(
@@ -150,7 +153,7 @@ describe("a bare package specifier that resolves outside the project", () => {
     expect(await build(root)).toBe("");
   }, 180000);
 
-  it("builds, and the report does not claim the content scan read the package", async () => {
+  it("builds with the package's own relative import, and the report does not claim the scan read the package", async () => {
     const root = await linkedProject("linked-package");
 
     expect(await build(root)).toBe("");

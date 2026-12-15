@@ -13,6 +13,7 @@ const END = "or move the client work into the page that needs it.";
 const files = {
   readme: path.resolve(import.meta.dirname, "../README.md"),
   resumeFirst: path.resolve(import.meta.dirname, "../docs/resume-first.md"),
+  scaffolder: path.resolve(import.meta.dirname, "../packages/create-resuxjs/README.md"),
 };
 
 function claim(markdown: string): string | null {
@@ -40,5 +41,46 @@ describe("the resume-first claim", () => {
     ]);
     expect(claim(resumeFirst)).not.toBeNull();
     expect(claim(resumeFirst)).toBe(claim(readme));
+  });
+});
+
+// `full` is the one starter that is not resume-first: it ships the client-plugin example and its island is immediate,
+// so it fetches the runtime at load. The number in the sentence will drift and is not what this pins; what it pins is
+// that the exception is stated at all, in the same words, where a reader choosing a template looks for it.
+
+const FULL_START = "`full` is the exception to the resume-first startup:";
+const FULL_END = "fetch no JavaScript until the first interaction.";
+
+function fullTemplateClaim(markdown: string): string | null {
+  const start = markdown.indexOf(FULL_START);
+  const end = markdown.indexOf(FULL_END, start);
+  if (start === -1 || end === -1) {
+    return null;
+  }
+  return markdown.slice(start, end + FULL_END.length).replace(/\s+/g, " ").trim();
+}
+
+describe("the full template's startup", () => {
+  it("is stated in the README and on the scaffolder's full row, in the same words", async () => {
+    const [readme, scaffolder] = await Promise.all([
+      readFile(files.readme, "utf8"),
+      readFile(files.scaffolder, "utf8"),
+    ]);
+
+    expect(fullTemplateClaim(readme)).not.toBeNull();
+    expect(fullTemplateClaim(scaffolder)).not.toBeNull();
+    expect(fullTemplateClaim(scaffolder)).toBe(fullTemplateClaim(readme));
+  });
+});
+
+// The README is also the npm package page, where a relative link resolves against the registry's page and goes
+// nowhere. Every link in it is absolute, so the same text works in both places.
+
+describe("the README's links", () => {
+  it("are all absolute", async () => {
+    const readme = await readFile(files.readme, "utf8");
+    const targets = [...readme.matchAll(/\]\(([^)\s]+)\)/g)].map((match) => match[1]);
+    expect(targets.length).toBeGreaterThan(0);
+    expect(targets.filter((target) => !target.startsWith("https://") && !target.startsWith("#"))).toEqual([]);
   });
 });

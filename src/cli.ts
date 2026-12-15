@@ -2443,6 +2443,20 @@ interface NitroProgrammaticApi {
 }
 
 /**
+ * The Nitro install this build runs in-process: the project's own, found from the app root, and the framework's when the
+ * project cannot see one. A project that installs the framework gets its dependencies beside it, so the app root is the
+ * install that owns the app's config. A strict installer need not expose it there at all - pnpm's store keeps the
+ * framework's dependencies out of the app root - and then the framework's own resolution is the only one there is.
+ */
+function resolveNitroEntry(appRoot: string): string {
+  try {
+    return createRequire(path.join(appRoot, "package.json")).resolve("nitropack");
+  } catch {
+    return require.resolve("nitropack");
+  }
+}
+
+/**
  * Builds Nitro in this process with the module handlers in the config, the way the Nitro CLI's own `build` command does
  * it (prepare, public assets, prerender, build, close), so the only difference from the CLI path is the inline config.
  * Used only when a module contributes a handler; a build with none keeps the CLI spawn it has always had.
@@ -2455,9 +2469,7 @@ async function buildNitroWithModuleHandlers(
   // The project's own install, resolved from the app root and imported by path. A bare `import("nitropack")` here
   // resolves the framework's copy, which is a different install in a project that has its own, and a build that loads
   // the framework's Nitro while the app's config loads the app's Nitro fails on the two-install boundary.
-  const appRequire = createRequire(path.join(appRoot, "package.json"));
-  const nitroEntry = appRequire.resolve("nitropack");
-  const nitro = (await import(pathToFileURL(nitroEntry).href)) as NitroProgrammaticApi;
+  const nitro = (await import(pathToFileURL(resolveNitroEntry(appRoot)).href)) as NitroProgrammaticApi;
   // The CLI path hands the preset to the child through its environment; in this process it has to be this process's.
   const previousPreset = process.env.NITRO_PRESET;
   const previousCompat = process.env.NITRO_COMPATIBILITY_DATE;

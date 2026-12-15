@@ -24,20 +24,15 @@ it("says a key is not recognised when there is no near miss", () => {
   );
 });
 
-it("names the halal file when a policy key is set in the main config", () => {
-  // "Not a recognised key" left the reader nowhere to go: one project put halalAI here, the scan ran on the defaults,
-  // and the runtime settings it set did nothing. The warning names the file that is read.
+it("says nothing about a halal policy set in the main config", () => {
+  // The framework reads both keys from here: `loadProjectPolicy` merges them from the main config into the policy and
+  // the build folds that policy into the config it ships (see halal-policy-in-main-config.test.ts, which builds a
+  // project and reads the shipped config). A warning that called this a dead end was telling a working project it was
+  // broken, so neither key is unknown and neither gets a warning.
   const warn = capture();
   resolveResuxConfig({ halalAI: { runtimeScanMaxCharacters: 2_000_000 } });
-  expect(warn.text()).toContain('[resux] Warning: "halalAI" is read from resux.halal.config.ts, not from this config.');
-  expect(warn.text()).toContain("move it there");
-  expect(warn.text()).not.toContain("is not a recognised Resux config key");
-});
-
-it("says the same for projectType, which lives in that file too", () => {
-  const warn = capture();
   resolveResuxConfig({ projectType: "ecommerce" });
-  expect(warn.text()).toContain('"projectType" is read from resux.halal.config.ts');
+  expect(warn.text()).not.toContain("[resux] Warning:");
 });
 
 it("stays quiet for the keys the framework reads", () => {
@@ -56,6 +51,8 @@ it("stays quiet for the keys the framework reads", () => {
     serverBuilder: "nitro",
     buildDir: ".resux",
     compatibilityDate: "2026-05-20",
+    halalAI: { runtimeScanMaxCharacters: 2_000_000 },
+    projectType: "ecommerce",
   });
   expect(warn.text()).not.toContain("[resux] Warning:");
 });

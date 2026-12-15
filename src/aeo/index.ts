@@ -1,3 +1,4 @@
+import { isRouteIndexable, resolveIndexabilityOptions } from "../core/indexability.js";
 import { trimTrailingSlashes } from "../core/text.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { readdir, readFile, writeFile } from "node:fs/promises";
@@ -136,6 +137,9 @@ export default /* @__PURE__ */ defineResuxModule<ResuxAeoModuleOptions>({
     }
     const name = String(options.name ?? "").trim() || new URL(siteUrl).hostname;
     const origin = trimTrailingSlashes(siteUrl);
+    // Both files this module writes list the site, so both ask the same rule the sitemap asks: a route the project
+    // excludes from the sitemap is not a page llms.txt should offer a reader either.
+    const indexability = resolveIndexabilityOptions(resux.options);
 
     // Organization and WebSite describe the site, not the page, so they go into the app head once and every page carries
     // them. Anything page-specific is written by useAeo(), which knows the route.
@@ -161,7 +165,9 @@ export default /* @__PURE__ */ defineResuxModule<ResuxAeoModuleOptions>({
       // file written below at build:finished is served as a public asset ahead of this route.
       let routes: string[] = [];
       resux.hook("pages:resolved", (payload) => {
-        routes = pageRecords((payload as { pages?: Array<Record<string, unknown>> }).pages ?? []).map((page) => page.path);
+        routes = pageRecords((payload as { pages?: Array<Record<string, unknown>> }).pages ?? [])
+          .map((page) => page.path)
+          .filter((route) => isRouteIndexable(route, indexability));
       });
       resux.hook("nitro:handlers", (payload) => {
         const appRoot = path.dirname(resux.buildDir);
@@ -236,7 +242,8 @@ export default async function aeoLlmsFullHandler(event) {
     const publicDir = path.join(resux.buildDir, "public");
     mkdirSync(publicDir, { recursive: true });
     resux.hook("pages:resolved", async (payload) => {
-      const pages = pageRecords((payload as { pages?: Array<Record<string, unknown>> }).pages ?? []);
+      const pages = pageRecords((payload as { pages?: Array<Record<string, unknown>> }).pages ?? [])
+        .filter((page) => isRouteIndexable(page.path, indexability));
       const entries: LlmsTxtEntry[] = pages.map((page) => {
         const extra = options.pages?.[page.path];
         return { path: page.path, title: extra?.title, description: extra?.description };

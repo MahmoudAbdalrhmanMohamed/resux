@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import path from "node:path";
-import { isPathWithinBoundary } from "../security/path-boundary.js";
+import { fileURLToPath } from "node:url";
 import { contentScanSkipReasonFor } from "../halal-core/scanner/scanContent.js";
 import { getGitignoredPaths } from "../halal-core/scanner/scanProject.js";
 
@@ -21,6 +21,44 @@ function isPathSpecifier(source: string): boolean {
 /** True when a path sits inside some `node_modules` directory, inside the project or anywhere else. */
 function isInsideNodeModules(value: string): boolean {
   return normalizePath(value).includes("/node_modules/");
+}
+
+/**
+ * A path as the filesystem spells it: resolved against the working directory, and realpathed when it exists.
+ *
+ * Two spellings of one directory compare as different strings and are the same directory: a Windows short name and its
+ * long name, a drive letter in the other case, a junction, a temp path reached through either. A containment test on
+ * the strings then calls a file inside the project outside it, which is what made the guard refuse the dev server's own
+ * generated modules on Windows. Canonicalising both sides is what makes the comparison about the directory.
+ */
+function canonicalPath(value: string): string {
+  const resolved = path.resolve(value);
+  try {
+    return realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
+/**
+ * True when `target` is `boundary` or sits inside it, decided by the platform's own rules: `path.relative` answers with
+ * `..` (or a `..` prefix) for a path above the boundary, with an absolute path when the two are on different drives,
+ * and with an empty string for the boundary itself. No separator is assumed and no case is folded by hand.
+ */
+function isWithin(boundary: string, target: string): boolean {
+  const relative = path.relative(canonicalPath(boundary), canonicalPath(target));
+  return relative === ""
+    || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+}
+
+/** True when the path is a file the filesystem can resolve. */
+function existsOnDisk(value: string): boolean {
+  try {
+    realpathSync(value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Module extensions this build inlines. A file of one of these kinds is content the Halal scan has to have read. */
@@ -109,29 +147,25 @@ export function halalInlinedModuleGuard(
       if (!path.isAbsolute(id) || !INLINED_MODULE_EXTENSIONS.has(path.extname(id).toLowerCase())) {
         return null;
       }
-      if (isInsideNodeModules(id)) {
+      if (!existsOnDisk(id)) {
+        // A specifier the bundler did not turn into a file, such as a URL path it serves from memory, has no content to
+        // judge. A genuinely missing module is the bundler's to report, not this guard's.
+        return null;
+      }
+      const realId = canonicalPath(id);
+      if (isInsideNodeModules(id) || isInsideNodeModules(realId)) {
         // A dependency is judged by the dependency scan, not by the content scan.
         rememberDependency(id);
         return null;
       }
-      // The same rule after resolution: a relative or absolute specifier that lands in a node_modules directory is a
-      // package too, and the link that reached it does not change that.
-      try {
-        if (isInsideNodeModules(realpathSync(id))) {
-          rememberDependency(id);
-          return null;
-        }
-      } catch {
-        // An id that cannot be realpathed is not this guard's finding: the bundler reports it.
-      }
-      if (isPathWithinBoundary(realOutDir, id)) {
+      if (isWithin(realOutDir, id)) {
         // This build's own output: the runtime, the emitted client modules, the staged files. The scan skips the build
         // directory by rule, and refusing the framework's own generated modules would refuse every project.
         return null;
       }
       let reason: string | null;
       try {
-        reason = contentScanSkipReasonFor(projectRoot, id, gitignored);
+        reason = contentScanSkipReasonFor(projectRoot, realId, gitignored);
       } catch {
         // A path that cannot be resolved is not this guard's finding: the bundler reports it.
         return null;
@@ -141,8 +175,14 @@ export function halalInlinedModuleGuard(
       }
       // Recorded rather than thrown: a throw here becomes "Build failed with 2 errors:" with the reason buried in
       // vite's aggregate. The build stops after it, with the sentence intact.
-      const importerLabel = normalizePath(path.relative(projectRoot, importer.split("?")[0]));
-      const sourceLabel = source.startsWith("file://") ? normalizePath(path.relative(projectRoot, source.slice("file://".length))) : source;
+      // The importer as the project sees it, and the specifier exactly as the project wrote it: a URL path or a package
+      // name is not a filesystem path, and rewriting one into a relative path is what made the sentence unreadable.
+      const importerLabel = normalizePath(path.relative(projectRoot, canonicalPath(importer.split("?")[0])));
+      // A file URL is made relative as it was spelled, not as it resolves: the reader needs the path they wrote, and
+      // the real path is what the sentence's reason already describes.
+      const sourceLabel = source.startsWith("file://")
+        ? normalizePath(path.relative(projectRoot, fileURLToPath(source)))
+        : source;
       const message =
         `[resux] ${importerLabel} imports "${sourceLabel}", a module Halal Core does not scan: ${reason}. `
         + "Halal Core does not inline a module the content scan never reads, because the build would ship content its report calls clean. "

@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createDevVitePlugins } from "../src/cli.js";
+import { createDevHalalInlinedModuleGuard } from "../src/compiler/halalInlinedModuleGuard.js";
 
 // `resux dev` compiles the client modules with a vite dev server instead of the production bundler, so the guard that
 // stops the build on an unreadable module has to sit in that config as well. Otherwise the dev report says allowed for
@@ -69,6 +70,25 @@ describe("a module the content scan never reads, served by the dev server", () =
     expect(failure).toContain("a module Halal Core does not scan");
     expect(failure).toContain("it resolves outside the project root, through a symlink");
     expect(failure).toContain("shared/label.ts");
+  }, 180000);
+
+  it("exempts the build's own output when the id and the output directory are spelled differently", async () => {
+    // One directory, two spellings: a Windows short name beside its long name, a junction, a drive letter in the other
+    // case, or a temp path reached through a link. The dev server's root and the id it resolves can disagree about which
+    // spelling they use, and a containment test on the strings then calls the server's own generated module an escape.
+    // This is the shape that failed on Windows, reproduced on POSIX by reaching the same directory through a symlink.
+    const root = await project("outdir-spelling");
+    const linkedRoot = path.join(path.dirname(root), "linked-app");
+    await symlink(root, linkedRoot, "dir");
+    const outDir = path.join(root, ".resux");
+    const plugin = createDevHalalInlinedModuleGuard(root, outDir) as {
+      resolveId: (this: unknown, source: string, importer: string) => Promise<unknown>;
+    };
+    const id = path.join(linkedRoot, ".resux", "vite-client", "handlers", "m0.mjs");
+    const context = { resolve: async () => ({ id }) };
+
+    const verdict = await plugin.resolveId.call(context, "/handlers/m0.mjs", path.join(outDir, "vite-client", "index.html"));
+    expect(verdict).toBeNull();
   }, 180000);
 
   it("lets a link that stays inside the project through, the way the build does", async () => {

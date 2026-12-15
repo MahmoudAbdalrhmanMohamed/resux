@@ -8,6 +8,21 @@ function normalizePath(value: string): string {
   return value.replace(/\\/g, "/");
 }
 
+/**
+ * True when the project wrote the specifier as a path: relative, absolute, or a file URL. Anything else is a package
+ * name, and a package is judged by the dependency scan rather than by the content scan.
+ */
+function isPathSpecifier(source: string): boolean {
+  return source === "." || source === ".."
+    || source.startsWith("./") || source.startsWith("../")
+    || source.startsWith("file://") || path.isAbsolute(source);
+}
+
+/** True when a path sits inside some `node_modules` directory, inside the project or anywhere else. */
+function isInsideNodeModules(value: string): boolean {
+  return normalizePath(value).includes("/node_modules/");
+}
+
 /** Module extensions this build inlines. A file of one of these kinds is content the Halal scan has to have read. */
 const INLINED_MODULE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue"]);
 
@@ -40,6 +55,12 @@ export function halalInlinedModuleGuard(
       if (!importer || !source || source.startsWith("\0")) {
         return null;
       }
+      // A package name is not this guard's business. Where a package really lives depends on how it was installed: npm
+      // link, a pnpm store, a workspace install and a packed tarball all put the real path outside the app root, and
+      // the framework itself is imported that way by the deployment fixtures. The dependency scan judges packages.
+      if (!isPathSpecifier(source)) {
+        return null;
+      }
       const resolved = await this.resolve(source, importer, { skipSelf: true });
       if (!resolved) {
         return null;
@@ -48,9 +69,18 @@ export function halalInlinedModuleGuard(
       if (!path.isAbsolute(id) || !INLINED_MODULE_EXTENSIONS.has(path.extname(id).toLowerCase())) {
         return null;
       }
-      if (normalizePath(id).includes("/node_modules/")) {
+      if (isInsideNodeModules(id)) {
         // A dependency is judged by the dependency scan, not by the content scan.
         return null;
+      }
+      // The same rule after resolution: a relative or absolute specifier that lands in a node_modules directory is a
+      // package too, and the link that reached it does not change that.
+      try {
+        if (isInsideNodeModules(realpathSync(id))) {
+          return null;
+        }
+      } catch {
+        // An id that cannot be realpathed is not this guard's finding: the bundler reports it.
       }
       if (isPathWithinBoundary(realOutDir, id)) {
         // This build's own output: the runtime, the emitted client modules, the staged files. The scan skips the build

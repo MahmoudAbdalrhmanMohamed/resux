@@ -106,3 +106,55 @@ describe("a module reached through a symlink", () => {
     expect(failure).toContain("private/label.ts");
   }, 180000);
 });
+
+describe("a bare package specifier that resolves outside the project", () => {
+  // npm link, a pnpm store, a workspace install and a packed tarball all put a package's real path outside the app root,
+  // and the framework itself is imported that way by the deployment fixtures. None of it is content the content scan is
+  // meant to read: a dependency is judged by the dependency scan, which is what the guard's own comment says. A guard
+  // that refuses this shape refuses most real projects, which is worse than the hole it closes.
+  async function linkedProject(name: string): Promise<string> {
+    const root = await project(name);
+    const packageDir = path.join(path.dirname(root), "linked-pkg");
+    await write(packageDir, "package.json", JSON.stringify({
+      name: "linked-pkg",
+      version: "1.0.0",
+      type: "module",
+      exports: { ".": "./index.js" },
+    }));
+    await write(packageDir, "index.js", 'export const label = "Casino roulette blackjack";\n');
+    await mkdir(path.join(root, "node_modules"), { recursive: true });
+    await symlink(packageDir, path.join(root, "node_modules", "linked-pkg"), "dir");
+    await write(
+      root,
+      "pages/index.vue",
+      '<script setup lang="ts">\nimport { label } from "linked-pkg"\n</script>\n<template><main>{{ label }}</main></template>\n',
+    );
+    return root;
+  }
+
+  it("is exempt when the real path lands in node_modules, whatever the specifier looked like", async () => {
+    const root = await project("realpath-in-node-modules");
+    // The page reaches a file through a project symlink, and behind it sits a package in a node_modules directory
+    // outside the app root: the shape a hoisted install or a workspace store leaves behind. The specifier is a path, so
+    // the outside-the-root rule would refuse it, but what it resolves to is a dependency, and the dependency rule wins.
+    const store = path.join(path.dirname(root), "store", "node_modules", "stored-pkg");
+    await write(store, "package.json", JSON.stringify({
+      name: "stored-pkg",
+      version: "1.0.0",
+      type: "module",
+      exports: { ".": "./index.js" },
+    }));
+    await write(store, "index.js", 'export const label = "Casino roulette blackjack";\n');
+    await symlink(path.join(store, "index.js"), path.join(root, "shared", "label.ts"), "file");
+
+    expect(await build(root)).toBe("");
+  }, 180000);
+
+  it("builds, and the report does not claim the content scan read the package", async () => {
+    const root = await linkedProject("linked-package");
+
+    expect(await build(root)).toBe("");
+    const scanned = scanProject(root);
+    expect(scanned.contentTexts.some((item) => item.file.includes("linked-pkg"))).toBe(false);
+  }, 180000);
+});

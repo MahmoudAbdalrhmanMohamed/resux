@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -31,17 +31,21 @@ async function startServer(handler: (request: IncomingMessage, response: ServerR
   return `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
 }
 
-async function scaffoldAndServe(name: string): Promise<{ html: string; origin: string }> {
+async function scaffold(name: string, template?: string): Promise<string> {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), `resux-${name}-`));
   roots.push(tempRoot);
   const cwd = process.cwd();
   process.chdir(tempRoot);
   try {
-    await runCreateResux([name, "--yes", "--no-install"]);
+    await runCreateResux(template ? [name, "--template", template, "--yes", "--no-install"] : [name, "--yes", "--no-install"]);
   } finally {
     process.chdir(cwd);
   }
-  const root = path.join(tempRoot, name);
+  return path.join(tempRoot, name);
+}
+
+async function scaffoldAndServe(name: string, template?: string): Promise<{ html: string; origin: string }> {
+  const root = await scaffold(name, template);
   await buildProject(root, path.join(root, ".resux"));
   const nodeHandler = createResuxNodeHandler({ appRoot: root });
   const origin = await startServer((request, response) => nodeHandler(request, response));
@@ -77,5 +81,30 @@ describe("the default template's served page", () => {
     // The deferred path still works: the runtime the bootstrap imports on the first interaction is served.
     const runtime = await fetch(`${origin}${boot.r}`);
     expect(runtime.status).toBe(200);
+  }, 180000);
+});
+
+// The sentence in the README names a cause: `full` ships two client plugins, and a client plugin forces the runtime at
+// load on every page. A cause is worth pinning only if a test can tell the templates apart, so the lazy templates are
+// driven through a real build and a real served page, and `full` - which cannot be built here without tailwindcss
+// installed - is pinned on the fact the sentence names rather than skipped in silence.
+describe("which templates stay lazy", () => {
+  for (const template of ["default", "minimal"]) {
+    it(`ships no client runtime before interaction for the ${template} template`, async () => {
+      const { html } = await scaffoldAndServe(`lazy-${template}`, template);
+      expect(html).not.toMatch(/<(?:script|link)\b[^>]*(?:src|href)="\/__resux\/runtime/);
+      expect(html).toContain('id="__rxb"');
+    }, 180000);
+  }
+
+  it("makes the full template eager through its two client plugins, which is what the README says", async () => {
+    const root = await scaffold("full-app", "full");
+    // Both plugins exist in a fresh full app, and a client plugin is code that runs when the app starts in the browser,
+    // so the runtime is fetched at load. That is the rule the neighbouring paragraph states and the reason the sentence
+    // points at the plugins rather than at the island, whose trigger is visible.
+    await expect(stat(path.join(root, "plugins", "client-only.client.ts"))).resolves.toBeTruthy();
+    await expect(stat(path.join(root, "plugins", "package-enhancements.client.ts"))).resolves.toBeTruthy();
+    const page = await readFile(path.join(root, "pages", "index.vue"), "utf8");
+    expect(page).toContain('trigger="visible"');
   }, 180000);
 });

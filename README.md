@@ -33,7 +33,7 @@ Resux uses a **Resume-First** startup model:
 
 Server-rendered pages ship no client JavaScript unless the page has client work: a resumable event handler, a deferred enhancement or island, lazy media, a teleport, client middleware, or a client plugin. A client plugin counts as client work on every page, because a plugin is code that runs when the app starts in the browser and the resume bootstrap cannot run it; a project that wants pages to stay script-free should keep that plugin server-only with a `.server.ts` name, or move the client work into the page that needs it.
 
-`full` is the exception to the resume-first startup: it ships the client-plugin example and hydrates its Vue island at load, so it fetches the Resux runtime before the first interaction. `default` and `minimal` fetch no JavaScript until the first interaction.
+`full` is the exception to the resume-first startup: it ships two client plugins (`client-only.client.ts` and `package-enhancements.client.ts`), and a client plugin forces the runtime at load on every page, so `full` fetches the Resux runtime before the first interaction. Its island is visible-triggered and is not the cause. `default` and `minimal` fetch no JavaScript until the first interaction.
 
 ```vue
 <VueIsland

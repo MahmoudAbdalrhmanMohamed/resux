@@ -31,6 +31,8 @@ Resux uses a **Resume-First** startup model:
 - Vue islands remain explicit client boundaries and can opt into the same trigger model while preserving immediate mounting by default; a bundled server build renders each island to HTML and the browser hydrates it, `client-only` opts one out, and interaction islands keep their fallback children until activation;
 - normal links keep native browser navigation before the application has a real reason to resume.
 
+Server-rendered pages ship no client JavaScript unless the page has client work: a resumable event handler, a deferred enhancement or island, lazy media, a teleport, client middleware, or a client plugin. A client plugin counts as client work on every page, because a plugin is code that runs when the app starts in the browser and the resume bootstrap cannot run it; a project that wants pages to stay script-free should keep that plugin server-only with a `.server.ts` name, or move the client work into the page that needs it.
+
 ```vue
 <VueIsland
   name="AnalyticsChart"

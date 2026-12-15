@@ -94,6 +94,38 @@ describe("every component hands a consumer's attributes to the DOM", () => {
   }
 });
 
+// A class attribute that is present but empty is not the same DOM as no class attribute at all, and the order of the
+// merge decides which tokens a consumer's element carries. Pin the exact attribute string, not the presence of a token.
+describe("the class attribute a consumer's tag produces", () => {
+  const cases: Array<{ name: string; props: Record<string, unknown>; own: string }> = [
+    { name: "RxPopover", props: { open: true }, own: "rx-popover" },
+    { name: "RxTooltip", props: { text: "Hint" }, own: "rx-tooltip-wrapper" },
+    { name: "RxDropdown", props: { open: true, items: [{ label: "One" }] }, own: "rx-dropdown" },
+  ];
+
+  for (const c of cases) {
+    const component = (ui as Record<string, unknown>)[c.name];
+
+    it(`${c.name} writes no class attribute at all in unstyled mode with no consumer class`, () => {
+      const container = mount(component, { ...c.props, unstyled: true });
+      const root = container.firstElementChild as HTMLElement;
+      expect(root.hasAttribute("class"), `${c.name} renders no class attribute`).toBe(false);
+    });
+
+    it(`${c.name} keeps only the consumer's class in unstyled mode`, () => {
+      const container = mount(component, { ...c.props, unstyled: true, class: "probe-class" });
+      const root = container.firstElementChild as HTMLElement;
+      expect(root.getAttribute("class"), `${c.name} leaves the consumer's class alone`).toBe("probe-class");
+    });
+
+    it(`${c.name} merges the consumer's class with its own, once each, in styled mode`, () => {
+      const container = mount(component, { ...c.props, class: "probe-class" });
+      const root = container.firstElementChild as HTMLElement;
+      expect(root.getAttribute("class"), `${c.name} carries both classes once`).toBe(`probe-class ${c.own}`);
+    });
+  }
+});
+
 describe("the components that used to drop attributes on an inner node", () => {
   it("RxPopover still merges the consumer's class with its own wrapper class", () => {
     const container = mount(ui.RxPopover, { open: true, class: "order-popover" });

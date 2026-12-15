@@ -524,7 +524,11 @@ jobs:
   # that is repaired: both adds are idempotent, and latest is asserted rather than touched.
   dist-tag-next:
     name: Point the next dist-tag at this version
-    if: github.event_name == 'workflow_dispatch'
+    # After publish, not beside it: on a full-release dispatch the version has to be on the registry before a tag can
+    # point at it, and publish is the job that puts it there. A dist-tag-only dispatch skips publish, and a skipped
+    # dependency has to run this job rather than stop it, which is what the result check is for.
+    needs: publish
+    if: always() && github.event_name == 'workflow_dispatch' && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:

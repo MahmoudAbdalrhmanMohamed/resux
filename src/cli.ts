@@ -2494,13 +2494,28 @@ function nitroFromPackageJson(packageJsonPath: string): ResolvedNitro {
  * The framework's own install is the fallback for a strict installer, where the framework's dependencies are not
  * reachable from the app root at all - pnpm's store keeps them out - and then there is no other copy to use.
  */
+function isResolutionFailure(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return code === "MODULE_NOT_FOUND"
+    || code === "ERR_MODULE_NOT_FOUND"
+    || code === "ERR_PACKAGE_PATH_NOT_EXPORTED"
+    || code === "ERR_PACKAGE_IMPORT_NOT_DEFINED";
+}
+
 function resolveNitro(appRoot: string): ResolvedNitro {
+  let appManifest: string;
   try {
-    return nitroFromPackageJson(createRequire(path.join(appRoot, "package.json")).resolve("nitropack/package.json"));
-  } catch {
+    appManifest = createRequire(path.join(appRoot, "package.json")).resolve("nitropack/package.json");
+  } catch (error) {
+    // Only "the app has no Nitro this way" falls back. A package that resolves but cannot be read or exported from is
+    // the app's own install being wrong, and it says so rather than being replaced by the framework's copy in silence.
+    if (!isResolutionFailure(error)) {
+      throw error;
+    }
     const entry = fileURLToPath(import.meta.resolve("nitropack"));
     return { ...nitroFromPackageJson(require.resolve("nitropack/package.json")), entry };
   }
+  return nitroFromPackageJson(appManifest);
 }
 
 /**
@@ -2512,6 +2527,14 @@ function assertSupportedNitro(resolved: ResolvedNitro): void {
     (JSON.parse(readFileSync(require.resolve("nitropack/package.json"), "utf8")) as { version?: string }).version ?? "",
   );
   const major = (value: string): string => value.split(".")[0] ?? "";
+  if (major(resolved.version) === "") {
+    // A manifest without a readable version is not evidence of a wrong Nitro, so it is named rather than refused.
+    console.warn(
+      `[resux] The Nitro at ${resolved.packageJson} carries no readable version, so this build cannot check it against `
+      + `the framework's Nitro ${frameworkVersion}.`,
+    );
+    return;
+  }
   if (major(resolved.version) === major(frameworkVersion)) {
     return;
   }

@@ -13,7 +13,7 @@ import { afterAll, describe, expect, it } from "vitest";
 //
 // nitropack is ESM-only, so the entry has to come out of its exports map rather than a CommonJS resolve, and the app
 // root is not always able to answer: a package that does not export "./package.json" cannot be resolved that way, and
-// then the framework's own install is the only copy there is. Both are built here through the real CLI.
+// then the framework's own install is the only copy there is. Every case below builds through the real CLI.
 
 const roots: string[] = [];
 afterAll(async () => {
@@ -41,14 +41,18 @@ const STUB = [
   "",
 ].join("\n");
 
+// The app's generated nitro.config.ts imports { defineNitroConfig } from "nitropack/config", so an app-local package
+// has to export "./config" for the build to load its own config. It is here for that import and nothing else.
 const CONFIG_STUB = "export function defineNitroConfig(config) {\n  return config;\n}\n";
+
+type NitroFixture = "own" | "no-package-json-export" | "no-esm-entry" | "no-version";
 
 interface Fixture {
   root: string;
   marker: string;
 }
 
-async function createFixture(options: { nitro: "own" | "no-package-json-export" | "none" }): Promise<Fixture> {
+async function createFixture(nitro: NitroFixture): Promise<Fixture> {
   const root = await mkdtemp(path.join(os.tmpdir(), "resux-app-nitropack-"));
   roots.push(root);
   await mkdir(path.join(root, "pages"), { recursive: true });
@@ -79,20 +83,22 @@ async function createFixture(options: { nitro: "own" | "no-package-json-export" 
   );
   await writeFile(path.join(root, "resux.config.ts"), 'export default { modules: ["./modules/probe.ts"] };\n');
 
-  if (options.nitro !== "none") {
-    const nitroDir = path.join(root, "node_modules", "nitropack");
-    await mkdir(nitroDir, { recursive: true });
-    // Same major as the framework's own Nitro, because a different one is refused on purpose.
-    const exportsMap = options.nitro === "own"
-      ? { ".": { import: "./index.mjs" }, "./package.json": "./package.json" }
-      : { ".": { import: "./index.mjs" }, "./config": "./config.mjs" };
-    await writeFile(
-      path.join(nitroDir, "package.json"),
-      JSON.stringify({ name: "nitropack", version: "2.14.0", type: "module", exports: exportsMap }),
-    );
-    await writeFile(path.join(nitroDir, "index.mjs"), STUB);
-    await writeFile(path.join(nitroDir, "config.mjs"), CONFIG_STUB);
+  const nitroDir = path.join(root, "node_modules", "nitropack");
+  await mkdir(nitroDir, { recursive: true });
+  const exportsMap: Record<string, unknown> = {
+    own: { ".": { import: "./index.mjs" }, "./package.json": "./package.json" },
+    "no-package-json-export": { ".": { import: "./index.mjs" }, "./config": "./config.mjs" },
+    "no-esm-entry": { "./package.json": "./package.json", "./config": "./config.mjs" },
+    "no-version": { ".": { import: "./index.mjs" }, "./package.json": "./package.json" },
+  }[nitro];
+  // Same major as the framework's own Nitro wherever a version is present, because a different one is refused on purpose.
+  const manifest: Record<string, unknown> = { name: "nitropack", type: "module", exports: exportsMap };
+  if (nitro !== "no-version") {
+    manifest.version = "2.14.0";
   }
+  await writeFile(path.join(nitroDir, "package.json"), JSON.stringify(manifest));
+  await writeFile(path.join(nitroDir, "index.mjs"), STUB);
+  await writeFile(path.join(nitroDir, "config.mjs"), CONFIG_STUB);
 
   return { root, marker: path.join(root, "stub-used.json") };
 }
@@ -118,16 +124,17 @@ async function exists(target: string): Promise<boolean> {
 
 describe("the in-process Nitro builder", () => {
   it("runs the project's own nitropack when the app root can resolve it", async () => {
-    const { root, marker } = await createFixture({ nitro: "own" });
+    const { root, marker } = await createFixture("own");
     const { code, output } = await runBuild(root, marker);
     expect(output).toContain("Registered 1 module Nitro handler(s): /probe.txt");
     expect(code).toBe(0);
     expect(await exists(marker), "the build ran the app's own nitropack").toBe(true);
     expect(JSON.parse(await readFile(marker, "utf8"))).toEqual({ called: "createNitro" });
+    expect(await exists(path.join(root, ".output", "server"))).toBe(true);
   }, 180_000);
 
   it("falls back to the framework's nitropack when the app root cannot resolve the package manifest", async () => {
-    const { root, marker } = await createFixture({ nitro: "no-package-json-export" });
+    const { root, marker } = await createFixture("no-package-json-export");
     const { code, output } = await runBuild(root, marker);
     expect(code).toBe(0);
     expect(await exists(marker), "the app's copy was not the builder").toBe(false);
@@ -136,14 +143,30 @@ describe("the in-process Nitro builder", () => {
   }, 180_000);
 
   it("refuses a Nitro from the app root that is a different major from the framework's", async () => {
-    const { root, marker } = await createFixture({ nitro: "own" });
-    const manifest = path.join(root, "node_modules", "nitropack", "package.json");
-    const parsed = JSON.parse(await readFile(manifest, "utf8")) as Record<string, unknown>;
-    await writeFile(manifest, JSON.stringify({ ...parsed, version: "3.0.0" }));
+    const { root, marker } = await createFixture("own");
+    const manifestPath = path.join(root, "node_modules", "nitropack", "package.json");
+    const parsed = JSON.parse(await readFile(manifestPath, "utf8")) as Record<string, unknown>;
+    await writeFile(manifestPath, JSON.stringify({ ...parsed, version: "3.0.0" }));
     const { code, output } = await runBuild(root, marker);
     expect(code).not.toBe(0);
     expect(output).toContain("resolved Nitro 3.0.0");
     expect(output).toContain("but the framework runs Nitro");
     expect(await exists(marker)).toBe(false);
+  }, 180_000);
+
+  it("surfaces an app-root manifest that exports no ESM entry instead of falling back in silence", async () => {
+    const { root, marker } = await createFixture("no-esm-entry");
+    const { code, output } = await runBuild(root, marker);
+    expect(code).not.toBe(0);
+    expect(output).toContain('exports no ESM entry for "."');
+    expect(await exists(marker)).toBe(false);
+  }, 180_000);
+
+  it("names an app-root manifest with no readable version and carries on", async () => {
+    const { root, marker } = await createFixture("no-version");
+    const { code, output } = await runBuild(root, marker);
+    expect(code).toBe(0);
+    expect(output).toContain("carries no readable version");
+    expect(await exists(marker)).toBe(true);
   }, 180_000);
 });

@@ -12,6 +12,10 @@ on:
           - full-release
           - dist-tag-only
         default: full-release
+      version:
+        description: "Required when dispatching from a branch, not from the release tag: the version to point next at. It must be the version in package.json at this ref, and it must be on the registry for both packages."
+        type: string
+        required: false
   push:
     branches:
       - main
@@ -551,23 +555,52 @@ jobs:
           registry-url: "https://registry.npmjs.org/"
           package-manager-cache: false
 
-      # The version comes from package.json, so the ref has to be the tag for that version. Dispatching this from main
-      # would move `next` for whatever version main happens to carry, which is not the release anyone dispatched.
-      - name: Require the release tag for this version
+      # A dispatch from the release tag names its version by the tag itself, and the tag has to be v$VERSION or the job
+      # would move next for a version nobody released from that ref. A dispatch from a branch has no tag to check, so it
+      # names the version in the input instead, and that version has to be the one this ref carries and one that is
+      # already on the registry for both packages: this job can only ever point next at something installable.
+      - name: Require the release tag, or the version input on a branch
         shell: bash
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
         run: |
           set -euo pipefail
           VERSION="$(node -p "require('./package.json').version")"
           REF_TYPE="${GITHUB_REF_TYPE:-<unset>}"
           REF_NAME="${GITHUB_REF_NAME:-<unset>}"
-          if [ "$REF_TYPE" != "tag" ] || [ "$REF_NAME" != "v${VERSION}" ]; then
-            echo "This job moves the tag for the version in package.json, so it has to run on that release tag."
-            echo "  ref type: ${REF_TYPE}"
-            echo "  ref name: ${REF_NAME}"
-            echo "  expected: tag v${VERSION}"
+          if [ "$REF_TYPE" = "tag" ]; then
+            if [ "$REF_NAME" != "v${VERSION}" ]; then
+              echo "This job moves the tag for the version in package.json, so it has to run on that release tag."
+              echo "  ref type: ${REF_TYPE}"
+              echo "  ref name: ${REF_NAME}"
+              echo "  expected: tag v${VERSION}"
+              exit 1
+            fi
+            echo "running on ${REF_NAME} for version ${VERSION}"
+            exit 0
+          fi
+
+          REQUESTED="${INPUT_VERSION:-}"
+          if [ -z "$REQUESTED" ]; then
+            echo "This dispatch is from ${REF_TYPE} ${REF_NAME}, not from the release tag, so it has to name the version."
+            echo "  version input: <empty>"
+            echo "  expected: the version in package.json at this ref, which is ${VERSION}"
             exit 1
           fi
-          echo "running on ${REF_NAME} for version ${VERSION}"
+          if [ "$REQUESTED" != "$VERSION" ]; then
+            echo "The version input has to match the version in package.json at the ref being dispatched."
+            echo "  version input: ${REQUESTED}"
+            echo "  package.json:  ${VERSION}"
+            exit 1
+          fi
+          for package in resuxjs create-resuxjs; do
+            if ! npm view "${package}@${VERSION}" version >/dev/null 2>&1; then
+              echo "${package}@${VERSION} is not on the registry, so next must not point at it."
+              exit 1
+            fi
+            echo "${package}@${VERSION} is on the registry"
+          done
+          echo "dispatching from ${REF_TYPE} ${REF_NAME} for version ${VERSION}"
 
       # npm manages dist-tags over OIDC from 11.21.0, and 12.2.0 on the 12.x line; the trusted publishing handshake needs
       # Node 22.14 or later. All three are checked rather than assumed, because an older npm fails with an authentication

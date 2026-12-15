@@ -41,7 +41,8 @@
     "dist",
     "!dist/runtime-build-stamp.json",
     "templates",
-    "README.md"
+    "README.md",
+    "CHANGELOG.md"
   ],
   "bin": {
     "resuxjs": "dist/bin.js",

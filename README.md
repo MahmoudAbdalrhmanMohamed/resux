@@ -4,7 +4,7 @@
 
 Resux is an HTML-first web framework with a custom resumable runtime. It uses familiar `.vue` files and file-based routing, but normal Resux components do **not** use Vue hydration or the Vue runtime. The compiler renders HTML on the server, serializes the state needed to continue, and loads browser handler code when interaction actually needs it.
 
-**Status:** Stable 1.0 release. Resux follows Semantic Versioning; changes are documented in the changelog.
+**Status:** Stable. Resux follows Semantic Versioning, and every release is documented in [CHANGELOG.md](CHANGELOG.md).
 
 📖 **Documentation:** https://mahmoudabdalrhmanmohamed.github.io/resux-docs/
 
@@ -300,6 +300,23 @@ resux deploy <app-root>
 ```
 
 Run `resux --help` and the CLI reference for the complete current options instead of relying on README snippets for every flag.
+
+## Halal Core report signing
+
+A production build is scanned by Halal Core, and the scan report is signed so `start` can prove the build it serves is
+the one that was scanned. Without a secret the build still completes, but it writes an unsigned report and both `build`
+and `start` print a warning that the served build was never authenticated; a build made with a secret refuses to boot
+under a `start` that does not have the same one.
+
+Set one secret of at least 32 characters, and set the same value for the build and for the server:
+
+```sh
+export RESUX_HALAL_REPORT_SIGNING_SECRET="$(openssl rand -hex 32)"
+npm run build
+npm run start
+```
+
+Keep it in the environment of both steps, not in the repository. See [Halal Core](https://mahmoudabdalrhmanmohamed.github.io/resux-docs/guide/halal-core) for the policy keys and what the scan covers.
 
 ## Development
 

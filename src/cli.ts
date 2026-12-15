@@ -685,6 +685,7 @@ export async function runResuxCli(args: string[]): Promise<void> {
         open: cliOptions.open === true,
         https: cliOptions.https === true,
         dev: false,
+        label: command === "start" ? "start" : "preview",
         buildOptions,
         securityHeaders,
       });
@@ -3351,6 +3352,8 @@ async function startServer(options: {
   open?: boolean;
   https?: boolean;
   dev: boolean;
+  /** The command the user ran, so the banner names the server they started rather than the one it resembles. */
+  label?: "dev" | "preview" | "start";
   buildOptions: BuildOptions;
   vite?: ViteDevServer;
   securityHeaders: boolean;
@@ -3371,8 +3374,10 @@ async function startServer(options: {
 
   const protocol = options.https ? "https" : "http";
   const url = `${protocol}://${options.host ?? "localhost"}:${boundPort}`;
+  // `start` and `preview` run the same production server, so the banner names the command that was run: a project
+  // following the README's `npm run start` used to be told it had started a preview server.
   console.log(
-    `Resux ${options.dev ? "dev" : "preview"} server running at ${url}`,
+    `Resux ${options.label ?? (options.dev ? "dev" : "preview")} server running at ${url}`,
   );
   if (options.open) {
     openInBrowser(url);

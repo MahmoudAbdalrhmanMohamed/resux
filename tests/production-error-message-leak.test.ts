@@ -44,6 +44,13 @@ beforeAll(async () => {
     `<script setup lang="ts">\nconst props = defineProps<{ error: { statusCode: number; statusMessage: string; message: string } }>();\n</script>\n<template><main><p>{{ props.error.statusCode }}</p><h1>{{ props.error.statusMessage }}</h1><p>{{ props.error.message }}</p></main></template>`,
   );
   await writeFile(path.join(root, "pages", "mw-boom.vue"), "<template><main>should not render</main></template>");
+  // showError takes a string, which carries no status, so it lands on 500 like any other server error. The app wrote
+  // that text for the visitor and still does not get to show it: a 5xx message is withheld whatever raised it, and an
+  // app that wants the visitor to read its message gives it a 4xx status instead.
+  await writeFile(
+    path.join(root, "pages", "showstring.vue"),
+    `<script setup lang="ts">\nshowError("Maintenance until nine");\n</script>\n<template><main>showstring</main></template>`,
+  );
   await writeFile(
     path.join(root, "middleware", "explode.global.ts"),
     `export default defineResuxRouteMiddleware((to) => {\n  if (to.path === "/mw-boom") {\n    throw new Error("route middleware exploded with a secret path /srv/private");\n  }\n});\n`,
@@ -78,6 +85,14 @@ describe("an unhandled error in production", () => {
     const html = await response.text();
     expect(html).toContain("Internal Server Error");
     expect(html).not.toContain("hunter2");
+  });
+
+  it("withholds a message the app passed to showError as a string", async () => {
+    const response = await fetch(`${origin}/showstring`);
+    expect(response.status).toBe(500);
+    const html = await response.text();
+    expect(html).toContain("Internal Server Error");
+    expect(html).not.toContain("Maintenance until nine");
   });
 
   it("keeps the thrown message off the error page when route middleware throws", async () => {

@@ -27,11 +27,21 @@ export function findDynamicConstructs(
   text: string,
   onAnalyzerFailure?: (message: string) => void,
 ): DynamicConstructFinding[] {
-  try {
-    const extension = file.slice(file.lastIndexOf(".")).toLowerCase();
-    if (text.length > MAX_SOURCE_CHARS) {
-      return [];
+  // A file past the analysis budget is a file whose run-time-built strings are unseen: returning nothing for it would
+  // report it clean having analyzed none of it. The control flow stays - the file is still scanned as text - and the gap
+  // becomes a review finding naming the file and the budget. Checked before the analysis so the message is the reason.
+  const extension = file.slice(file.lastIndexOf(".")).toLowerCase();
+  if (text.length > MAX_SOURCE_CHARS) {
+    const message =
+      `the file is ${text.length} characters and the analysis budget is ${MAX_SOURCE_CHARS}, so the strings it builds at run time were not analyzed`;
+    if (onAnalyzerFailure) {
+      onAnalyzerFailure(message);
     }
+    // A caller with no sink to record it in keeps the old behaviour rather than stopping the scan: every caller that
+    // builds a verdict passes one, and a size limit must not take a whole scan down.
+    return [];
+  }
+  try {
     if (SCRIPT_EXTENSIONS.has(extension)) {
       return findInSource(file, text, extension === ".tsx" || extension === ".jsx" ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
     }

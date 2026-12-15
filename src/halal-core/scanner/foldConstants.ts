@@ -66,11 +66,21 @@ export function foldDerivedStrings(
   text: string,
   onAnalyzerFailure?: (message: string) => void,
 ): string[] {
-  try {
-    const extension = file.slice(file.lastIndexOf(".")).toLowerCase();
-    if (text.length > MAX_SOURCE_CHARS) {
-      return [];
+  // Same rule as the construct analyzer: past the budget the assembled strings are unseen, and unseen is not clean. The
+  // file is still scanned as text; what it builds is reported for review, naming the file and the budget. Checked
+  // before the analysis so the message is the reason, not a reason wrapped in another reason.
+  const extension = file.slice(file.lastIndexOf(".")).toLowerCase();
+  if (text.length > MAX_SOURCE_CHARS) {
+    const message =
+      `the file is ${text.length} characters and the analysis budget is ${MAX_SOURCE_CHARS}, so the strings it assembles were not analyzed`;
+    if (onAnalyzerFailure) {
+      onAnalyzerFailure(message);
     }
+    // A caller with no sink to record it in keeps the old behaviour rather than stopping the scan: every caller that
+    // builds a verdict passes one, and a size limit must not take a whole scan down.
+    return [];
+  }
+  try {
     if (SCRIPT_EXTENSIONS.has(extension)) {
       return foldSource(text, extension === ".tsx" || extension === ".jsx");
     }

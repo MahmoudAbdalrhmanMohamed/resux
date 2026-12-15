@@ -35,6 +35,8 @@ import { trimSupportFileSuffixes } from "../core/text.js";
 import { resolveIconSync } from "../icons/resolver.js";
 import type { ResuxIconsConfig } from "../icons/types.js";
 import { isPathWithinBoundary } from "../security/path-boundary.js";
+import { contentScanSkipReasonFor } from "../halal-core/scanner/scanContent.js";
+import { getGitignoredPaths } from "../halal-core/scanner/scanProject.js";
 import { isHalalScannedJsonFile } from "../halal-core/scanner/scanContent.js";
 import {
   getClientRuntimeMediaSource,
@@ -1099,6 +1101,80 @@ async function findUnresolvedAssetQueryInServerBundle(outDir: string): Promise<{
   return null;
 }
 
+/** Stops the build on the first module the content scan would not have read, with the sentence the guard wrote. */
+function assertNoUnscannedInlinedModules(violations: string[]): void {
+  if (violations.length > 0) {
+    throw new ResuxCompileError(violations[0]);
+  }
+}
+
+/**
+ * Refuses to inline a module the Halal content scan never reads.
+ *
+ * A page that imports `../shared/label`, where `shared/label.ts` is a symlink out of the project (or into a folder the
+ * project's .gitignore excludes), used to build: the module was bundled and shipped while the scan read nothing and the
+ * report said the project was clean. This is the same rule the `.json` guard already applies to data files, extended to
+ * every module the build inlines, and it is checked on the resolved id so it covers an import, a component and anything
+ * else that reaches the bundler.
+ */
+function halalInlinedModuleGuard(root: string, outDir: string, violations: string[]) {
+  const projectRoot = realpathSync(root);
+  const realOutDir = realpathSync(outDir);
+  const gitignored = getGitignoredPaths(projectRoot);
+  return {
+    name: "resux:halal-inlined-module",
+    enforce: "pre" as const,
+    async resolveId(
+      this: { resolve: (source: string, importer?: string, options?: { skipSelf?: boolean }) => Promise<{ id: string } | null> },
+      source: string,
+      importer?: string,
+    ) {
+      if (!importer || !source || source.startsWith("\0")) {
+        return null;
+      }
+      const resolved = await this.resolve(source, importer, { skipSelf: true });
+      if (!resolved) {
+        return null;
+      }
+      const id = resolved.id.split("?")[0];
+      if (!path.isAbsolute(id) || !INLINED_MODULE_EXTENSIONS.has(path.extname(id).toLowerCase())) {
+        return null;
+      }
+      if (normalizePath(id).includes("/node_modules/")) {
+        // A dependency is judged by the dependency scan, not by the content scan.
+        return null;
+      }
+      if (isPathWithinBoundary(realOutDir, id)) {
+        // This build's own output: the runtime, the emitted client modules, the staged files. The scan skips the build
+        // directory by rule, and refusing the framework's own generated modules would refuse every project.
+        return null;
+      }
+      let reason: string | null;
+      try {
+        reason = contentScanSkipReasonFor(projectRoot, id, gitignored);
+      } catch {
+        // A path that cannot be resolved is not this guard's finding: the bundler reports it.
+        return null;
+      }
+      if (!reason) {
+        return null;
+      }
+      // Recorded rather than thrown: a throw here becomes "Build failed with 2 errors:" with the reason buried in
+      // vite's aggregate. The build stops after it, with the sentence intact.
+      const importerLabel = normalizePath(path.relative(projectRoot, importer.split("?")[0]));
+      const sourceLabel = source.startsWith("file://") ? normalizePath(path.relative(projectRoot, source.slice("file://".length))) : source;
+      const message =
+        `[resux] ${importerLabel} imports "${sourceLabel}", a module Halal Core does not scan: ${reason}. `
+        + "Halal Core does not inline a module the content scan never reads, because the build would ship content its report calls clean. "
+        + "Move the file into the project and out of an ignored folder, or import it from a path the scan reads.";
+      if (!violations.includes(message)) {
+        violations.push(message);
+      }
+      return null;
+    },
+  };
+}
+
 function serverAssetQueryGuard(): Plugin {
   return {
     name: "resux-server-asset-query-guard",
@@ -1136,6 +1212,7 @@ function isIslandServerBuildFailure(error: unknown, islands: VueIslandRecord[], 
 }
 
 async function buildServerBundle(root: string, outDir: string, compilesVueIslands = false): Promise<void> {
+  const serverInlinedModuleViolations: string[] = [];
   try {
     await viteBuild({
       root,
@@ -1143,7 +1220,9 @@ async function buildServerBundle(root: string, outDir: string, compilesVueIsland
       publicDir: false,
       appType: "custom",
       // An app with islands compiles their .vue files for the server too; an app without any builds exactly as before.
-      plugins: compilesVueIslands ? [serverAssetQueryGuard(), vuePlugin()] : [serverAssetQueryGuard()],
+      plugins: compilesVueIslands
+        ? [halalInlinedModuleGuard(root, outDir, serverInlinedModuleViolations), serverAssetQueryGuard(), vuePlugin()]
+        : [halalInlinedModuleGuard(root, outDir, serverInlinedModuleViolations), serverAssetQueryGuard()],
       // An island compiles for the server through the same resolvers the browser build uses, or its markup differs
       // between the two: the browser build serves assets under /__resux/ and resolves "vue", "@" and "~" itself, so the
       // server build does the same. Left alone for an app without islands, whose output must not change.
@@ -1193,6 +1272,7 @@ async function buildServerBundle(root: string, outDir: string, compilesVueIsland
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`Vite server build failed. Ensure vite is installed. ${message}`);
   }
+  assertNoUnscannedInlinedModules(serverInlinedModuleViolations);
   const unresolved = await findUnresolvedAssetQueryInServerBundle(outDir);
   if (unresolved) {
     const found = await findUnsupportedAssetQueryInProject(root, unresolved.specifier);
@@ -1385,6 +1465,7 @@ async function buildClientAssets(
   }
 
   try {
+    const inlinedModuleViolations: string[] = [];
     const viteConfig: Record<string, unknown> = {
       root,
       configFile: false,
@@ -1394,6 +1475,7 @@ async function buildClientAssets(
       clearScreen: false,
       logLevel: "warn",
       plugins: [
+        halalInlinedModuleGuard(root, outDir, inlinedModuleViolations),
         vuePlugin(),
         {
           name: "resux:emitted-entry-source-dir",
@@ -1523,6 +1605,7 @@ async function buildClientAssets(
       await hooks.callHook("vite:extendConfig", { config: viteConfig, dev: false });
     }
     const clientBuildResult = await viteBuild(viteConfig as Parameters<typeof viteBuild>[0]);
+    assertNoUnscannedInlinedModules(inlinedModuleViolations);
     // `/__resux/assets/**` is served immutable, which is only safe while every file there has a content hash in its name.
     const unhashedAssets = await findUnhashedClientAssets(
       path.join(outDir, "client", "assets"),
@@ -1609,6 +1692,8 @@ const RUNTIME_CLIENT_LITERAL_SRC = "/__resux/runtime-client.mjs";
 // an extra 3.8 KB raw / 1.4 KB gzip and threw "useState() is only available while executing a Resux component
 // setup" at click time.
 const CLIENT_RUNTIME_SPECIFIERS = new Set(["resuxjs", "resuxjs/runtime"]);
+/** Module extensions this build inlines. A file of one of these kinds is content the Halal scan has to have read. */
+const INLINED_MODULE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue"]);
 
 function collectClientRuntimeExports(source: string): Set<string> {
   const parsed = ts.createSourceFile("client-runtime.mjs", source, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);

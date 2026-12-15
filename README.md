@@ -4,7 +4,7 @@
 
 Resux is an HTML-first web framework with a custom resumable runtime. It uses familiar `.vue` files and file-based routing, but normal Resux components do **not** use Vue hydration or the Vue runtime. The compiler renders HTML on the server, serializes the state needed to continue, and loads browser handler code when interaction actually needs it.
 
-**Status:** Stable. Resux follows Semantic Versioning, and every release is documented in [CHANGELOG.md](CHANGELOG.md).
+**Status:** Stable. Resux follows Semantic Versioning, and changes are documented in the [changelog](https://github.com/MahmoudAbdalrhmanMohamed/resux/blob/main/CHANGELOG.md).
 
 📖 **Documentation:** https://mahmoudabdalrhmanmohamed.github.io/resux-docs/
 
@@ -33,6 +33,8 @@ Resux uses a **Resume-First** startup model:
 
 Server-rendered pages ship no client JavaScript unless the page has client work: a resumable event handler, a deferred enhancement or island, lazy media, a teleport, client middleware, or a client plugin. A client plugin counts as client work on every page, because a plugin is code that runs when the app starts in the browser and the resume bootstrap cannot run it; a project that wants pages to stay script-free should keep that plugin server-only with a `.server.ts` name, or move the client work into the page that needs it.
 
+`full` is the exception to the resume-first startup: it ships the client-plugin example and hydrates its Vue island at load, so it fetches the Resux runtime before the first interaction. `default` and `minimal` fetch no JavaScript until the first interaction.
+
 ```vue
 <VueIsland
   name="AnalyticsChart"
@@ -41,7 +43,7 @@ Server-rendered pages ship no client JavaScript unless the page has client work:
 />
 ```
 
-The critical bootstrap has enforced 14 KiB raw and 5 KiB gzip worst-case size budgets. See [Resux Resume-First Architecture](docs/resume-first.md) for the execution model, performance rules, and the framework ideas Resux intentionally learns from Qwik, Astro, Angular, Nuxt, Next.js, and Svelte.
+The critical bootstrap has enforced 14 KiB raw and 5 KiB gzip worst-case size budgets. See [Resux Resume-First Architecture](https://github.com/MahmoudAbdalrhmanMohamed/resux/blob/main/docs/resume-first.md) for the execution model, performance rules, and the framework ideas Resux intentionally learns from Qwik, Astro, Angular, Nuxt, Next.js, and Svelte.
 
 ## Create an app
 
@@ -340,7 +342,7 @@ When a public API changes, update the implementation/tests and the relevant docu
 
 ## License
 
-See [LICENSE](LICENSE).
+See [LICENSE](https://github.com/MahmoudAbdalrhmanMohamed/resux/blob/main/LICENSE).
 
 ## Author
 

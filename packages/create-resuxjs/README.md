@@ -60,7 +60,7 @@ Interactive prompts appear only when the process has a terminal and `--yes` was 
 | :--- | :--- |
 | `minimal` | One page, one layout, and no plugins, middleware, islands, tests or server API. |
 | `default` | The full starter: pages, default layout, `error.vue`, components, composables, route middleware, server-only plugins, a Vue island, server API routes and middleware, a test file, a Dockerfile and deployment notes. |
-| `full` | `default` plus every optional feature, and the client-plugin example (`plugins/client-only.client.ts`). |
+| `full` | `default` plus every optional feature. `full` is the exception to the resume-first startup: it ships the client-plugin example and hydrates its Vue island at load, so it fetches the Resux runtime before the first interaction. `default` and `minimal` fetch no JavaScript until the first interaction. |
 | `i18n` | `default` plus the `i18n` feature: localized routes, `locales/en.json` and `locales/ar.json`, and a `/i18n` demo page. |
 | `pwa` | `default` plus the `pwa` feature: a web manifest, a service worker and the manifest/theme-color head entries. |
 | `media` | `default` plus the `media` feature: a `/media` page showing the image and video helpers. |

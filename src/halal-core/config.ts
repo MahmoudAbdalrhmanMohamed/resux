@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -252,10 +252,10 @@ async function importFromTempDir(compiledSource: string, configPath: string, app
  * that write fails, which is what a read-only app root does, does it fall back to a directory in the OS temp area.
  */
 async function importTranspiledConfig(compiledSource: string, configPath: string, appRoot: string): Promise<Record<string, any>> {
-  const tempPath = path.join(
-    path.dirname(configPath),
-    `.resux-temp-config-${Date.now()}-${Math.random().toString(36).slice(2)}.mjs`,
-  );
+  // The name is a random UUID rather than a timestamp with a Math.random suffix: this file is written into a directory
+  // the project owns, so its name must not be something another process can predict and plant a module under. The
+  // timestamp added nothing once the name is unpredictable, so it is gone.
+  const tempPath = path.join(path.dirname(configPath), `.resux-temp-config-${randomUUID()}.mjs`);
   try {
     writeFileSync(tempPath, compiledSource, "utf8");
   } catch {

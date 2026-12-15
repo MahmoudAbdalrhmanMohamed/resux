@@ -562,6 +562,8 @@ export async function runResuxCli(args: string[]): Promise<void> {
       });
       await ensureGeneratedDirectories(appRoot, outDir, { debug: cliOptions.debug === true });
       await ensureGeneratedPlaceholders(appRoot, outDir);
+      // The same record a build leaves: a start identifies the output it enforces by it, not by the directory's shape.
+      mirrorFoldedPolicyIntoBuiltOutput(appRoot, outDir);
       console.log(
         `Compiled ${result.routes.length} route(s) into ${path.relative(process.cwd(), outDir)}`,
       );
@@ -685,6 +687,8 @@ export async function runResuxCli(args: string[]): Promise<void> {
         await runCompilerBuild(appRoot, outDir, { ...buildOptions, vite: "build" });
         await ensureGeneratedDirectories(appRoot, outDir, { debug: cliOptions.debug === true });
         await ensureGeneratedPlaceholders(appRoot, outDir);
+        // A start reads its policy from the output this just wrote, and identifies it by the record the build leaves.
+        mirrorFoldedPolicyIntoBuiltOutput(appRoot, outDir);
       }
       await startServer({
         appRoot,

@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { loadProjectPolicy, mirrorFoldedPolicyIntoBuiltOutput } from "../src/halal-core/config.js";
+import { loadProjectPolicy, mirrorFoldedPolicyIntoBuiltOutput, recordBuildPolicyProvenance } from "../src/halal-core/config.js";
 
 // A build folds the policy from resux.halal.config.ts into its own compiled config, but Nitro bundles its own copy of
 // the project's config module into .output/server/chunks/raw/config.mjs, made from the project's file and therefore
@@ -51,20 +51,34 @@ describe("the policy a build folded in reaches the Nitro output", () => {
     expect(after.halalAI).toEqual({ runtimeScanMaxCharacters: 2000000 });
   });
 
-  it("reads the policy from a configured build directory the module sits in", async () => {
-    // `.build-out/server` is neither `.output` nor `.resux`. The recognition is by shape - a compiled config beside the
-    // bundle - so a project's own build directory is a build directory. By name alone this resolved to the defaults.
+  it("reads the policy from a custom build directory the build recorded", async () => {
+    // `.build-out/server` is neither `.output` nor `.resux`, and a deployment that ships its output has no config to
+    // name it. The build's own provenance record is what identifies the directory; by name alone this resolved to the
+    // defaults, and by shape alone a project directory could supply the policy.
     const root = await mkdtemp(path.join(os.tmpdir(), "resux-shipped-policy-custom-"));
     roots.push(root);
     await mkdir(path.join(root, ".build-out", "server"), { recursive: true });
     await writeFile(path.join(root, ".build-out", "server", "config.mjs"), FOLDED, "utf8");
-    // A build output always carries its bundle; the scan reads a directory as a build output only when it carries what a
-    // build writes, so a bare config file beside nothing is not enough to identify one.
     await writeFile(path.join(root, ".build-out", "server", "index.mjs"), "// bundle\n", "utf8");
+    recordBuildPolicyProvenance(root, path.join(root, ".build-out", "server"));
     const moduleDir = path.join(root, ".build-out", "server", "node_modules", "resuxjs", "dist", "halal-core");
 
     const policy = await loadProjectPolicy(root, { moduleDir });
     expect(policy.halalAI).toEqual({ runtimeScanMaxCharacters: 2000000 });
+  });
+
+  it("refuses a custom build directory no build recorded, and names it", async () => {
+    // Same tree, no marker: nothing says a build wrote this directory, and there is no project config to say what the
+    // policy is. Reading it would enforce whatever it happens to hold, so it refuses and says where to look.
+    const root = await mkdtemp(path.join(os.tmpdir(), "resux-shipped-policy-unmarked-"));
+    roots.push(root);
+    await mkdir(path.join(root, ".build-out", "server"), { recursive: true });
+    await writeFile(path.join(root, ".build-out", "server", "config.mjs"), FOLDED, "utf8");
+    await writeFile(path.join(root, ".build-out", "server", "index.mjs"), "// bundle\n", "utf8");
+    const moduleDir = path.join(root, ".build-out", "server", "node_modules", "resuxjs", "dist", "halal-core");
+
+    await expect(loadProjectPolicy(root, { moduleDir })).rejects.toThrow(/carries no record of a build writing it/);
+    await expect(loadProjectPolicy(root, { moduleDir })).rejects.toThrow(path.join(".build-out", "server"));
   });
 
   it("writes nothing when there is no build output to write into", async () => {

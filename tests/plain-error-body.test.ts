@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { showError } from "resuxjs";
 import { createPlainErrorBody } from "../src/cli.ts";
+import { resolveErrorStatusCode } from "../src/server-handler-error.js";
 
 // The plain-text error body is what a non-HTML client gets. It had no test of its own: it must never put the message a
 // server error was thrown with into a production response, and must keep it for a client error and for development.
@@ -24,6 +26,24 @@ describe("createPlainErrorBody", () => {
     const body = createPlainErrorBody(serverError, false);
     expect(body).toBe("Internal Server Error");
     expect(body).not.toContain("hunter2");
+  });
+
+  it("withholds the text showError was given as a string", () => {
+    delete process.env.RESUX_DEBUG_ERRORS;
+    let thrown: unknown;
+    try {
+      showError("Maintenance until nine");
+    } catch (error) {
+      thrown = error;
+    }
+    const statusCode = resolveErrorStatusCode(thrown);
+    expect(statusCode).toBe(500);
+    const body = createPlainErrorBody(
+      { statusCode, statusMessage: "Internal Server Error", message: (thrown as Error).message },
+      false,
+    );
+    expect(body).toBe("Internal Server Error");
+    expect(body).not.toContain("Maintenance until nine");
   });
 
   it("shows the stack in development", () => {

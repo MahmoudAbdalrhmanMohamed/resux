@@ -24,6 +24,8 @@ A page that contains no resumable events, pending client work, client plugins/mi
 
 This is an invariant, not a special rendering mode.
 
+Server-rendered pages ship no client JavaScript unless the page has client work: a resumable event handler, a deferred enhancement or island, lazy media, a teleport, client middleware, or a client plugin. A client plugin counts as client work on every page, because a plugin is code that runs when the app starts in the browser and the resume bootstrap cannot run it; a project that wants pages to stay script-free should keep that plugin server-only with a `.server.ts` name, or move the client work into the page that needs it.
+
 Do not add the full client runtime merely to provide:
 
 - client-side navigation;

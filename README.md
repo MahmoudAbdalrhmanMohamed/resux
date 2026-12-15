@@ -4,7 +4,7 @@
 
 Resux is an HTML-first web framework with a custom resumable runtime. It uses familiar `.vue` files and file-based routing, but normal Resux components do **not** use Vue hydration or the Vue runtime. The compiler renders HTML on the server, serializes the state needed to continue, and loads browser handler code when interaction actually needs it.
 
-**Status:** Stable 1.0 release. Resux follows Semantic Versioning; changes are documented in the changelog.
+**Status:** Stable. Resux follows Semantic Versioning, and every release is documented in [CHANGELOG.md](CHANGELOG.md).
 
 📖 **Documentation:** https://mahmoudabdalrhmanmohamed.github.io/resux-docs/
 
@@ -30,6 +30,8 @@ Resux uses a **Resume-First** startup model:
 - client enhancements can defer runtime loading to visibility, interaction, idle time, page load, or manual activation;
 - Vue islands remain explicit client boundaries and can opt into the same trigger model while preserving immediate mounting by default; a bundled server build renders each island to HTML and the browser hydrates it, `client-only` opts one out, and interaction islands keep their fallback children until activation;
 - normal links keep native browser navigation before the application has a real reason to resume.
+
+Server-rendered pages ship no client JavaScript unless the page has client work: a resumable event handler, a deferred enhancement or island, lazy media, a teleport, client middleware, or a client plugin. A client plugin counts as client work on every page, because a plugin is code that runs when the app starts in the browser and the resume bootstrap cannot run it; a project that wants pages to stay script-free should keep that plugin server-only with a `.server.ts` name, or move the client work into the page that needs it.
 
 ```vue
 <VueIsland
@@ -300,6 +302,23 @@ resux deploy <app-root>
 ```
 
 Run `resux --help` and the CLI reference for the complete current options instead of relying on README snippets for every flag.
+
+## Halal Core report signing
+
+A production build is scanned by Halal Core, and the scan report is signed so `start` can prove the build it serves is
+the one that was scanned. Without a secret the build still completes, but it writes an unsigned report and both `build`
+and `start` print a warning that the served build was never authenticated; a build made with a secret refuses to boot
+under a `start` that does not have the same one.
+
+Set one secret of at least 32 characters, and set the same value for the build and for the server:
+
+```sh
+export RESUX_HALAL_REPORT_SIGNING_SECRET="$(openssl rand -hex 32)"
+npm run build
+npm run start
+```
+
+Keep it in the environment of both steps, not in the repository. See [Halal Core](https://mahmoudabdalrhmanmohamed.github.io/resux-docs/guide/halal-core) for the policy keys and what the scan covers.
 
 ## Development
 

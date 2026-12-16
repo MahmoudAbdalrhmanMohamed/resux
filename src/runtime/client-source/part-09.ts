@@ -820,9 +820,9 @@ function nativeAttributeName(node, name) {
     if (name === "noCls") return "data-resux-no-cls";
     if (name === "demo") return "data-resux-demo";
   }
-  // Same rule as the server: key is compiled data, never an attribute. The DOM carries data-key.
+  // Same rule as the server: key is compiled data, never an attribute. It travels in the block payload instead.
   if (name === "key") {
-    return "data-key";
+    return "key";
   }
   return name;
 }
@@ -959,12 +959,25 @@ function refreshPatchedBlock(element, value) {
   initializeManagedRuntimeContent(document);
 }
 
-function transitionChildKey(element) {
-  return element?.getAttribute?.("key") || element?.getAttribute?.("data-key") || "";
+// The keys of the children a block element currently holds. The server records them in the payload under the block's
+// own identity (its data-rx-block attribute), and every block patch replaces that record with the keys it brought, so
+// pairing old children with new ones never depends on an attribute in the markup that an innerHTML rewrite can drop.
+const blockChildKeyRecords = new WeakMap();
+
+function blockChildKeysFor(element, patch) {
+  const payload = globalThis.__RESUX__;
+  const blockId = element && element.getAttribute ? element.getAttribute("data-rx-block") : "";
+  const seeded = blockId && payload && payload.blocks ? payload.blocks[blockId] : undefined;
+  const previous = blockChildKeyRecords.get(element) || (Array.isArray(seeded) ? seeded : null);
+  const next = patch && Array.isArray(patch.keys) ? patch.keys : null;
+  const record = next || previous;
+  if (record) blockChildKeyRecords.set(element, record);
+  return { previous, next };
 }
 
-function patchTransitionGroup(element, value, boundary, revision) {
+function patchTransitionGroup(element, value, boundary, revision, patch) {
   const name = transitionNameFromBoundary(boundary);
+  const { previous, next } = blockChildKeysFor(element, patch);
   for (const stale of Array.from(element.children || [])) {
     if (stale.getAttribute?.("data-rx-transition-leaving") !== "true") continue;
     cancelCssTransition(stale);
@@ -975,15 +988,19 @@ function patchTransitionGroup(element, value, boundary, revision) {
   const oldChildren = Array.from(element.children || []);
   oldChildren.forEach(cancelCssTransition);
   const oldKeys = new Map();
-  for (const child of oldChildren) {
-    const key = transitionChildKey(child);
-    if (key) oldKeys.set(key, child);
+  // A record that does not line up with the children in the DOM says nothing about which child is which, so it is
+  // treated as no record at all: every arriving child enters and nothing is held back as leaving. Guessing a pairing
+  // from position is how one child ends up wearing another's content.
+  if (previous && previous.length === oldChildren.length) {
+    oldChildren.forEach((child, index) => {
+      if (previous[index]) oldKeys.set(previous[index], child);
+    });
   }
 
   const template = document.createElement("template");
   template.innerHTML = value;
   const nextElements = Array.from(template.content.children || []);
-  const nextKeys = new Set(nextElements.map(transitionChildKey).filter(Boolean));
+  const nextKeys = new Set((next || []).filter(Boolean));
   const removed = [...oldKeys.entries()]
     .filter(([key]) => !nextKeys.has(key))
     .map(([, child]) => child);
@@ -1002,12 +1019,12 @@ function patchTransitionGroup(element, value, boundary, revision) {
   initializeManagedRuntimeContent(document);
 
   const nextChildren = Array.from(element.children || []);
-  for (const child of nextChildren) {
-    const key = transitionChildKey(child);
+  nextChildren.forEach((child, index) => {
+    const key = next ? next[index] : "";
     if ((key && !oldKeys.has(key)) || (oldChildren.length === 0 && !key)) {
       runCssTransition(child, name, "enter");
     }
-  }
+  });
 
   if (!removed.length) return;
 
@@ -1028,15 +1045,16 @@ function patchTransitionGroup(element, value, boundary, revision) {
   }
 }
 
-function patchTransitionBlock(element, value) {
+function patchTransitionBlock(element, patch) {
   const boundary = transitionBoundaryFor(element);
   if (!boundary) return false;
+  const value = patch.value;
 
   const revision = (reactiveBlockTransitionRevisions.get(element) || 0) + 1;
   reactiveBlockTransitionRevisions.set(element, revision);
 
   if (boundary.getAttribute("data-rx-transition-group") === "true") {
-    patchTransitionGroup(element, value, boundary, revision);
+    patchTransitionGroup(element, value, boundary, revision, patch);
     return true;
   }
 
@@ -1164,7 +1182,7 @@ function applyPatches(scopeId, patches, options = {}) {
       if (patch.type === "block" && element.hasAttribute("data-rx-fall")) {
         try { patch.value = injectAttrsIntoHtml(patch.value, JSON.parse(element.getAttribute("data-rx-fall"))); } catch {}
       }
-      if (patch.type !== "html" && patchTransitionBlock(element, patch.value)) return;
+      if (patch.type !== "html" && patchTransitionBlock(element, patch)) return;
       replaceManagedRuntimeHtml(element, patch.value);
       if (typeof patch.value === "string" && patch.value.indexOf(RESUX_ACTIVE_LINK_ATTRIBUTE) !== -1) needsActiveLinkSync = true;
       if (held) restoreClientChildrenOfBlock(element, held);

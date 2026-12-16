@@ -65,8 +65,8 @@ describe("SFC <Transition> keeps its children", () => {
       `const items = ref([1, 2])`,
     );
     expect(html).toContain('data-rx-transition-group="true"');
-    expect(html).toContain('key="1"');
-    expect(html).toContain('key="2"');
+    // No key reaches the markup: the children's keys travel in the payload, under the block they belong to.
+    expect(html).not.toContain('key="');
     expect(html).toContain(">1<");
     expect(html).toContain(">2<");
     expect(html).not.toContain("<TransitionGroup");

@@ -47,40 +47,21 @@ const tarballPath = path.resolve(repoRoot, tarballName);
 const tempRoot = await mkdtemp(path.join(os.tmpdir(), "resux-isolated-"));
 console.log(`Isolated installer workspace: ${tempRoot}`);
 
+// Two apps, because the nitro.config.ts an app ends up with has two sources and either one can break on its own. The
+// scaffolder writes the template's copy, so the first app exercises templates/default/nitro.config.ts. An app that has
+// no config at all gets one from createNitroConfig when prepare runs, so the second app exercises the constant the CLI
+// writes. One app only would leave that constant pinned by unit tests alone: reverting it kept this check green,
+// because the scaffolded app took its config from the template.
+const fixtures = [
+  { projectName: "starter-isolated", generatesConfig: false },
+  { projectName: "starter-isolated-prepared", generatesConfig: true },
+];
+
 let failed = false;
 try {
-  const projectName = "starter-isolated";
-  const projectRoot = path.join(tempRoot, projectName);
-  const createResult = runCommand(nodeExecutable, [
-    distCreate,
-    projectName,
-    "--template",
-    "default",
-    "--yes",
-    "--no-install",
-  ], { cwd: tempRoot, stdio: "pipe" });
-  if (createResult.status !== 0) {
-    throw new Error(`scaffold failed: ${createResult.stderr ?? createResult.stdout ?? ""}`);
+  for (const fixture of fixtures) {
+    await runFixture(fixture);
   }
-
-  await usePackedFramework(projectRoot, tarballPath);
-  // No lifecycle scripts: pnpm 10 refuses an install that would ignore a dependency build script, and nothing this
-  // check measures needs one. esbuild's binary comes from its platform package.
-  runOrFail("[isolated] pnpm install", pnpmCommand, ["install", "--ignore-scripts", "--reporter=append-only"], projectRoot);
-
-  const frameworkEntry = path.join(projectRoot, "node_modules", "resuxjs");
-  if (!existsSync(frameworkEntry)) {
-    throw new Error("the framework is not installed at the app root");
-  }
-  for (const hidden of ["nitropack", "vue"]) {
-    if (existsSync(path.join(projectRoot, "node_modules", hidden))) {
-      throw new Error(`${hidden} is visible at the app root, so this is not a strict install and the check proves nothing`);
-    }
-  }
-
-  runOrFail("[isolated] resux build", pnpmCommand, ["exec", "resux", "build"], projectRoot);
-  await assertGeneratedConfigImportsTheFramework(projectRoot);
-  await assertIslandMarkupIsServerRendered(projectRoot);
   console.log("[isolated] ok");
 } catch (error) {
   failed = true;
@@ -109,6 +90,52 @@ function runCommand(command, args, options) {
   });
 }
 
+async function runFixture({ projectName, generatesConfig }) {
+  const label = `[isolated] ${projectName}`;
+  const projectRoot = path.join(tempRoot, projectName);
+  const createResult = runCommand(nodeExecutable, [
+    distCreate,
+    projectName,
+    "--template",
+    "default",
+    "--yes",
+    "--no-install",
+  ], { cwd: tempRoot, stdio: "pipe" });
+  if (createResult.status !== 0) {
+    throw new Error(`scaffold failed for ${projectName}: ${createResult.stderr ?? createResult.stdout ?? ""}`);
+  }
+
+  if (generatesConfig) {
+    // Removed before the install so the app really has none: prepare has to write it, and the file it writes has to be
+    // the one the build then loads from the app root.
+    await rm(path.join(projectRoot, "nitro.config.ts"), { force: true });
+  }
+
+  await usePackedFramework(projectRoot, tarballPath);
+  // No lifecycle scripts: pnpm 10 refuses an install that would ignore a dependency build script, and nothing this
+  // check measures needs one. esbuild's binary comes from its platform package.
+  runOrFail(`${label} pnpm install`, pnpmCommand, ["install", "--ignore-scripts", "--reporter=append-only"], projectRoot);
+
+  const frameworkEntry = path.join(projectRoot, "node_modules", "resuxjs");
+  if (!existsSync(frameworkEntry)) {
+    throw new Error(`the framework is not installed at the app root of ${projectName}`);
+  }
+  for (const hidden of ["nitropack", "vue"]) {
+    if (existsSync(path.join(projectRoot, "node_modules", hidden))) {
+      throw new Error(`${hidden} is visible at the app root of ${projectName}, so this is not a strict install and the check proves nothing`);
+    }
+  }
+
+  if (generatesConfig) {
+    runOrFail(`${label} resux prepare`, pnpmCommand, ["exec", "resux", "prepare"], projectRoot);
+  }
+
+  runOrFail(`${label} resux build`, pnpmCommand, ["exec", "resux", "build"], projectRoot);
+  await assertGeneratedConfigImportsTheFramework(projectRoot, projectName);
+  await assertIslandMarkupIsServerRendered(projectRoot);
+  console.log(`${label} ok`);
+}
+
 function runOrFail(label, command, args, cwd) {
   const result = runCommand(command, args, { cwd, stdio: "inherit" });
   if (result.status !== 0) {
@@ -124,11 +151,11 @@ async function usePackedFramework(projectRoot, tarballPath) {
   await writeFile(packageJsonPath, `${JSON.stringify(packageJson, null, 2)}\n`, "utf8");
 }
 
-async function assertGeneratedConfigImportsTheFramework(projectRoot) {
+async function assertGeneratedConfigImportsTheFramework(projectRoot, projectName) {
   const config = await readFile(path.join(projectRoot, "nitro.config.ts"), "utf8");
   const firstLine = config.split("\n")[0]?.trim();
   if (firstLine !== 'import { defineNitroConfig } from "resuxjs/nitro-config";') {
-    throw new Error(`nitro.config.ts starts with ${JSON.stringify(firstLine)} instead of the framework's subpath.`);
+    throw new Error(`${projectName}: nitro.config.ts starts with ${JSON.stringify(firstLine)} instead of the framework's subpath.`);
   }
 }
 

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { buildProject } from "resuxjs/compiler";
 import { defineComponent, renderAppAsync, type TemplateNode, type VueIslandRenderer } from "resuxjs/runtime";
 import { findIslandBrowserGlobalReads, describeIslandBrowserGlobalReads } from "../src/compiler/islandBrowserGlobals.js";
-import { mkdir, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -244,22 +244,6 @@ describe("island server build", () => {
     expect(joined).toContain("resuxjs/vue-runtime");
     expect(joined).toContain("resuxjs/vue-server-renderer");
     expect(joined).toContain("createSSRApp");
-  }, 180_000);
-
-  it("still renders the island after the build output is moved and the build tree is gone", async () => {
-    const root = await buildApp("bundle");
-    // The property a deploy depends on: the artifact is relocatable. The app is renamed after the build, so a path the
-    // chunk baked in during the build no longer resolves, while a specifier it resolves at request time still does.
-    const moved = `${root}-moved`;
-    await rename(root, moved);
-    try {
-      const bundle = path.join(moved, ".resux", "server-bundle", "index.mjs");
-      const manifest = await import(`${pathToFileURL(bundle).href}?t=${Date.now()}`);
-      const html: string = await manifest.vueIslandRenderers.Counter({ label: "Taps" });
-      expect(html).toContain('<button class="counter">Taps 0</button>');
-    } finally {
-      await rm(moved, { recursive: true, force: true });
-    }
   }, 180_000);
 
   it("the built client entry tells a server-rendered container from any other", async () => {

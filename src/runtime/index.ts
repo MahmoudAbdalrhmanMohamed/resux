@@ -756,6 +756,12 @@ export interface SerializedAsyncData {
 export interface ResuxPayload {
   route: RouteContext;
   scopes: Record<string, SerializedScope>;
+  /**
+   * The keys of each block's element children, under `scopeId:blockId` - the same identity the DOM wrapper carries.
+   * A transition group pairs old children with new ones by these keys, so a child it has already rendered keeps its
+   * node and its state instead of being replaced.
+   */
+  blocks?: Record<string, string[]>;
   globalState?: Record<string, JsonValue>;
   modules: Record<string, string>;
   /** Component tag -> module id for components that client-rendered blocks (v-if/v-for) may need to create. */
@@ -924,6 +930,12 @@ interface RenderTemplateContext {
   blockPositions?: Map<string, number>;
   /** Count of the component children this render has produced itself, in the order the browser's re-render counts them. */
   childOrdinals?: { value: number };
+  /**
+   * The keys of each block's element children, collected while rendering and written into the payload. A transition
+   * group pairs the children it has with the children that arrive, and it reads those keys from here rather than from
+   * a data-key attribute, which anything that rewrites a block's children can drop.
+   */
+  blockChildKeys?: Record<string, string[]>;
   scope: Record<string, unknown>;
   scopeId: string;
   moduleId: string;
@@ -4521,6 +4533,34 @@ function wrapRenderedBlock(tag: string, scopeId: string, blockId: string, render
 
 const BLOCK_WRAPPER_PATTERN = /^(?:<span[^>]*>|<!--rx-block:[^>]*-->)|(?:<\/span>|<!--\/rx-block-->)$/g;
 
+/**
+ * Records the key of each element child a block rendered, under the same identity the DOM wrapper carries
+ * (`scopeId:blockId`), so the payload can answer "which children are these" without a key attribute in the markup.
+ *
+ * Only native element children are recorded. A component child inside a block already carries its key through the
+ * `<!--rx-c:scopeId:blockKey-->` markers that collectBlockChildKey writes, and listing it here as well would put the
+ * component in a list the transition group reads as its own children.
+ */
+function recordBlockChildKeys(
+  node: ElementTemplateNode,
+  context: RenderTemplateContext,
+  itemLocals: Array<Record<string, unknown>>,
+): void {
+  if (!context.blockChildKeys) return;
+  if (!/^[a-z]/.test(String(node.tag || "")) && node.tag !== "component") return;
+  const keyAttr = node.attrs.find((attr) => attr.name === "key");
+  if (!keyAttr) return;
+  const blockId = node.for?.blockId ?? node.if?.blockId;
+  if (!blockId) return;
+  const keys = itemLocals.map((locals) => {
+    const value = keyAttr.kind === "static"
+      ? keyAttr.value
+      : evaluateExpression(keyAttr.value, context.scope, locals);
+    return stringifyValue(value);
+  });
+  context.blockChildKeys[`${context.scopeId}:${blockId}`] = keys;
+}
+
 function renderTemplateNodes(nodes: TemplateNode[], context: RenderTemplateContext, locals: Record<string, unknown> = {}): string {
   let html = "";
 
@@ -4547,6 +4587,13 @@ function renderTemplateNode(node: TemplateNode, context: RenderTemplateContext, 
       warnObjectForExpression(node.for.source, context);
     }
     const entries = Array.isArray(items) ? items : [];
+    recordBlockChildKeys(node, context, entries.map((item, index) => {
+      const nextLocals = { ...locals, [node.for!.value]: item };
+      if (node.for!.index) {
+        nextLocals[node.for!.index] = index;
+      }
+      return nextLocals;
+    }));
     const rendered = entries
       .map((item, index) => {
         const nextLocals = { ...locals, [node.for!.value]: item };
@@ -4561,9 +4608,12 @@ function renderTemplateNode(node: TemplateNode, context: RenderTemplateContext, 
   }
 
   if (node.if) {
-    const rendered = evaluateExpression(node.if.expression, context.scope, locals)
-      ? renderElement({ ...node, if: undefined }, context, locals)
-      : "";
+    const shown = Boolean(evaluateExpression(node.if.expression, context.scope, locals));
+    const rendered = shown ? renderElement({ ...node, if: undefined }, context, locals) : "";
+    // Unreachable from a page today - every fixture that renders a v-if block goes through the async twin below, and
+    // marking this call proves it never runs - so no test pins it. It stays because a block rendered here would
+    // otherwise have no record at all, which is the hole this change closed on the async side.
+    recordBlockChildKeys(node, context, shown ? [locals] : []);
     return wrapRenderedBlock(node.tag, context.scopeId, node.if.blockId, rendered);
   }
 
@@ -5014,6 +5064,9 @@ function collectNativeElementAttributes(
   let resolvedRef: string | undefined;
 
   for (const attr of node.attrs) {
+    // A key is compiled data, never markup. It travels in the payload under the block it belongs to, so nothing has to
+    // read it back out of the DOM and nothing in the markup can be dropped by a rewrite.
+    if (attr.name === "key") continue;
     const attrName = nativeAttributeName(node, attr.name);
     if (attr.kind === "static") {
       attrs.push(`${attrName}="${escapeAttribute(attr.value)}"`);
@@ -5291,23 +5344,28 @@ async function renderTemplateNodeAsync(
     const rendered: string[] = [];
 
     const blockContext = { ...context, inBlock: true, blockPositions: new Map<string, number>() };
+    const itemLocals: Array<Record<string, unknown>> = [];
     for (let index = 0; index < entries.length; index++) {
       const nextLocals = { ...locals, [node.for.value]: entries[index] };
       if (node.for.index) {
         nextLocals[node.for.index] = index;
       }
+      itemLocals.push(nextLocals);
       rendered.push(
         await renderElementAsync({ ...node, for: undefined, if: undefined }, blockContext, renderComponent, nextLocals)
       );
     }
+    recordBlockChildKeys(node, context, itemLocals);
 
     return wrapRenderedBlock(node.tag, context.scopeId, node.for.blockId, rendered.join(""));
   }
 
   if (node.if) {
-    const rendered = evaluateExpression(node.if.expression, context.scope, locals)
+    const shown = Boolean(evaluateExpression(node.if.expression, context.scope, locals));
+    const rendered = shown
       ? await renderElementAsync({ ...node, if: undefined }, { ...context, inBlock: true, blockPositions: new Map<string, number>() }, renderComponent, locals)
       : "";
+    recordBlockChildKeys(node, context, shown ? [locals] : []);
     return wrapRenderedBlock(node.tag, context.scopeId, node.if.blockId, rendered);
   }
 
@@ -8455,6 +8513,7 @@ function resolveVueIslandProps(
 export class AsyncResuxRenderer {
   private nextScopeId = 0;
   private readonly scopes: Record<string, ScopeRecord> = {};
+  private readonly blockChildKeys: Record<string, string[]> = {};
   private readonly globalStateRefs: Record<string, Ref<unknown>> = Object.create(null) as Record<string, Ref<unknown>>;
   private readonly styleIds = new Set<string>();
   private readonly renderedDefinitions = new Map<string, ComponentDefinition>();
@@ -8551,6 +8610,7 @@ export class AsyncResuxRenderer {
         pageMeta: this.pageMeta,
         addHeadEntry: (entry) => insertHeadEntryWithPriority(this.headEntries, entry),
         childOrdinals: { value: 0 },
+        blockChildKeys: this.blockChildKeys,
         suppressTeleportReservations,
         renderPage,
         renderSlot,
@@ -8659,6 +8719,7 @@ export class AsyncResuxRenderer {
     return {
       route: this.route,
       scopes,
+      ...(Object.keys(this.blockChildKeys).length > 0 ? { blocks: this.blockChildKeys } : {}),
       globalState: serializeRefs(this.globalStateRefs),
       modules: this.modules,
       ...withClientComponentIds(collectClientBlockComponentIds(this.renderedDefinitions.values(), [this.components, this.layouts])),
@@ -9787,7 +9848,34 @@ type ClientPatch =
   | { type: "text"; id: string; value: string }
   | { type: "attr"; id: string; attr: string; value: string | null }
   | { type: "html"; id: string; value: string }
-  | { type: "block"; id: string; value: string };
+  | { type: "block"; id: string; value: string; keys?: string[] };
+
+/**
+ * The keys of the element children a block patch brings, for the exported patch producer. It has to agree with
+ * src/runtime/client-source/part-07.ts, which builds the same list for the runtime the browser actually loads: a
+ * patch from either side is applied by the same code, and a block patch without keys marks every child it brings as
+ * new.
+ */
+function blockChildKeysOf(
+  node: Extract<TemplateNode, { type: "element" }>,
+  scope: Record<string, unknown>,
+  locals: Record<string, unknown>,
+): string[] | undefined {
+  if (!/^[a-z]/.test(String(node.tag || "")) && node.tag !== "component") return undefined;
+  const keyAttr = node.attrs.find((attr) => attr.name === "key");
+  if (!keyAttr) return undefined;
+  const evaluate = (itemLocals: Record<string, unknown>) => stringifyValue(
+    keyAttr.kind === "static" ? keyAttr.value : evaluateExpression(keyAttr.value, scope, itemLocals),
+  );
+  if (!node.for) return [evaluate(locals)];
+  const items = evaluateExpression(node.for.source, scope, locals);
+  const entries = Array.isArray(items) ? items : [];
+  return entries.map((item, index) => {
+    const nextLocals: Record<string, unknown> = { ...locals, [node.for!.value]: item };
+    if (node.for!.index) nextLocals[node.for!.index] = index;
+    return evaluate(nextLocals);
+  });
+}
 
 export function renderClientPatches(
   template: TemplateNode[],
@@ -9826,6 +9914,7 @@ function collectPatches(
       patches.push({
         type: "block",
         id: node.for.blockId,
+        keys: blockChildKeysOf(node, scope, locals),
         value: renderTemplateNode(node, {
           scope,
           scopeId,
@@ -9845,6 +9934,7 @@ function collectPatches(
       patches.push({
         type: "block",
         id: node.if.blockId,
+        keys: evaluateExpression(node.if.expression, scope, locals) ? blockChildKeysOf(node, scope, locals) : [],
         value: renderTemplateNode(node, {
           scope,
           scopeId,
@@ -9902,6 +9992,10 @@ function collectPatches(
       }
     } else if (node.tag !== "ResuxImg" && node.tag !== "ResuxPicture" && node.tag !== "ResuxVideo") {
       for (const attr of node.attrs) {
+        // A key is compiled data, never markup: it reaches the transition group through the block payload. Emitting it
+        // here would send the client an attr patch it turns back into data-key, which is the attribute this change
+        // removes.
+        if (attr.name === "key") continue;
         if (attr.kind === "dynamic" && attr.bindingId) {
           const attrName = nativeAttributeName(node, attr.name);
           const attrValue = evaluateExpression(attr.value, scope, locals);
@@ -9968,10 +10062,9 @@ function nativeAttributeName(node: ElementTemplateNode, name: string): string {
     return CLIENT_ENHANCE_ATTR_MAP[name] ?? name;
   }
   // Vue never renders `key`: it is a vnode hint, not an attribute, and a rendered key="1" is markup nobody asked for.
-  // The compiled data keeps it (keyed matching reads it there), and the DOM carries it as data-key so a transition
-  // group, which reads data-key as a fallback, still finds it.
+  // The compiled data keeps it, and the payload carries it per block, which is where a transition group reads it.
   if (name === "key") {
-    return "data-key";
+    return "key";
   }
   return name;
 }

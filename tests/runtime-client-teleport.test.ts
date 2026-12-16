@@ -2229,24 +2229,28 @@ export default createClientComponent({ id: "m0", name: "TransitionList", file: "
     window.document.body.innerHTML = `
       <button id="swap" data-rx-on-click="s0:m0:swap">Swap</button>
       <ul data-rx-transition="list" data-rx-transition-group="true" data-rx-block="s0:b0">
-        <li data-key="1">1</li><li data-key="2">2</li>
+        <li>1</li><li>2</li>
       </ul>
     `;
 
-    installClientRuntimeFixture(window, { items: [1, 2] }, handlerUrl);
+    // The children's keys come from the payload under the block's own identity, not from a data-key attribute in the
+    // markup: an innerHTML rewrite of the block's children cannot take them away.
+    installClientRuntimeFixture(window, { items: [1, 2] }, handlerUrl, { "s0:b0": ["1", "2"] });
 
     await import(`${runtimeUrl}?test=${nextRuntimeImportQuery()}`);
     window.document.getElementById("swap")!.dispatchEvent(
       new window.MouseEvent("click", { bubbles: true, button: 0 }),
     );
 
-    await waitForCondition(() => Boolean(window.document.querySelector('li[data-key="3"]')));
-    expect(window.document.querySelector('li[data-key="3"]')?.textContent).toContain("3");
-    expect(window.document.querySelector('li[data-key="1"][data-rx-transition-leaving="true"]')).toBeTruthy();
+    const item = (text: string) => Array.from(window.document.querySelectorAll("li")).find((node) => node.textContent === text);
+    const leaving = (text: string) => Array.from(window.document.querySelectorAll('li[data-rx-transition-leaving="true"]')).find((node) => node.textContent === text);
+    await waitForCondition(() => Boolean(item("3")));
+    expect(item("3")?.textContent).toContain("3");
+    expect(leaving("1")).toBeTruthy();
 
-    await waitForCondition(() => !window.document.querySelector('li[data-key="1"]'), 500);
-    expect(window.document.querySelector('li[data-key="1"]')).toBeNull();
-    expect(window.document.querySelector('li[data-key="2"]')).toBeTruthy();
-    expect(window.document.querySelector('li[data-key="3"]')).toBeTruthy();
+    await waitForCondition(() => !item("1"), 500);
+    expect(item("1")).toBeUndefined();
+    expect(item("2")).toBeTruthy();
+    expect(item("3")).toBeTruthy();
   });
 });

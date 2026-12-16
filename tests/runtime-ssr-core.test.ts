@@ -231,9 +231,10 @@ describe("runtime SSR", () => {
     const groupResult = await renderApp({ page, route: { path: "/", params: {}, query: {} } });
 
     expect(groupResult.html).toContain('<ul data-rx-transition="list" data-rx-transition-group="true" data-rx-block="s0:b-list">');
-    // The key is compiled data, not a DOM attribute: the client needs it to pair items, and a page should not carry it.
-    expect(groupResult.html).toContain('<li data-key="1">');
-    expect(groupResult.html).toContain('<li data-key="2">');
+    // The key is compiled data, not a DOM attribute: it reaches the client in the payload under the block's own
+    // identity, so a page carries no per-child key and nothing in the markup can be dropped by a rewrite.
+    expect(groupResult.html).not.toMatch(/data-key=/);
+    expect(groupResult.payload.blocks?.["s0:b-list"]).toEqual(["1", "2"]);
     expect(groupResult.html).not.toContain('<span data-rx-block="s0:b-list"');
     expect(groupResult.html).not.toContain("<TransitionGroup");
     expect(groupResult.html).not.toContain("<transition-group");

@@ -184,6 +184,8 @@ function renderElement(node, scope, locals, styleScopeId, scopeId, moduleId) {
   const attrs = [];
   let resolvedRef;
   for (const attr of node.attrs) {
+    // A key is compiled data, never markup: it reaches the transition group through the block payload.
+    if (attr.name === "key") continue;
     const attrName = nativeAttributeName(node, attr.name);
     if (attr.kind === "static") {
       attrs.push(attrName + '="' + escapeAttribute(attr.value) + '"');

@@ -758,6 +758,29 @@ function appendImportRevision(modulePath, revision) {
   return modulePath + separator + "t=" + encodeURIComponent(String(revision));
 }
 
+/**
+ * The keys of the element children a block patch brings, in the order they arrive. The transition group pairs these
+ * with the keys of the children it already has, so a child it has rendered keeps its node and its state. The server
+ * records the same list in the payload for the children it rendered, so both sides answer from data and neither reads
+ * a key back out of the DOM.
+ */
+function blockChildKeys(node, scope, locals) {
+  if (!/^[a-z]/.test(String(node.tag || "")) && node.tag !== "component") return undefined;
+  const keyAttr = (node.attrs || []).find((attr) => attr.name === "key");
+  if (!keyAttr) return undefined;
+  const evaluate = (itemLocals) => stringifyValue(
+    keyAttr.kind === "static" ? keyAttr.value : evaluateExpression(keyAttr.value, scope, itemLocals),
+  );
+  if (!node.for) return [evaluate(locals)];
+  const items = evaluateExpression(node.for.source, scope, locals);
+  const entries = Array.isArray(items) ? items : [];
+  return entries.map((item, index) => {
+    const nextLocals = { ...locals, [node.for.value]: item };
+    if (node.for.index) nextLocals[node.for.index] = index;
+    return evaluate(nextLocals);
+  });
+}
+
 function renderClientPatches(template, scope, styleScopeId, scopeId, moduleId) {
   const patches = [];
   collectPatches(template, scope, {}, patches, styleScopeId, scopeId, moduleId);
@@ -774,11 +797,21 @@ function collectPatches(nodes, scope, locals, patches, styleScopeId, scopeId, mo
       continue;
     }
     if (node.for) {
-      patches.push({ type: "block", id: node.for.blockId, value: renderNode(node, scope, locals, styleScopeId, scopeId, moduleId).replace(BLOCK_WRAPPER_PATTERN, "") });
+      patches.push({
+        type: "block",
+        id: node.for.blockId,
+        value: renderNode(node, scope, locals, styleScopeId, scopeId, moduleId).replace(BLOCK_WRAPPER_PATTERN, ""),
+        keys: blockChildKeys(node, scope, locals),
+      });
       continue;
     }
     if (node.if) {
-      patches.push({ type: "block", id: node.if.blockId, value: renderNode(node, scope, locals, styleScopeId, scopeId, moduleId).replace(BLOCK_WRAPPER_PATTERN, "") });
+      patches.push({
+        type: "block",
+        id: node.if.blockId,
+        value: renderNode(node, scope, locals, styleScopeId, scopeId, moduleId).replace(BLOCK_WRAPPER_PATTERN, ""),
+        keys: blockChildKeys(node, scope, locals),
+      });
       continue;
     }
     if (node.html) {
@@ -821,6 +854,8 @@ function collectPatches(nodes, scope, locals, patches, styleScopeId, scopeId, mo
       patches.push({ type: "child", id: scopeId + ":" + ordinal, ordinal, tag: node.tag, props: clientChildProps(node, scope, locals) });
     } else if (node.tag !== "ResuxImg" && node.tag !== "ResuxPicture" && node.tag !== "ResuxVideo") {
       for (const attr of node.attrs) {
+        // A key is compiled data, never markup: it reaches the transition group through the block payload.
+        if (attr.name === "key") continue;
         if (attr.kind === "dynamic" && attr.bindingId) {
           const attrName = nativeAttributeName(node, attr.name);
           const attrValue = evaluateExpression(attr.value, scope, locals);

@@ -87,6 +87,7 @@ export function installClientRuntimeFixture(
   window: Window,
   state: Record<string, unknown>,
   handlerUrl: string,
+  blocks?: Record<string, string[]>,
 ): void {
   Object.assign(globalThis, {
     document: window.document,
@@ -100,6 +101,7 @@ export function installClientRuntimeFixture(
         s0: { id: "s0", moduleId: "m0", state, asyncData: {} },
       },
       modules: { m0: handlerUrl },
+      ...(blocks ? { blocks } : {}),
     },
     __RESUX_APP__: undefined,
     __RESUX_ROUTER__: undefined,

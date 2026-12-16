@@ -2,9 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { startMediaEndpointFixture, type MediaEndpointFixture } from "./support/media-endpoint-fixture.ts";
 
 // Vue never renders `key`: it is a vnode hint. Resux compiled it as an ordinary attribute, so
-// <li v-for="task in tasks" :key="task.id"> rendered key="1" into the page. The compiled data keeps the key (the client
-// matches component children and transition groups by it), and the DOM carries it as data-key, which is where the
-// transition-group reader already looks.
+// <li v-for="task in tasks" :key="task.id"> rendered key="1" into the page. The compiled data keeps the key, and the
+// payload carries it per block, which is where a transition group reads it: no attribute in the markup holds it any more.
 
 let fixture: MediaEndpointFixture;
 let html = "";
@@ -35,9 +34,12 @@ describe("a keyed v-for", () => {
     expect(html).not.toMatch(/\skey="/);
   });
 
-  it("keeps the key in the DOM where keyed matching reads it", () => {
-    expect(html).toMatch(/<li[^>]*data-key="1"/);
-    expect(html).toMatch(/<li[^>]*data-key="2"/);
+  it("carries no key in the markup at all", () => {
+    // Neither the invalid key attribute nor the data-key stand-in reaches the page. The client pairs children by the
+    // keys the server records in the payload, which an innerHTML rewrite of the block's children cannot take away;
+    // tests/transition-group-key-payload.test.ts pins that payload, and this file pins the markup.
+    expect(html).not.toMatch(/data-key=/);
+    expect(html).not.toMatch(/\skey="/);
   });
 
   it("still renders the list", () => {

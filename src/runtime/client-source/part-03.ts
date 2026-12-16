@@ -1006,6 +1006,14 @@ async function refreshScopesForGlobalState(changedKeys) {
       const record = await component.createScope(serializedScope, payload.route);
       // The script can await, and a navigation during it replaces the payload: the record belongs to the page that
       // left, so it must not become the new page's scope either.
+      //
+      // This is load-bearing, not defensive. Scope ids restart at s0 for every page, so the departed page's s3 and the
+      // arrived page's s3 are the same key in scopeCache. Caching the stale record puts the departed page's state under
+      // the id the arrived page owns, and the next global-state change renders the arrived page's component against
+      // that record: the arrived page shows the departed page's values. The second test in
+      // tests/client-navigation-during-global-state-refresh.test.ts drives exactly that - bump the key, navigate while
+      // the resumed scope's script is in flight, release, change the key again - and shows B with this check and A
+      // without it.
       if (globalThis.__RESUX__ !== payload) {
         continue;
       }

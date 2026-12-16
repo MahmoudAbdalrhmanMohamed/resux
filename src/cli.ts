@@ -4306,18 +4306,6 @@ async function handleRequest(
       return;
     }
 
-    if ("type" in rendered && rendered.type === "abort" && rendered.middlewareSelfRedirect) {
-      await serveErrorDocument(
-        response,
-        options,
-        manifest,
-        rendered.statusCode,
-        rendered.message,
-        normalizeRequestHeaders(request.headers),
-      );
-      return;
-    }
-
     if ("type" in rendered && rendered.type === "abort") {
       await serveErrorDocument(
         response,

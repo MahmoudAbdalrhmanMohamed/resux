@@ -33,9 +33,12 @@ beforeAll(async () => {
   await writeFile(path.join(root, "app.vue"), "<template><ResuxLayout><ResuxPage /></ResuxLayout></template>");
   await writeFile(path.join(root, "pages", "index.vue"), "<template><main>home</main></template>");
   await writeFile(path.join(root, "pages", "blocked.vue"), "<template><main>blocked</main></template>");
+  for (const name of ["unauthorized", "teapot"]) {
+    await writeFile(path.join(root, "pages", `${name}.vue`), `<template><main>${name}</main></template>`);
+  }
   await writeFile(
     path.join(root, "middleware", "guard.global.ts"),
-    `export default defineResuxRouteMiddleware((to) => {\n  if (to.path === "/blocked") {\n    return false;\n  }\n});\n`,
+    `export default defineResuxRouteMiddleware((to) => {\n  if (to.path === "/blocked") {\n    return false;\n  }\n  if (to.path === "/unauthorized") {\n    return abortNavigation(undefined, { statusCode: 401 });\n  }\n  if (to.path === "/teapot") {\n    return abortNavigation(undefined, { statusCode: 418 });\n  }\n});\n`,
   );
   await buildProject(root);
   defaultOrigin = await startServer(createResuxNodeHandler({ appRoot: root }));
@@ -59,6 +62,29 @@ describe("a route middleware that refuses navigation", () => {
     expect(html).toContain("403");
     expect(html).toContain("Forbidden");
     expect(html).toContain('href="/"');
+  });
+
+  it("names the status an abort carries when it carries no message", async () => {
+    // An abort with a status and no message is the common case: abortNavigation(undefined, { statusCode: 401 }). The
+    // page has to say Unauthorized, not a fixed "Navigation aborted" that tells the visitor nothing about why.
+    for (const [route, status, reason] of [["/unauthorized", 401, "Unauthorized"], ["/teapot", 418, "Request Error"]] as const) {
+      const response = await fetch(`${defaultOrigin}${route}`, { headers: { accept: "text/html" } });
+      expect(response.status).toBe(status);
+      const html = await response.text();
+      expect(html).toContain(String(status));
+      expect(html).toContain(reason);
+      expect(html).not.toContain("Navigation aborted");
+
+      // The same default reaches a client that asked for JSON, and there it is the message itself. Asserting the exact
+      // words is what makes this pin the default rather than just the absence of one string: a different fixed message
+      // would satisfy the negative half above and fail here.
+      const json = await fetch(`${defaultOrigin}${route}`, { headers: { accept: "application/json" } });
+      expect(json.status).toBe(status);
+      const body = (await json.json()) as { statusCode: number; statusMessage: string; message?: string };
+      expect(body.statusCode).toBe(status);
+      expect(body.statusMessage).toBe(reason);
+      expect(body.message).toBe(reason);
+    }
   });
 
   it("renders the app's error page instead of a bare text body", async () => {

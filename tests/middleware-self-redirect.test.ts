@@ -42,7 +42,7 @@ afterAll(async () => {
 it("rejects a self-redirect for documents and route payloads without serving the page", async () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   try {
-    const document = await fetch(`${origin}/loop`, { redirect: "manual" });
+    const document = await fetch(`${origin}/loop`, { redirect: "manual", headers: { accept: "text/html" } });
     const route = await fetch(`${origin}/__resux/route?path=/loop`, { redirect: "manual" });
     expect(document.status).toBe(508);
     expect(document.headers.get("location")).toBeNull();

@@ -51,7 +51,7 @@ beforeAll(async () => {
 
 describe("a route middleware that refuses navigation", () => {
   it("falls back to the framework's own page when the app has no error page", async () => {
-    const response = await fetch(`${defaultOrigin}/blocked`);
+    const response = await fetch(`${defaultOrigin}/blocked`, { headers: { accept: "text/html" } });
     expect(response.status).toBe(403);
     // Not a bare line of text: an app with no error.vue still gets a page, the same one a 404 gets.
     expect(response.headers.get("content-type")).toContain("text/html");

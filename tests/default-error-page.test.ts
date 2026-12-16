@@ -1,4 +1,4 @@
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer, get, type IncomingMessage, type ServerResponse } from "node:http";
 import { mkdir, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -9,6 +9,38 @@ import { createResuxNodeHandler } from "resuxjs/node";
 // A freshly scaffolded app has no error.vue, so its 404, its 500 and a middleware abort all came back as one unstyled
 // line of text on white - the first thing a stranger meets when they mistype a URL. The framework now answers with its
 // own page: self-contained, with the status, the reason phrase and a way back.
+//
+// The page goes to a client that asked for a page. A client that did not keeps the one line of text, because a script
+// reading the body of a failed request should not have to parse HTML to find out what went wrong.
+
+// What a browser sends.
+const BROWSER_ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8";
+
+// A request as a script sends it. fetch cannot be told to omit Accept (it always adds one), so a request with no Accept
+// header at all goes through node:http.
+async function rawGet(
+  url: string,
+  headers: Record<string, string> = {},
+): Promise<{ status: number; contentType: string; body: string }> {
+  return await new Promise((resolve, reject) => {
+    const request = get(url, { headers }, (response) => {
+      let body = "";
+      response.setEncoding("utf8");
+      response.on("data", (chunk: string) => {
+        body += chunk;
+      });
+      response.on("end", () => {
+        resolve({
+          status: response.statusCode ?? 0,
+          contentType: String(response.headers["content-type"] ?? ""),
+          body,
+        });
+      });
+    });
+    request.on("error", reject);
+    request.end();
+  });
+}
 
 const closers: Array<() => Promise<void>> = [];
 afterAll(async () => {
@@ -47,7 +79,7 @@ beforeAll(async () => {
 
 describe("an app with no error.vue", () => {
   it("answers a missing route with the framework's page, not a line of text", async () => {
-    const response = await fetch(`${origin}/no-such-page`);
+    const response = await fetch(`${origin}/no-such-page`, { headers: { accept: BROWSER_ACCEPT } });
     expect(response.status).toBe(404);
     expect(response.headers.get("content-type")).toContain("text/html");
     const html = await response.text();
@@ -61,7 +93,7 @@ describe("an app with no error.vue", () => {
   });
 
   it("shows a 4xx abort's message on that page", async () => {
-    const response = await fetch(`${origin}/blocked`);
+    const response = await fetch(`${origin}/blocked`, { headers: { accept: BROWSER_ACCEPT } });
     expect(response.status).toBe(403);
     expect(response.headers.get("content-type")).toContain("text/html");
     const html = await response.text();
@@ -71,7 +103,7 @@ describe("an app with no error.vue", () => {
   });
 
   it("withholds a 5xx message and shows the reason phrase instead", async () => {
-    const response = await fetch(`${origin}/boom`);
+    const response = await fetch(`${origin}/boom`, { headers: { accept: BROWSER_ACCEPT } });
     expect(response.status).toBe(500);
     expect(response.headers.get("content-type")).toContain("text/html");
     const html = await response.text();
@@ -79,6 +111,32 @@ describe("an app with no error.vue", () => {
     expect(html).toContain("Internal Server Error");
     expect(html).not.toContain("postgres://user:secret@db/internal");
     expect(html).toContain('href="/"');
+  });
+
+  it("keeps the one line of text for a client that did not ask for a page", async () => {
+    // No Accept header: what curl, a node:http client and most SDKs send.
+    const bare = await rawGet(`${origin}/no-such-page`);
+    expect(bare.status).toBe(404);
+    expect(bare.contentType).toContain("text/plain");
+    expect(bare.body).toBe("Not found");
+
+    // A wildcard is not a request for a page either. curl and fetch both send this one by default.
+    const wildcard = await rawGet(`${origin}/no-such-page`, { accept: "*/*" });
+    expect(wildcard.status).toBe(404);
+    expect(wildcard.contentType).toContain("text/plain");
+    expect(wildcard.body).toBe("Not found");
+
+    // A client that refuses text/html is in the same position.
+    const refused = await rawGet(`${origin}/no-such-page`, { accept: "text/html;q=0, */*" });
+    expect(refused.contentType).toContain("text/plain");
+  });
+
+  it("withholds a 5xx message on the text answer too", async () => {
+    const response = await rawGet(`${origin}/boom`, { accept: "*/*" });
+    expect(response.status).toBe(500);
+    expect(response.contentType).toContain("text/plain");
+    expect(response.body).toBe("Internal Server Error");
+    expect(response.body).not.toContain("postgres://user:secret@db/internal");
   });
 
   it("still serves the page that exists", async () => {

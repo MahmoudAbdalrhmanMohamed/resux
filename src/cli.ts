@@ -4530,7 +4530,19 @@ async function serveErrorDocument(
       return;
     }
   } catch {
-    // Fall back to plain text below if the error component cannot render.
+    // The app's error component could not render, so the framework's own answer below stands in for it.
+  }
+
+  // The page below is for a client that asked for a page. One that did not keeps the single line of text it has always
+  // got: a script reading the body of a failed request should not be handed a document, and before the page existed this
+  // path answered text/plain. See wantsHtmlErrorPage for what counts as asking.
+  if (!wantsHtmlErrorPage(requestHeaders)) {
+    response.writeHead(statusCode, {
+      "content-type": "text/plain; charset=utf-8",
+      "cache-control": "no-store, no-cache, must-revalidate",
+    });
+    response.end(createPlainErrorBody(errorPayload, options.dev));
+    return;
   }
 
   // An app with no error.vue gets the framework's own page rather than one line of text. A fresh scaffold has no error
@@ -4742,6 +4754,24 @@ function errorDebugEnabled(dev: boolean): boolean {
 
 // A request that asked for JSON gets a JSON error body rather than the HTML error page: a fetch to a page route or a
 // typo'd API path that fails should not hand its caller HTML to parse.
+// Whether the request accepts the framework's error page: it has to name text/html. A wildcard is not enough on
+// purpose. curl, fetch and most SDKs send no Accept header or `*/*`, and those are exactly the clients the one line of
+// text is kept for; a browser always names text/html. A `q=0` on text/html is a refusal, so it counts as not asking.
+function wantsHtmlErrorPage(requestHeaders: Record<string, string> | undefined): boolean {
+  const accept = requestHeaders?.accept?.toLowerCase();
+  if (!accept) {
+    return false;
+  }
+  return accept.split(",").some((entry) => {
+    const [type, ...parameters] = entry.split(";").map((part) => part.trim());
+    if (type !== "text/html") {
+      return false;
+    }
+    const quality = parameters.find((parameter) => parameter.startsWith("q="));
+    return quality ? Number.parseFloat(quality.slice(2)) > 0 : true;
+  });
+}
+
 function wantsJsonErrorBody(requestHeaders: Record<string, string> | undefined): boolean {
   const accept = requestHeaders?.accept?.toLowerCase();
   if (!accept) {

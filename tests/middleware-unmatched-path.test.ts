@@ -53,7 +53,7 @@ describe("a path that matches no page", () => {
     counter.__RESUX_UNMATCHED_MW_RUNS__ = 0;
 
     // The middleware would redirect this path if it ran, so a redirect here would be the bug.
-    const unmatched = await fetch(`${server.origin}/products/giza-vase`, { redirect: "manual" });
+    const unmatched = await fetch(`${server.origin}/products/giza-vase`, { redirect: "manual", headers: { accept: "text/html" } });
     expect(unmatched.status).toBe(404);
     expect(unmatched.headers.get("content-type")).toContain("text/html");
     expect(await unmatched.text()).toContain("Not Found");

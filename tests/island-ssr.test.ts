@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { buildProject } from "resuxjs/compiler";
 import { defineComponent, renderAppAsync, type TemplateNode, type VueIslandRenderer } from "resuxjs/runtime";
 import { findIslandBrowserGlobalReads, describeIslandBrowserGlobalReads } from "../src/compiler/islandBrowserGlobals.js";
-import { mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -244,6 +245,55 @@ describe("island server build", () => {
     expect(joined).toContain("resuxjs/vue-runtime");
     expect(joined).toContain("resuxjs/vue-server-renderer");
     expect(joined).toContain("createSSRApp");
+  }, 180_000);
+
+  it("renders the island from a deployed .resux whose app root cannot see vue", async () => {
+    const built = await buildApp("bundle");
+    const deploy = path.join(os.tmpdir(), `resux-island-deploy-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+    await cp(path.join(built, ".resux"), path.join(deploy, ".resux"), { recursive: true });
+    // What a deploy ships: the built output, and the framework. vue is reachable only through the framework's own
+    // install, which is the shape #772 and #774 were about - the app root is not where vue lives.
+    const framework = path.join(deploy, "node_modules", "resuxjs");
+    await mkdir(framework, { recursive: true });
+    await writeFile(
+      path.join(framework, "package.json"),
+      JSON.stringify({
+        name: "resuxjs",
+        type: "module",
+        exports: {
+          "./vue-runtime": "./vue-runtime.mjs",
+          "./vue-server-renderer": "./vue-server-renderer.mjs",
+        },
+      }),
+    );
+    await writeFile(path.join(framework, "vue-runtime.mjs"), 'export * from "vue/dist/vue.runtime.esm-bundler.js";\n');
+    await writeFile(path.join(framework, "vue-server-renderer.mjs"), 'export * from "vue/server-renderer";\n');
+    await mkdir(path.join(framework, "node_modules"), { recursive: true });
+    await symlink(path.join(process.cwd(), "node_modules", "vue"), path.join(framework, "node_modules", "vue"), "dir");
+    try {
+      // The deployed root cannot see vue at all. A chunk that named it by an absolute path into the machine that built
+      // it fails here - that is what the artifact did before #774 - instead of shipping an island that only renders
+      // client-side. The bare-specifier shape is pinned by the test above, which reads the chunk text; this one has to
+      // render.
+      expect(() => createRequire(path.join(deploy, "noop.cjs")).resolve("vue")).toThrow();
+
+      const dir = path.join(deploy, ".resux", "server-bundle", "chunks");
+      const sources = await Promise.all(
+        (await readdir(dir)).filter((file) => file.endsWith(".mjs")).map((file) => readFile(path.join(dir, file), "utf8")),
+      );
+      const joined = sources.join("\n");
+      // The build root is not on the deploy machine, so no import may name it. (Vue writes the component's own path
+      // into `__file` for its dev warnings; that is a string, not a specifier, and it does not resolve anything.)
+      const escapedBuilt = built.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      expect(joined).not.toMatch(new RegExp(`from\\s*["']${escapedBuilt}`));
+
+      const bundle = path.join(deploy, ".resux", "server-bundle", "index.mjs");
+      const manifest = await import(`${pathToFileURL(bundle).href}?t=${Date.now()}`);
+      const html: string = await manifest.vueIslandRenderers.Counter({ label: "Taps" });
+      expect(html).toContain('<button class="counter">Taps 0</button>');
+    } finally {
+      await rm(deploy, { recursive: true, force: true });
+    }
   }, 180_000);
 
   it("the built client entry tells a server-rendered container from any other", async () => {

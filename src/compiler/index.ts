@@ -424,6 +424,14 @@ interface SupportModuleTranspileOptions {
   userImports?: { outDir: string; supportDir: string; cacheBust?: string };
   /** server/utils exports a server file may use without importing them. */
   serverUtils?: ServerUtilExports[];
+  /**
+   * Refuse the specifiers Vite resolves for the browser (`?raw`, `?inline`, `?worker`) in this module.
+   *
+   * The production server bundle refuses them through serverAssetQueryGuard, a bundler plugin that never runs in dev:
+   * in dev the server modules go through this function instead, so the same rule has to be applied here or `resux dev`
+   * accepts a module the build refuses. Only the server-side call sites set this; a client module compiles as before.
+   */
+  rejectsUnsupportedAssetQueries?: boolean;
 }
 
 interface ServerUtilExports {
@@ -1006,6 +1014,40 @@ async function ensureGeneratedDirs(outDir: string, _dev: boolean): Promise<void>
 
 const VITE_ASSET_QUERY = /[?&]url(&|$)/;
 const UNSUPPORTED_SERVER_ASSET_QUERY = /[?&](raw|inline|worker|sharedworker)(?:&|$)/;
+
+/**
+ * Throws for every import in `source` that names a suffix only the browser bundler resolves. The same sentence
+ * serverAssetQueryGuard throws, raised from the module compiler the dev server uses for server files.
+ */
+function assertNoUnsupportedAssetQueries(file: string, source: string): void {
+  const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TS);
+  const specifiers: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (
+      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node))
+      && node.moduleSpecifier
+      && ts.isStringLiteral(node.moduleSpecifier)
+    ) {
+      specifiers.push(node.moduleSpecifier.text);
+    } else if (
+      ts.isCallExpression(node)
+      && node.expression.kind === ts.SyntaxKind.ImportKeyword
+      && node.arguments.length > 0
+      && ts.isStringLiteral(node.arguments[0]!)
+    ) {
+      specifiers.push((node.arguments[0] as ts.StringLiteral).text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  for (const specifier of specifiers) {
+    const decoded = decodeAssetQuerySpecifier(specifier);
+    const match = UNSUPPORTED_SERVER_ASSET_QUERY.exec(decoded);
+    if (match) {
+      throw unsupportedServerAssetQueryError(decoded, match[1]!, file);
+    }
+  }
+}
 
 function decodeAssetQuerySpecifier(value: string): string {
   return value.includes("%3F") || value.includes("%26")
@@ -5819,6 +5861,7 @@ function compilePluginFile(file: string, index: number, outDir: string, cacheBus
         names: SUPPORT_CLIENT_RUNTIME_HELPERS,
       }],
       userImports: { outDir, cacheBust, supportDir: "resux-plugins" },
+      rejectsUnsupportedAssetQueries: true,
     }),
     clientSource: transpileSupportModule(file, {
       prefix: `import { defineResuxPlugin } from "/__resux/runtime-client.mjs";\nconst defineNuxtPlugin = defineResuxPlugin;\n`,
@@ -5848,6 +5891,7 @@ function compileMiddlewareFile(file: string, index: number, outDir: string, cach
     serverSource: transpileSupportModule(file, {
       prefix: `import { defineResuxRouteMiddleware, navigateTo, abortNavigation } from "resuxjs/runtime";\n`,
       userImports: { outDir, cacheBust, supportDir: "resux-middleware" },
+      rejectsUnsupportedAssetQueries: true,
     }),
     clientSource: transpileSupportModule(
       file,
@@ -5908,6 +5952,7 @@ function compileServerMiddlewareFile(file: string, index: number, root: string, 
     source: transpileSupportModule(file, {
       prefix: `import { defineServerMiddleware, defineEventHandler, eventHandler, readBody, getQuery, setHeader, getRouterParam, setResponseStatus, useRuntimeConfig } from "resuxjs/runtime";\n`,
       userImports: { outDir, cacheBust, supportDir: "request-middleware" },
+      rejectsUnsupportedAssetQueries: true,
       serverUtils,
       autoImports: [{ from: "resuxjs/runtime", names: ["createError"] }],
     })
@@ -5927,6 +5972,7 @@ function compileServerHandlerFile(file: string, index: number, root: string, rou
     source: transpileSupportModule(file, {
       prefix: `import { defineEventHandler, eventHandler, readBody, getQuery, setHeader, getRouterParam, setResponseStatus, useRuntimeConfig } from "resuxjs/runtime";\n`,
       userImports: { outDir, cacheBust, supportDir: "handlers" },
+      rejectsUnsupportedAssetQueries: true,
       serverUtils,
       autoImports: [{ from: "resuxjs/runtime", names: ["createError"] }],
     })
@@ -5938,6 +5984,9 @@ function transpileSupportModule(file: string, input: string | SupportModuleTrans
   const options: SupportModuleTranspileOptions = typeof input === "string"
     ? { prefix: input }
     : input;
+  if (options.rejectsUnsupportedAssetQueries) {
+    assertNoUnsupportedAssetQueries(file, source);
+  }
   const withServerUtils = `${createServerUtilsImportLines(file, source, options.serverUtils ?? [])}${source}`;
   const rewrittenSource = options.userImports
     ? rewriteSupportModuleUserImports(rewriteSupportModuleImports(withServerUtils, options.rewriteImports), file, options.userImports)

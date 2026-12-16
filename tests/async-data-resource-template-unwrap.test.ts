@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { extractSourceBlock } from "./helpers/source-block.js";
 import { ASYNC_DATA_RESOURCE_REF_PROPERTIES, compileVueSource, TEMPLATE_REF_FACTORY_NAMES } from "resuxjs/compiler";
 
 // useAsyncData and useFetch return an AsyncDataResource (src/runtime/index.ts), not a ref. Reading the resource
@@ -117,10 +118,12 @@ describe("every template path unwraps the property, not just interpolation", () 
 describe("the enumerated property set matches the AsyncDataResource type", () => {
   it("every ref-valued property of AsyncDataResource is in ASYNC_DATA_RESOURCE_REF_PROPERTIES", async () => {
     const source = await readFile(path.join(process.cwd(), "src", "runtime", "index.ts"), "utf8");
-    const start = source.indexOf("export interface AsyncDataResource<T = unknown> {");
-    expect(start).toBeGreaterThan(-1);
-    const body = source.slice(start, source.indexOf("\n}", start));
-    const refProperties = [...body.matchAll(/^ {2}(\w+): Ref</gm)].map((match) => match[1]).sort();
+    const block = extractSourceBlock(source, "export interface AsyncDataResource<T = unknown> {");
+    // The property list alone cannot tell a correct slice from a wide one, so the block itself is asserted: it ends at
+    // the interface's closing brace, and it carries one top-level declaration rather than the rest of the file.
+    expect(block.endsWith("\n}")).toBe(true);
+    expect(block.match(/^export /gm) ?? []).toHaveLength(1);
+    const refProperties = [...block.matchAll(/^ {2}(\w+): Ref</gm)].map((match) => match[1]).sort();
     expect(refProperties.length).toBeGreaterThan(0);
     expect(refProperties).toEqual([...ASYNC_DATA_RESOURCE_REF_PROPERTIES].sort());
   });

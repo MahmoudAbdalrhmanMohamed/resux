@@ -44,18 +44,15 @@ async function installedApp(): Promise<string> {
   await cp(path.join(repoRoot, "dist"), path.join(framework, "dist"), { recursive: true });
   for (const entry of await readdir(path.join(repoRoot, "node_modules"))) {
     if (entry.startsWith(".")) continue;
-    await symlink(path.join(repoRoot, "node_modules", entry), path.join(app, "node_modules", entry), "dir");
+    // A junction, so the same call works on Windows without the privilege a directory symlink needs; Node ignores the
+    // type on POSIX, where this is an ordinary directory symlink.
+    await symlink(path.join(repoRoot, "node_modules", entry), path.join(app, "node_modules", entry), "junction");
   }
   return app;
 }
 
-// The app root is assembled from directory symlinks, which Windows refuses without a privilege the runner does not have.
-// The property is not platform-specific and the Linux jobs cover it; a Windows variant would have to install the app for
-// real, which is a network install in the test suite.
-const posixOnly = it.skipIf(process.platform === "win32");
-
 describe("the deploy artifact", () => {
-  posixOnly("carries what the server imports, not the build toolchain", async () => {
+  it("carries what the server imports, not the build toolchain", async () => {
     const app = await installedApp();
     try {
       const built = spawnSync(process.execPath, [path.join(app, "node_modules", "resuxjs", "dist", "bin.js"), "build"], {

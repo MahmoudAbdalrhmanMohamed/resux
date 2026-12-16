@@ -269,6 +269,10 @@ describe("island server build", () => {
       }),
     );
     // The three subpaths the built server names: index.mjs asks for resuxjs/runtime, the island chunk for the other two.
+    // The runtime behind ./runtime is this checkout's dist/runtime, by absolute file URL: it stands in for the framework
+    // an app installs, and it comes from the repository rather than from the deploy copy. Nothing under test is affected
+    // - the island chunk, which is the artifact that had to be relocatable, is the copied one, and both wrong shapes
+    // fail from the deploy tree - but this is not a byte-for-byte deploy.
     await writeFile(path.join(framework, "runtime.mjs"), `export * from ${JSON.stringify(pathToFileURL(path.join(process.cwd(), "dist", "runtime", "index.js")).href)};\n`);
     await writeFile(path.join(framework, "vue-runtime.mjs"), 'export * from "vue/dist/vue.runtime.esm-bundler.js";\n');
     await writeFile(path.join(framework, "vue-server-renderer.mjs"), 'export * from "vue/server-renderer";\n');

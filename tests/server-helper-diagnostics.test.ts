@@ -1,5 +1,6 @@
 import os from "node:os";
 import path from "node:path";
+import { createRequire } from "node:module";
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import {
   collectH3ExportNames,
@@ -59,6 +60,20 @@ describe("server handler helper diagnostics", () => {
 
     expect(names.size).toBeGreaterThan(50);
     expect(names.has("getHeader")).toBe(true);
+  });
+
+  // Both branches of that fallback read h3 through a CommonJS require: the app root's copy first, then the framework's
+  // own. That works while h3 ships a require condition. An ESM-only h3 would make both throw, the candidate set would
+  // come back empty, and this diagnostic would switch itself off in silence - the failure the fallback exists to
+  // prevent. This case goes red on the day h3 can no longer be read that way, so the suite says so when the assumption
+  // breaks instead of the diagnostic dying quietly later.
+  it("can still read h3 through a CommonJS require, which the fallback depends on", () => {
+    const requireFromFramework = createRequire(import.meta.url);
+
+    const h3 = requireFromFramework("h3") as Record<string, unknown>;
+
+    expect(Object.keys(h3).length).toBeGreaterThan(50);
+    expect(typeof h3.getHeader).toBe("function");
   });
 
   it("warns once for an h3 helper Resux does not provide", () => {

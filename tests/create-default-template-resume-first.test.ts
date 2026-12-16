@@ -6,6 +6,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { runCreateResux } from "../src/create.js";
 import { buildProject } from "../src/compiler/index.js";
 import { createResuxNodeHandler } from "../src/cli.js";
+import { linkFrameworkIntoAppRoot } from "./helpers/app-root-framework.js";
 
 // A fresh `create-resuxjs` app is the framework's own advertisement, and the README promises that a server-rendered
 // page ships no client JavaScript until the page has client work. The default template broke that promise twice, and
@@ -46,6 +47,9 @@ async function scaffold(name: string, template?: string): Promise<string> {
 
 async function scaffoldAndServe(name: string, template?: string): Promise<{ html: string; origin: string }> {
   const root = await scaffold(name, template);
+  // The built server imports its island chunks at request time, and those name vue through the framework's subpaths,
+  // so the app root needs the framework the way an install gives it one. Nothing is installed here.
+  await linkFrameworkIntoAppRoot(root);
   await buildProject(root, path.join(root, ".resux"));
   const nodeHandler = createResuxNodeHandler({ appRoot: root });
   const origin = await startServer((request, response) => nodeHandler(request, response));

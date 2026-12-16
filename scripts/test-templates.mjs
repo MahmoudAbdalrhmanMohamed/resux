@@ -5,6 +5,7 @@ import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { resolveNpmCommand } from "./lib/resolve-npm.mjs";
+import { packFramework } from "./lib/pack-framework.mjs";
 
 const repoRoot = process.cwd();
 const distCreate = path.join(repoRoot, "dist", "create.js");
@@ -44,21 +45,7 @@ if (selectedTemplates.length === 0) {
   process.exit(1);
 }
 
-const packResult = runCommand(npmExecutable, [...npmPrefixArgs, "pack"], {
-  cwd: repoRoot,
-  stdio: "pipe",
-});
-if (packResult.status !== 0) {
-  process.stderr.write(packResult.stderr ?? "");
-  process.stderr.write(packResult.stdout ?? "");
-  process.exit(packResult.status ?? 1);
-}
-const tarballName = extractLastNonEmptyLine(packResult.stdout ?? "");
-if (!tarballName) {
-  console.error("Failed to determine tarball name from npm pack output.");
-  process.exit(1);
-}
-const tarballPath = path.resolve(repoRoot, tarballName);
+const tarballPath = packFramework({ repoRoot, npmExecutable, npmPrefixArgs });
 
 const tempRoot = await mkdtemp(path.join(os.tmpdir(), "resux-templates-"));
 console.log(`Template test workspace: ${tempRoot}`);
@@ -384,14 +371,6 @@ function waitForProcessExit(child, timeoutMs) {
     child.once("exit", onExit);
     child.once("close", onExit);
   });
-}
-
-function extractLastNonEmptyLine(value) {
-  return value
-    .split(/\r?\n/g)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .pop();
 }
 
 function sleep(ms) {

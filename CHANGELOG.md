@@ -27,9 +27,9 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ### Dependencies
 
-- the tree after these bumps: `fontless` 1.4.1 with `fontaine` 1.1.1, `@types/node` 24.19.5, `typescript-eslint` 8.75.0, `vite` 8.4.2, `tsdown` 0.23.10. (#720, #718, #719, #717, #721)
-- each lock was recut on the main it landed against rather than rebased, and each was checked with `npm ci` under npm 10.9.9, the version the windows-latest Node 22 job uses, and npm 11.19.1, the version `packageManager` pins. (#720, #718, #719, #717, #721)
-- rolldown: `tsdown` 0.23.10 moves its bundler to 1.5.0, which hoists, so `node_modules/rolldown` is 1.5.0 and tsdown uses it; `vite` 8.4.2 wants `~1.4.0` and keeps a nested copy, and the 1.3.4 generation is gone from the lock. The build output changes by one byte in `dist/compiler/implementation.js`, a removed backslash before `$fetch` inside a string that reads the same at runtime. (#717, #721)
+- the tree after these bumps: `fontless` 1.4.1 with `fontaine` 1.1.1, `@types/node` 24.19.5, `typescript-eslint` 8.75.0, `vite` 8.4.2, `tsdown` 0.23.10. (#720, #718, #719, #717, #769)
+- each lock was recut on the main it landed against rather than rebased, and each was checked with `npm ci` under npm 10.9.9, the version the windows-latest Node 22 job uses, and npm 11.19.1, the version `packageManager` pins. (#720, #718, #719, #717, #769)
+- rolldown: `tsdown` 0.23.10 moves its bundler to 1.5.0, which hoists, so `node_modules/rolldown` is 1.5.0 and tsdown uses it; `vite` 8.4.2 wants `~1.4.0` and keeps a nested copy, and the 1.3.4 generation is gone from the lock. The build output changes by one byte in `dist/compiler/implementation.js`, a removed backslash before `$fetch` inside a string that reads the same at runtime. (#717, #769)
 
 ### Documentation
 

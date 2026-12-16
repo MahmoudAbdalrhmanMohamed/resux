@@ -1,4 +1,4 @@
-import { defineNitroConfig } from "nitropack/config";
+import { defineNitroConfig } from "resuxjs/nitro-config";
 import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 

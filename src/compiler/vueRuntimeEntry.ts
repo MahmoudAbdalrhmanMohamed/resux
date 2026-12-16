@@ -11,6 +11,9 @@
  * build, so the 52 KB comes back. Falling back silently is the fail-open shape this sweep is fixing, so the fallback
  * warns once per build and names both the entry it wanted and the one it used.
  */
+import { existsSync } from "node:fs";
+import path from "node:path";
+
 export const VUE_RUNTIME_ENTRY = "vue/dist/vue.runtime.esm-bundler.js";
 export const VUE_FULL_ENTRY = "vue";
 
@@ -41,4 +44,19 @@ export function vueRuntimeEntry(resolve?: (specifier: string) => string): string
     console.warn(vueRuntimeFallbackWarning(entry));
   }
   return entry;
+}
+
+/**
+ * The file the island builds alias `vue/server-renderer` to, when the island's SSR chunk is built.
+ *
+ * `require.resolve("vue/server-renderer")` answers with the CommonJS re-export of `@vue/server-renderer`. The sibling
+ * ESM file points at the bundler build, which is the one an SSR chunk wants to contain: it is tree-shakeable and it
+ * imports "vue" itself, so the alias above keeps one copy of the runtime in the chunk.
+ */
+export const VUE_SERVER_RENDERER_ENTRY = "vue/server-renderer";
+
+export function vueServerRendererEntry(resolve: (specifier: string) => string = (specifier) => require.resolve(specifier)): string {
+  const resolved = resolve(VUE_SERVER_RENDERER_ENTRY);
+  const esm = path.join(path.dirname(resolved), "index.mjs");
+  return existsSync(esm) ? esm : resolved;
 }

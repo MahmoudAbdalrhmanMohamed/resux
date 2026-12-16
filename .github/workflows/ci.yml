@@ -232,6 +232,44 @@ jobs:
         env:
           RESUX_TEMPLATE_FILTER: ${{ matrix.template }}
 
+  isolated-installer:
+    name: Isolated installer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      # Not pnpm/action-setup: this repository's packageManager field pins npm, and the action refuses to run beside
+      # it ("Multiple versions of pnpm specified"). The check needs pnpm on PATH for the app it scaffolds, not for this
+      # repository, so it is installed globally instead, at a pinned version and without lifecycle scripts.
+      - name: Install pnpm for the scaffolded app
+        run: npm install -g pnpm@10.34.10 --ignore-scripts
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Verify Rolldown Linux native binding
+        if: runner.os == 'Linux'
+        run: node -e "require.resolve('@rolldown/binding-linux-x64-gnu')"
+
+      - name: Build framework
+        run: npm run build
+
+      - name: Build and serve an app installed with pnpm
+        run: npm run test:isolated-installer
+
   deployments:
     name: Deployment ${{ matrix.target }}
     runs-on: ubuntu-24.04

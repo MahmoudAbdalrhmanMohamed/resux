@@ -209,6 +209,20 @@ describe("island server build", () => {
     expect(html).toContain('<button class="counter">Taps 0</button>');
   }, 180_000);
 
+  it("carries vue inside the island's server chunk instead of importing it from the app root", async () => {
+    const root = await buildApp("bundle");
+    const dir = path.join(root, ".resux", "server-bundle", "chunks");
+    const files = (await readdir(dir)).filter((file) => file.endsWith(".mjs"));
+    expect(files.length).toBeGreaterThan(0);
+    const sources = await Promise.all(files.map((file) => readFile(path.join(dir, file), "utf8")));
+    const joined = sources.join("\n");
+    // The built server imports these chunks at request time, and a bare specifier resolves from the app root: an app
+    // whose root cannot see vue (an isolated installer) then fails to render the island and serves it client-only.
+    expect(joined).not.toMatch(/from\s*["']vue["']/);
+    expect(joined).not.toMatch(/from\s*["']vue\/server-renderer["']/);
+    expect(joined).toContain("createSSRApp");
+  }, 180_000);
+
   it("the built client entry tells a server-rendered container from any other", async () => {
     const root = await buildApp("bundle");
     const dir = path.join(root, ".resux", "client", "vue-islands");

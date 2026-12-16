@@ -57,6 +57,22 @@ async function startServer(handler: (request: IncomingMessage, response: ServerR
 
 let origin = "";
 
+// The withholding rule has an explicit escape hatch, and a shell that exports RESUX_DEBUG_ERRORS=1 turns it off. These
+// assertions are about the production answer, so the switch is cleared for them and put back afterwards.
+async function withDebugErrorsOff<T>(run: () => Promise<T>): Promise<T> {
+  const saved = process.env.RESUX_DEBUG_ERRORS;
+  delete process.env.RESUX_DEBUG_ERRORS;
+  try {
+    return await run();
+  } finally {
+    if (saved === undefined) {
+      delete process.env.RESUX_DEBUG_ERRORS;
+    } else {
+      process.env.RESUX_DEBUG_ERRORS = saved;
+    }
+  }
+}
+
 beforeAll(async () => {
   const root = path.join(os.tmpdir(), `resux-default-error-${Date.now()}`);
   await mkdir(path.join(root, "pages"), { recursive: true });
@@ -103,14 +119,16 @@ describe("an app with no error.vue", () => {
   });
 
   it("withholds a 5xx message and shows the reason phrase instead", async () => {
-    const response = await fetch(`${origin}/boom`, { headers: { accept: BROWSER_ACCEPT } });
-    expect(response.status).toBe(500);
-    expect(response.headers.get("content-type")).toContain("text/html");
-    const html = await response.text();
-    expect(html).toContain("500");
-    expect(html).toContain("Internal Server Error");
-    expect(html).not.toContain("postgres://user:secret@db/internal");
-    expect(html).toContain('href="/"');
+    await withDebugErrorsOff(async () => {
+      const response = await fetch(`${origin}/boom`, { headers: { accept: BROWSER_ACCEPT } });
+      expect(response.status).toBe(500);
+      expect(response.headers.get("content-type")).toContain("text/html");
+      const html = await response.text();
+      expect(html).toContain("500");
+      expect(html).toContain("Internal Server Error");
+      expect(html).not.toContain("postgres://user:secret@db/internal");
+      expect(html).toContain('href="/"');
+    });
   });
 
   it("keeps the one line of text for a client that did not ask for a page", async () => {
@@ -132,11 +150,13 @@ describe("an app with no error.vue", () => {
   });
 
   it("withholds a 5xx message on the text answer too", async () => {
-    const response = await rawGet(`${origin}/boom`, { accept: "*/*" });
-    expect(response.status).toBe(500);
-    expect(response.contentType).toContain("text/plain");
-    expect(response.body).toBe("Internal Server Error");
-    expect(response.body).not.toContain("postgres://user:secret@db/internal");
+    await withDebugErrorsOff(async () => {
+      const response = await rawGet(`${origin}/boom`, { accept: "*/*" });
+      expect(response.status).toBe(500);
+      expect(response.contentType).toContain("text/plain");
+      expect(response.body).toBe("Internal Server Error");
+      expect(response.body).not.toContain("postgres://user:secret@db/internal");
+    });
   });
 
   it("still serves the page that exists", async () => {

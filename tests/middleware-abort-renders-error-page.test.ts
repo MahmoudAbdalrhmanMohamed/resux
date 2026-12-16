@@ -33,9 +33,12 @@ beforeAll(async () => {
   await writeFile(path.join(root, "app.vue"), "<template><ResuxLayout><ResuxPage /></ResuxLayout></template>");
   await writeFile(path.join(root, "pages", "index.vue"), "<template><main>home</main></template>");
   await writeFile(path.join(root, "pages", "blocked.vue"), "<template><main>blocked</main></template>");
+  for (const name of ["unauthorized", "teapot"]) {
+    await writeFile(path.join(root, "pages", `${name}.vue`), `<template><main>${name}</main></template>`);
+  }
   await writeFile(
     path.join(root, "middleware", "guard.global.ts"),
-    `export default defineResuxRouteMiddleware((to) => {\n  if (to.path === "/blocked") {\n    return false;\n  }\n});\n`,
+    `export default defineResuxRouteMiddleware((to) => {\n  if (to.path === "/blocked") {\n    return false;\n  }\n  if (to.path === "/unauthorized") {\n    return abortNavigation(undefined, { statusCode: 401 });\n  }\n  if (to.path === "/teapot") {\n    return abortNavigation(undefined, { statusCode: 418 });\n  }\n});\n`,
   );
   await buildProject(root);
   defaultOrigin = await startServer(createResuxNodeHandler({ appRoot: root }));
@@ -59,6 +62,19 @@ describe("a route middleware that refuses navigation", () => {
     expect(html).toContain("403");
     expect(html).toContain("Forbidden");
     expect(html).toContain('href="/"');
+  });
+
+  it("names the status an abort carries when it carries no message", async () => {
+    // An abort with a status and no message is the common case: abortNavigation(undefined, { statusCode: 401 }). The
+    // page has to say Unauthorized, not a fixed "Navigation aborted" that tells the visitor nothing about why.
+    for (const [route, status, reason] of [["/unauthorized", 401, "Unauthorized"], ["/teapot", 418, "Request Error"]] as const) {
+      const response = await fetch(`${defaultOrigin}${route}`, { headers: { accept: "text/html" } });
+      expect(response.status).toBe(status);
+      const html = await response.text();
+      expect(html).toContain(String(status));
+      expect(html).toContain(reason);
+      expect(html).not.toContain("Navigation aborted");
+    }
   });
 
   it("renders the app's error page instead of a bare text body", async () => {

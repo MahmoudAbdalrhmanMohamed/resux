@@ -3,8 +3,8 @@
 // Needs `playwright-core` (installed with --no-save in CI) and a Chrome or Chromium binary
 // (CHROME_BIN, or google-chrome-stable / chromium on PATH).
 import { spawn, spawnSync } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { existsSync, mkdirSync, readdirSync, symlinkSync } from "node:fs";
 import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -81,10 +81,6 @@ export async function startBrowserApp(files, readyRoute, options = {}) {
     if (create.status !== 0) {
       throw new HarnessSetupError("scaffold", `${create.stdout ?? ""}${create.stderr ?? ""}`);
     }
-    const packageJsonPath = path.join(projectRoot, "package.json");
-    const packageJson = JSON.parse(await readFile(packageJsonPath, "utf8"));
-    packageJson.dependencies = { ...packageJson.dependencies, resuxjs: `file:${tarballPath.replaceAll("\\", "/")}` };
-    await writeFile(packageJsonPath, `${JSON.stringify(packageJson, null, 2)}\n`, "utf8");
     for (const [relativePath, source] of Object.entries(files)) {
       const target = path.join(projectRoot, relativePath);
       await mkdir(path.dirname(target), { recursive: true });
@@ -96,8 +92,8 @@ export async function startBrowserApp(files, readyRoute, options = {}) {
       await copyFile(sourcePath, target);
     }
     console.log(`[browser] fixtures: ${Object.keys(files).join(", ")}`);
-    runOrFail("npm install", npmExecutable, ["install", "--no-audit", "--no-fund", "--package-lock=false", "--legacy-peer-deps"], projectRoot);
-    runOrFail("npm run build", npmExecutable, ["run", "build"], projectRoot);
+    const cliEntry = installFromTarball(projectRoot, tarballPath);
+    runOrFail("resux build", process.execPath, [cliEntry, "build"], projectRoot);
 
     const port = await getAvailablePort();
     server = spawn(process.execPath, [path.join(projectRoot, ".output", "server", "index.mjs")], {
@@ -126,6 +122,39 @@ export async function startBrowserApp(files, readyRoute, options = {}) {
     }
     throw error;
   }
+}
+
+/**
+ * Installs the packed framework into the app without a registry round trip, and returns its CLI entry.
+ *
+ * A fresh `npm install` resolves every dependency again against the live registry, so a package published mid-run
+ * reddens main: on 11 Dec 2025 bare-fs 4.10.0 published at 17:39:04Z and five CI steps failed between 17:39:57 and
+ * 17:42:46 on a 404 for its tarball, while the jobs that run `npm ci` against the repo's own lock stayed green. The
+ * framework is unpacked from the tarball `npm pack` just wrote and every other package is symlinked out of the repo's
+ * node_modules, which the lockfile already pinned. This is the mechanism scripts/halal-builddir-e2e.mjs uses, and it
+ * needs no network at all.
+ *
+ * The build runs the CLI directly rather than `npm run build`, because without an install there is no
+ * node_modules/.bin for the script to find. The scaffolded package.json keeps the dependency line the scaffolder
+ * wrote; nothing resolves it, so pointing it at the tarball would only be a promise this function does not keep.
+ */
+function installFromTarball(projectRoot, tarballPath) {
+  const modules = path.join(projectRoot, "node_modules");
+  const target = path.join(modules, "resuxjs");
+  mkdirSync(target, { recursive: true });
+  const unpacked = run("tar", ["-xzf", tarballPath, "-C", target, "--strip-components=1"], { stdio: "pipe" });
+  if (unpacked.status !== 0) {
+    throw new HarnessSetupError("install", `unpacking ${path.basename(tarballPath)} failed\n${unpacked.stdout ?? ""}${unpacked.stderr ?? ""}`);
+  }
+  const repoModules = path.join(repoRoot, "node_modules");
+  for (const name of readdirSync(repoModules)) {
+    if (name === "resuxjs" || name.startsWith(".")) continue;
+    const destination = path.join(modules, name);
+    if (!existsSync(destination)) symlinkSync(path.join(repoModules, name), destination, "dir");
+  }
+  const cliEntry = path.join(target, "dist", "bin.js");
+  if (!existsSync(cliEntry)) throw new HarnessSetupError("install", "the unpacked framework has no dist/bin.js");
+  return cliEntry;
 }
 
 function findChrome() {

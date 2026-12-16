@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { createDevResolveAlias } from "../src/cli.js";
 
@@ -21,7 +22,9 @@ describe("dev server vue alias", () => {
   it("keeps the client runtime and app aliases the dev server needs", () => {
     const alias = createDevResolveAlias("/tmp/resux-dev-app", "/tmp/resux-dev-app/.resux");
 
-    expect(alias["/__resux/runtime-client.mjs"]).toBe("/tmp/resux-dev-app/.resux/vite-client/runtime-client.mjs");
+    // The alias value is a filesystem path, so it is built with the platform's separator: comparing it against a
+    // literal with forward slashes passed on Linux and failed on windows-latest, where path.join writes backslashes.
+    expect(alias["/__resux/runtime-client.mjs"]).toBe(path.join("/tmp/resux-dev-app/.resux", "vite-client", "runtime-client.mjs"));
     expect(alias["@"]).toBe("/tmp/resux-dev-app");
     expect(alias["~"]).toBe("/tmp/resux-dev-app");
   });

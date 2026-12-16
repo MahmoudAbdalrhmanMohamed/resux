@@ -54,7 +54,7 @@ describe("resume-first interaction bootstrap", () => {
     expect(source).toContain("__rxRuntimeAttempt+=1;");
     expect(source).toContain('"rx_retry="+__rxRuntimeAttempt');
     expect(source).toContain("import(request).catch((error)=>{");
-    expect(source).toContain("}).catch(()=>{});");
+    expect(source).toContain("}).catch((error)=>{__rxReportFailure(error);});");
   });
 
   it("matches strict runtime exact-modifier semantics for event classes without system keys", () => {

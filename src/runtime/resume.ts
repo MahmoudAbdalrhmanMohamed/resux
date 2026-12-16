@@ -283,6 +283,13 @@ function __rxLoad(){
   }
   return __rxRuntimePromise;
 }
+let __rxFailureReported=false;
+function __rxReportFailure(error){
+  if(__rxFailureReported) return;
+  __rxFailureReported=true;
+  if(typeof console==="undefined"||!console.warn) return;
+  console.warn("[resux] The client runtime failed to start, so this page stays as rendered and its interactions do nothing. Check the runtime chunk URL and the page CSP.",error);
+}
 function __rxCapture(name){
   return name==="focus"
     || name==="blur"
@@ -550,7 +557,7 @@ for(const name of __rxEvents){
       if(linkClick&&typeof handleClick==="function") return handleClick(event);
       const dispatch=globalThis.__RESUX_DISPATCH_RESUMED_EVENT__;
       return typeof dispatch==="function" ? dispatch(name,event) : undefined;
-    }).catch(()=>{});
+    }).catch((error)=>{__rxReportFailure(error);});
   };
   const useCapture=__rxCapture(name);
   document.addEventListener(name,listener,useCapture);
@@ -563,7 +570,7 @@ function __rxResumeAtLoad(){
   const boot=()=>void __rxLoad().then(()=>{
     const resume=globalThis.__RESUX_RESUME_PAGE_SCOPES__;
     if(typeof resume==="function")return resume();
-  }).then(__rxCleanup).catch(()=>{});
+  }).then(__rxCleanup).catch((error)=>{__rxReportFailure(error);});
   if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",boot,{once:true});}else{boot();}
 }
 __rxResumeAtLoad();

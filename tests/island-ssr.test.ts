@@ -4,6 +4,7 @@ import { defineComponent, renderAppAsync, type TemplateNode, type VueIslandRende
 import { findIslandBrowserGlobalReads, describeIslandBrowserGlobalReads } from "../src/compiler/islandBrowserGlobals.js";
 import { cp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -261,20 +262,23 @@ describe("island server build", () => {
         name: "resuxjs",
         type: "module",
         exports: {
+          "./runtime": "./runtime.mjs",
           "./vue-runtime": "./vue-runtime.mjs",
           "./vue-server-renderer": "./vue-server-renderer.mjs",
         },
       }),
     );
+    // The three subpaths the built server names: index.mjs asks for resuxjs/runtime, the island chunk for the other two.
+    await writeFile(path.join(framework, "runtime.mjs"), `export * from ${JSON.stringify(pathToFileURL(path.join(process.cwd(), "dist", "runtime", "index.js")).href)};\n`);
     await writeFile(path.join(framework, "vue-runtime.mjs"), 'export * from "vue/dist/vue.runtime.esm-bundler.js";\n');
     await writeFile(path.join(framework, "vue-server-renderer.mjs"), 'export * from "vue/server-renderer";\n');
     await mkdir(path.join(framework, "node_modules"), { recursive: true });
     await symlink(path.join(process.cwd(), "node_modules", "vue"), path.join(framework, "node_modules", "vue"), "dir");
     try {
-      // The deployed root cannot see vue at all. A chunk that named it by an absolute path into the machine that built
-      // it fails here - that is what the artifact did before #774 - instead of shipping an island that only renders
-      // client-side. The bare-specifier shape is pinned by the test above, which reads the chunk text; this one has to
-      // render.
+      // The deployed root cannot see vue at all, so the child process below fails on a chunk that names it either way:
+      // bare, which does not resolve from an app root that carries only the framework, or by an absolute path into the
+      // machine that built it, which is what the artifact did before #774. Both shapes shipped, and both left an island
+      // that only renders client-side.
       expect(() => createRequire(path.join(deploy, "noop.cjs")).resolve("vue")).toThrow();
 
       const dir = path.join(deploy, ".resux", "server-bundle", "chunks");
@@ -287,10 +291,16 @@ describe("island server build", () => {
       const escapedBuilt = built.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       expect(joined).not.toMatch(new RegExp(`from\\s*["']${escapedBuilt}`));
 
-      const bundle = path.join(deploy, ".resux", "server-bundle", "index.mjs");
-      const manifest = await import(`${pathToFileURL(bundle).href}?t=${Date.now()}`);
-      const html: string = await manifest.vueIslandRenderers.Counter({ label: "Taps" });
-      expect(html).toContain('<button class="counter">Taps 0</button>');
+      // Rendered in a child process, not in this one: vitest resolves a bare specifier through the repository's own
+      // node_modules whatever file names it, so an in-process import would render a chunk that cannot render on the
+      // deploy machine. A fresh node process resolves the chunk's imports from the deploy root, the way a server does.
+      const bundle = pathToFileURL(path.join(deploy, ".resux", "server-bundle", "index.mjs")).href;
+      const script = `const manifest = await import(${JSON.stringify(bundle)});\n`
+        + `process.stdout.write(await manifest.vueIslandRenderers.Counter({ label: "Taps" }));`;
+      const rendered = spawnSync(process.execPath, ["--input-type=module", "-e", script], { cwd: deploy, encoding: "utf8" });
+      expect(rendered.stderr).not.toContain("ERR_MODULE_NOT_FOUND");
+      expect(rendered.status).toBe(0);
+      expect(rendered.stdout).toContain('<button class="counter">Taps 0</button>');
     } finally {
       await rm(deploy, { recursive: true, force: true });
     }

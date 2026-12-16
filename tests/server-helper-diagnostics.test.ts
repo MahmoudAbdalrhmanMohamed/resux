@@ -1,3 +1,5 @@
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import {
   collectH3ExportNames,
@@ -46,6 +48,17 @@ describe("server handler helper diagnostics", () => {
     expect(h3Names.has("getHeader")).toBe(true);
     expect(h3Names.has("sendRedirect")).toBe(true);
     expect(h3Names.has("getQuery")).toBe(true);
+  });
+
+  // An install that keeps h3 out of the app root - pnpm's store, a strict installer - used to leave the candidate set
+  // empty, and an empty set turns the whole diagnostic off without a word. The framework's own h3 answers instead.
+  it("still finds h3's exports when the app root cannot resolve them", () => {
+    const rootWithoutH3 = path.join(os.tmpdir(), `resux-no-h3-${process.pid}-${Date.now()}`);
+
+    const names = collectH3ExportNames(rootWithoutH3);
+
+    expect(names.size).toBeGreaterThan(50);
+    expect(names.has("getHeader")).toBe(true);
   });
 
   it("warns once for an h3 helper Resux does not provide", () => {

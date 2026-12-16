@@ -4,6 +4,12 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [Unreleased]
+
+### Fixed
+
+- build: a deploy carries the packages the server imports and no longer the build toolchain. The build resolves the app's own Nitro from the app root, and that module is reachable from the server bundle - an app's Nitro handler imports `resuxjs/node` - so the deploy tracer followed the resolution and copied the app-root nitropack with its whole tree: @esbuild's 11 MB platform binary, the rollup plugin set, @vercel/nft. The default template's `.output` went from 14 MB and 14 packages in 1.13.0 to 39 MB and 197 in 1.13.1 and 1.13.2. The package name is now assembled at run time, so the resolution and its behaviour are unchanged and there is nothing static for the tracer to follow. `tests/deploy-artifact-carries-no-build-toolchain.test.ts` builds the default template on a flat install and fails if the artifact carries @esbuild, esbuild, rollup, @rollup/*, @vercel/nft or nitropack, or more than 20 packages.
+
 ## [1.13.2] - 2026-12-16
 
 ### Fixed

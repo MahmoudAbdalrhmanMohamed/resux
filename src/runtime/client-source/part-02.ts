@@ -59,7 +59,35 @@ function showError(input) {
   const error = createError(input);
   useActiveResuxError().value = error;
   dispatchRuntimeErrorEvent("resux:app-error", error);
+  // A live page shows the error page in place, on the URL it is already on.
+  if (typeof document !== "undefined" && typeof fetch === "function") void errorPage(error);
   throw error;
+}
+
+/**
+ * The same page, for a navigation that was aborted rather than failed: the reader stays where they are, and what they see
+ * is the app's error page instead of the page they were already on with nothing said. No throw, because an abort is a
+ * decision, not a failure to propagate.
+ */
+function showErrorInPlace(input) {
+  const error = createError(input);
+  useActiveResuxError().value = error;
+  dispatchRuntimeErrorEvent("resux:app-error", error);
+  if (typeof document === "undefined" || typeof fetch !== "function") {
+    return Promise.resolve();
+  }
+  return errorPage(error);
+}
+
+async function errorPage(error) {
+  try {
+    const result = await (await fetch("/__resux/error", { method: "POST", body: JSON.stringify(error) })).json();
+    const root = document.getElementById("__resux");
+    if (!root || !result.html) return;
+    replaceRouteHtml(root, result.html, false);
+    globalThis.__RESUX__ = mergeClientGlobalState(result.payload);
+    applyHead(result.head);
+  } catch {}
 }
 
 function clearError(redirect) {

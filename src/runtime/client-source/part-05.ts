@@ -380,7 +380,7 @@ async function navigateTo(target,options={}){
     const previousPayload=globalThis.__RESUX__,middlewareResult=await runClientRouteMiddleware(nextPayload,previousPayload?.route??{path:"",params:{},query:{}});
     if(transitionToken!==routeTransitionToken)return;
     if(middlewareResult?.type==="redirect"){await navigateTo(middlewareResult.to,{replace:middlewareResult.replace??true,...(typeof middlewareResult.viewTransition==="boolean"?{viewTransition:middlewareResult.viewTransition}:{})});return}
-    if(middlewareResult?.type==="abort")return;
+    if(middlewareResult?.type==="abort"){await showErrorInPlace({statusCode:middlewareResult.statusCode??403,message:middlewareResult.message??"Navigation aborted"});return}
     const routeStylesReady=preloadRouteHeadStyles(result?.head,nextUrl.href,styleController?.signal),root=document.getElementById("__resux");
     if(!root)throw new Error("Missing Resux root for client navigation.");
     if(transitionToken!==routeTransitionToken)return;

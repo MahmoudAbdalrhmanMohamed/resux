@@ -5,6 +5,7 @@ import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { resolveNpmCommand } from "./lib/resolve-npm.mjs";
+import { packFramework } from "./lib/pack-framework.mjs";
 
 // A strict installer gives the app root only what the app declares. nitropack, h3 and vue then live under the
 // framework's own node_modules, and every file the framework writes into the app root has to work anyway: the
@@ -31,18 +32,7 @@ if (!existsSync(distCreate)) {
 
 const pnpmCommand = process.env.RESUX_PNPM_COMMAND ?? "pnpm";
 
-const packResult = runCommand(npmExecutable, [...npmPrefixArgs, "pack"], { cwd: repoRoot, stdio: "pipe" });
-if (packResult.status !== 0) {
-  process.stderr.write(packResult.stderr ?? "");
-  process.stderr.write(packResult.stdout ?? "");
-  process.exit(packResult.status ?? 1);
-}
-const tarballName = extractLastNonEmptyLine(packResult.stdout ?? "");
-if (!tarballName) {
-  console.error("Failed to determine tarball name from npm pack output.");
-  process.exit(1);
-}
-const tarballPath = path.resolve(repoRoot, tarballName);
+const tarballPath = packFramework({ repoRoot, npmExecutable, npmPrefixArgs });
 
 const tempRoot = await mkdtemp(path.join(os.tmpdir(), "resux-isolated-"));
 console.log(`Isolated installer workspace: ${tempRoot}`);
@@ -235,14 +225,6 @@ function stop(child) {
   } catch {
     child.kill("SIGTERM");
   }
-}
-
-function extractLastNonEmptyLine(text) {
-  return text
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .pop();
 }
 
 function getAvailablePort() {

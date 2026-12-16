@@ -1006,6 +1006,14 @@ async function refreshScopesForGlobalState(changedKeys) {
       const record = await component.createScope(serializedScope, payload.route);
       // The script can await, and a navigation during it replaces the payload: the record belongs to the page that
       // left, so it must not become the new page's scope either.
+      //
+      // Unpinned, deliberately, and this is what that means: deleting this check leaves every test green, including
+      // tests/client-navigation-during-global-state-refresh.test.ts, which is the file that looks like its cover. That
+      // file's scope is resumed by the refresh itself and asserted on the page that arrived; nothing reads the record
+      // afterwards. A test written to read it - a later global-state change walking the cache - also passes without
+      // this check, because a record created here has no rendered roots, so patching it writes nothing a user can see.
+      // The check stays because the record it refuses is real and belongs to a page that is gone; it is kept as a
+      // guarantee, not as something the suite proves.
       if (globalThis.__RESUX__ !== payload) {
         continue;
       }

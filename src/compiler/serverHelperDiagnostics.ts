@@ -20,18 +20,25 @@ export function collectH3ExportNames(root: string): Set<string> {
   if (cached) {
     return cached;
   }
-  const names = new Set<string>();
-  try {
-    const requireFromRoot = createRequire(path.join(root, "package.json"));
-    const h3 = requireFromRoot("h3") as Record<string, unknown>;
-    for (const name of Object.keys(h3)) {
-      names.add(name);
-    }
-  } catch {
-    // h3 is not resolvable from here: no candidates, so no warning either way.
-  }
+  // The app's own install first: it is the h3 the app's handlers see. A layout that keeps it out of the app root -
+  // pnpm's store, a strict installer - leaves nothing to read there, and an empty candidate set silently turns this
+  // diagnostic off, which is the failure it exists to catch. The framework's own h3 is the fallback for the reason
+  // #759 falls back to the framework's Nitro: the export names are the same across the major both installs share.
+  const names = readH3ExportNames(() => createRequire(path.join(root, "package.json"))("h3"))
+    ?? readH3ExportNames(() => createRequire(import.meta.url)("h3"))
+    ?? new Set<string>();
   h3NamesByRoot.set(root, names);
   return names;
+}
+
+function readH3ExportNames(load: () => unknown): Set<string> | null {
+  try {
+    const h3 = load() as Record<string, unknown>;
+    const names = new Set<string>(Object.keys(h3));
+    return names.size > 0 ? names : null;
+  } catch {
+    return null;
+  }
 }
 
 export interface UnsupportedHelperOptions {

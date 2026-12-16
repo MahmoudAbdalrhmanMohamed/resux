@@ -5861,7 +5861,9 @@ function compilePluginFile(file: string, index: number, outDir: string, cacheBus
         names: SUPPORT_CLIENT_RUNTIME_HELPERS,
       }],
       userImports: { outDir, cacheBust, supportDir: "resux-plugins" },
-      rejectsUnsupportedAssetQueries: true,
+      // A client-only module's server source is compiled but never served: refusing a browser-only suffix there would
+      // name a file the message itself sends people to.
+      rejectsUnsupportedAssetQueries: mode !== "client",
     }),
     clientSource: transpileSupportModule(file, {
       prefix: `import { defineResuxPlugin } from "/__resux/runtime-client.mjs";\nconst defineNuxtPlugin = defineResuxPlugin;\n`,
@@ -5891,7 +5893,7 @@ function compileMiddlewareFile(file: string, index: number, outDir: string, cach
     serverSource: transpileSupportModule(file, {
       prefix: `import { defineResuxRouteMiddleware, navigateTo, abortNavigation } from "resuxjs/runtime";\n`,
       userImports: { outDir, cacheBust, supportDir: "resux-middleware" },
-      rejectsUnsupportedAssetQueries: true,
+      rejectsUnsupportedAssetQueries: mode !== "client",
     }),
     clientSource: transpileSupportModule(
       file,

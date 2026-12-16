@@ -139,6 +139,8 @@ describe("an app with no error.vue", () => {
       expect(html).toContain("Internal Server Error");
       expect(html).not.toContain("postgres://user:secret@db/internal");
       expect(html).not.toContain("db is at");
+      // The page has exactly one slot a message can go in, so this holds whatever the message says, not just this one.
+      expect(html).not.toContain('class="detail"');
       expect(html).toContain('href="/"');
     });
   });

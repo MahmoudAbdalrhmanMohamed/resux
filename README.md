@@ -31,7 +31,7 @@ Resux uses a **Resume-First** startup model:
 - Vue islands remain explicit client boundaries and can opt into the same trigger model while preserving immediate mounting by default; a bundled server build renders each island to HTML and the browser hydrates it, `client-only` opts one out, and interaction islands keep their fallback children until activation;
 - normal links keep native browser navigation before the application has a real reason to resume.
 
-Server-rendered pages ship no client JavaScript unless the page has client work: a resumable event handler, a deferred enhancement or island, lazy media, a teleport, client middleware, or a client plugin. A client plugin counts as client work on every page, because a plugin is code that runs when the app starts in the browser and the resume bootstrap cannot run it; a project that wants pages to stay script-free should keep that plugin server-only with a `.server.ts` name, or move the client work into the page that needs it.
+Server-rendered pages ship no client JavaScript unless the page has client work: a resumable event handler, a deferred enhancement or island, lazy media, a teleport, client middleware, or a client plugin. A client plugin counts as client work on every page, because a plugin is code that runs when the app starts in the browser and the resume bootstrap cannot run it; a project that wants pages to stay script-free should keep that plugin server-only with a `.server.ts` name, or move the client work into the page that needs it. Client work is not free either: a teleport or an image component pulls the runtime chunk at load, which `npm run report:runtime` measures at 189,494 B minified and 60,524 B gzipped, so a page that carried no JavaScript now carries about 185 KiB. A static `<Transition>` alone does not: it sets no eager marker and adds no resumable work, so a page whose only client work is a transition still ships no JavaScript.
 
 `full` is the exception to the resume-first startup: it ships two client plugins (`client-only.client.ts` and `package-enhancements.client.ts`), and a client plugin forces the runtime at load on every page, so `full` fetches the Resux runtime before the first interaction. Its island is visible-triggered and is not the cause. `default` and `minimal` fetch no JavaScript until the first interaction.
 
@@ -43,7 +43,7 @@ Server-rendered pages ship no client JavaScript unless the page has client work:
 />
 ```
 
-The critical bootstrap has enforced 14 KiB raw and 5 KiB gzip worst-case size budgets. See [Resux Resume-First Architecture](https://github.com/MahmoudAbdalrhmanMohamed/resux/blob/main/docs/resume-first.md) for the execution model, performance rules, and the framework ideas Resux intentionally learns from Qwik, Astro, Angular, Nuxt, Next.js, and Svelte.
+The critical bootstrap is budgeted at 14,720 B raw and 5,280 B gzip, enforced on the minified bootstrap with its JSON data block beside it; `npm run check:runtime-size` reports the current worst case at 10,657 B raw and 4,837 B gzip, which leaves 4,063 B of raw headroom. The unminified script a page with deferred work inlines is a separate measurement, not a budgeted one: 13,543 B raw and 3,763 B gzipped. See [Resux Resume-First Architecture](https://github.com/MahmoudAbdalrhmanMohamed/resux/blob/main/docs/resume-first.md) for the execution model, performance rules, and the framework ideas Resux intentionally learns from Qwik, Astro, Angular, Nuxt, Next.js, and Svelte.
 
 ## Create an app
 
@@ -59,6 +59,8 @@ You can also scaffold through the framework CLI:
 ```sh
 npx resuxjs@latest init my-app
 ```
+
+`next` and `latest` both point at 1.13.0 on the registry today, so `next` is not a prerelease channel at the moment.
 
 Resux requires Node.js `>=22.19.0` (0.5 and newer). The 0.4 line runs on Node `>=20.19.0`.
 

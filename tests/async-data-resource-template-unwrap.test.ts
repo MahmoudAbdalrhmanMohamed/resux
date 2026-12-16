@@ -120,9 +120,13 @@ describe("the enumerated property set matches the AsyncDataResource type", () =>
     const source = await readFile(path.join(process.cwd(), "src", "runtime", "index.ts"), "utf8");
     const block = extractSourceBlock(source, "export interface AsyncDataResource<T = unknown> {");
     // The property list alone cannot tell a correct slice from a wide one, so the block itself is asserted: it ends at
-    // the interface's closing brace, and it carries one top-level declaration rather than the rest of the file.
+    // the interface's closing brace, it carries one top-level declaration rather than the rest of the file, and exactly
+    // two of its lines start at column 0 - the declaration and that brace. The export count catches a slice that runs
+    // to the next export; the column-0 count catches one that runs a single brace past, which is the narrower miss.
+    // `endsWith` guards a caller that passes a different end marker, nothing else.
     expect(block.endsWith("\n}")).toBe(true);
     expect(block.match(/^export /gm) ?? []).toHaveLength(1);
+    expect(block.match(/^\S/gm) ?? []).toHaveLength(2);
     const refProperties = [...block.matchAll(/^ {2}(\w+): Ref</gm)].map((match) => match[1]).sort();
     expect(refProperties.length).toBeGreaterThan(0);
     expect(refProperties).toEqual([...ASYNC_DATA_RESOURCE_REF_PROPERTIES].sort());

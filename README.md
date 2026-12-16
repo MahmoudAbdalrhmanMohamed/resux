@@ -60,7 +60,7 @@ You can also scaffold through the framework CLI:
 npx resuxjs@latest init my-app
 ```
 
-`next` and `latest` both point at 1.13.0 on the registry today, so `next` is not a prerelease channel at the moment.
+`next` currently tracks `latest` rather than a prerelease channel, so it is not a place to look for an unreleased build. Which version each tag points at changes with every release: read the live dist-tags, `npm view resuxjs dist-tags`, rather than this page.
 
 Resux requires Node.js `>=22.19.0` (0.5 and newer). The 0.4 line runs on Node `>=20.19.0`.
 

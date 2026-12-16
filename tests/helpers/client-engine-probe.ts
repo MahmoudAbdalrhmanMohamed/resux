@@ -27,6 +27,10 @@ export async function runClientEngineProbe(probeBody: string): Promise<ProbeResu
 }
 
 export function expectAllPass(results: ProbeResult[]) {
+  // A probe that pushes no result asserts nothing, and the failure list of an empty run is empty: without this the
+  // whole file passes while the behaviour it names is untested. Every probe body in the suite is expected to reach at
+  // least one t() call, so zero results is a broken probe, not a clean one.
+  expect(results.length, "client engine probe ran no assertions").toBeGreaterThan(0);
   const failures = results.filter((r) => !r.pass);
   expect(
     failures.map((f) => `${f.name} :: ${f.detail}`),

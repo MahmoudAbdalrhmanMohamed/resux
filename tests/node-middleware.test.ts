@@ -70,9 +70,11 @@ describe("route middleware and server middleware integration", () => {
     expect(openResponse.headers.get("location")).toBe("/login");
     expect(openResponse.headers.get("x-server-middleware")).toBe("true");
 
-    const deniedResponse = await fetch(`${server.origin}/denied`, { redirect: "manual" });
+    const deniedResponse = await fetch(`${server.origin}/denied`, { redirect: "manual", headers: { accept: "text/html" } });
     expect(deniedResponse.status).toBe(403);
-    expect(await deniedResponse.text()).toBe("Forbidden");
+    // The framework's own error page when the app has none, so the refusal reads as a page rather than a bare string.
+    expect(deniedResponse.headers.get("content-type")).toContain("text/html");
+    expect(await deniedResponse.text()).toContain("Forbidden");
     expect(deniedResponse.headers.get("x-server-middleware")).toBe("true");
 
     const loginResponse = await fetch(`${server.origin}/login`, { redirect: "manual" });
@@ -103,9 +105,9 @@ describe("route middleware and server middleware integration", () => {
     const malformedResponse = await fetch(`${server.origin}//`, { redirect: "manual" });
     expect(malformedResponse.status).toBe(404);
 
-    const unknownResponse = await fetch(`${server.origin}/unknown-route`, { redirect: "manual" });
+    const unknownResponse = await fetch(`${server.origin}/unknown-route`, { redirect: "manual", headers: { accept: "text/html" } });
     expect(unknownResponse.status).toBe(404);
-    expect(await unknownResponse.text()).toContain("Not found");
+    expect(await unknownResponse.text()).toContain("Not Found");
 
     const badRoutePayload = await fetch(`${server.origin}/__resux/route?path=%2F%2F`, { redirect: "manual" });
     expect(badRoutePayload.status).toBe(400);

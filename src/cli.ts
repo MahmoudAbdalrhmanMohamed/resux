@@ -4530,14 +4530,30 @@ async function serveErrorDocument(
       return;
     }
   } catch {
-    // Fall back to plain text below if the error component cannot render.
+    // The app's error component could not render, so the framework's own answer below stands in for it.
   }
 
+  // The page below is for a client that asked for a page. One that did not keeps the single line of text it has always
+  // got: a script reading the body of a failed request should not be handed a document, and before the page existed this
+  // path answered text/plain. See wantsHtmlErrorPage for what counts as asking.
+  if (!wantsHtmlErrorPage(requestHeaders)) {
+    response.writeHead(statusCode, {
+      "content-type": "text/plain; charset=utf-8",
+      "cache-control": "no-store, no-cache, must-revalidate",
+    });
+    response.end(createPlainErrorBody(errorPayload, options.dev));
+    return;
+  }
+
+  // An app with no error.vue gets the framework's own page rather than one line of text. A fresh scaffold has no error
+  // page, so this is what a mistyped URL meets first, and it has to look like a page: the status, the reason phrase,
+  // the message a 4xx is allowed to show, and a way back. Self-contained - one style block, no script and no external
+  // asset - so a strict CSP has nothing to block and a deploy has nothing to fetch.
   response.writeHead(statusCode, {
-    "content-type": "text/plain; charset=utf-8",
+    "content-type": "text/html; charset=utf-8",
     "cache-control": "no-store, no-cache, must-revalidate",
   });
-  response.end(createPlainErrorBody(errorPayload, options.dev));
+  response.end(createDefaultErrorPageHtml(errorPayload, options.dev));
 }
 
 async function serveHealthCheck(
@@ -4646,6 +4662,67 @@ function serializeErrorCause(cause: unknown): unknown {
   return cause;
 }
 
+/**
+ * The page an app without error.vue gets for a 404, a 500 or a refused navigation.
+ *
+ * The status and reason phrase are always shown. The message follows the same rule as the app's own error page: a 4xx
+ * keeps the message it was written with, a 5xx shows the reason phrase instead, because a server error's text can carry
+ * a secret, an internal path or a dependency's internals. Development keeps the stack.
+ */
+export function createDefaultErrorPageHtml(
+  error: { statusCode: number; statusMessage: string; message: string; stack?: string },
+  dev: boolean,
+): string {
+  const title = `${error.statusCode} ${error.statusMessage}`;
+  const detail = error.message && error.message !== error.statusMessage
+    ? `\n<p class="detail">${escapeHtmlText(error.message)}</p>`
+    : "";
+  const stack = dev && error.stack ? `\n<pre class="stack">${escapeHtmlText(error.stack)}</pre>` : "";
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtmlText(title)}</title>
+<style>
+html, body { margin: 0; padding: 0; }
+body { min-height: 100vh; display: grid; place-items: center; background: #f6f7f9; color: #16181d;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+main { max-width: 34rem; padding: 2.5rem 1.5rem; text-align: center; }
+h1 { margin: 0 0 0.25rem; font-size: 3rem; letter-spacing: -0.02em; }
+p { margin: 0 0 0.75rem; line-height: 1.6; }
+.reason { font-weight: 600; }
+.detail { color: #4b5058; }
+.stack { margin: 1.5rem 0 0; padding: 0.75rem; overflow-x: auto; text-align: left; font-size: 0.8125rem;
+  background: #eceef2; border-radius: 6px; }
+a { display: inline-block; margin-top: 1rem; color: inherit; font-weight: 600; text-underline-offset: 3px; }
+@media (prefers-color-scheme: dark) {
+  body { background: #0f1115; color: #e8eaef; }
+  .detail { color: #a9afba; }
+  .stack { background: #1b1e25; }
+}
+</style>
+</head>
+<body>
+<main>
+<h1>${escapeHtmlText(String(error.statusCode))}</h1>
+<p class="reason">${escapeHtmlText(error.statusMessage)}</p>${detail}${stack}
+<p><a href="/">Go to the home page</a></p>
+</main>
+</body>
+</html>
+`;
+}
+
+function escapeHtmlText(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
 export function createPlainErrorBody(
   error: { statusCode: number; statusMessage: string; message: string; stack?: string },
   dev: boolean,
@@ -4677,6 +4754,24 @@ function errorDebugEnabled(dev: boolean): boolean {
 
 // A request that asked for JSON gets a JSON error body rather than the HTML error page: a fetch to a page route or a
 // typo'd API path that fails should not hand its caller HTML to parse.
+// Whether the request accepts the framework's error page: it has to name text/html. A wildcard is not enough on
+// purpose. curl, fetch and most SDKs send no Accept header or `*/*`, and those are exactly the clients the one line of
+// text is kept for; a browser always names text/html. A `q=0` on text/html is a refusal, so it counts as not asking.
+function wantsHtmlErrorPage(requestHeaders: Record<string, string> | undefined): boolean {
+  const accept = requestHeaders?.accept?.toLowerCase();
+  if (!accept) {
+    return false;
+  }
+  return accept.split(",").some((entry) => {
+    const [type, ...parameters] = entry.split(";").map((part) => part.trim());
+    if (type !== "text/html") {
+      return false;
+    }
+    const quality = parameters.find((parameter) => parameter.startsWith("q="));
+    return quality ? Number.parseFloat(quality.slice(2)) > 0 : true;
+  });
+}
+
 function wantsJsonErrorBody(requestHeaders: Record<string, string> | undefined): boolean {
   const accept = requestHeaders?.accept?.toLowerCase();
   if (!accept) {

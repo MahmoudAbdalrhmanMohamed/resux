@@ -42,11 +42,15 @@ afterAll(async () => {
 it("rejects a self-redirect for documents and route payloads without serving the page", async () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   try {
-    const document = await fetch(`${origin}/loop`, { redirect: "manual" });
+    const document = await fetch(`${origin}/loop`, { redirect: "manual", headers: { accept: "text/html" } });
     const route = await fetch(`${origin}/__resux/route?path=/loop`, { redirect: "manual" });
     expect(document.status).toBe(508);
     expect(document.headers.get("location")).toBeNull();
-    expect(await document.text()).toBe("Loop Detected");
+    const documentBody = await document.text();
+    // The document answer is the framework's own error page now, carrying the reason phrase; the route payload stays
+    // JSON, asserted below.
+    expect(document.headers.get("content-type")).toContain("text/html");
+    expect(documentBody).toContain("Loop Detected");
     expect(route.status).toBe(508);
     expect(route.headers.get("cache-control")).toBe("no-store");
     expect(await route.json()).toEqual({ error: "Route middleware redirected to the same URL. Change the middleware redirect target." });

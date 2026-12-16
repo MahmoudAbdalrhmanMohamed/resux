@@ -5,9 +5,11 @@ name: macOS portability
 # could merge. The steps below are the ones the portability job runs on every other OS, unchanged, so the coverage is
 # the same; what changes is that a provisioning hiccup lands on one scheduled run instead of on every pull request.
 #
-# A red here is not advisory. npm-publish.yml refuses to publish when there is no successful run of this workflow on
-# main in the last seven days, so a macOS break stops a release even though it no longer stops a merge. And a red here
-# opens an issue, because a scheduled red nobody reads is the same as no check at all.
+# A red here is not advisory. npm-publish.yml refuses to publish when the newest run of this workflow on main that
+# concluded finished red, or finished green more than seven days ago - a nightly that stopped reporting looks the same
+# as a nightly that never ran, and the release gate reads both as no evidence - so a macOS break stops a release even
+# though it no longer stops a merge. And a red here opens an issue, because a scheduled red nobody reads is the same as
+# no check at all.
 on:
   schedule:
     # 03:00 UTC, when the macOS runner pool is quiet.

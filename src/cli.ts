@@ -27,6 +27,7 @@ import {
 import type { ViteDevServer } from "vite";
 import type { BuildOptions } from "./compiler/index.js";
 import { createDevHalalInlinedModuleGuard } from "./compiler/halalInlinedModuleGuard.js";
+import { vueRuntimeEntry } from "./compiler/vueRuntimeEntry.js";
 import type { ResuxModuleContributions } from "./core/module-container.js";
 import { createResux } from "./core/resux.js";
 import { isOneEditApart, normalizeResuxGeneratedPath, resolveResuxConfig } from "./core/config.js";
@@ -3399,6 +3400,30 @@ export function createDevVitePlugins(
   ];
 }
 
+/**
+ * The dev server's module aliases.
+ *
+ * `vue` is the runtime-only ESM entry here for the same reason the production client build and the island build
+ * alias it that way: `require.resolve("vue")` answers with the CommonJS build that carries the template compiler,
+ * so the dev client would ship the compiler and would render a runtime `template` string that the production client
+ * cannot compile. A component that works in dev and fails in production is the divergence this keeps out.
+ */
+export function createDevResolveAlias(
+  appRoot: string,
+  outDir: string,
+): Record<string, string> {
+  return {
+    "/__resux/runtime-client.mjs": path.join(
+      outDir,
+      "vite-client",
+      "runtime-client.mjs",
+    ),
+    vue: vueRuntimeEntry(),
+    "@": normalizePath(appRoot),
+    "~": normalizePath(appRoot),
+  };
+}
+
 async function startViteDevServer(
   outDir: string,
   buildOptions: BuildOptions,
@@ -3421,16 +3446,7 @@ async function startViteDevServer(
     logLevel: "warn",
     plugins: createDevVitePlugins(appRoot, outDir, vuePlugin(), contributions),
     resolve: {
-      alias: {
-        "/__resux/runtime-client.mjs": path.join(
-          outDir,
-          "vite-client",
-          "runtime-client.mjs",
-        ),
-        vue: require.resolve("vue"),
-        "@": normalizePath(appRoot),
-        "~": normalizePath(appRoot)
-      },
+      alias: createDevResolveAlias(appRoot, outDir),
     },
     server: {
       middlewareMode: true,

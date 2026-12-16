@@ -188,8 +188,24 @@ describe("island server build", () => {
     const root = path.join(os.tmpdir(), `resux-island-ssr-${Date.now()}-${Math.random().toString(16).slice(2)}`);
     await mkdir(path.join(root, "pages"), { recursive: true });
     await mkdir(path.join(root, "islands", "vue"), { recursive: true });
-    // The server bundle imports vue at run time, so the app resolves it the way an installed app does.
-    await symlink(path.join(process.cwd(), "node_modules"), path.join(root, "node_modules"), "dir");
+    // The server bundle imports vue at run time through the framework's subpaths, so the app carries the two packages an
+    // installed app has: the framework, and vue beside it. Nothing else is reachable, which is what makes the relocation
+    // test below mean something.
+    await mkdir(path.join(root, "node_modules", "resuxjs"), { recursive: true });
+    await writeFile(
+      path.join(root, "node_modules", "resuxjs", "package.json"),
+      JSON.stringify({
+        name: "resuxjs",
+        type: "module",
+        exports: {
+          "./vue-runtime": "./vue-runtime.mjs",
+          "./vue-server-renderer": "./vue-server-renderer.mjs",
+        },
+      }),
+    );
+    await writeFile(path.join(root, "node_modules", "resuxjs", "vue-runtime.mjs"), 'export * from "vue/dist/vue.runtime.esm-bundler.js";\n');
+    await writeFile(path.join(root, "node_modules", "resuxjs", "vue-server-renderer.mjs"), 'export * from "vue/server-renderer";\n');
+    await symlink(path.join(process.cwd(), "node_modules", "vue"), path.join(root, "node_modules", "vue"), "dir");
     await writeFile(
       path.join(root, "islands", "vue", "Counter.vue"),
       `<script setup lang="ts">\nimport { ref } from "vue"\ndefineProps<{ label: string }>()\nconst n = ref(0)\n</script>\n<template>\n  <button class="counter" @click="n++">{{ label }} {{ n }}</button>\n</template>\n`,
@@ -218,8 +234,15 @@ describe("island server build", () => {
     const joined = sources.join("\n");
     // The built server imports these chunks at request time, and a bare specifier resolves from the app root: an app
     // whose root cannot see vue (an isolated installer) then fails to render the island and serves it client-only.
-    expect(joined).not.toMatch(/from\s*["']vue["']/);
-    expect(joined).not.toMatch(/from\s*["']vue\/server-renderer["']/);
+    // The specifier has to resolve from the app root, where the built server imports this chunk at request time. A bare
+    // "vue" does not under an isolated installer, and an absolute path resolves only on the machine that built it, so
+    // the chunk must name neither: both shapes have shipped and both were wrong.
+    expect(joined).not.toMatch(/from\s*["']vue(\/[^"']*)?["']/);
+    expect(joined).not.toMatch(/from\s*["']\/[^"']*["']/);
+    expect(joined).not.toMatch(/from\s*["'][A-Za-z]:[\\/][^"']*["']/);
+    expect(joined).not.toMatch(/from\s*["']\\[^"']*["']/);
+    expect(joined).toContain("resuxjs/vue-runtime");
+    expect(joined).toContain("resuxjs/vue-server-renderer");
     expect(joined).toContain("createSSRApp");
   }, 180_000);
 

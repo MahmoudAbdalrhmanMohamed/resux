@@ -65,6 +65,16 @@
       "import": "./dist/nitro-config.js",
       "default": "./dist/nitro-config.js"
     },
+    "./vue-runtime": {
+      "types": "./dist/vue-runtime.d.ts",
+      "import": "./dist/vue-runtime.js",
+      "default": "./dist/vue-runtime.js"
+    },
+    "./vue-server-renderer": {
+      "types": "./dist/vue-server-renderer.d.ts",
+      "import": "./dist/vue-server-renderer.js",
+      "default": "./dist/vue-server-renderer.js"
+    },
     "./node": {
       "types": "./dist/node.d.ts",
       "import": "./dist/node.js",

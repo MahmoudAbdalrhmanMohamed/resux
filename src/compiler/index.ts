@@ -12,7 +12,7 @@ import { compileStyle, parse as parseSfc, type SFCStyleBlock } from "@vue/compil
 import vuePlugin from "@vitejs/plugin-vue";
 import ts from "typescript";
 import { describeIslandBrowserGlobalReads } from "./islandBrowserGlobals.js";
-import { VUE_SERVER_RENDERER_ENTRY, resetVueRuntimeFallbackWarning, vueRuntimeEntry, vueServerRendererEntry } from "./vueRuntimeEntry.js";
+import { VUE_SERVER_RENDERER_ENTRY, resetVueRuntimeFallbackWarning, vueRuntimeEntry } from "./vueRuntimeEntry.js";
 import { normalizeSnapshotEntries } from "../runtime/snapshot.js";
 import { getBuiltinStyleCspHash, getResumeBootstrapCspHashes, getVideoStyleCspHash } from "../runtime/resume-csp.js";
 import { collectH3ExportNames, warnUnsupportedHelperGlobals } from "./serverHelperDiagnostics.js";
@@ -1201,7 +1201,7 @@ async function buildServerBundle(root: string, outDir: string, compilesVueIsland
       // between the two: the browser build serves assets under /__resux/ and resolves "vue", "@" and "~" itself, so the
       // server build does the same. Left alone for an app without islands, whose output must not change.
       ...(compilesVueIslands
-        ? { base: "/__resux/", resolve: { alias: { "vue/server-renderer": vueServerRendererEntry(), vue: vueRuntimeEntry(), "@": normalizePath(root), "~": normalizePath(root) } } }
+        ? { base: "/__resux/", resolve: { alias: { vue: vueRuntimeEntry(), "@": normalizePath(root), "~": normalizePath(root) } } }
         : {}),
       clearScreen: false,
       logLevel: "warn",
@@ -1219,12 +1219,6 @@ async function buildServerBundle(root: string, outDir: string, compilesVueIsland
             // "does not provide an export named 'default'". Other Vite suffixes are not covered here; ?raw and
             // ?inline on CSS are externalised by Vite's own SSR CSS handling and still fail at request time.
             if (VITE_ASSET_QUERY.test(id)) return false;
-            // An island's SSR chunk is imported by the built server at request time, so a bare "vue" left in it
-            // resolves from the app root, and an isolated installer's app root has no vue to give it: the island then
-            // fails at request time and is served client-only. Both specifiers are aliased to the framework's own
-            // copies above, so letting the bundler resolve them puts one vue in the chunk and needs nothing from the
-            // app's node_modules.
-            if (compilesVueIslands && (id === "vue" || id === VUE_SERVER_RENDERER_ENTRY || id.startsWith("vue/"))) return false;
             if (id === "resuxjs" || id.startsWith("resuxjs/")) return true;
             if (id.includes("node_modules") || (!id.startsWith(".") && !path.isAbsolute(id))) return true;
             return false;
@@ -1232,7 +1226,21 @@ async function buildServerBundle(root: string, outDir: string, compilesVueIsland
           output: {
             format: "es",
             entryFileNames: "index.mjs",
-            chunkFileNames: "chunks/[name]-[hash].mjs"
+            chunkFileNames: "chunks/[name]-[hash].mjs",
+            // The chunk is imported by the built server at request time, so its vue imports have to resolve from the
+            // app root. A bare "vue" does not resolve there under an isolated installer, and an absolute path resolves
+            // only on the machine that built it: the output would stop being relocatable. Both are rewritten to the
+            // framework's own subpaths, which resolve through the app's resuxjs install and carry one copy of vue.
+            ...(compilesVueIslands
+              ? {
+                  paths: (id: string) =>
+                    id === "vue"
+                      ? "resuxjs/vue-runtime"
+                      : id === "vue/server-renderer" || id === VUE_SERVER_RENDERER_ENTRY
+                        ? "resuxjs/vue-server-renderer"
+                        : id,
+                }
+              : {}),
           }
         }
       }

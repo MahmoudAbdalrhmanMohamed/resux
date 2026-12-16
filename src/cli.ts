@@ -2503,18 +2503,33 @@ function isResolutionFailure(error: unknown): boolean {
     || code === "ERR_PACKAGE_IMPORT_NOT_DEFINED";
 }
 
+/**
+ * The package this build resolves from the app root, spelled at run time on purpose.
+ *
+ * This module is reachable from the server bundle: an app's Nitro handler imports `resuxjs/node`, which re-exports this
+ * file's handler, so the whole module is in the graph the deploy tracer walks. A literal "nitropack" specifier in here
+ * is a static resolution the tracer follows into the app's install, and Nitro then copies that package and its whole
+ * dependency tree - @esbuild's 11 MB platform binary, the rollup plugin set, @vercel/nft - into .output/server. The
+ * server bundle imports none of it; measured on the default template, a literal specifier took .output from 14 MB and
+ * 14 packages to 39 MB and 197.
+ *
+ * Assembling the name keeps the resolution and its behaviour identical while leaving nothing for the tracer to follow.
+ * tests/deploy-artifact-carries-no-build-toolchain.test.ts fails if this goes back to a literal.
+ */
+const nitroPackageSpecifier = String.fromCharCode(110, 105, 116, 114, 111, 112, 97, 99, 107);
+
 function resolveNitro(appRoot: string): ResolvedNitro {
   let appManifest: string;
   try {
-    appManifest = createRequire(path.join(appRoot, "package.json")).resolve("nitropack/package.json");
+    appManifest = createRequire(path.join(appRoot, "package.json")).resolve(`${nitroPackageSpecifier}/package.json`);
   } catch (error) {
     // Only "the app has no Nitro this way" falls back. A package that resolves but cannot be read or exported from is
     // the app's own install being wrong, and it says so rather than being replaced by the framework's copy in silence.
     if (!isResolutionFailure(error)) {
       throw error;
     }
-    const entry = fileURLToPath(import.meta.resolve("nitropack"));
-    return { ...nitroFromPackageJson(require.resolve("nitropack/package.json")), entry };
+    const entry = fileURLToPath(import.meta.resolve(nitroPackageSpecifier));
+    return { ...nitroFromPackageJson(require.resolve(`${nitroPackageSpecifier}/package.json`)), entry };
   }
   return nitroFromPackageJson(appManifest);
 }
@@ -2525,7 +2540,7 @@ function resolveNitro(appRoot: string): ResolvedNitro {
  */
 function assertSupportedNitro(resolved: ResolvedNitro): void {
   const frameworkVersion = String(
-    (JSON.parse(readFileSync(require.resolve("nitropack/package.json"), "utf8")) as { version?: string }).version ?? "",
+    (JSON.parse(readFileSync(require.resolve(`${nitroPackageSpecifier}/package.json`), "utf8")) as { version?: string }).version ?? "",
   );
   const major = (value: string): string => value.split(".")[0] ?? "";
   if (major(resolved.version) === "") {

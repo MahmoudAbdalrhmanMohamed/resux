@@ -81,13 +81,21 @@ beforeAll(async () => {
   await writeFile(path.join(root, "app.vue"), "<template><ResuxPage /></template>");
   await writeFile(path.join(root, "pages", "index.vue"), "<template><main>home</main></template>");
   await writeFile(path.join(root, "pages", "blocked.vue"), "<template><main>blocked</main></template>");
+  await writeFile(path.join(root, "pages", "broken-abort.vue"), "<template><main>broken abort</main></template>");
   await writeFile(
     path.join(root, "pages", "boom.vue"),
     `<script setup lang="ts">\nthrow new Error("connection string postgres://user:secret@db/internal");\n</script>\n<template><main>boom</main></template>`,
   );
   await writeFile(
     path.join(root, "middleware", "guard.global.ts"),
-    `export default defineResuxRouteMiddleware((to) => {\n  if (to.path === "/blocked") {\n    return abortNavigation("No access to this page", { statusCode: 403 });\n  }\n});\n`,
+    `export default defineResuxRouteMiddleware((to) => {\n`
+    + `  if (to.path === "/blocked") {\n`
+    + `    return abortNavigation("No access to this page", { statusCode: 403 });\n`
+    + `  }\n`
+    + `  if (to.path === "/broken-abort") {\n`
+    + `    return abortNavigation("db is at postgres://user:secret@db/internal", { statusCode: 500 });\n`
+    + `  }\n`
+    + `});\n`,
   );
   await buildProject(root);
   origin = await startServer(createResuxNodeHandler({ appRoot: root }));
@@ -116,6 +124,25 @@ describe("an app with no error.vue", () => {
     expect(html).toContain("403");
     expect(html).toContain("No access to this page");
     expect(html).toContain('href="/"');
+  });
+
+  it("withholds a 5xx abort's message on that page too", async () => {
+    // A middleware abort reaches the same page by a different route than a page that threw, and it carries its own
+    // message. A server error's text can hold a connection string, a path or a token, so the rule is the same on both
+    // routes: the reason phrase, never the message. The 4xx case above pins the other half of that rule.
+    await withDebugErrorsOff(async () => {
+      const response = await fetch(`${origin}/broken-abort`, { headers: { accept: BROWSER_ACCEPT } });
+      expect(response.status).toBe(500);
+      expect(response.headers.get("content-type")).toContain("text/html");
+      const html = await response.text();
+      expect(html).toContain("500");
+      expect(html).toContain("Internal Server Error");
+      expect(html).not.toContain("postgres://user:secret@db/internal");
+      expect(html).not.toContain("db is at");
+      // The page has exactly one slot a message can go in, so this holds whatever the message says, not just this one.
+      expect(html).not.toContain('class="detail"');
+      expect(html).toContain('href="/"');
+    });
   });
 
   it("withholds a 5xx message and shows the reason phrase instead", async () => {

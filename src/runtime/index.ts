@@ -4608,9 +4608,9 @@ function renderTemplateNode(node: TemplateNode, context: RenderTemplateContext, 
   }
 
   if (node.if) {
-    const rendered = evaluateExpression(node.if.expression, context.scope, locals)
-      ? renderElement({ ...node, if: undefined }, context, locals)
-      : "";
+    const shown = Boolean(evaluateExpression(node.if.expression, context.scope, locals));
+    const rendered = shown ? renderElement({ ...node, if: undefined }, context, locals) : "";
+    recordBlockChildKeys(node, context, shown ? [locals] : []);
     return wrapRenderedBlock(node.tag, context.scopeId, node.if.blockId, rendered);
   }
 
@@ -5358,9 +5358,11 @@ async function renderTemplateNodeAsync(
   }
 
   if (node.if) {
-    const rendered = evaluateExpression(node.if.expression, context.scope, locals)
+    const shown = Boolean(evaluateExpression(node.if.expression, context.scope, locals));
+    const rendered = shown
       ? await renderElementAsync({ ...node, if: undefined }, { ...context, inBlock: true, blockPositions: new Map<string, number>() }, renderComponent, locals)
       : "";
+    recordBlockChildKeys(node, context, shown ? [locals] : []);
     return wrapRenderedBlock(node.tag, context.scopeId, node.if.blockId, rendered);
   }
 
@@ -9843,7 +9845,34 @@ type ClientPatch =
   | { type: "text"; id: string; value: string }
   | { type: "attr"; id: string; attr: string; value: string | null }
   | { type: "html"; id: string; value: string }
-  | { type: "block"; id: string; value: string };
+  | { type: "block"; id: string; value: string; keys?: string[] };
+
+/**
+ * The keys of the element children a block patch brings, for the exported patch producer. It has to agree with
+ * src/runtime/client-source/part-07.ts, which builds the same list for the runtime the browser actually loads: a
+ * patch from either side is applied by the same code, and a block patch without keys marks every child it brings as
+ * new.
+ */
+function blockChildKeysOf(
+  node: Extract<TemplateNode, { type: "element" }>,
+  scope: Record<string, unknown>,
+  locals: Record<string, unknown>,
+): string[] | undefined {
+  if (!/^[a-z]/.test(String(node.tag || "")) && node.tag !== "component") return undefined;
+  const keyAttr = node.attrs.find((attr) => attr.name === "key");
+  if (!keyAttr) return undefined;
+  const evaluate = (itemLocals: Record<string, unknown>) => stringifyValue(
+    keyAttr.kind === "static" ? keyAttr.value : evaluateExpression(keyAttr.value, scope, itemLocals),
+  );
+  if (!node.for) return [evaluate(locals)];
+  const items = evaluateExpression(node.for.source, scope, locals);
+  const entries = Array.isArray(items) ? items : [];
+  return entries.map((item, index) => {
+    const nextLocals: Record<string, unknown> = { ...locals, [node.for!.value]: item };
+    if (node.for!.index) nextLocals[node.for!.index] = index;
+    return evaluate(nextLocals);
+  });
+}
 
 export function renderClientPatches(
   template: TemplateNode[],
@@ -9882,6 +9911,7 @@ function collectPatches(
       patches.push({
         type: "block",
         id: node.for.blockId,
+        keys: blockChildKeysOf(node, scope, locals),
         value: renderTemplateNode(node, {
           scope,
           scopeId,
@@ -9901,6 +9931,7 @@ function collectPatches(
       patches.push({
         type: "block",
         id: node.if.blockId,
+        keys: evaluateExpression(node.if.expression, scope, locals) ? blockChildKeysOf(node, scope, locals) : [],
         value: renderTemplateNode(node, {
           scope,
           scopeId,
@@ -9958,6 +9989,10 @@ function collectPatches(
       }
     } else if (node.tag !== "ResuxImg" && node.tag !== "ResuxPicture" && node.tag !== "ResuxVideo") {
       for (const attr of node.attrs) {
+        // A key is compiled data, never markup: it reaches the transition group through the block payload. Emitting it
+        // here would send the client an attr patch it turns back into data-key, which is the attribute this change
+        // removes.
+        if (attr.name === "key") continue;
         if (attr.kind === "dynamic" && attr.bindingId) {
           const attrName = nativeAttributeName(node, attr.name);
           const attrValue = evaluateExpression(attr.value, scope, locals);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Window } from "happy-dom";
-import { defineComponent, getClientRuntimeSource, renderAppAsync, type TemplateNode } from "resuxjs/runtime";
+import { defineComponent, getClientRuntimeSource, renderAppAsync, renderClientPatches, type TemplateNode } from "resuxjs/runtime";
 
 // A transition group pairs the children it has with the children that arrive, so it can keep a node instead of
 // replacing it. It used to learn each child's key by reading data-key back out of the DOM, which meant anything that
@@ -51,7 +51,70 @@ function openClient(html: string, payload: unknown) {
   return window;
 }
 
+// A v-if child inside a transition group is an ordinary pattern, and its block has to record its key the same way a
+// v-for block does. It did not, so its first patch had no previous keys, every child counted as new, and an unchanged
+// key entered again on every patch.
+const conditionalPageNode = (): TemplateNode[] => ([{
+  type: "element", tag: "main", attrs: [], events: [],
+  children: [{
+    type: "element", tag: "TransitionGroup", events: [],
+    attrs: [
+      { kind: "static", name: "tag", value: "ul" },
+      { kind: "static", name: "name", value: "fade" },
+    ],
+    children: [{
+      type: "element", tag: "li", events: [],
+      attrs: [{ kind: "static", name: "key", value: "x" }],
+      if: { expression: "shown.value", blockId: "b1" },
+      children: [{ type: "text", value: "x" }],
+    }],
+  }],
+}] as TemplateNode[]);
+
+async function renderConditional() {
+  const page = defineComponent({
+    id: "p2", name: "Page", file: "Page.vue", handlers: [],
+    template: conditionalPageNode(),
+    async script(ctx) { return { shown: ctx.ref(true) }; },
+  });
+  return renderAppAsync({
+    page, components: {}, modules: { p2: "/p2.mjs" },
+    route: { path: "/", params: {}, query: {}, fullPath: "/" } as never,
+  });
+}
+
 describe("a transition group's child keys travel in the payload", () => {
+  it("records a v-if child's key, so an unchanged key does not enter again", async () => {
+    const { html, payload } = await renderConditional();
+    const blocks = (payload as { blocks?: Record<string, string[]> }).blocks ?? {};
+    const keyed = Object.entries(blocks).find(([, keys]) => keys.includes("x"));
+    expect(keyed?.[1], JSON.stringify(payload).slice(0, 600)).toEqual(["x"]);
+
+    const window = openClient(html, payload);
+    try {
+      const results = await window.eval(`(async () => {
+        const out = [];
+        const t = (name, pass, detail) => out.push({ name, pass: !!pass, detail: String(detail) });
+        const group = () => document.querySelector("main > ul");
+        const entering = () => Array.from(group().children).filter((child) => child.className.indexOf("fade-enter") !== -1);
+        applyPatches("s0", [{ type: "block", id: "b1", keys: ["x"], value: '<li data-rx-text="b2">x</li>' }]);
+        t("an unchanged v-if child does not enter", entering().length === 0, group().innerHTML);
+        return out;
+      })()`);
+      const failures = (results as { name: string; pass: boolean; detail: string }[]).filter((entry) => !entry.pass);
+      expect(failures.map((entry) => `${entry.name} :: ${entry.detail}`)).toEqual([]);
+    } finally {
+      await window.happyDOM.close();
+    }
+  });
+
+  it("the exported patch producer agrees with the runtime's: keys on the block, no attr patch for a key", () => {
+    const patches = renderClientPatches(pageNode(), { items: { value: ["a", "b"] } }, "s0") as Array<{ type: string; attr?: string; keys?: string[] }>;
+    const block = patches.find((patch) => patch.type === "block");
+    expect(block?.keys).toEqual(["a", "b"]);
+    expect(patches.filter((patch) => patch.attr === "key")).toEqual([]);
+  });
+
   it("server: records each block's child keys and writes no per-child key attribute", async () => {
     const { html, payload } = await render(["a", "b"]);
     const blocks = (payload as { blocks?: Record<string, string[]> }).blocks;

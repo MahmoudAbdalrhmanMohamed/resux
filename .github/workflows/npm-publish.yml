@@ -656,6 +656,9 @@ jobs:
           npm dist-tag ls resuxjs
           npm dist-tag ls create-resuxjs
 
+          # A single read each, on purpose, where next below is polled: latest is not being changed by this job, so a
+          # stale read answers the same value it answered before and the comparison still holds. next is the value that
+          # moves, which is why only that one needs to wait for the registry.
           LATEST_AFTER_FRAMEWORK="$(npm view resuxjs dist-tags.latest)"
           LATEST_AFTER_CREATE="$(npm view create-resuxjs dist-tags.latest)"
           test "$LATEST_AFTER_FRAMEWORK" = "$LATEST_BEFORE_FRAMEWORK" || { echo "latest for resuxjs moved from $LATEST_BEFORE_FRAMEWORK to $LATEST_AFTER_FRAMEWORK"; exit 1; }
@@ -667,12 +670,15 @@ jobs:
           # that genuinely did not move still exits non-zero, just later.
           NEXT_FRAMEWORK=""
           NEXT_CREATE=""
+          ERR_FRAMEWORK="$(mktemp)"
+          ERR_CREATE="$(mktemp)"
+          trap 'rm -f "$ERR_FRAMEWORK" "$ERR_CREATE"' EXIT
           ATTEMPT=1
           ATTEMPTS=24
           DELAY_SECONDS=5
           while [ "$ATTEMPT" -le "$ATTEMPTS" ]; do
-            NEXT_FRAMEWORK="$(npm view resuxjs dist-tags.next 2>/dev/null || true)"
-            NEXT_CREATE="$(npm view create-resuxjs dist-tags.next 2>/dev/null || true)"
+            NEXT_FRAMEWORK="$(npm view resuxjs dist-tags.next 2>"$ERR_FRAMEWORK" || true)"
+            NEXT_CREATE="$(npm view create-resuxjs dist-tags.next 2>"$ERR_CREATE" || true)"
             if [ "$NEXT_FRAMEWORK" = "$VERSION" ] && [ "$NEXT_CREATE" = "$VERSION" ]; then
               echo "next is $VERSION for both packages; latest is unchanged (read back on attempt ${ATTEMPT} of ${ATTEMPTS})"
               break
@@ -688,5 +694,15 @@ jobs:
             echo "  resuxjs next:        ${NEXT_FRAMEWORK:-<none>}"
             echo "  create-resuxjs next: ${NEXT_CREATE:-<none>}"
             echo "  expected both:       $VERSION"
+            # An empty value with npm's own complaint beside it is a registry this job could not read, not a tag that
+            # did not move, and the two want different responses.
+            if [ -s "$ERR_FRAMEWORK" ]; then
+              echo "npm could not read resuxjs on the last attempt:"
+              sed 's/^/    /' "$ERR_FRAMEWORK"
+            fi
+            if [ -s "$ERR_CREATE" ]; then
+              echo "npm could not read create-resuxjs on the last attempt:"
+              sed 's/^/    /' "$ERR_CREATE"
+            fi
             exit 1
           fi

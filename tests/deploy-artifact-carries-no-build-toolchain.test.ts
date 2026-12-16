@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, rm, symlink } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, rm, symlink } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -24,18 +24,13 @@ const SECRET = "resux-deploy-artifact-verification-secret-0123456789";
 const BUILD_TOOLCHAIN = [/^@esbuild(\/|$)/, /^esbuild$/, /^rollup$/, /^@rollup\//, /^@vercel\/nft$/, /^nitropack$/];
 
 /**
- * An app installed the way npm leaves one: the framework unpacked inside its own node_modules, and every other package
- * the repository resolved sitting flat at the app root. No network, and the framework is a real directory rather than a
- * link, because the build refuses to treat a linked checkout as an install.
+ * An app installed the way npm leaves one: the framework in its own node_modules as a real directory, and every other
+ * package the repository resolved sitting flat at the app root. No network and no packing - the framework's manifest and
+ * its build are copied, which is what the build reads - and a real directory rather than a link, because the build
+ * refuses to treat a linked checkout as an install.
  */
 async function installedApp(): Promise<string> {
   const root = await mkdtemp(path.join(os.tmpdir(), "resux-deploy-size-"));
-  const tarballDir = path.join(root, "tarball");
-  await mkdir(tarballDir, { recursive: true });
-  const packed = spawnSync("npm", ["pack", "--pack-destination", tarballDir], { cwd: repoRoot, encoding: "utf8" });
-  expect(packed.status, packed.stderr).toBe(0);
-  const tarball = path.join(tarballDir, (await readdir(tarballDir)).find((entry) => entry.endsWith(".tgz")) ?? "");
-
   const scaffold = spawnSync(
     process.execPath,
     [path.join(repoRoot, "dist", "create.js"), "app", "--template", "default", "--yes", "--no-install"],
@@ -45,8 +40,8 @@ async function installedApp(): Promise<string> {
   const app = path.join(root, "app");
   const framework = path.join(app, "node_modules", "resuxjs");
   await mkdir(framework, { recursive: true });
-  const unpacked = spawnSync("tar", ["-xzf", tarball, "-C", framework, "--strip-components=1"], { encoding: "utf8" });
-  expect(unpacked.status, unpacked.stderr).toBe(0);
+  await cp(path.join(repoRoot, "package.json"), path.join(framework, "package.json"));
+  await cp(path.join(repoRoot, "dist"), path.join(framework, "dist"), { recursive: true });
   for (const entry of await readdir(path.join(repoRoot, "node_modules"))) {
     if (entry.startsWith(".")) continue;
     await symlink(path.join(repoRoot, "node_modules", entry), path.join(app, "node_modules", entry), "dir");
@@ -54,8 +49,13 @@ async function installedApp(): Promise<string> {
   return app;
 }
 
+// The app root is assembled from directory symlinks, which Windows refuses without a privilege the runner does not have.
+// The property is not platform-specific and the Linux jobs cover it; a Windows variant would have to install the app for
+// real, which is a network install in the test suite.
+const posixOnly = it.skipIf(process.platform === "win32");
+
 describe("the deploy artifact", () => {
-  it("carries what the server imports, not the build toolchain", async () => {
+  posixOnly("carries what the server imports, not the build toolchain", async () => {
     const app = await installedApp();
     try {
       const built = spawnSync(process.execPath, [path.join(app, "node_modules", "resuxjs", "dist", "bin.js"), "build"], {

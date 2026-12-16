@@ -4,6 +4,10 @@ import { MAX_RUNS, checkGateInputs, classifyRun, decideReleaseGate, plainDate, r
 // Four states, one test each, and a rule with no dates in it: the newest run that concluded decides. A failure there
 // refuses; a green there passes; a run that never got a runner and a run that has not finished are counted and decide
 // nothing. Every defect this check has had came out of date arithmetic, so there is none left to get wrong.
+// A fixed clock. The gate now refuses a green older than a week, so a test that left `now` at the wall clock would pass
+// on the day it was written and fail a week later. Every date below is read against this instant instead.
+const NOW = Date.parse("2026-12-16T12:00:00Z");
+
 const run = (conclusion: string | null, iso: string, extra: Record<string, unknown> = {}) => ({
   id: 1,
   conclusion,
@@ -13,7 +17,7 @@ const run = (conclusion: string | null, iso: string, extra: Record<string, unkno
 
 describe("the gate refuses when the newest concluded run failed", () => {
   it("refuses, naming the run, its conclusion and its date", () => {
-    const decision = decideReleaseGate([run("failure", "2026-12-14T18:40:00Z", { id: 7 })], {});
+    const decision = decideReleaseGate([run("failure", "2026-12-14T18:40:00Z", { id: 7 })], { now: NOW });
     expect(decision.proceed).toBe(false);
     expect(decision.message).toMatch(/#7/);
     expect(decision.message).toMatch(/"failure"/);
@@ -21,13 +25,13 @@ describe("the gate refuses when the newest concluded run failed", () => {
   });
 
   it("refuses a failure that sits above every green, however many greens are below it", () => {
-    const decision = decideReleaseGate([run("failure", "2026-12-14T18:40:00Z", { id: 8 }), run("success", "2026-12-13T03:00:00Z")], {});
+    const decision = decideReleaseGate([run("failure", "2026-12-14T18:40:00Z", { id: 8 }), run("success", "2026-12-13T03:00:00Z")], { now: NOW });
     expect(decision.proceed).toBe(false);
     expect(decision.message).toMatch(/#8/);
   });
 
   it("refuses a cancellation that had steps recorded, without claiming macOS is broken", () => {
-    const decision = decideReleaseGate([run("cancelled", "2026-12-14T18:40:00Z", { job_steps: 4 })], {});
+    const decision = decideReleaseGate([run("cancelled", "2026-12-14T18:40:00Z", { job_steps: 4 })], { now: NOW });
     expect(decision.proceed).toBe(false);
     expect(decision.message).toMatch(/cancelled after 4 steps had run/);
     expect(decision.message).not.toMatch(/evidence macOS is broken/);
@@ -35,7 +39,7 @@ describe("the gate refuses when the newest concluded run failed", () => {
 
   it("refuses a cancellation whose steps could not be read, and says only that the gate cannot tell", () => {
     expect(classifyRun({ conclusion: "cancelled", job_steps: null })).toBe("failed");
-    const decision = decideReleaseGate([run("cancelled", "2026-12-14T18:40:00Z", { job_steps: null })], {});
+    const decision = decideReleaseGate([run("cancelled", "2026-12-14T18:40:00Z", { job_steps: null })], { now: NOW });
     expect(decision.proceed).toBe(false);
     expect(decision.message).toMatch(/steps could not be read/);
     expect(decision.message).toMatch(/cannot tell whether macOS ran at all/);
@@ -85,23 +89,64 @@ describe("the gate passes when a green landed above the failure", () => {
   });
 });
 
+describe("the gate refuses when the nightly has stopped reporting", () => {
+  it("refuses a green older than seven days, naming the run, the date and its age", () => {
+    const decision = decideReleaseGate([run("success", "2026-12-01T03:00:00Z", { id: 12 })], { now: NOW });
+    expect(decision.proceed).toBe(false);
+    expect(decision.message).toMatch(/#12/);
+    expect(decision.message).toMatch(/1 December 2026/);
+    expect(decision.message).toMatch(/15 days ago/);
+    expect(decision.message).toMatch(/Dispatch the nightly and re-run the release/);
+  });
+
+  it("refuses when the newest green is stale even though a run below it is unfinished", () => {
+    const decision = decideReleaseGate(
+      [run(null, "2026-12-16T09:00:00Z", { status: "in_progress" }), run("success", "2026-11-20T03:00:00Z", { id: 13 })],
+      { now: NOW },
+    );
+    expect(decision.proceed).toBe(false);
+    expect(decision.message).toMatch(/#13/);
+  });
+
+  it("passes a green inside the seven days, and says how old it is", () => {
+    const decision = decideReleaseGate([run("success", "2026-12-14T03:00:00Z")], { now: NOW });
+    expect(decision.proceed).toBe(true);
+    expect(decision.warning).toMatch(/2 days old/);
+  });
+
+  it("treats exactly seven days as inside the bound and an hour past it as outside", () => {
+    const sevenDays = NOW - 7 * 24 * 60 * 60 * 1000;
+    const at = decideReleaseGate([run("success", new Date(sevenDays).toISOString())], { now: NOW });
+    expect(at.proceed).toBe(true);
+    const past = decideReleaseGate([run("success", new Date(sevenDays - 60 * 60 * 1000).toISOString())], { now: NOW });
+    expect(past.proceed).toBe(false);
+    expect(past.message).toMatch(/7 days ago/);
+  });
+
+  it("decides nothing from a green whose age cannot be computed, and says the date as it arrived", () => {
+    const decision = decideReleaseGate([run("success", "whenever", { id: 14 })], { now: NOW });
+    expect(decision.proceed).toBe(true);
+    expect(decision.warning).toMatch(/the newest green is from whenever/);
+  });
+});
+
 describe("the gate passes on evidence that is not a failure", () => {
   it("passes when every run in the set is green, and names the newest green", () => {
-    const decision = decideReleaseGate([run("success", "2026-12-14T03:00:00Z"), run("success", "2026-12-13T03:00:00Z")], {});
+    const decision = decideReleaseGate([run("success", "2026-12-14T03:00:00Z"), run("success", "2026-12-13T03:00:00Z")], { now: NOW });
     expect(decision.proceed).toBe(true);
     expect(decision.warning).toMatch(/2 green runs/);
     expect(decision.warning).toMatch(/the newest green is from 14 December 2026/);
   });
 
   it("passes when the newest run was cancelled at provisioning with zero steps, and counts it", () => {
-    const decision = decideReleaseGate([run("cancelled", "2026-12-14T03:00:00Z", { job_steps: 0 })], {});
+    const decision = decideReleaseGate([run("cancelled", "2026-12-14T03:00:00Z", { job_steps: 0 })], { now: NOW });
     expect(decision.proceed).toBe(true);
     expect(decision.warning).toMatch(/1 cancellation before a runner was assigned/);
     expect(decision.warning).toMatch(/no run in that set was green/);
   });
 
   it("passes when the newest run has not finished, and counts it", () => {
-    const decision = decideReleaseGate([run(null, "2026-12-14T19:30:00Z", { status: "in_progress" })], {});
+    const decision = decideReleaseGate([run(null, "2026-12-14T19:30:00Z", { status: "in_progress" })], { now: NOW });
     expect(decision.proceed).toBe(true);
     expect(decision.warning).toMatch(/1 run still unfinished/);
     expect(decision.message).not.toMatch(/broken/);
@@ -110,7 +155,7 @@ describe("the gate passes on evidence that is not a failure", () => {
   it("passes on the green under an unfinished run, and counts the unfinished one", () => {
     const decision = decideReleaseGate(
       [run(null, "2026-12-14T19:30:00Z", { status: "queued" }), run("success", "2026-12-14T03:00:00Z")],
-      {},
+      { now: NOW },
     );
     expect(decision.proceed).toBe(true);
     expect(decision.warning).toMatch(/1 run still unfinished/);
@@ -118,21 +163,21 @@ describe("the gate passes on evidence that is not a failure", () => {
   });
 
   it("passes when nothing has ever run, and says macOS is unverified", () => {
-    const decision = decideReleaseGate([], {});
+    const decision = decideReleaseGate([], { now: NOW });
     expect(decision.proceed).toBe(true);
     expect(decision.warning).toMatch(/has ever been recorded/);
     expect(decision.warning).toMatch(/unverified/);
   });
 
   it("reads only the newest ten runs, so a failure older than that is not consulted", () => {
-    const greens = Array.from({ length: MAX_RUNS }, (_, index) => run("success", `2026-12-0${(index % 9) + 1}T03:00:00Z`, { id: 100 + index }));
-    const decision = decideReleaseGate([...greens, run("failure", "2026-11-01T03:00:00Z", { id: 200 })], {});
+    const greens = Array.from({ length: MAX_RUNS }, (_, index) => run("success", `2026-12-${String(10 + (index % 7)).padStart(2, "0")}T03:00:00Z`, { id: 100 + index }));
+    const decision = decideReleaseGate([...greens, run("failure", "2026-11-01T03:00:00Z", { id: 200 })], { now: NOW });
     expect(decision.proceed).toBe(true);
     expect(decision.warning).toMatch(/10 green runs/);
   });
 
   it("prints a green whose date cannot be read as it arrived, and decides nothing from it", () => {
-    const decision = decideReleaseGate([run("success", "whenever", { id: 12 })], {});
+    const decision = decideReleaseGate([run("success", "whenever", { id: 12 })], { now: NOW });
     expect(decision.proceed).toBe(true);
     expect(decision.warning).toMatch(/the newest green is from whenever/);
   });

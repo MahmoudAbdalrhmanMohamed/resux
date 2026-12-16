@@ -3,13 +3,16 @@
  * Decide whether a release may go out given what the macOS nightly last reported on main.
  *
  * macOS runs nightly rather than on every pull request (see .github/workflows/macos-portability.yml), so a macOS break
- * no longer blocks a merge. It still blocks a release, but only on a run that concluded and was not green: a nightly
- * that never got a runner, or that has not finished, is not evidence about macOS and does not stop a tag.
+ * no longer blocks a merge. It still blocks a release, on either of two states: the newest run that concluded finished
+ * red, or it finished green more than a week ago, which is what a nightly that has stopped reporting looks like. A
+ * nightly that never got a runner, or that has not finished, is not evidence about macOS and does not stop a tag.
  *
- * The decision reads the newest ten runs in the order the API returns them and counts what they are. There is no window
- * and no date arithmetic, because every way this check has been wrong so far came out of the dates rather than out of
- * the classification: a release during the nightly's own window, a cancelled run read as broken, an undated record
- * dropped so an older green decided instead.
+ * The decision reads the newest ten runs in the order the API returns them and counts what they are. The only date
+ * arithmetic is one bound: the age of the newest green, against seven days. Everything else is the classification,
+ * because the ways this check has been wrong came out of comparing dates rather than out of reading a conclusion: a
+ * release during the nightly's own window, a cancelled run read as broken, an undated record dropped so an older green
+ * decided instead. The bound is not a window on when the nightly should have run: the observed delay on a scheduled run
+ * is hours, and seven days is far above it, so a late cron never stops a release and a dead one always does.
  *
  * Usage:
  *   GITHUB_REPOSITORY=owner/repo GITHUB_TOKEN=... node scripts/require-recent-macos-nightly.mjs [--workflow macos-portability.yml]
@@ -17,6 +20,11 @@
 
 export const DEFAULT_WORKFLOW = "macos-portability.yml";
 export const MAX_RUNS = 10;
+
+/** How old the newest green may be before the nightly counts as stopped rather than late. */
+export const MAX_GREEN_AGE_DAYS = 7;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 const REPOSITORY_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const WORKFLOW_FILE_PATTERN = /^[A-Za-z0-9_.-]+\.ya?ml$/;
@@ -69,6 +77,43 @@ export function plainDate(run) {
 }
 
 /**
+ * When the run happened, or null when the payload carries no date this can read. An unreadable date is not an old one:
+ * it is printed as it arrived and the gate decides nothing from it.
+ */
+export function runInstant(run) {
+  const raw = run?.updated_at ?? run?.created_at;
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/** How old the run is, in whole days, or null when that cannot be computed. */
+export function ageInDays(run, now) {
+  const instant = runInstant(run);
+  if (instant === null || !Number.isFinite(now)) return null;
+  return Math.max(0, Math.floor((now - instant) / DAY_MS));
+}
+
+/** The age of the newest green, for the log line that says how verified macOS is. */
+function agePhrase(run, now) {
+  const days = ageInDays(run, now);
+  if (days === null) return "";
+  return days === 1 ? " (1 day old)" : ` (${days} days old)`;
+}
+
+/**
+ * Why a green that is too old stops the release. The nightly is the only thing that puts this code on macOS, so a
+ * report older than a week is a report about code that has since moved, and a gate that passed it would be claiming a
+ * check that stopped running.
+ */
+function staleMessage(workflow, run, days) {
+  return "The newest concluded " + workflow + " run on main, " + runId(run) + ', finished "'
+    + conclusionOf(run) + '" on ' + plainDate(run) + ", " + (days === 1 ? "1 day" : days + " days")
+    + " ago. The nightly has stopped reporting, so the newest evidence about macOS is older than "
+    + MAX_GREEN_AGE_DAYS + " days and the release cannot treat it as a pass. Dispatch the nightly and re-run the release.";
+}
+
+/**
  * Why the release stops, in the terms of the state that stopped it. Only a failure that concluded is evidence macOS is
  * broken: a cancellation is not, whether it had run steps or the gate could not read them, and saying otherwise would
  * claim more than the payload does.
@@ -102,7 +147,7 @@ function countLabel(count, singular) {
  * arrive newest first. The newest run that concluded decides: a failure refuses, a green passes, and runs that have not
  * concluded or never got a runner are counted but decide nothing. No window, no threshold, no date arithmetic.
  */
-export function decideReleaseGate(runs, { workflow = DEFAULT_WORKFLOW, maxRuns = MAX_RUNS } = {}) {
+export function decideReleaseGate(runs, { workflow = DEFAULT_WORKFLOW, maxRuns = MAX_RUNS, now = Date.now() } = {}) {
   const ordered = (Array.isArray(runs) ? runs : []).filter((run) => run && typeof run === "object").slice(0, maxRuns);
   const counts = { green: 0, provisioning: 0, unfinished: 0 };
   const concluded = [];
@@ -133,7 +178,11 @@ export function decideReleaseGate(runs, { workflow = DEFAULT_WORKFLOW, maxRuns =
   }
 
   const newestGreen = concluded.find((entry) => entry.state === "green");
-  const greenAge = newestGreen ? `the newest green is from ${plainDate(newestGreen.run)}` : "no run in that set was green";
+  const newestGreenInstant = newestGreen ? runInstant(newestGreen.run) : null;
+  if (newestGreenInstant !== null && Number.isFinite(now) && now - newestGreenInstant > MAX_GREEN_AGE_DAYS * DAY_MS) {
+    return { proceed: false, message: staleMessage(workflow, newestGreen.run, ageInDays(newestGreen.run, now)) };
+  }
+  const greenAge = newestGreen ? `the newest green is from ${plainDate(newestGreen.run)}${agePhrase(newestGreen.run, now)}` : "no run in that set was green";
   const failures = concluded.filter((entry) => entry.state === "failed").map((entry) => entry.run);
   const evidence = `${countLabel(counts.green, "green run")}, ${countLabel(failures.length, "failed run")}, ${countLabel(counts.provisioning, "cancellation")} before a runner was assigned, ${countLabel(counts.unfinished, "run")} still unfinished`;
   let below = "";

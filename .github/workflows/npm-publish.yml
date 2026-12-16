@@ -250,9 +250,11 @@ jobs:
             exit 1
           fi
 
-      # macOS runs nightly rather than on every pull request, so a tag must not go out while a nightly is failing. The
-      # check itself lives in scripts/require-recent-macos-nightly.mjs, where a payload drives it and shows it refusing,
-      # rather than being described as refusing.
+      # macOS runs nightly rather than on every pull request, so a tag must not go out while a nightly is failing, or
+      # while the newest green is more than a week old: past that the nightly has stopped reporting, and a gate that
+      # passed it would be claiming a macOS check that is no longer running. The check itself lives in
+      # scripts/require-recent-macos-nightly.mjs, where a payload drives it and shows it refusing, rather than being
+      # described as refusing.
       - name: Require a recent green macOS portability run
         shell: bash
         env:

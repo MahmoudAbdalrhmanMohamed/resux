@@ -232,6 +232,44 @@ jobs:
         env:
           RESUX_TEMPLATE_FILTER: ${{ matrix.template }}
 
+  isolated-installer:
+    name: Isolated installer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@fe02b34f77f8bc703788d5817da081398fad5dd2 # v4
+        with:
+          version: 10
+          run_install: false
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Verify Rolldown Linux native binding
+        if: runner.os == 'Linux'
+        run: node -e "require.resolve('@rolldown/binding-linux-x64-gnu')"
+
+      - name: Build framework
+        run: npm run build
+
+      - name: Build and serve an app installed with pnpm
+        run: npm run test:isolated-installer
+
   deployments:
     name: Deployment ${{ matrix.target }}
     runs-on: ubuntu-24.04

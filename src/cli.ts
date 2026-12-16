@@ -2619,7 +2619,8 @@ async function upgradeNitroConfigForResux(configFile: string): Promise<void> {
     return;
   }
 
-  let updated = withResuxRouteOwnership(source);
+  let updated = upgradeNitroConfigSpecifier(source);
+  updated = withResuxRouteOwnership(updated);
 
   const resuxClientAssetBlock =
     /dir:\s*["']\.resux\/client["']\s*,\s*\n\s*baseURL:\s*["']\/__resux["']\s*\n\s*\}/m;
@@ -3115,6 +3116,30 @@ async function resolveConfiguredPerformanceHeaders(appRoot: string): Promise<Res
   return DEFAULT_PERFORMANCE_HEADERS;
 }
 
+/**
+ * The import line a generated nitro.config.ts starts with.
+ *
+ * It names the framework's own subpath rather than "nitropack/config": Nitro loads this file from the app root, and an
+ * app whose root cannot see nitropack (an isolated installer such as pnpm) cannot resolve that specifier. The subpath
+ * resolves through the app's resuxjs install, which is always visible, and re-exports the same identity function.
+ */
+const NITRO_CONFIG_IMPORT = 'import { defineNitroConfig } from "resuxjs/nitro-config";';
+const LEGACY_NITRO_CONFIG_IMPORT = 'import { defineNitroConfig } from "nitropack/config";';
+
+/**
+ * Moves a nitro.config.ts the framework generated before this line changed onto the framework's subpath.
+ *
+ * Only the framework's own first line is rewritten: a config whose import the project edited (a different specifier, a
+ * type import, different quoting) is left exactly as it is, because that import is the project's statement about what
+ * it installs.
+ */
+export function upgradeNitroConfigSpecifier(source: string): string {
+  if (!source.startsWith(LEGACY_NITRO_CONFIG_IMPORT)) {
+    return source;
+  }
+  return NITRO_CONFIG_IMPORT + source.slice(LEGACY_NITRO_CONFIG_IMPORT.length);
+}
+
 export function createNitroConfig(
   compatibilityDate: string = DEFAULT_NITRO_COMPATIBILITY_DATE,
   performance: ResolvedPerformanceHeaders = DEFAULT_PERFORMANCE_HEADERS,
@@ -3131,7 +3156,7 @@ export function createNitroConfig(
     },
 `
     : "";
-  return `import { defineNitroConfig } from "nitropack/config";
+  return `${NITRO_CONFIG_IMPORT}
 import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 

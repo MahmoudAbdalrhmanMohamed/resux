@@ -83,6 +83,17 @@ async function createFixture(nitro: NitroFixture): Promise<Fixture> {
   );
   await writeFile(path.join(root, "resux.config.ts"), 'export default { modules: ["./modules/probe.ts"] };\n');
 
+  // The generated nitro.config.ts imports the framework's own subpath, so the app root has to be able to resolve the
+  // framework the way an installed app does. This is the one entry that import needs, and nothing else of the
+  // framework: linking the whole package in would put its source and node_modules inside the app this test builds.
+  const frameworkDir = path.join(root, "node_modules", "resuxjs");
+  await mkdir(frameworkDir, { recursive: true });
+  await writeFile(
+    path.join(frameworkDir, "package.json"),
+    JSON.stringify({ name: "resuxjs", type: "module", exports: { "./nitro-config": "./nitro-config.mjs" } }),
+  );
+  await writeFile(path.join(frameworkDir, "nitro-config.mjs"), CONFIG_STUB);
+
   const nitroDir = path.join(root, "node_modules", "nitropack");
   await mkdir(nitroDir, { recursive: true });
   const exportsMap: Record<string, unknown> = {

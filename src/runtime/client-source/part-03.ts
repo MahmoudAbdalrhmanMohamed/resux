@@ -1014,6 +1014,10 @@ async function refreshScopesForGlobalState(changedKeys) {
       // this check, because a record created here has no rendered roots, so patching it writes nothing a user can see.
       // The check stays because the record it refuses is real and belongs to a page that is gone; it is kept as a
       // guarantee, not as something the suite proves.
+      //
+      // How a pin would be written, for whoever can make it reachable: resume a scope that reads the global key, let it
+      // render so its record has roots, navigate while a refresh of that scope is in flight, then change the same
+      // global state again and assert that no patch lands in the page that arrived.
       if (globalThis.__RESUX__ !== payload) {
         continue;
       }

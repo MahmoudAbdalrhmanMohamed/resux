@@ -74,6 +74,16 @@ describe("a route middleware that refuses navigation", () => {
       expect(html).toContain(String(status));
       expect(html).toContain(reason);
       expect(html).not.toContain("Navigation aborted");
+
+      // The same default reaches a client that asked for JSON, and there it is the message itself. Asserting the exact
+      // words is what makes this pin the default rather than just the absence of one string: a different fixed message
+      // would satisfy the negative half above and fail here.
+      const json = await fetch(`${defaultOrigin}${route}`, { headers: { accept: "application/json" } });
+      expect(json.status).toBe(status);
+      const body = (await json.json()) as { statusCode: number; statusMessage: string; message?: string };
+      expect(body.statusCode).toBe(status);
+      expect(body.statusMessage).toBe(reason);
+      expect(body.message).toBe(reason);
     }
   });
 

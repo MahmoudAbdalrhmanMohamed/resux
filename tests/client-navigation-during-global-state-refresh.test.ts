@@ -12,7 +12,7 @@ import { nextRuntimeImportQuery, waitForCondition, writeClientRuntimeModule } fr
 //
 // The page script's await is gated from the test, so the interleaving is the one this test chooses.
 
-const pageTemplate = `[{ type: "element", tag: "div", attrs: [], events: [], if: { expression: "order", blockId: "b0" }, children: [{ type: "text", value: "OLD" }] }]`;
+const pageTemplate = `[{ type: "element", tag: "div", attrs: [], events: [], if: { expression: "order", blockId: "b0" }, children: [{ type: "interpolation", expression: "order", bindingId: "b1" }] }]`;
 const headerTemplate = `[{ type: "element", tag: "button", attrs: [{ kind: "static", name: "id", value: "bump" }], events: [{ name: "click", handler: "bump", modifiers: [] }], children: [{ type: "text", value: "bump" }] }]`;
 
 async function mount() {
@@ -42,7 +42,7 @@ export default createClientComponent({ id: "m2", name: "Header", file: "header.v
     `import { createClientComponent } from ${JSON.stringify(runtimeUrl)};
 const script = async function (ctx) {
   const items = ctx.useGlobalState("cart", () => ["one"]);
-  const order = ctx.ref("A");
+  const order = "A";
   globalThis.__rxPageStarted = true;
   await globalThis.__rxGate;
   globalThis.__rxPageFinished = true;
@@ -58,9 +58,11 @@ export default createClientComponent({ id: "m3", name: "Page", file: "page.vue",
     nextFile,
     `import { createClientComponent } from ${JSON.stringify(runtimeUrl)};
 const script = async function (ctx) {
-  return { order: ctx.ref("B") };
+  const items = ctx.useGlobalState("cart", () => ["one"]);
+  function bump2() { items.value = ["two"]; }
+  return { order: "B", items, bump2 };
 };
-export default createClientComponent({ id: "m4", name: "Next", file: "next.vue", script, template: ${pageTemplate}, handlers: [] });
+export default createClientComponent({ id: "m4", name: "Next", file: "next.vue", script, template: ${pageTemplate}, handlers: ["bump2"] });
 `,
     "utf8",
   );
@@ -81,11 +83,11 @@ export default createClientComponent({ id: "m4", name: "Next", file: "next.vue",
     fetch: async () =>
       new Response(
         JSON.stringify({
-          html: `<span data-rx-layout="default"><span data-rx-page=""><!--rx-block:s3:b0-->NEW<!--/rx-block--></span></span>`,
+          html: `<span data-rx-layout="default"><span data-rx-page=""><button id="bump2" data-rx-on-click="s3:m4:bump2">bump2</button><!--rx-block:s3:b0--><div><span data-rx-text="s3:b1">B</span></div><!--/rx-block--></span></span>`,
           head: { title: "Order" },
           payload: {
             route: { path: "/order/1", params: {}, query: {} },
-            scopes: { s3: { id: "s3", moduleId: "m4", props: {}, state: {}, globalStateKeys: [], asyncData: {} } },
+            scopes: { s3: { id: "s3", moduleId: "m4", props: {}, state: { order: "B" }, globalStateKeys: ["cart"], asyncData: {} } },
             modules: { m4: pathToFileURL(nextFile).href },
             config: { public: {} },
           },
@@ -123,11 +125,35 @@ describe("a global-state refresh still running when the page is replaced", () =>
     }
     expect((globalThis as Record<string, unknown>).__rxPageStarted).toBe(true);
     window.document.querySelector("a")!.dispatchEvent(new window.MouseEvent("click", { bubbles: true, button: 0 }));
-    await waitForCondition(() => window.document.body.innerHTML.includes("NEW"), 3000);
+    await waitForCondition(() => window.document.body.innerHTML.includes(">B<"), 3000);
     release();
     await waitForCondition(() => Boolean((globalThis as Record<string, unknown>).__rxPageFinished), 3000);
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(window.location.pathname).toBe("/order/1");
-    expect(window.document.querySelector("[data-rx-page]")!.innerHTML).toContain("NEW");
+    expect(window.document.querySelector("[data-rx-page]")!.innerHTML).toContain("B");
+  });
+
+  it("does not let the record the refresh created become the arrived page's scope", async () => {
+    const { window, release } = await mount();
+    const deadline = Date.now() + 5000;
+    while (!(globalThis as Record<string, unknown>).__rxPageStarted && Date.now() < deadline) {
+      window.document.querySelector("#bump")!.dispatchEvent(new window.MouseEvent("click", { bubbles: true, button: 0 }));
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    expect((globalThis as Record<string, unknown>).__rxPageStarted).toBe(true);
+    window.document.querySelector("a")!.dispatchEvent(new window.MouseEvent("click", { bubbles: true, button: 0 }));
+    await waitForCondition(() => window.document.body.innerHTML.includes("B"), 3000);
+    release();
+    await waitForCondition(() => Boolean((globalThis as Record<string, unknown>).__rxPageFinished), 3000);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    // The record the refresh built belongs to the page that left, and the page that arrived reuses the same scope id -
+    // ids restart at s0 for every page. Caching the stale record puts it under that id, so the next global-state change
+    // renders the arrived page's component against the departed page's state and the block shows the old order.
+    window.document.querySelector("#bump2")!.dispatchEvent(new window.MouseEvent("click", { bubbles: true, button: 0 }));
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const page = window.document.querySelector("[data-rx-page]")!.innerHTML;
+    expect(page).toContain("B");
+    expect(page).not.toContain("A");
   });
 });

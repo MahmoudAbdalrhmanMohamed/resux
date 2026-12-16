@@ -1007,17 +1007,13 @@ async function refreshScopesForGlobalState(changedKeys) {
       // The script can await, and a navigation during it replaces the payload: the record belongs to the page that
       // left, so it must not become the new page's scope either.
       //
-      // Unpinned, deliberately, and this is what that means: deleting this check leaves every test green, including
-      // tests/client-navigation-during-global-state-refresh.test.ts, which is the file that looks like its cover. That
-      // file's scope is resumed by the refresh itself and asserted on the page that arrived; nothing reads the record
-      // afterwards. A test written to read it - a later global-state change walking the cache - also passes without
-      // this check, because a record created here has no rendered roots, so patching it writes nothing a user can see.
-      // The check stays because the record it refuses is real and belongs to a page that is gone; it is kept as a
-      // guarantee, not as something the suite proves.
-      //
-      // How a pin would be written, for whoever can make it reachable: resume a scope that reads the global key, let it
-      // render so its record has roots, navigate while a refresh of that scope is in flight, then change the same
-      // global state again and assert that no patch lands in the page that arrived.
+      // This is load-bearing, not defensive. Scope ids restart at s0 for every page, so the departed page's s3 and the
+      // arrived page's s3 are the same key in scopeCache. Caching the stale record puts the departed page's state under
+      // the id the arrived page owns, and the next global-state change renders the arrived page's component against
+      // that record: the arrived page shows the departed page's values. The second test in
+      // tests/client-navigation-during-global-state-refresh.test.ts drives exactly that - bump the key, navigate while
+      // the resumed scope's script is in flight, release, change the key again - and shows B with this check and A
+      // without it.
       if (globalThis.__RESUX__ !== payload) {
         continue;
       }

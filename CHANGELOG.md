@@ -4,11 +4,36 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
-## [Unreleased]
+## [1.13.1] - 2026-12-16
 
 ### Changed
 
 - build: the Nitro a build runs is resolved once, before either build path, and its major version is checked against the framework's own. On a project that has its own `nitropack`, the build now runs that copy - the one that loads the app's Nitro config - instead of the framework's, which is the two-install boundary that failed as `Cannot resolve "<framework>/node_modules/nitropack/dist/runtime//meta" from "<app>/node_modules/nitropack/dist/core/index.mjs" and externals are not allowed!`. The check runs on every build, including the ones that register no module route and keep the Nitro CLI spawn, so a hoisted or plugin-provided Nitro on a different major is refused there too, with both versions named. A manifest with no readable version is named in a warning instead of being refused, and a manifest that exports no ESM entry for `.` is reported instead of being replaced by the framework's copy in silence. (#759)
+- ci: a dispatch can name the version it is moving `next` to, so the dist-tag job can run for a release whose tag predates the job. GitHub runs a workflow file from the dispatched ref, so a dispatch at the v1.13.0 tag found no such job and a dispatch at main failed the tag assertion; the tag could not move either way. A dispatch from the tag keeps the assertion unchanged, and a branch dispatch must name a version that equals `package.json` at that ref and that already exists on the registry for both packages. (#760)
+- ci: the dist-tag job waits for the registry to serve the tag it just moved instead of reading it once. A release moved `next` on both packages, listed it correctly inside the job, and then failed its own read-back on a replica that had not caught up, turning a good release red. The job now polls both packages for up to two minutes, prints npm's own error when the registry cannot be read at all - which is not the same as a tag that did not move - and still exits non-zero when the tag genuinely never arrives. (#761)
+
+### Fixed
+
+- dev: `resux dev` aliased `vue` to the CommonJS build that loads `@vue/compiler-dom` and registers the template compiler, so the dev client carried the compiler into the browser and a component that renders from a runtime `template` string worked in dev and failed in the production client, which aliases the runtime-only ESM entry. The dev server now resolves `vue` through that same entry, so both paths pick one build. (#762)
+- compiler: the server-handler helper diagnostic read h3 from the directory the build was started from rather than the app root, so a build started from a monorepo root or a parent project read that install's exports and stayed silent about the names the app's own h3 provides - which the developer then met as a `ReferenceError` and a 500 at request time. The app root is threaded through to the diagnostic. (#766)
+- compiler: the same diagnostic switched itself off in any install that keeps h3 out of the app root, pnpm's store or a strict installer, because an empty candidate set returned before the loop. The app's own h3 is still read first; when it cannot be resolved the framework's own copy answers, the fallback the build already gives Nitro resolution. (#765)
+- runtime: a client runtime chunk that failed to import - a wrong URL, a 404, a CSP that blocks it - or a resume that threw left the page exactly as the server rendered it, every interaction doing nothing, with nothing in the console, because both load paths in the resume-first bootstrap ended in an empty catch. Both now warn once per page, naming the runtime URL and the page CSP as the things to check. One warning, not one per click. (#767)
+- dev: `resux dev` accepted a server module importing `?raw`, `?inline` or `?worker`, which the production server bundle refuses through `serverAssetQueryGuard`, so the refusal arrived at build time instead of while the code was being written. The four server-side module compilers now raise the same sentence the build raises, from the same constant and the same helper. A client-only module's unused server source is left alone, so the error still names the page rather than that file. (#768)
+
+### Tests
+
+- the client engine probe harness fails when a probe asserts nothing. `expectAllPass()` asserted that the list of failed probes was empty, and an empty list is empty whether the probe body ran six assertions or none, so a probe gutted into an early return turned its file into a test that asserts nothing while CI stayed green - 55 of the 57 files that use the harness rely on it alone. (#763)
+- the fixture build check is gone rather than kept as a step that could not fail. `npm run test:fixtures` walked `tests/fixtures`, which has never held a project, and exited 0 without building anything; it is out of the quality chain, and its script, npm entry and guard test went with it so no check remains that nothing runs. (#764)
+
+### Dependencies
+
+- the tree after these bumps: `fontless` 1.4.1 with `fontaine` 1.1.1, `@types/node` 24.19.5, `typescript-eslint` 8.75.0, `vite` 8.4.2, `tsdown` 0.23.10. (#720, #718, #719, #717, #721)
+- each lock was recut on the main it landed against rather than rebased, and each was checked with `npm ci` under npm 10.9.9, the version the windows-latest Node 22 job uses, and npm 11.19.1, the version `packageManager` pins. (#720, #718, #719, #717, #721)
+- rolldown: `tsdown` 0.23.10 moves its bundler to 1.5.0, which hoists, so `node_modules/rolldown` is 1.5.0 and tsdown uses it; `vite` 8.4.2 wants `~1.4.0` and keeps a nested copy, and the 1.3.4 generation is gone from the lock. The build output changes by one byte in `dist/compiler/implementation.js`, a removed backslash before `$fetch` inside a string that reads the same at runtime. (#717, #721)
+
+### Documentation
+
+- the README now states the bootstrap budgets the build actually enforces, and what client work costs. The bootstrap line named 14 KiB raw and 5 KiB gzip as worst-case budgets and stopped there, which invited a reader to reproduce a figure the build does not print; it now names the enforced 14,720 B raw and 5,280 B gzip, `npm run check:runtime-size`'s current worst case of 10,657 B raw and 4,837 B gzip with the 4,063 B of raw headroom that leaves, and the unminified inline script a page with deferred work carries, 13,543 B raw and 3,763 B gzipped, as a separate measurement the budget does not cover. The paragraph on what counts as client work now says what it costs - the runtime chunk at 189,494 B minified and 60,524 B gzipped, about 185 KiB - and which markup pulls it at load, a teleport or an image component, while a static `<Transition>` sets no eager marker and still ships no JavaScript. It also records that `next` tracks `latest` rather than a prerelease channel and sends the reader to the live dist-tags for the versions, so the line names no version and cannot go stale in the publish that ships it. (#770)
 
 ## [1.13.0] - 2026-12-15
 

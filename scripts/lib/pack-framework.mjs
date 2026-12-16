@@ -23,6 +23,5 @@ function extractLastNonEmptyLine(text) {
   return text
     .split(/\r?\n/)
     .map((line) => line.trim())
-    .filter(Boolean)
-    .pop();
+    .findLast(Boolean);
 }

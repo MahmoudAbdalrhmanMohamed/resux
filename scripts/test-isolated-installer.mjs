@@ -218,7 +218,10 @@ function stop(child) {
   }
   try {
     if (process.platform === "win32") {
-      spawnSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore" });
+      // An absolute path rather than a bare "taskkill": a shell-free spawn that searches PATH can be answered by a
+      // directory earlier in it, which is the finding the PATH rule reports.
+      const taskkill = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe");
+      spawnSync(taskkill, ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore" });
     } else {
       process.kill(-child.pid, "SIGTERM");
     }

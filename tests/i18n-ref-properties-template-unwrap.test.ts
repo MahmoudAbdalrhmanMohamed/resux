@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { extractSourceBlock } from "./helpers/source-block.js";
 import { compileVueSource, I18N_REF_PROPERTIES } from "resuxjs/compiler";
 
 // useI18n() returns UseI18nResult (src/i18n/index.ts), a plain object, and `locale` and `dir` are computed refs
@@ -61,10 +62,17 @@ describe("a template expression reading a UseI18nResult ref property unwraps tha
 describe("the enumerated i18n property set matches the UseI18nResult type", () => {
   it("every computed property of UseI18nResult is in I18N_REF_PROPERTIES", async () => {
     const source = await readFile(path.join(process.cwd(), "src", "i18n", "index.ts"), "utf8");
-    const start = source.indexOf("export interface UseI18nResult {");
-    expect(start).toBeGreaterThan(-1);
-    const body = source.slice(start, source.indexOf("\n}", start));
-    const refProperties = [...body.matchAll(/^ {2}(\w+): ReturnType<typeof computed</gm)].map((match) => match[1]).sort();
+    const block = extractSourceBlock(source, "export interface UseI18nResult {");
+    // This block's property list is the same whether the slice is right or runs to the end of the file - no other
+    // declaration in that file starts a line with two spaces and a computed property - so the list alone proves
+    // nothing about where the slice stopped. The export count does not prove it either: the declaration after this one
+    // is `function isRecord`, which is not exported, so a slice one brace too wide still carries a single `export `
+    // line. Two lines start at column 0 in a correct block, the declaration and its closing brace, and four do when the
+    // slice runs one brace past it. `endsWith` guards a caller that passes a different end marker, nothing else.
+    expect(block.endsWith("\n}")).toBe(true);
+    expect(block.match(/^export /gm) ?? []).toHaveLength(1);
+    expect(block.match(/^\S/gm) ?? []).toHaveLength(2);
+    const refProperties = [...block.matchAll(/^ {2}(\w+): ReturnType<typeof computed</gm)].map((match) => match[1]).sort();
     expect(refProperties.length).toBeGreaterThan(0);
     expect(refProperties).toEqual([...I18N_REF_PROPERTIES].sort());
   });

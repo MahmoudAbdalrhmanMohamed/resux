@@ -4610,6 +4610,9 @@ function renderTemplateNode(node: TemplateNode, context: RenderTemplateContext, 
   if (node.if) {
     const shown = Boolean(evaluateExpression(node.if.expression, context.scope, locals));
     const rendered = shown ? renderElement({ ...node, if: undefined }, context, locals) : "";
+    // Unreachable from a page today - every fixture that renders a v-if block goes through the async twin below, and
+    // marking this call proves it never runs - so no test pins it. It stays because a block rendered here would
+    // otherwise have no record at all, which is the hole this change closed on the async side.
     recordBlockChildKeys(node, context, shown ? [locals] : []);
     return wrapRenderedBlock(node.tag, context.scopeId, node.if.blockId, rendered);
   }

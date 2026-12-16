@@ -1152,8 +1152,9 @@ function applyPatches(scopeId, patches, options = {}) {
           managedTeleportLiveTargets.set(element, patch.value);
         } else {
           if (patch.attr === "data-rx-teleport-to") managedTeleportLiveTargets.delete(element);
-          // A patched key is written as data-key for the same reason the server writes it that way: key is not an
-          // attribute in Vue, and the DOM keeps the value where keyed matching looks for it.
+          // A guard, not a path anything takes: no producer emits an attr patch for a key any more, and nothing reads
+          // data-key since the transition group takes its keys from the payload. It stays so that a stray key patch
+          // writes data-key rather than the invalid key attribute Vue never renders.
           const patchAttrName = patch.attr === "key" ? "data-key" : patch.attr;
           if (removeAttribute) {
             element.removeAttribute(patchAttrName);

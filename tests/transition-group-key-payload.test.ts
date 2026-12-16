@@ -54,28 +54,33 @@ function openClient(html: string, payload: unknown) {
 // A v-if child inside a transition group is an ordinary pattern, and its block has to record its key the same way a
 // v-for block does. It did not, so its first patch had no previous keys, every child counted as new, and an unchanged
 // key entered again on every patch.
-const conditionalPageNode = (): TemplateNode[] => ([{
-  type: "element", tag: "main", attrs: [], events: [],
+const conditionalGroupNode = (): TemplateNode => ({
+  type: "element", tag: "TransitionGroup", events: [],
+  attrs: [
+    { kind: "static", name: "tag", value: "ul" },
+    { kind: "static", name: "name", value: "fade" },
+  ],
   children: [{
-    type: "element", tag: "TransitionGroup", events: [],
-    attrs: [
-      { kind: "static", name: "tag", value: "ul" },
-      { kind: "static", name: "name", value: "fade" },
-    ],
-    children: [{
-      type: "element", tag: "li", events: [],
-      attrs: [{ kind: "static", name: "key", value: "x" }],
-      if: { expression: "shown.value", blockId: "b1" },
-      children: [{ type: "text", value: "x" }],
-    }],
+    type: "element", tag: "li", events: [],
+    attrs: [{ kind: "static", name: "key", value: "x" }],
+    if: { expression: "shown.value", blockId: "b1" },
+    children: [{ type: "text", value: "x" }],
   }],
-}] as TemplateNode[]);
+}) as TemplateNode;
 
-async function renderConditional() {
+// Two shapes on purpose: nested inside a plain element, and as the page's own root. Both reach the async renderer today
+// - the sync if-branch is marked and proven unreachable in src/runtime/index.ts - but the two shapes differ in how the
+// block is reached, and a change that made one of them take the sync path would fail here rather than silently lose
+// the record.
+const conditionalPageNode = (nested = true): TemplateNode[] => (nested
+  ? [{ type: "element", tag: "main", attrs: [], events: [], children: [conditionalGroupNode()] }]
+  : [conditionalGroupNode()]) as TemplateNode[];
+
+async function renderConditional(shown = true, nested = true) {
   const page = defineComponent({
     id: "p2", name: "Page", file: "Page.vue", handlers: [],
-    template: conditionalPageNode(),
-    async script(ctx) { return { shown: ctx.ref(true) }; },
+    template: conditionalPageNode(nested),
+    async script(ctx) { return { shown: ctx.ref(shown) }; },
   });
   return renderAppAsync({
     page, components: {}, modules: { p2: "/p2.mjs" },
@@ -83,29 +88,50 @@ async function renderConditional() {
   });
 }
 
+async function expectUnchangedIfChildDoesNotEnter(html: string, payload: unknown) {
+  const window = openClient(html, payload);
+  try {
+    const results = await window.eval(`(async () => {
+      const out = [];
+      const t = (name, pass, detail) => out.push({ name, pass: !!pass, detail: String(detail) });
+      const group = () => document.querySelector("ul[data-rx-transition]");
+      const entering = () => Array.from(group().children).filter((child) => child.className.indexOf("fade-enter") !== -1);
+      applyPatches("s0", [{ type: "block", id: "b1", keys: ["x"], value: '<li data-rx-text="b2">x</li>' }]);
+      t("an unchanged v-if child does not enter", entering().length === 0, group().innerHTML);
+      return out;
+    })()`);
+    const failures = (results as { name: string; pass: boolean; detail: string }[]).filter((entry) => !entry.pass);
+    expect(failures.map((entry) => `${entry.name} :: ${entry.detail}`)).toEqual([]);
+  } finally {
+    await window.happyDOM.close();
+  }
+}
+
 describe("a transition group's child keys travel in the payload", () => {
   it("records a v-if child's key, so an unchanged key does not enter again", async () => {
-    const { html, payload } = await renderConditional();
-    const blocks = (payload as { blocks?: Record<string, string[]> }).blocks ?? {};
-    const keyed = Object.entries(blocks).find(([, keys]) => keys.includes("x"));
-    expect(keyed?.[1], JSON.stringify(payload).slice(0, 600)).toEqual(["x"]);
-
-    const window = openClient(html, payload);
-    try {
-      const results = await window.eval(`(async () => {
-        const out = [];
-        const t = (name, pass, detail) => out.push({ name, pass: !!pass, detail: String(detail) });
-        const group = () => document.querySelector("main > ul");
-        const entering = () => Array.from(group().children).filter((child) => child.className.indexOf("fade-enter") !== -1);
-        applyPatches("s0", [{ type: "block", id: "b1", keys: ["x"], value: '<li data-rx-text="b2">x</li>' }]);
-        t("an unchanged v-if child does not enter", entering().length === 0, group().innerHTML);
-        return out;
-      })()`);
-      const failures = (results as { name: string; pass: boolean; detail: string }[]).filter((entry) => !entry.pass);
-      expect(failures.map((entry) => `${entry.name} :: ${entry.detail}`)).toEqual([]);
-    } finally {
-      await window.happyDOM.close();
+    for (const nested of [true, false]) {
+      const { html, payload } = await renderConditional(true, nested);
+      const blocks = (payload as { blocks?: Record<string, string[]> }).blocks ?? {};
+      const keyed = Object.entries(blocks).find(([, keys]) => keys.includes("x"));
+      expect(keyed?.[1], `${nested ? "nested" : "root"} :: ${JSON.stringify(payload).slice(0, 600)}`).toEqual(["x"]);
+      await expectUnchangedIfChildDoesNotEnter(html, payload);
     }
+  });
+
+  it("records an empty list when a v-if child is not rendered", async () => {
+    for (const nested of [true, false]) {
+      const { payload } = await renderConditional(false, nested);
+      const blocks = (payload as { blocks?: Record<string, string[]> }).blocks ?? {};
+      // The record still exists and is empty: a hidden child is not a child that entered, and a later patch that shows
+      // it has to see "nothing before" rather than no record at all.
+      const entries = Object.entries(blocks).filter(([, keys]) => keys.length === 0);
+      expect(entries.length, `${nested ? "nested" : "root"} :: ${JSON.stringify(payload).slice(0, 600)}`).toBe(1);
+    }
+  });
+
+  it("keeps the entered-once claim for a nested v-if child", async () => {
+    const { html, payload } = await renderConditional();
+    await expectUnchangedIfChildDoesNotEnter(html, payload);
   });
 
   it("the exported patch producer agrees with the runtime's: keys on the block, no attr patch for a key", () => {

@@ -664,8 +664,8 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
       return compiled;
     });
     const serverUtils = await collectServerUtilExports(absoluteRoot);
-    const serverMiddleware = serverMiddlewareFiles.map((file, middlewareIndex) => compileServerMiddlewareFile(file, middlewareIndex, absoluteOut, cacheBust, serverUtils));
-    const serverHandlers = uniqueServerHandlers(serverHandlerFiles).map((record, handlerIndex) => compileServerHandlerFile(record.file, handlerIndex, record.path, absoluteOut, cacheBust, record.method, serverUtils));
+    const serverMiddleware = serverMiddlewareFiles.map((file, middlewareIndex) => compileServerMiddlewareFile(file, middlewareIndex, absoluteRoot, absoluteOut, cacheBust, serverUtils));
+    const serverHandlers = uniqueServerHandlers(serverHandlerFiles).map((record, handlerIndex) => compileServerHandlerFile(record.file, handlerIndex, absoluteRoot, record.path, absoluteOut, cacheBust, record.method, serverUtils));
     const app = appFile ? compiledByFile.get(appFile) : undefined;
     const error = errorFile ? compiledByFile.get(errorFile) : undefined;
     await hooks.callHook("components:extend", { components: components as unknown as Array<Record<string, unknown>> });
@@ -5883,7 +5883,7 @@ const SERVER_MIDDLEWARE_PROVIDED_GLOBALS = [
   "useRuntimeConfig",
 ];
 
-function warnHandlerHelperGlobals(file: string, provided: string[], serverUtils: ServerUtilExports[]): void {
+function warnHandlerHelperGlobals(file: string, root: string, provided: string[], serverUtils: ServerUtilExports[]): void {
   const source = ts.sys.readFile(file);
   if (!source) {
     return;
@@ -5894,12 +5894,14 @@ function warnHandlerHelperGlobals(file: string, provided: string[], serverUtils:
     source,
     provided: [...provided, ...utilNames],
     declared: collectSupportModuleTopLevelBindings(file, source),
-    h3Names: collectH3ExportNames(process.cwd()),
+    // The app's own h3, not whatever install happens to sit under the directory the build was started from: the
+    // candidate names are the h3 the app's handlers see at request time.
+    h3Names: collectH3ExportNames(root),
   });
 }
 
-function compileServerMiddlewareFile(file: string, index: number, outDir: string, cacheBust?: string, serverUtils: ServerUtilExports[] = []): CompiledServerMiddleware {
-  warnHandlerHelperGlobals(file, SERVER_MIDDLEWARE_PROVIDED_GLOBALS, serverUtils);
+function compileServerMiddlewareFile(file: string, index: number, root: string, outDir: string, cacheBust?: string, serverUtils: ServerUtilExports[] = []): CompiledServerMiddleware {
+  warnHandlerHelperGlobals(file, root, SERVER_MIDDLEWARE_PROVIDED_GLOBALS, serverUtils);
   return {
     id: `s${index}`,
     file,
@@ -5912,8 +5914,8 @@ function compileServerMiddlewareFile(file: string, index: number, outDir: string
   };
 }
 
-function compileServerHandlerFile(file: string, index: number, routePath: string, outDir: string, cacheBust?: string, method?: string, serverUtils: ServerUtilExports[] = []): ServerHandlerRecord {
-  warnHandlerHelperGlobals(file, SERVER_HANDLER_PROVIDED_GLOBALS, serverUtils);
+function compileServerHandlerFile(file: string, index: number, root: string, routePath: string, outDir: string, cacheBust?: string, method?: string, serverUtils: ServerUtilExports[] = []): ServerHandlerRecord {
+  warnHandlerHelperGlobals(file, root, SERVER_HANDLER_PROVIDED_GLOBALS, serverUtils);
   const params = collectRouteParams(routePath);
 
   return {

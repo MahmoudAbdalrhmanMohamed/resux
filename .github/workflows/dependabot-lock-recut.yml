@@ -1,0 +1,96 @@
+name: Dependabot lock recut
+
+# Dependabot writes package.json and package-lock.json together, and its regeneration does not keep the shape this repo's
+# npm produces: on 14 Dec all five open bumps dropped the hoisted rollup and every @rollup/rollup-* platform package, so
+# macos-latest and windows-latest failed `npm ci` while every Linux job passed. Recutting each branch by hand fixed all
+# five on 16 Dec. This regenerates the lock on the bump branch with the repo's npm instead, before CI runs.
+#
+# This is also the permission probe: whether the base repo's token may push to a dependabot/* branch is the one thing
+# that decides between this route and asking for a PAT, and a dry run does not prove a push the server will accept.
+#
+# pull_request_target gives the run the base repo's token rather than Dependabot's read-only one. That is only safe
+# because nothing from the pull request is executed: the resolver runs with --ignore-scripts, the branch is checked to
+# touch nothing but the two files a bump owns, and no repository secret is read.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+  # So the permission question can be answered deliberately, against a branch named dependabot/*, instead of waiting for
+  # the next scheduled bump. The guard below still refuses any branch that is not one.
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: A dependabot/* branch to recut
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: dependabot-lock-recut-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  recut:
+    # The three conditions that made this route acceptable, in the order they are checked: Dependabot's own bump
+    # branches only; only the two files a bump owns; and no work at all when the lock is already what this npm writes, so
+    # a push cannot re-trigger itself into a loop.
+    # A fork head can never match: `head.repo.full_name == github.repository` is checked before anything else, so this
+    # job has no reachable path from a fork even if a fork names its branch `dependabot/...` or its author were ever
+    # spoofed. The author and prefix checks then narrow it to Dependabot's own branches in this repository.
+    if: |
+      (github.event_name == 'pull_request_target'
+        && github.event.pull_request.head.repo.full_name == github.repository
+        && github.event.pull_request.user.login == 'dependabot[bot]'
+        && startsWith(github.event.pull_request.head.ref, 'dependabot/'))
+      || (github.event_name == 'workflow_dispatch' && startsWith(inputs.branch, 'dependabot/'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out the bump branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.branch || github.event.pull_request.head.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Refuse anything but a bump
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref || 'main' }}
+        run: |
+          git fetch --no-tags origin "$BASE_REF"
+          strays=$(git diff --name-only "FETCH_HEAD...HEAD" | grep -v -x -e package.json -e package-lock.json || true)
+          if [ -n "$strays" ]; then
+            echo "This branch changes files a bump does not own:"
+            echo "$strays"
+            exit 1
+          fi
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Regenerate the lock with the repo's npm
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+
+      - name: Push the recut, if there is one
+        env:
+          HEAD_REF: ${{ inputs.branch || github.event.pull_request.head.ref }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- package-lock.json; then
+            echo "The lock is already what this npm writes; nothing to push."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json package-lock.json
+          git commit -m "chore(deps): regenerate the lock with the repo's npm"
+          auth=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)
+          if ! git -c http.extraHeader="Authorization: Basic $auth" push origin "HEAD:refs/heads/$HEAD_REF"; then
+            echo "::error::The workflow token could not push to $HEAD_REF, so this route needs a token that can."
+            exit 1
+          fi
+          echo "Pushed the recut to $HEAD_REF."

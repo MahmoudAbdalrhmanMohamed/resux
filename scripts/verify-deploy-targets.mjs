@@ -1,9 +1,16 @@
 import { spawn } from "node:child_process";
-import { cp, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  assertDeployLockfileMatches,
+  deployInstallPackageJson,
+  deployLockfilePath,
+} from "./lib/deploy-lockfile.mjs";
 import { findUnresolvedRuntimeImports, formatUnresolvedImports } from "./lib/function-runtime-imports.mjs";
+import { installPackedFramework } from "./lib/install-packed-framework.mjs";
+import { packFramework } from "./lib/pack-framework.mjs";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const cliPath = path.join(rootDir, "dist", "bin.js");
@@ -295,39 +302,52 @@ export default fromNodeMiddleware((req, res, next) => {
     "utf8",
   );
 
-  await runProcess(
-    npmExecutable,
-    ["install", "--no-audit", "--no-fund", "--package-lock=false"],
-    { cwd: appRoot, label: `${deployTarget} fixture install` },
-  );
-  if (!options.keepFrameworkSymlink) {
-    await materializeFrameworkPackage(appRoot);
+  await installFixtureDependencies(appRoot, deployTarget);
+  if (options.keepFrameworkSymlink) {
+    await linkFrameworkPackage(appRoot);
+  } else {
+    await installPackedFramework({ projectRoot: appRoot, tarballPath: options.tarballPath });
   }
 }
 
-// npm installs a "file:" dependency as a symlink, but a registry install is a real directory. Vercel's file
-// tracer follows a real directory into the framework package's imports and copies what it finds (that is how
-// h3, which the framework runtime imports, reaches the function); through a symlink it stops at the link, so
-// the fixture would deploy a function that cannot load its own page modules. Materialize the published files
-// so the fixture matches the shape users install.
-async function materializeFrameworkPackage(appRoot) {
+/**
+ * Installs the fixture's dependency tree from the committed lockfile, then puts the fixture's own package.json back.
+ *
+ * `npm install` here resolved every range in the framework's package.json against the live registry on every run, which
+ * is the exposure that reddened every template job on 2026-12-17 when a package published mid-run. The committed
+ * lockfile pins one resolution instead, and the framework stays out of it: it is unpacked from the packed tarball, so
+ * npm is never asked to install anything else and cannot re-resolve the tree around the pin.
+ */
+async function installFixtureDependencies(appRoot, deployTarget) {
+  const packageJsonPath = path.join(appRoot, "package.json");
+  const fixture = JSON.parse(await readFile(packageJsonPath, "utf8"));
+  const installTime = deployInstallPackageJson(frameworkPackage);
+
+  const lockfilePath = deployLockfilePath(rootDir);
+  const lockfile = JSON.parse(await readFile(lockfilePath, "utf8"));
+  assertDeployLockfileMatches(lockfile, installTime, lockfilePath);
+  await writeFile(path.join(appRoot, "package-lock.json"), `${JSON.stringify(lockfile, null, 2)}\n`, "utf8");
+
+  await writeFile(packageJsonPath, `${JSON.stringify(installTime, null, 2)}\n`, "utf8");
+  try {
+    await runProcess(npmExecutable, ["ci", "--no-audit", "--no-fund"], {
+      cwd: appRoot,
+      label: `${deployTarget} fixture install`,
+    });
+  } finally {
+    await writeFile(packageJsonPath, `${JSON.stringify(fixture, null, 2)}\n`, "utf8");
+  }
+}
+
+/**
+ * The other shape a user deploys: `file:` and workspace installs put a symlink at node_modules/resuxjs, and npm is no
+ * longer the thing creating it here. The framework runtime's own dependencies must reach the function there too, not
+ * only from a registry install, which is what this case exists to prove.
+ */
+async function linkFrameworkPackage(appRoot) {
   const target = path.join(appRoot, "node_modules", "resuxjs");
-  const link = await lstat(target).catch(() => null);
-  if (!link?.isSymbolicLink()) {
-    return;
-  }
-  const publishedFiles = [
-    "package.json",
-    ...(Array.isArray(frameworkPackage.files) ? frameworkPackage.files : []),
-  ];
   await rm(target, { recursive: true, force: true });
-  await mkdir(target, { recursive: true });
-  for (const entry of publishedFiles) {
-    const source = path.join(rootDir, entry);
-    if (await exists(source)) {
-      await cp(source, path.join(target, entry), { recursive: true });
-    }
-  }
+  await symlink(rootDir, target, process.platform === "win32" ? "junction" : "dir");
 }
 
 async function assertNodeOutput(appRoot) {
@@ -498,10 +518,10 @@ async function assertPaths(root, targetName, relativePaths) {
 
 // npm installs a "file:" dependency as a symlink, and monorepo or workspace users deploy exactly that shape. The
 // framework runtime's own dependencies must reach the function there too, not only from a registry install.
-async function verifySymlinkFrameworkInstall() {
+async function verifySymlinkFrameworkInstall(tarballPath) {
   const appRoot = await mkdtemp(path.join(os.tmpdir(), "resux-deploy-target-vercel-symlink-"));
   try {
-    await createFixtureApp(appRoot, "vercel", { keepFrameworkSymlink: true });
+    await createFixtureApp(appRoot, "vercel", { keepFrameworkSymlink: true, tarballPath });
     await runBuild(appRoot, "vercel");
     await assertVercelOutput(appRoot);
     console.log("[verify:deploy-targets] vercel symlinked framework install PASS");
@@ -510,14 +530,14 @@ async function verifySymlinkFrameworkInstall() {
   }
 }
 
-async function verifyTarget(deployTarget, assertOutput) {
+async function verifyTarget(deployTarget, assertOutput, tarballPath) {
   const appRoot = await mkdtemp(path.join(os.tmpdir(), `resux-deploy-target-${deployTarget}-`));
   try {
-    await createFixtureApp(appRoot, deployTarget);
+    await createFixtureApp(appRoot, deployTarget, { tarballPath });
     await runBuild(appRoot, deployTarget);
     await assertOutput(appRoot);
     if (deployTarget === "vercel") {
-      await verifySymlinkFrameworkInstall();
+      await verifySymlinkFrameworkInstall(tarballPath);
     }
     console.log(`[verify:deploy-targets] ${deployTarget} PASS`);
   } finally {
@@ -548,8 +568,15 @@ async function main() {
     fail("dist/bin.js not found. Run `npm run build` first.");
   }
 
-  for (const [deployTarget, assertOutput] of selectedTargets()) {
-    await verifyTarget(deployTarget, assertOutput);
+  // The framework reaches the fixture as the tarball a user would install, not as a link into the working tree, so the
+  // fixture exercises the published files. It is packed once and reused by every target.
+  const tarballPath = packFramework({ repoRoot: rootDir, npmExecutable, npmPrefixArgs: [] });
+  try {
+    for (const [deployTarget, assertOutput] of selectedTargets()) {
+      await verifyTarget(deployTarget, assertOutput, tarballPath);
+    }
+  } finally {
+    await rm(tarballPath, { force: true });
   }
   console.log("[verify:deploy-targets] PASS");
 }

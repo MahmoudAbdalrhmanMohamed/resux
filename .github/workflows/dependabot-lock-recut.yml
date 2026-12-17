@@ -142,11 +142,16 @@ jobs:
           #
           # Fail closed when there is nothing to compare: a base commit with no package.json means this is not a bump
           # this workflow can judge, and a guard that crashes there is one someone later removes instead of fixing.
-          if ! git cat-file -e "FETCH_HEAD:package.json" 2>/dev/null; then
+          # Compare with the commit the branch forked from, not with main's tip. A Dependabot branch is almost always
+          # behind, and main's package.json moves on its own - a new script, a new dependency - so a tip comparison
+          # reads main's own changes as removals on the branch and refuses a legitimate bump. The merge base is still a
+          # commit in main's history, so the guard keeps judging only what the branch itself changed.
+          base_sha=$(git merge-base FETCH_HEAD HEAD)
+          if ! git cat-file -e "$base_sha:package.json" 2>/dev/null; then
             echo "::error::The base commit has no package.json, so there is no bump to compare against; refusing."
             exit 1
           fi
-          git show "FETCH_HEAD:package.json" > "$RUNNER_TEMP/base-package.json"
+          git show "$base_sha:package.json" > "$RUNNER_TEMP/base-package.json"
           node - "$RUNNER_TEMP/base-package.json" package.json <<'NODE'
           // Only dependency version strings may change between the base and the bump branch. The file allowlist proves
           // which files changed; this proves what changed inside package.json, so a branch cannot add a dependency, a

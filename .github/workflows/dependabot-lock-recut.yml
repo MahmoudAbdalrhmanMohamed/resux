@@ -34,8 +34,12 @@ jobs:
     # The three conditions that made this route acceptable, in the order they are checked: Dependabot's own bump
     # branches only; only the two files a bump owns; and no work at all when the lock is already what this npm writes, so
     # a push cannot re-trigger itself into a loop.
+    # A fork head can never match: `head.repo.full_name == github.repository` is checked before anything else, so this
+    # job has no reachable path from a fork even if a fork names its branch `dependabot/...` or its author were ever
+    # spoofed. The author and prefix checks then narrow it to Dependabot's own branches in this repository.
     if: |
       (github.event_name == 'pull_request_target'
+        && github.event.pull_request.head.repo.full_name == github.repository
         && github.event.pull_request.user.login == 'dependabot[bot]'
         && startsWith(github.event.pull_request.head.ref, 'dependabot/'))
       || (github.event_name == 'workflow_dispatch' && startsWith(inputs.branch, 'dependabot/'))

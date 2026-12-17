@@ -38,6 +38,15 @@ describe("the recut workflow's checkout", () => {
   });
 });
 
+describe("the recut workflow's confirmation output", () => {
+  it("is written on every path that lets the job continue", () => {
+    // Everything after the check is gated on this output, and a skipped step does not fail a job. A path that exits 0
+    // without writing it would leave the whole workflow green having done nothing - the shape this work exists to
+    // remove - so the count is pinned: a new path that may continue has to add its own line, deliberately.
+    expect(workflow.match(/echo "confirmed=true"/g)).toHaveLength(2);
+  });
+});
+
 describe("the recut workflow's payload fields", () => {
   it("does not read a field the workflow_run payload does not have", () => {
     // The payload carries head_branch, head_sha, event and pull_requests; there is no base_branch, so a guard that

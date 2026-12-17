@@ -7,8 +7,11 @@ import os from "node:os";
 import path from "node:path";
 import { resolveNpmCommand } from "./lib/resolve-npm.mjs";
 import { packFramework } from "./lib/pack-framework.mjs";
+import { installPackedFramework } from "./lib/install-packed-framework.mjs";
+import { canonicalDependencies, installTimePackageJson, templateLockfilePath } from "./lib/template-lockfiles.mjs";
 
 const repoRoot = process.cwd();
+const frameworkManifest = JSON.parse(await readFile(path.join(repoRoot, "package.json"), "utf8"));
 const distCreate = path.join(repoRoot, "dist", "create.js");
 const templates = [
   "minimal",
@@ -76,8 +79,7 @@ for (const template of selectedTemplates) {
   }
 
   try {
-    await rewriteFrameworkDependency(projectRoot, tarballPath);
-    runOrFail(`[template:${template}] npm install`, npmExecutable, [...npmPrefixArgs, "install", "--no-audit", "--no-fund", "--package-lock=false", "--legacy-peer-deps"], projectRoot);
+    await installAppDependencies(projectRoot, template, tarballPath);
     await runTypecheckIfAvailable(projectRoot, template);
     runOrFail(`[template:${template}] npm run build`, npmExecutable, [...npmPrefixArgs, "run", "build"], projectRoot);
     const port = await getAvailablePort();
@@ -121,12 +123,57 @@ function runOrFail(label, command, args, cwd) {
   }
 }
 
-async function rewriteFrameworkDependency(projectRoot, tarballPath) {
+/**
+ * Installs the scaffold's dependencies from the committed lockfile for its dependency set, then the framework from the
+ * packed tarball, and leaves the project ready for `npm run prepare`, `typecheck`, `build` and `preview`.
+ *
+ * `npm install` in a scaffold resolves every range in its package.json against the live registry, so a package
+ * published mid-run reddens the template jobs for a reason unrelated to the change: on 2026-12-17 vue-tsc 3.4.3
+ * resolved minutes after its own publish while the @vue/language-core it depends on was still missing, and every
+ * template failed. The committed lockfile pins one resolution of each set, and the framework never enters it - see
+ * scripts/lib/install-packed-framework.mjs for why it is unpacked rather than installed, and installTimePackageJson for
+ * why the framework's own dependencies are declared in the package.json npm ci reads.
+ *
+ * The scaffold's package.json is restored as soon as npm ci finishes, so everything after this runs against the file the
+ * scaffolder wrote.
+ */
+async function installAppDependencies(projectRoot, template, tarballPath) {
   const packageJsonPath = path.join(projectRoot, "package.json");
-  const packageJson = JSON.parse(await readFile(packageJsonPath, "utf8"));
-  packageJson.dependencies = packageJson.dependencies ?? {};
-  packageJson.dependencies.resuxjs = `file:${tarballPath.replaceAll("\\", "/")}`;
-  await writeFile(packageJsonPath, `${JSON.stringify(packageJson, null, 2)}\n`, "utf8");
+  const scaffolded = JSON.parse(await readFile(packageJsonPath, "utf8"));
+  const installTime = installTimePackageJson({ scaffolded, frameworkManifest });
+
+  const lockfilePath = templateLockfilePath(repoRoot, template);
+  const lockfile = JSON.parse(await readFile(lockfilePath, "utf8"));
+  assertLockfileMatchesScaffold(lockfile, installTime, template, lockfilePath);
+  await writeFile(path.join(projectRoot, "package-lock.json"), `${JSON.stringify(lockfile, null, 2)}\n`, "utf8");
+
+  await writeFile(packageJsonPath, `${JSON.stringify(installTime, null, 2)}\n`, "utf8");
+  try {
+    runOrFail(`[template:${template}] npm ci`, npmExecutable, [...npmPrefixArgs, "ci", "--no-audit", "--no-fund", "--legacy-peer-deps"], projectRoot);
+  } finally {
+    await writeFile(packageJsonPath, `${JSON.stringify(scaffolded, null, 2)}\n`, "utf8");
+  }
+
+  await installPackedFramework({ projectRoot, tarballPath });
+  runOrFail(`[template:${template}] npm run prepare`, npmExecutable, [...npmPrefixArgs, "run", "prepare"], projectRoot);
+}
+
+/**
+ * A lockfile pins the versions its set resolved to, so it has to describe the package.json it is installed from. When a
+ * range in src/create.ts or in the framework's own package.json changes and the fixture is not regenerated, npm ci would
+ * fail with "can only install packages when your package.json and package-lock.json are in sync", which names neither
+ * the fixture nor the command that fixes it. This says both, before anything is installed.
+ */
+function assertLockfileMatchesScaffold(lockfile, installTime, template, lockfilePath) {
+  const lockRoot = lockfile.packages?.[""] ?? {};
+  const pinned = canonicalDependencies(lockRoot.devDependencies);
+  const declared = canonicalDependencies(installTime.devDependencies);
+  if (JSON.stringify(pinned) !== JSON.stringify(declared)) {
+    throw new Error(
+      `The ${template} lockfile (${path.relative(repoRoot, lockfilePath)}) pins ${JSON.stringify(pinned)}, ` +
+        `but the scaffold and the framework now declare ${JSON.stringify(declared)}. Run \`npm run build && npm run update:template-lockfiles\`.`,
+    );
+  }
 }
 
 async function runTypecheckIfAvailable(projectRoot, template) {
@@ -197,7 +244,7 @@ async function runPreviewSmoke(projectRoot, template, port) {
  * `resux start` used to answer with the plain file where Nitro's own server answers with the precompressed copy the
  * build wrote, so `npm run start` sent the runtime chunk as 185,878 B where a deploy sent 50,468. The headers are
  * asserted here, in the template check, because this is where a built app and a running server exist together; the
- * negotiation itself is unit-tested in tests/cli-start-serves-precompressed-assets.test.ts, which must not install
+ * negotiation itself is unit-tested in tests/precompressed-asset-negotiation.test.ts, which must not install
  * anything because Production Quality Gates runs it.
  */
 async function assertPrecompressedAssets(projectRoot, port) {
@@ -210,6 +257,7 @@ async function assertPrecompressedAssets(projectRoot, port) {
   const sizes = async (file) => (await stat(file)).size;
   const plainSize = await sizes(path.join(chunkDir, chunk));
   const brotliSize = await sizes(path.join(chunkDir, `${chunk}.br`));
+  const gzipSize = await sizes(path.join(chunkDir, `${chunk}.gz`));
 
   const fetch = (pathname, headers) =>
     new Promise((resolve, reject) => {
@@ -233,12 +281,32 @@ async function assertPrecompressedAssets(projectRoot, port) {
     throw new Error("The encoded response carries no vary: Accept-Encoding.");
   }
 
+  // The gzip fallback is the path a client that cannot take brotli actually uses, and it was covered only by the unit
+  // test after the server assertions moved here. One more request against the server this check already starts covers
+  // it end to end; the .gz copy is written by the same build that wrote the .br copy.
+  const gzip = await fetch(`/__resux/chunks/${chunk}`, { "accept-encoding": "gzip" });
+  if (gzip.headers["content-encoding"] !== "gzip") {
+    throw new Error(`A client that accepts only gzip was answered with content-encoding ${String(gzip.headers["content-encoding"])}.`);
+  }
+  if (gzip.body.length !== gzipSize) {
+    throw new Error(`The gzip response was ${gzip.body.length} B, the .gz copy on disk is ${gzipSize} B.`);
+  }
+
   const plain = await fetch(`/__resux/chunks/${chunk}`, { "accept-encoding": "identity" });
   if (plain.headers["content-encoding"] !== undefined) {
     throw new Error("A client that accepts no encoding was served an encoded body.");
   }
   if (plain.body.length !== plainSize) {
     throw new Error(`The plain response was ${plain.body.length} B, the chunk on disk is ${plainSize} B.`);
+  }
+
+  // A quality of zero is a refusal, not a preference: the client has said it cannot decode brotli, so an encoded body
+  // would be one it cannot read. The unit test pins the header parsing; this pins what the running server does with it.
+  const refused = await fetch(`/__resux/chunks/${chunk}`, { "accept-encoding": "br;q=0" });
+  if (refused.headers["content-encoding"] !== undefined || refused.body.length !== plainSize) {
+    throw new Error(
+      `A client that refuses brotli (br;q=0) was answered with content-encoding ${String(refused.headers["content-encoding"])} and ${refused.body.length} B.`,
+    );
   }
 
   const ranged = await fetch(`/__resux/chunks/${chunk}`, { "accept-encoding": "br", range: "bytes=0-3" });
@@ -250,7 +318,7 @@ async function assertPrecompressedAssets(projectRoot, port) {
   if (css.headers["content-encoding"] !== "br") {
     throw new Error("styles.css answered without content-encoding: br.");
   }
-  console.log(`[template:default] precompressed assets ok (chunk ${plainSize} B, brotli ${brotliSize} B)`);
+  console.log(`[template:default] precompressed assets ok (chunk ${plainSize} B, brotli ${brotliSize} B, gzip ${gzipSize} B)`);
 }
 
 async function waitForHttpReady(url, timeoutMs, child, getSpawnError) {

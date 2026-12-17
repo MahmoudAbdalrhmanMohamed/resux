@@ -18,6 +18,13 @@ import { acceptsEncoding, precompressedStaticAsset } from "../src/cli.ts";
 const execFileAsync = promisify(execFile);
 const binFile = path.resolve(__dirname, "../dist/bin.js");
 
+// npm is resolved to an absolute path rather than left to PATH, the way scripts/test-templates.mjs does it: on Windows
+// a bare "npm" is npm.cmd, which execFile cannot spawn, and the job failed with `spawn npm ENOENT` for exactly that.
+const { resolveNpmCommand } = (await import("../scripts/lib/resolve-npm.mjs")) as {
+  resolveNpmCommand: () => { command: string; args: string[] };
+};
+const npm = resolveNpmCommand();
+
 // Distinctive stubs, written over whatever the build compressed, so an assertion about the body says which file was
 // served rather than what zlib happens to produce.
 const BROTLI_CSS = "css-brotli-stub";
@@ -139,20 +146,22 @@ describe("resux start serves the precompressed copies the build wrote", () => {
     // The framework is installed the way an app installs it: a hand-made symlink to the checkout is refused by the
     // build, which bundles the whole tree instead of importing it and runs out of memory doing so.
     const packDestination = await mkdtemp(path.join(os.tmpdir(), "resux-start-tarball-"));
-    const packed = await execFileAsync("npm", ["pack", "--silent", "--pack-destination", packDestination], {
-      cwd: frameworkRoot,
-      timeout: 180_000,
-    });
+    const packed = await execFileAsync(
+      npm.command,
+      [...npm.args, "pack", "--silent", "--pack-destination", packDestination],
+      { cwd: frameworkRoot, timeout: 180_000 },
+    );
     const tarball = path.join(packDestination, packed.stdout.trim().split(/\r?\n/).filter(Boolean).pop() ?? "");
     await writeFile(
       path.join(projectRoot, "package.json"),
       `${JSON.stringify({ name: "start-precompressed-test", private: true, type: "module", dependencies: { resuxjs: `file:${tarball}` } }, null, 2)}\n`,
       "utf8",
     );
-    await execFileAsync("npm", ["install", "--no-audit", "--no-fund", "--package-lock=false", "--legacy-peer-deps"], {
-      cwd: projectRoot,
-      timeout: 300_000,
-    });
+    await execFileAsync(
+      npm.command,
+      [...npm.args, "install", "--no-audit", "--no-fund", "--package-lock=false", "--legacy-peer-deps"],
+      { cwd: projectRoot, timeout: 300_000 },
+    );
     await execFileAsync(process.execPath, [binFile, "prepare", projectRoot], { timeout: 120_000 });
     await execFileAsync(process.execPath, [binFile, "build", projectRoot], { timeout: 240_000 });
     await rm(packDestination, { recursive: true, force: true });

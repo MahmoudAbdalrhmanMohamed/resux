@@ -10,7 +10,9 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 const root = process.cwd();
-const workflow = readFileSync(path.join(root, ".github/workflows/dependabot-lock-recut.yml"), "utf8");
+// A windows-latest checkout writes CRLF into the working tree, and the guard is found by matching the heredoc's
+// newlines, so the text is normalised before it is read: without this the file throws on Windows and nowhere else.
+const workflow = readFileSync(path.join(root, ".github/workflows/dependabot-lock-recut.yml"), "utf8").replace(/\r\n/g, "\n");
 const packageJson = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
 
 function dedent(block: string) {

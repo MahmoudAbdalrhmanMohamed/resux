@@ -708,3 +708,55 @@ jobs:
             fi
             exit 1
           fi
+
+  # The docs site prints the version npm serves, and that number is read when its Pages build runs. That build runs on a
+  # docs push, on its daily cron and on a manual dispatch, so a release that touches no docs leaves the site naming the
+  # previous version until the next day or until somebody kicks it: three releases in a row shipped that way. This job is
+  # the kick, and it has the dist-tag job's shape - after publish, and only for a publish that succeeded, so a
+  # dist-tag-only dispatch leaves the docs alone.
+  #
+  # It dispatches the docs repository's own Pages workflow rather than building the site here, because that workflow owns
+  # the site's toolchain, its Pages environment and its concurrency. It cannot use this workflow's GITHUB_TOKEN, which
+  # reaches only this repository: it needs a token that can dispatch workflows in resux-docs, stored as
+  # DOCS_REBUILD_TOKEN. Without that secret the job says so in a warning and passes, because a docs rebuild is not worth
+  # failing a release that has already published.
+  rebuild-docs:
+    name: Rebuild the docs site at this version
+    needs: publish
+    if: needs.publish.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: docs-rebuild
+      cancel-in-progress: false
+    permissions:
+      contents: read
+
+    steps:
+      - name: Dispatch the docs Pages rebuild
+        shell: bash
+        env:
+          DOCS_REBUILD_TOKEN: ${{ secrets.DOCS_REBUILD_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DOCS_REBUILD_TOKEN}" ]; then
+            echo "::warning title=docs rebuild skipped::DOCS_REBUILD_TOKEN is not set, so the docs site was not rebuilt after this publish; the daily docs rebuild picks the version up within a day."
+            exit 0
+          fi
+          export GH_TOKEN="${DOCS_REBUILD_TOKEN}"
+          # Thirty seconds of slack so a run this dispatch creates counts as new even if the clocks disagree.
+          SINCE="$(date -u -d '-30 seconds' +%Y-%m-%dT%H:%M:%SZ)"
+          gh workflow run "Deploy docs to GitHub Pages" --repo MahmoudAbdalrhmanMohamed/resux-docs --ref main
+          # A dispatch that created no run is the failure this job exists to prevent, so the run is looked for rather
+          # than assumed. Twelve attempts ten seconds apart is two minutes, well inside the job's budget.
+          for attempt in $(seq 1 12); do
+            sleep 10
+            CREATED="$(gh run list --repo MahmoudAbdalrhmanMohamed/resux-docs --workflow "Deploy docs to GitHub Pages" --event workflow_dispatch --limit 1 --json createdAt --jq '.[0].createdAt // empty' 2>/dev/null || true)"
+            if [ -n "${CREATED}" ] && [[ ! "${CREATED}" < "${SINCE}" ]]; then
+              URL="$(gh run list --repo MahmoudAbdalrhmanMohamed/resux-docs --workflow "Deploy docs to GitHub Pages" --event workflow_dispatch --limit 1 --json url --jq '.[0].url // empty' 2>/dev/null || true)"
+              echo "docs rebuild dispatched, created ${CREATED}${URL:+ at ${URL}}"
+              exit 0
+            fi
+          done
+          echo "The docs rebuild dispatch created no workflow run within two minutes."
+          exit 1

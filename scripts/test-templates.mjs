@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
+import { request } from "node:http";
 import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -178,6 +179,9 @@ async function runPreviewSmoke(projectRoot, template, port) {
     if (!ready) {
       throw new Error(`Preview server did not become ready. Logs:\n${logs.join("")}`);
     }
+    if (template === "default") {
+      await assertPrecompressedAssets(projectRoot, port);
+    }
   } catch (error) {
     const detail = logs.join("");
     if (detail && error instanceof Error && !error.message.includes("Logs:")) {
@@ -187,6 +191,66 @@ async function runPreviewSmoke(projectRoot, template, port) {
   } finally {
     await stopProcessTree(child);
   }
+}
+
+/**
+ * `resux start` used to answer with the plain file where Nitro's own server answers with the precompressed copy the
+ * build wrote, so `npm run start` sent the runtime chunk as 185,878 B where a deploy sent 50,468. The headers are
+ * asserted here, in the template check, because this is where a built app and a running server exist together; the
+ * negotiation itself is unit-tested in tests/cli-start-serves-precompressed-assets.test.ts, which must not install
+ * anything because Production Quality Gates runs it.
+ */
+async function assertPrecompressedAssets(projectRoot, port) {
+  const publicDir = path.join(projectRoot, ".output", "public");
+  const chunkDir = path.join(publicDir, "__resux", "chunks");
+  const chunk = (await readdir(chunkDir)).find((name) => name.startsWith("runtime-client-") && name.endsWith(".mjs"));
+  if (!chunk) {
+    throw new Error("The default template's build wrote no runtime-client chunk to assert on.");
+  }
+  const sizes = async (file) => (await stat(file)).size;
+  const plainSize = await sizes(path.join(chunkDir, chunk));
+  const brotliSize = await sizes(path.join(chunkDir, `${chunk}.br`));
+
+  const fetch = (pathname, headers) =>
+    new Promise((resolve, reject) => {
+      const req = request({ host: "127.0.0.1", port, path: pathname, headers }, (response) => {
+        const chunks = [];
+        response.on("data", (data) => chunks.push(data));
+        response.on("end", () => resolve({ status: response.statusCode, headers: response.headers, body: Buffer.concat(chunks) }));
+      });
+      req.on("error", reject);
+      req.end();
+    });
+
+  const brotli = await fetch(`/__resux/chunks/${chunk}`, { "accept-encoding": "gzip, deflate, br" });
+  if (brotli.headers["content-encoding"] !== "br") {
+    throw new Error(`The chunk answered without content-encoding: br (got ${String(brotli.headers["content-encoding"])}).`);
+  }
+  if (brotli.body.length !== brotliSize) {
+    throw new Error(`The brotli response was ${brotli.body.length} B, the .br copy on disk is ${brotliSize} B.`);
+  }
+  if (!/accept-encoding/i.test(String(brotli.headers.vary))) {
+    throw new Error("The encoded response carries no vary: Accept-Encoding.");
+  }
+
+  const plain = await fetch(`/__resux/chunks/${chunk}`, { "accept-encoding": "identity" });
+  if (plain.headers["content-encoding"] !== undefined) {
+    throw new Error("A client that accepts no encoding was served an encoded body.");
+  }
+  if (plain.body.length !== plainSize) {
+    throw new Error(`The plain response was ${plain.body.length} B, the chunk on disk is ${plainSize} B.`);
+  }
+
+  const ranged = await fetch(`/__resux/chunks/${chunk}`, { "accept-encoding": "br", range: "bytes=0-3" });
+  if (ranged.headers["content-encoding"] !== undefined || ranged.status !== 200) {
+    throw new Error(`A ranged request was answered ${ranged.status} with content-encoding ${String(ranged.headers["content-encoding"])}.`);
+  }
+
+  const css = await fetch("/styles.css", { "accept-encoding": "br" });
+  if (css.headers["content-encoding"] !== "br") {
+    throw new Error("styles.css answered without content-encoding: br.");
+  }
+  console.log(`[template:default] precompressed assets ok (chunk ${plainSize} B, brotli ${brotliSize} B)`);
 }
 
 async function waitForHttpReady(url, timeoutMs, child, getSpawnError) {

@@ -40,20 +40,57 @@ concurrency:
 
 jobs:
   recut:
-    # A fork head can never match: `head_repository.full_name == github.repository` is checked before anything else, so
-    # there is no reachable path from a fork even if it named its branch `dependabot/...`. The actor and prefix checks
-    # then narrow it to Dependabot's own bump branches in this repository.
-    if: |
-      (github.event_name == 'workflow_run'
-        && github.event.workflow_run.head_repository.full_name == github.repository
-        && github.event.workflow_run.event == 'pull_request'
-        && github.event.workflow_run.actor.login == 'dependabot[bot]'
-        && startsWith(github.event.workflow_run.head_branch, 'dependabot/'))
-      || (github.event_name == 'workflow_dispatch' && startsWith(github.event.inputs.branch, 'dependabot/'))
+    # Nothing here decides trust from the event payload. `workflow_run.head_branch`, `actor.login` and
+    # `head_repository` are values a pull request can influence, so the first step asks the API who the pull request
+    # actually is and refuses unless it is a Dependabot pull request whose head is a branch in this repository. This
+    # condition only decides whether there is anything to ask about.
+    if: github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
 
     steps:
+      # Authoritative, not payload-derived: the API says who opened the pull request and where its head lives. A fork
+      # can name its branch `dependabot/...` and a payload field can say anything, but it cannot make this repository's
+      # API report a Dependabot-authored pull request whose head is in this repository.
+      - name: Confirm this is a Dependabot bump in this repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PAYLOAD_BRANCH: ${{ github.event.workflow_run.head_branch || github.event.inputs.branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PAYLOAD_BRANCH:-}" ]; then
+            echo "::error::No branch to look at."; exit 1
+          fi
+          case "$PAYLOAD_BRANCH" in
+            dependabot/*) ;;
+            *) echo "::error::$PAYLOAD_BRANCH is not a dependabot/* branch."; exit 1 ;;
+          esac
+          # The probe is the only path that does not come from a pull request, and it is temporary.
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "Deliberate run against $PAYLOAD_BRANCH."
+            exit 0
+          fi
+          pr="$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=$GITHUB_REPOSITORY:$PAYLOAD_BRANCH" --jq '.[0] // empty')"
+          if [ -z "$pr" ]; then
+            echo "::error::No open pull request from $PAYLOAD_BRANCH in this repository."; exit 1
+          fi
+          author="$(printf '%s' "$pr" | jq -r '.user.login')"
+          head_repo="$(printf '%s' "$pr" | jq -r '.head.repo.full_name')"
+          head_sha="$(printf '%s' "$pr" | jq -r '.head.sha')"
+          if [ "$author" != "dependabot[bot]" ]; then
+            echo "::error::The pull request from $PAYLOAD_BRANCH was opened by $author, not Dependabot."; exit 1
+          fi
+          if [ "$head_repo" != "$GITHUB_REPOSITORY" ]; then
+            echo "::error::The pull request head lives in $head_repo, not in this repository."; exit 1
+          fi
+          if [ -n "${HEAD_SHA:-}" ] && [ "$head_sha" != "$HEAD_SHA" ]; then
+            echo "::error::The pull request head has moved to $head_sha; this run was for $HEAD_SHA. Doing nothing."
+            exit 1
+          fi
+          echo "Confirmed: Dependabot pull request from $PAYLOAD_BRANCH in $GITHUB_REPOSITORY."
+
       - name: Check out the bump branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

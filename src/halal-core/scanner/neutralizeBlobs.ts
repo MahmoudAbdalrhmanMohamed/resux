@@ -94,9 +94,12 @@ export function neutralizeBlobs(text: string, onUndecodable?: (detail: string) =
         const run = text.slice(i, end);
         if (looksLikeBase64Binary(run)) {
           // A run outside a data: URI is judged by what it is: decoded when it reads as text, dropped when it is
-          // binary. Only a data URI that declares itself text and then cannot be read as text is uninspected content.
+          // binary. A dropped run is bytes the scan never read, so it is recorded as uninspected content like a data
+          // URI that declares itself text and then cannot be read as text: content nobody inspected must not be
+          // reported as clean, whatever shape it arrived in.
           const decoded = decodeReadable(run);
           if (decoded) decodedParts.push(decoded);
+          else onUndecodable?.("a base64 run outside a data: URI whose decoded bytes are not text");
           pieces.push(text.slice(cursor, i), "[embedded data]");
           cursor = end;
         }

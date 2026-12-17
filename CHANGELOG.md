@@ -8,11 +8,16 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ### Fixed
 
-- build: a deploy carries the packages the server imports and no longer the build toolchain. The build resolves the app's own Nitro from the app root, and that module is reachable from the server bundle - an app's Nitro handler imports `resuxjs/node` - so the deploy tracer followed the resolution and copied the app-root nitropack with its whole tree: @esbuild's 11 MB platform binary, the rollup plugin set, @vercel/nft. The default template's `.output` went from 14 MB and 14 packages in 1.13.0 to 39 MB and 197 in 1.13.1 and 1.13.2. The package name is now assembled at run time, so the resolution and its behaviour are unchanged and there is nothing static for the tracer to follow. `tests/deploy-artifact-carries-no-build-toolchain.test.ts` builds the default template on a flat install and fails if the artifact carries @esbuild, esbuild, rollup, @rollup/*, @vercel/nft or nitropack, or more than 20 packages.
+- build: a deploy carries the packages the server imports and no longer the build toolchain. The build resolves the app's own Nitro from the app root, and that module is reachable from the server bundle - an app's Nitro handler imports `resuxjs/node` - so the deploy tracer followed the resolution and copied the app-root nitropack with its whole tree: @esbuild's 11 MB platform binary, the rollup plugin set, @vercel/nft. In 1.13.1 and 1.13.2 a server bundle shipped that tree; it now ships the 14 packages the server actually imports. The package name is now assembled at run time, so the resolution and its behaviour are unchanged and there is nothing static for the tracer to follow. `tests/deploy-artifact-carries-no-build-toolchain.test.ts` builds the default template on a flat install and fails if the artifact carries @esbuild, esbuild, rollup, @rollup/*, @vercel/nft or nitropack, or more than 20 packages.
 
 ### Documentation
 
 - readme: the sentence about what client work costs quoted `npm run report:runtime` and its numbers, 189,494 B minified and 60,524 B gzipped, and a scaffolded app has no such script - its scripts are build, dev, inspect, prepare, preview, start, test and typecheck - so the reader was sent to a command that answers "Missing script", and the figures came from the repository's own measurement rather than from the chunk a build writes. It now names the file `resux build` writes, `.output/public/__resux/chunks/runtime-client-*.mjs`, with the sizes measured on the default template's build: 187,273 B on disk, 58,763 B gzipped and 50,857 B brotli, which is what the built server actually sends a browser that asks for it. (#785)
+
+### Tests
+
+- a middleware abort that carries a 500 and a message is pinned now: the framework's error page shows the reason phrase and never the message, which is the half of the withholding rule the thrown-error case did not cover. (#782)
+- a copied `.resux` is rendered in a fresh node process whose app root cannot see vue, so an island whose server chunk named vue - bare, or by an absolute path into the build machine - fails there instead of shipping as an island that only renders client-side. (#783)
 
 ## [1.13.2] - 2026-12-16
 

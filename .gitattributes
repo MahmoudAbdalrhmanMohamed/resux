@@ -1,0 +1,4 @@
+# Normalise line endings in the repository and check out LF everywhere. Without this a Windows checkout writes CRLF
+# into the working tree, and any test or script that reads a committed file and matches on its newlines passes on
+# Linux and fails on windows-latest for a reason unrelated to the change. eol=lf is what makes the two agree.
+* text=auto eol=lf

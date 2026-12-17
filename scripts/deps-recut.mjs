@@ -18,6 +18,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { resolveGitCommand } from "./lib/resolve-git.mjs";
 import { resolveNpmCommand } from "./lib/resolve-npm.mjs";
 import { formatLockChanges, isEmptySummary, nonBumpFiles, summariseLockChanges } from "./lib/lockfile-recut.mjs";
 
@@ -27,10 +28,17 @@ if (!branch) {
   console.error("Usage: node scripts/deps-recut.mjs <branch> [--apply]");
   process.exit(2);
 }
+// The branch name reaches git as an argument and as a ref, so it is held to the shape a branch can have rather than
+// passed through: no leading dash, no `..`, no whitespace, nothing git would read as an option.
+if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(branch) || branch.includes("..")) {
+  console.error(`"${branch}" is not a branch name this script will use.`);
+  process.exit(2);
+}
 
 const repoRoot = process.cwd();
 const remote = "origin";
 const npmCommand = resolveNpmCommand();
+const gitCommand = resolveGitCommand();
 
 git(["fetch", remote, "main", branch]);
 const branchHead = git(["rev-parse", `refs/remotes/${remote}/${branch}`]).trim();
@@ -79,7 +87,7 @@ try {
     console.log("\nDry run: nothing committed or pushed. Re-run with --apply to recut the branch.");
   } else {
     git(["add", "package.json", "package-lock.json"], work);
-    const commit = spawnSync("git", ["commit", "-m", `chore(deps): recut ${branch} with the repo's npm\n\nOnly package.json is taken from the bump branch; the lockfile is regenerated here, because Dependabot's own regeneration drops the hoisted rollup and the platform packages the macOS and Windows jobs install.`], {
+    const commit = spawnSync(gitCommand, ["commit", "-m", `chore(deps): recut ${branch} with the repo's npm\n\nOnly package.json is taken from the bump branch; the lockfile is regenerated here, because Dependabot's own regeneration drops the hoisted rollup and the platform packages the macOS and Windows jobs install.`], {
       cwd: work,
       encoding: "utf8",
     });
@@ -110,7 +118,7 @@ try {
 }
 
 function git(args, cwd = repoRoot) {
-  const result = spawnSync("git", args, { cwd, encoding: "utf8" });
+  const result = spawnSync(gitCommand, args, { cwd, encoding: "utf8" });
   if (result.status !== 0) {
     throw new Error(`git ${args.join(" ")} failed\n${result.stdout ?? ""}${result.stderr ?? ""}`);
   }

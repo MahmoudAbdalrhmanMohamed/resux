@@ -42,7 +42,7 @@ export function summariseLockChanges(before, after) {
     }
   }
   const byName = (left, right) => left.name.localeCompare(right.name);
-  return { changed: changed.sort(byName), added: added.sort(byName), removed: removed.sort(byName) };
+  return { changed: changed.toSorted(byName), added: added.toSorted(byName), removed: removed.toSorted(byName) };
 }
 
 export function isEmptySummary(summary) {

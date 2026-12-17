@@ -56,6 +56,7 @@ jobs:
       # can name its branch `dependabot/...` and a payload field can say anything, but it cannot make this repository's
       # API report a Dependabot-authored pull request whose head is in this repository.
       - name: Confirm this is a Dependabot bump in this repository
+        id: verify
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
@@ -73,6 +74,7 @@ jobs:
           # The probe is the only path that does not come from a pull request, and it is temporary.
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             echo "Deliberate run against $PAYLOAD_BRANCH."
+            echo "confirmed=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # `head` takes `<user>:<branch>`. The full owner/repo in that position matches no user, so the API answers
@@ -95,9 +97,14 @@ jobs:
             echo "::error::The pull request head has moved to $head_sha; this run was for $HEAD_SHA. Doing nothing."
             exit 1
           fi
+          echo "confirmed=true" >> "$GITHUB_OUTPUT"
           echo "Confirmed: Dependabot pull request from $PAYLOAD_BRANCH in $GITHUB_REPOSITORY."
 
+      # Gated on the verification above, so the branch's code is only ever fetched after the API has said whose pull
+      # request it is. Nothing from this checkout is executed before the allowlist and the version-only comparison have
+      # both passed, and the install that follows is the resolver only (--package-lock-only --ignore-scripts).
       - name: Check out the bump branch
+        if: steps.verify.outputs.confirmed == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.event.inputs.branch }}
@@ -105,6 +112,7 @@ jobs:
           persist-credentials: false
 
       - name: Refuse anything but a bump
+        if: steps.verify.outputs.confirmed == 'true'
         env:
           # `workflow_run` has no base_branch field; the base is on the pull request it carries.
           BASE_REF: ${{ github.event.workflow_run.pull_requests[0].base.ref || 'main' }}
@@ -189,10 +197,12 @@ jobs:
           package-manager-cache: false
 
       - name: Regenerate the lock with the repo's npm
+        if: steps.verify.outputs.confirmed == 'true'
         run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
 
       - name: Push the recut, if there is one
         id: push
+        if: steps.verify.outputs.confirmed == 'true'
         env:
           HEAD_REF: ${{ github.event.workflow_run.head_branch || github.event.inputs.branch }}
           GITHUB_TOKEN: ${{ github.token }}

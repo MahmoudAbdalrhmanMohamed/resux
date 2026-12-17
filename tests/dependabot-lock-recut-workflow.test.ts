@@ -29,6 +29,15 @@ describe("the recut workflow's trigger", () => {
   });
 });
 
+describe("the recut workflow's checkout", () => {
+  it("fetches the branch only after the API has said whose pull request it is", () => {
+    // SonarCloud's githubactions:S7631: a workflow_run workflow that checks out a pull request head is fetching code a
+    // pull request controls. The gate makes that order structural instead of a consequence of the step above exiting.
+    expect(workflow).toContain("id: verify");
+    expect(workflow).toContain("if: steps.verify.outputs.confirmed == 'true'");
+  });
+});
+
 describe("the recut workflow's payload fields", () => {
   it("does not read a field the workflow_run payload does not have", () => {
     // The payload carries head_branch, head_sha, event and pull_requests; there is no base_branch, so a guard that

@@ -3,19 +3,25 @@ name: Dependabot lock recut
 # Dependabot writes package.json and package-lock.json together, and its regeneration does not keep the shape this repo's
 # npm produces: on 14 Dec all five open bumps dropped the hoisted rollup and every @rollup/rollup-* platform package, so
 # macos-latest and windows-latest failed `npm ci` while every Linux job passed. Recutting each branch by hand fixed all
-# five on 16 Dec. This regenerates the lock on the bump branch with the repo's npm instead, before CI runs.
+# five on 16 Dec. This regenerates the lock on the bump branch with the repo's npm instead, then asks CI to run on the
+# commit it pushed.
 #
-# This is also the permission probe: whether the base repo's token may push to a dependabot/* branch is the one thing
-# that decides between this route and asking for a PAT, and a dry run does not prove a push the server will accept.
+# Why `workflow_run` and not `pull_request_target`: GitHub's default event policy blocks `pull_request_target` in public
+# repositories, and this repository is public. The event is refused before the workflow is compiled, which is why the
+# first attempts produced a run with startup_failure, zero jobs and no check run - nothing to read, because nothing ran.
+# See https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target. Every Dependabot pull
+# request already gets CI, so its completion is the trigger instead: per-PR latency, no polling, no second mechanism.
 #
-# pull_request_target gives the run the base repo's token rather than Dependabot's read-only one. That is only safe
-# because nothing from the pull request is executed: the resolver runs with --ignore-scripts, the branch is checked to
-# touch nothing but the two files a bump owns, and no repository secret is read.
+# The risk profile is the same as the blocked event would have been - this job reads a pull request's head and runs npm
+# with a write token - so the guards below are what make it safe rather than the trigger: only an in-repository
+# `dependabot/*` head, only the two files a bump owns, only dependency version strings changed inside package.json, and
+# `--ignore-scripts` on every npm call.
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened]
-  # So the permission question can be answered deliberately, against a branch named dependabot/*, instead of waiting for
-  # the next scheduled bump. The guard below still refuses any branch that is not one.
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+  # For the permission probe only, and removed once the probe has run: it lets the workflow be started deliberately
+  # against a branch named dependabot/*, because a hand-made branch cannot carry Dependabot's own run actor.
   workflow_dispatch:
     inputs:
       branch:
@@ -23,40 +29,104 @@ on:
         required: true
 
 permissions:
+  # actions: write is for dispatching CI on the recut head; it can also cancel and dispatch other runs, which is accepted
+  # because a single job cannot split permissions. contents: write is for pushing the recut.
+  actions: write
   contents: write
 
 concurrency:
-  group: dependabot-lock-recut-${{ github.event.pull_request.number }}
+  group: dependabot-lock-recut-${{ github.event.workflow_run.head_branch || github.event.inputs.branch }}
   cancel-in-progress: true
 
 jobs:
   recut:
-    # The three conditions that made this route acceptable, in the order they are checked: Dependabot's own bump
-    # branches only; only the two files a bump owns; and no work at all when the lock is already what this npm writes, so
-    # a push cannot re-trigger itself into a loop.
-    # A fork head can never match: `head.repo.full_name == github.repository` is checked before anything else, so this
-    # job has no reachable path from a fork even if a fork names its branch `dependabot/...` or its author were ever
-    # spoofed. The author and prefix checks then narrow it to Dependabot's own branches in this repository.
-    if: |
-      (github.event_name == 'pull_request_target'
-        && github.event.pull_request.head.repo.full_name == github.repository
-        && github.event.pull_request.user.login == 'dependabot[bot]'
-        && startsWith(github.event.pull_request.head.ref, 'dependabot/'))
-      || (github.event_name == 'workflow_dispatch' && startsWith(github.event.inputs.branch, 'dependabot/'))
+    # Nothing here decides trust from the event payload. `workflow_run.head_branch`, `actor.login` and
+    # `head_repository` are values a pull request can influence, so the first step asks the API who the pull request
+    # actually is and refuses unless it is a Dependabot pull request whose head is a branch in this repository. This
+    # condition only decides whether there is anything to ask about.
+    # A filter, not a trust decision: without it the workflow starts, and fails, for every CI completion in the
+    # repository - every merge to main and every pull request - which buries a real failure in its own history. Who the
+    # pull request actually is is still decided by the API call in the first step.
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.event == 'pull_request' && startsWith(github.event.workflow_run.head_branch, 'dependabot/'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
 
     steps:
+      # Authoritative, not payload-derived: the API says who opened the pull request and where its head lives. A fork
+      # can name its branch `dependabot/...` and a payload field can say anything, but it cannot make this repository's
+      # API report a Dependabot-authored pull request whose head is in this repository.
+      - name: Confirm this is a Dependabot bump in this repository
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PAYLOAD_BRANCH: ${{ github.event.workflow_run.head_branch || github.event.inputs.branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PAYLOAD_BRANCH:-}" ]; then
+            echo "::error::No branch to look at."; exit 1
+          fi
+          case "$PAYLOAD_BRANCH" in
+            dependabot/*) ;;
+            *) echo "::error::$PAYLOAD_BRANCH is not a dependabot/* branch."; exit 1 ;;
+          esac
+          # The probe is the only path that does not come from a pull request, and it is temporary.
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "Deliberate run against $PAYLOAD_BRANCH."
+            echo "confirmed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # `head` takes `<user>:<branch>`. The full owner/repo in that position matches no user, so the API answers
+          # with an empty list and every real bump reads as a branch with no pull request at all.
+          query="repos/$GITHUB_REPOSITORY/pulls?state=open&head=$GITHUB_REPOSITORY_OWNER:$PAYLOAD_BRANCH"
+          pr="$(gh api "$query" --jq '.[0] // empty')"
+          if [ -z "$pr" ]; then
+            echo "::error::No open pull request from $PAYLOAD_BRANCH in this repository (asked: $query)."; exit 1
+          fi
+          author="$(printf '%s' "$pr" | jq -r '.user.login')"
+          head_repo="$(printf '%s' "$pr" | jq -r '.head.repo.full_name')"
+          head_sha="$(printf '%s' "$pr" | jq -r '.head.sha')"
+          if [ "$author" != "dependabot[bot]" ]; then
+            echo "::error::The pull request from $PAYLOAD_BRANCH was opened by $author, not Dependabot."; exit 1
+          fi
+          if [ "$head_repo" != "$GITHUB_REPOSITORY" ]; then
+            echo "::error::The pull request head lives in $head_repo, not in this repository."; exit 1
+          fi
+          if [ -n "${HEAD_SHA:-}" ] && [ "$head_sha" != "$HEAD_SHA" ]; then
+            echo "::error::The pull request head has moved to $head_sha; this run was for $HEAD_SHA. Doing nothing."
+            exit 1
+          fi
+          echo "confirmed=true" >> "$GITHUB_OUTPUT"
+          echo "Confirmed: Dependabot pull request from $PAYLOAD_BRANCH in $GITHUB_REPOSITORY."
+
+      # Gated on the verification above, so the branch's code is only ever fetched after the API has said whose pull
+      # request it is. Nothing from this checkout is executed before the allowlist and the version-only comparison have
+      # both passed, and the install that follows is the resolver only (--package-lock-only --ignore-scripts).
+      # NOSONAR: githubactions:S7631 asks that no untrusted code be executed from a fork. This workflow exists to operate
+      # on a Dependabot branch's head, so it must fetch that head; what makes it safe is the order around it - the API
+      # check above decides whose pull request the branch is and this step is gated on its output, credentials are not
+      # persisted, nothing from the checkout runs before the file allowlist and the version-only comparison pass, and the
+      # only thing that runs afterwards is the resolver (--package-lock-only --ignore-scripts).
+      #
+      # This suppression is a deliberate exception, recorded here because the reader who needs it will not read the pull
+      # request. What would remove it: read package.json and package-lock.json for the branch through the contents API,
+      # regenerate the lock locally, and write it back through the same API - then nothing untrusted is ever on disk and
+      # there is no checkout to flag. That is a larger change than this workflow was built as, so the suppression stands
+      # until someone needs it gone.
       - name: Check out the bump branch
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: steps.verify.outputs.confirmed == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 # NOSONAR
         with:
-          ref: ${{ github.event.inputs.branch || github.event.pull_request.head.ref }}
+          ref: ${{ github.event.workflow_run.head_sha || github.event.inputs.branch }} # NOSONAR
           fetch-depth: 0
           persist-credentials: false
 
       - name: Refuse anything but a bump
+        if: steps.verify.outputs.confirmed == 'true'
         env:
-          BASE_REF: ${{ github.event.pull_request.base.ref || 'main' }}
+          # `workflow_run` has no base_branch field; the base is on the pull request it carries.
+          BASE_REF: ${{ github.event.workflow_run.pull_requests[0].base.ref || 'main' }}
         run: |
           git fetch --no-tags origin "$BASE_REF"
           strays=$(git diff --name-only "FETCH_HEAD...HEAD" | grep -v -x -e package.json -e package-lock.json || true)
@@ -65,6 +135,71 @@ jobs:
             echo "$strays"
             exit 1
           fi
+          # The allowlist proves which file changed; this proves what changed inside it. Only dependency version
+          # strings may differ, so a branch cannot add a dependency, a script, a workspace or a non-registry
+          # specifier and have this workflow write a lock for it - and a dependency it added would run its own
+          # lifecycle scripts in CI, where npm ci is not --ignore-scripts.
+          #
+          # Fail closed when there is nothing to compare: a base commit with no package.json means this is not a bump
+          # this workflow can judge, and a guard that crashes there is one someone later removes instead of fixing.
+          if ! git cat-file -e "FETCH_HEAD:package.json" 2>/dev/null; then
+            echo "::error::The base commit has no package.json, so there is no bump to compare against; refusing."
+            exit 1
+          fi
+          git show "FETCH_HEAD:package.json" > "$RUNNER_TEMP/base-package.json"
+          node - "$RUNNER_TEMP/base-package.json" package.json <<'NODE'
+          // Only dependency version strings may change between the base and the bump branch. The file allowlist proves
+          // which files changed; this proves what changed inside package.json, so a branch cannot add a dependency, a
+          // script, a workspace or a non-registry specifier and have this workflow regenerate a lock for it.
+          const fs = require("node:fs");
+
+          const [basePath, headPath] = process.argv.slice(2);
+          const base = JSON.parse(fs.readFileSync(basePath, "utf8"));
+          const head = JSON.parse(fs.readFileSync(headPath, "utf8"));
+          const DEPENDENCY_FIELDS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"];
+          const SAFE_RANGE = /^[~^<>=vV0-9xX*.\s|-]+$/;
+
+          const problems = [];
+          function flatten(object, prefix = "", into = new Map()) {
+            for (const [key, value] of Object.entries(object || {})) {
+              const path = prefix ? `${prefix}.${key}` : key;
+              if (value && typeof value === "object" && !Array.isArray(value)) flatten(value, path, into);
+              else into.set(path, value);
+            }
+            return into;
+          }
+          const baseFlat = flatten(base);
+          const headFlat = flatten(head);
+          for (const path of new Set([...baseFlat.keys(), ...headFlat.keys()])) {
+            const before = baseFlat.get(path);
+            const after = headFlat.get(path);
+            if (before === after) continue;
+            if (after === undefined) {
+              problems.push(`${path}: a bump does not remove a dependency`);
+              continue;
+            }
+            const [field, ...rest] = path.split(".");
+            if (!DEPENDENCY_FIELDS.includes(field) || rest.length !== 1) {
+              problems.push(`${path}: a bump changes dependency versions only, and this is not one`);
+              continue;
+            }
+            if (typeof after !== "string" || !SAFE_RANGE.test(after)) {
+              problems.push(`${path}: ${JSON.stringify(after)} is not a plain version range (a colon, slash or other specifier is not a bump)`);
+              continue;
+            }
+            if (before === undefined) {
+              problems.push(`${path}: a bump does not add a dependency, and this is a new one`);
+              continue;
+            }
+            if (typeof before !== "string") problems.push(`${path}: was not a plain version range before the bump`);
+          }
+          if (problems.length > 0) {
+            console.error("This branch is not a dependency bump:");
+            for (const problem of problems) console.error(`  - ${problem}`);
+            process.exit(1);
+          }
+          console.log("package.json changes are dependency version ranges only.");
+          NODE
 
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
@@ -73,11 +208,14 @@ jobs:
           package-manager-cache: false
 
       - name: Regenerate the lock with the repo's npm
+        if: steps.verify.outputs.confirmed == 'true'
         run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
 
       - name: Push the recut, if there is one
+        id: push
+        if: steps.verify.outputs.confirmed == 'true'
         env:
-          HEAD_REF: ${{ github.event.inputs.branch || github.event.pull_request.head.ref }}
+          HEAD_REF: ${{ github.event.workflow_run.head_branch || github.event.inputs.branch }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           if git diff --quiet -- package-lock.json; then
@@ -93,4 +231,18 @@ jobs:
             echo "::error::The workflow token could not push to $HEAD_REF, so this route needs a token that can."
             exit 1
           fi
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
           echo "Pushed the recut to $HEAD_REF."
+
+      # A push made with GITHUB_TOKEN does not create a workflow run, so without this the bump branch would move to a
+      # commit with no checks at all: the recut pushed, the branch looking fixed, and the checks simply absent - the shape
+      # of silent success this work exists to remove. npm-publish.yml dispatches the docs rebuild the same way, with
+      # actions: write and no second credential.
+      - name: Dispatch CI on the recut head
+        if: steps.push.outputs.pushed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.event.workflow_run.head_branch || github.event.inputs.branch }}
+        run: |
+          gh workflow run ci.yml --ref "$HEAD_REF"
+          echo "Dispatched CI on $HEAD_REF."

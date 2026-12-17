@@ -108,6 +108,12 @@ jobs:
       # check above decides whose pull request the branch is and this step is gated on its output, credentials are not
       # persisted, nothing from the checkout runs before the file allowlist and the version-only comparison pass, and the
       # only thing that runs afterwards is the resolver (--package-lock-only --ignore-scripts).
+      #
+      # This suppression is a deliberate exception, recorded here because the reader who needs it will not read the pull
+      # request. What would remove it: read package.json and package-lock.json for the branch through the contents API,
+      # regenerate the lock locally, and write it back through the same API - then nothing untrusted is ever on disk and
+      # there is no checkout to flag. That is a larger change than this workflow was built as, so the suppression stands
+      # until someone needs it gone.
       - name: Check out the bump branch
         if: steps.verify.outputs.confirmed == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 # NOSONAR

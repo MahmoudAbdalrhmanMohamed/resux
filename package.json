@@ -214,6 +214,7 @@
     "test:templates": "node scripts/test-templates.mjs",
     "update:template-lockfiles": "node scripts/update-template-lockfiles.mjs",
     "update:deploy-lockfile": "node scripts/update-deploy-lockfile.mjs",
+    "update:theme-tailwind-fixtures": "node scripts/update-theme-tailwind-fixtures.mjs",
     "deps:recut": "node scripts/deps-recut.mjs",
     "test:isolated-installer": "node scripts/test-isolated-installer.mjs",
     "test:site-types": "node scripts/test-site-types.mjs",

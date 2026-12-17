@@ -1,11 +1,14 @@
-// Tailwind integration for resuxjs/theme: compiles real Tailwind v3 (darkMode "selector") and v4
-// (@custom-variant dark) CSS, loads it in Chromium and checks that `dark:` utilities follow the theme.
-// Installs tailwindcss into a temp dir, so it needs network access (like the CI browser job).
-import { spawnSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
+// Tailwind integration for resuxjs/theme: loads real Tailwind v3 (darkMode "selector") and v4 (@custom-variant dark)
+// CSS in Chromium and checks that `dark:` utilities follow the theme.
+//
+// The CSS is committed (tests/fixtures/theme-tailwind) rather than compiled here. It used to compile, which meant
+// `npm install tailwindcss@3.4.17` and `tailwindcss@4 @tailwindcss/cli@4` inside the browser job - a live registry
+// install inside Browser resumability, one of the four required checks, and the same shape that reddened ten jobs on
+// 2026-12-17 when a package published mid-run. Each fixture carries a header naming the Tailwind version it was built
+// with, this script refuses to run when that disagrees with TAILWIND_VERSIONS, and
+// `npm run update:theme-tailwind-fixtures` is the only place that installs Tailwind.
 import { startBrowserApp } from "./browser-harness.mjs";
+import { THEME_TAILWIND_FIXTURES, readThemeTailwindFixture } from "./lib/theme-tailwind-fixtures.mjs";
 
 const html = `<div id="tw" class="bg-white dark:bg-black">tw</div>`;
 const page = (attribute) => ({
@@ -16,6 +19,7 @@ const page = (attribute) => ({
 })
 `,
   "pages/index.vue": `<script setup lang="ts">
+import { ref } from "resuxjs";
 import { useTheme } from "resuxjs/theme";
 const count = ref(0);
 function increment() { count.value++; }
@@ -32,40 +36,6 @@ function toggle() { useTheme().toggle(); }
 `,
 });
 
-const run = (cmd, args, cwd) => {
-  const result = spawnSync(cmd, args, { cwd, encoding: "utf8", shell: process.platform === "win32" });
-  if (result.status !== 0) throw new Error(`${cmd} ${args.join(" ")} failed: ${result.stderr || result.stdout}`);
-};
-
-const v4Css = (selector) => `@import "tailwindcss";\n@custom-variant dark (&:where(${selector}, ${selector} *));\n`;
-
-const variants = [
-  {
-    name: "tailwind v3 darkMode selector (class)",
-    attribute: "class",
-    async build(dir) {
-      await writeFile(path.join(dir, "package.json"), '{"name":"tw3","private":true}');
-      run("npm", ["install", "--no-audit", "--no-fund", "tailwindcss@3.4.17"], dir);
-      await writeFile(path.join(dir, "tailwind.config.cjs"), 'module.exports = { darkMode: "selector", content: ["./in.html"] };');
-      await writeFile(path.join(dir, "in.css"), "@tailwind utilities;");
-      run("npx", ["tailwindcss", "-i", "in.css", "-o", "out.css"], dir);
-    },
-  },
-  ...[
-    ["tailwind v4 @custom-variant dark (class)", "class", ".dark"],
-    ["tailwind v4 @custom-variant dark (data-theme)", "data-theme", "[data-theme=dark]"],
-  ].map(([name, attribute, selector]) => ({
-    name,
-    attribute,
-    async build(dir) {
-      await writeFile(path.join(dir, "package.json"), '{"name":"tw4","private":true}');
-      run("npm", ["install", "--no-audit", "--no-fund", "tailwindcss@4", "@tailwindcss/cli@4"], dir);
-      await writeFile(path.join(dir, "in.css"), v4Css(selector));
-      run("npx", ["@tailwindcss/cli", "-i", "in.css", "-o", "out.css"], dir);
-    },
-  })),
-];
-
 let failed = false;
 const check = (condition, label, detail = "") => {
   if (condition) console.log(`[theme-tailwind] ok   ${label}`);
@@ -75,14 +45,16 @@ const check = (condition, label, detail = "") => {
   }
 };
 
-for (const variant of variants) {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "resux-tw-"));
+const repoRoot = process.cwd();
+
+for (const variant of THEME_TAILWIND_FIXTURES) {
   let app;
   try {
-    await writeFile(path.join(dir, "in.html"), html);
-    await variant.build(dir);
-    const css = await readFile(path.join(dir, "out.css"), "utf8");
-    check(/dark\\:bg-black/.test(css), `${variant.name}: compiled CSS contains the dark: utility`);
+    // Throws when the fixture's own header disagrees with TAILWIND_VERSIONS, so a stale fixture fails here rather than
+    // asserting behaviour of a version nobody chose.
+    const css = await readThemeTailwindFixture(repoRoot, variant);
+    check(/dark\\:bg-black/.test(css), `${variant.name}: fixture contains the dark: utility`);
+
     app = await startBrowserApp(page(variant.attribute), "");
     const base = `http://127.0.0.1:${app.port}`;
     const bg = (p) => p.evaluate(() => getComputedStyle(document.querySelector("#tw")).backgroundColor);
@@ -111,7 +83,6 @@ for (const variant of variants) {
     console.error(`[theme-tailwind] setup failed for ${variant.name}: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
   } finally {
     await app?.close(failed);
-    await rm(dir, { recursive: true, force: true });
   }
 }
 

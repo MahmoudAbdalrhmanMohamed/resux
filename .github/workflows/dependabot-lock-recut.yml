@@ -23,6 +23,8 @@ on:
         required: true
 
 permissions:
+  # actions: write is for dispatching CI on the recut head; see the last step for why it is needed.
+  actions: write
   contents: write
 
 concurrency:
@@ -76,6 +78,7 @@ jobs:
         run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
 
       - name: Push the recut, if there is one
+        id: push
         env:
           HEAD_REF: ${{ github.event.inputs.branch || github.event.pull_request.head.ref }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -93,4 +96,18 @@ jobs:
             echo "::error::The workflow token could not push to $HEAD_REF, so this route needs a token that can."
             exit 1
           fi
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
           echo "Pushed the recut to $HEAD_REF."
+
+      # A push made with GITHUB_TOKEN does not create a workflow run, so without this the bump branch would move to a
+      # commit with no checks at all: the recut pushed, the branch looking fixed, and the checks simply absent - the shape
+      # of silent success this work exists to remove. npm-publish.yml dispatches the docs rebuild the same way, with
+      # actions: write and no second credential.
+      - name: Dispatch CI on the recut head
+        if: steps.push.outputs.pushed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.event.inputs.branch || github.event.pull_request.head.ref }}
+        run: |
+          gh workflow run ci.yml --ref "$HEAD_REF"
+          echo "Dispatched CI on $HEAD_REF."

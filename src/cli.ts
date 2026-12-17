@@ -4213,7 +4213,14 @@ async function handleRequest(
         await serveViteResuxAsset(response, options.vite, requestUrl.pathname, options.outDir);
         return;
       }
-      await serveResuxAsset(response, options.outDir, requestUrl.pathname, { dev: options.dev });
+      await serveResuxAsset(
+        request,
+        response,
+        options.outDir,
+        path.join(options.appRoot, ".output", "public"),
+        requestUrl.pathname,
+        { dev: options.dev },
+      );
       return;
     }
 
@@ -7374,6 +7381,93 @@ function isServerAbortResult(
   );
 }
 
+// Nitro's own server answers a request for a static file with the precompressed copy `compressPublicAssets` wrote and
+// sets content-encoding for it. The CLI's production server read the plain files from its own trees - `.resux/client`
+// for `/__resux/**`, the app's `public/` and `assets/` for everything else - while the copies land only in the built
+// public tree, so `npm run start` sent the runtime chunk as 185,878 B where a deploy sent 50,468.
+const PRECOMPRESSED_ENCODINGS = [
+  { encoding: "br", extension: ".br" },
+  { encoding: "gzip", extension: ".gz" },
+] as const;
+
+/** An Accept-Encoding header as encoding to quality, with the wildcard kept under `*`. */
+export function parseAcceptEncoding(header: string | string[] | undefined): Map<string, number> {
+  const qualities = new Map<string, number>();
+  const raw = Array.isArray(header) ? header.join(",") : (header ?? "");
+  for (const part of raw.split(",")) {
+    const [name, ...parameters] = part.split(";").map((value) => value.trim().toLowerCase());
+    if (!name) {
+      continue;
+    }
+    const parameter = parameters.find((entry) => entry.startsWith("q="));
+    const quality = parameter ? Number.parseFloat(parameter.slice(2)) : 1;
+    if (!Number.isFinite(quality)) {
+      continue;
+    }
+    // A name repeated in one header means its last value, and a quality outside 0..1 is clamped rather than dropped.
+    qualities.set(name, Math.min(Math.max(quality, 0), 1));
+  }
+  return qualities;
+}
+
+/**
+ * The quality a client gives an encoding. The wildcard covers only the encodings the header does not name, so
+ * `br;q=0, *` refuses brotli and accepts everything else - reading the wildcard as a default would hand that client a
+ * body it cannot decode.
+ */
+export function encodingQuality(qualities: Map<string, number>, encoding: string): number {
+  const explicit = qualities.get(encoding);
+  if (explicit !== undefined) {
+    return explicit;
+  }
+  return qualities.get("*") ?? 0;
+}
+
+/** Whether an Accept-Encoding header accepts an encoding at a quality above zero. */
+export function acceptsEncoding(header: string | string[] | undefined, encoding: string): boolean {
+  return encodingQuality(parseAcceptEncoding(header), encoding) > 0;
+}
+
+/**
+ * The precompressed copy the build wrote for a static path, or null. The client's highest-quality available encoding
+ * wins, so a client that says `gzip;q=1, br;q=0.5` gets gzip; a tie goes to brotli, the smaller of the two. A request
+ * that carries a Range header gets the plain file, because a byte range is a range of the file on disk and an encoded
+ * body has different offsets - the public-range plugin makes the same split on the Nitro side.
+ */
+export async function precompressedStaticAsset(
+  publicRoot: string,
+  pathname: string,
+  acceptEncoding: string | string[] | undefined,
+  rangeHeader: string | string[] | undefined,
+): Promise<{ file: string; encoding: "br" | "gzip" } | null> {
+  if (rangeHeader) {
+    return null;
+  }
+  const assetPath = path.resolve(publicRoot, `.${pathname}`);
+  if (!isPathWithinBoundary(publicRoot, assetPath)) {
+    return null;
+  }
+  const qualities = parseAcceptEncoding(acceptEncoding);
+  const available: Array<{ file: string; encoding: "br" | "gzip"; quality: number }> = [];
+  for (const candidate of PRECOMPRESSED_ENCODINGS) {
+    const quality = encodingQuality(qualities, candidate.encoding);
+    if (quality <= 0) {
+      continue;
+    }
+    const file = `${assetPath}${candidate.extension}`;
+    if (await exists(file)) {
+      available.push({ file, encoding: candidate.encoding, quality });
+    }
+  }
+  if (available.length === 0) {
+    return null;
+  }
+  // A stable sort, so equal qualities keep the candidate order and brotli wins a tie.
+  available.sort((left, right) => right.quality - left.quality);
+  const chosen = available[0];
+  return { file: chosen.file, encoding: chosen.encoding };
+}
+
 async function servePublicFile(
   request: IncomingMessage,
   response: ServerResponse,
@@ -7411,6 +7505,8 @@ async function servePublicFile(
     if (request.headers["if-none-match"] === etag) {
       response.writeHead(304, {
         etag,
+        // One etag covers the plain file and its precompressed copies, so a cache has to key on the encoding too.
+        vary: "Accept-Encoding",
         "cache-control": isDev
           ? "no-cache"
           : ((response.getHeader("cache-control") as string) ?? "public, max-age=86400"),
@@ -7422,14 +7518,28 @@ async function servePublicFile(
     const headers: Record<string, string> = {
       "content-type": mimeType(resolved),
       etag,
+      vary: "Accept-Encoding",
     };
 
     if (!response.hasHeader("cache-control")) {
       headers["cache-control"] = isDev ? "no-cache" : "public, max-age=86400";
     }
 
+    // A dev server reads sources the last build did not compress, so it keeps serving the plain file.
+    const precompressed = isDev
+      ? null
+      : await precompressedStaticAsset(
+          path.join(appRoot, ".output", "public"),
+          pathname,
+          request.headers["accept-encoding"],
+          request.headers.range,
+        );
+    if (precompressed) {
+      headers["content-encoding"] = precompressed.encoding;
+    }
+
     response.writeHead(200, headers);
-    response.end(await readFile(resolved));
+    response.end(await readFile(precompressed ? precompressed.file : resolved));
     return true;
   }
   return false;
@@ -7668,8 +7778,10 @@ async function serveViteMiddleware(
 }
 
 async function serveResuxAsset(
+  request: IncomingMessage,
   response: ServerResponse,
   outDir: string,
+  builtPublicRoot: string,
   pathname: string,
   options: { dev?: boolean } = {},
 ): Promise<void> {
@@ -7732,11 +7844,21 @@ async function serveResuxAsset(
     }
     cacheControl = `public, max-age=${assetMaxAge}, immutable`;
   }
+  const precompressed = options.dev
+    ? null
+    : await precompressedStaticAsset(
+        builtPublicRoot,
+        pathname,
+        request.headers["accept-encoding"],
+        request.headers.range,
+      );
   response.writeHead(200, {
     "content-type": mimeType(resolved),
     "cache-control": cacheControl,
+    vary: "Accept-Encoding",
+    ...(precompressed ? { "content-encoding": precompressed.encoding } : {}),
   });
-  response.end(fileContents);
+  response.end(precompressed ? await readFile(precompressed.file) : fileContents);
 }
 
 export function resolveResuxAssetPath(pathname: string): string | null {

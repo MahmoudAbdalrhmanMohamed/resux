@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+### Fixed
+
+- start: `resux start` and `resux preview` serve the precompressed copies `compressPublicAssets` writes, which Nitro's own server has always done and the CLI's production server did not. It read the plain files from its own trees - `.resux/client` for `/__resux/**`, the app's `public/` and `assets/` for everything else - while the `.br` and `.gz` copies land only in `.output/public`, so `npm run start` sent the runtime chunk as 185,878 B where a deploy sent 50,468. Brotli first and then gzip, `content-type` from the original name, `vary: Accept-Encoding` on the encoded and the plain response alike, the plain file for a request that carries `Range` because a byte range is a range of the file on disk, and the plain file in dev, where the sources the server reads are not what the last build compressed. `tests/cli-start-serves-precompressed-assets.test.ts` builds a project, starts the server and reads the headers it answers with.
+
 ### Documentation
 
 - readme: the chunk sizes the previous entry quoted came from one local build rather than from an install a reader can reproduce, and they were 1,395 B off what 1.13.3 ships: 187,273 / 58,763 / 50,857 against 185,878 / 58,394 / 50,468. The cause is the minifier, not the framework. The published 1.13.2 and 1.13.3 chunks are byte-identical, and a fresh install a day earlier resolved Vite 8.4.2 and produced the larger chunk from the same runtime source. The line now gives what a fresh default-template build produces (185,878 B on disk, 58,394 B gzipped, 50,468 B brotli, about 182 KiB), names Vite 8.4.4 as the toolchain it was measured on, and tells the reader to measure their own build because the resolved Vite version moves the number. It also stops saying "the built server" sends the brotli copy without naming which server: `node .output/server/index.mjs` sends it, and `resux start` serves the file as written.

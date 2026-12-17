@@ -42,7 +42,7 @@ jobs:
         && github.event.pull_request.head.repo.full_name == github.repository
         && github.event.pull_request.user.login == 'dependabot[bot]'
         && startsWith(github.event.pull_request.head.ref, 'dependabot/'))
-      || (github.event_name == 'workflow_dispatch' && startsWith(inputs.branch, 'dependabot/'))
+      || (github.event_name == 'workflow_dispatch' && startsWith(github.event.inputs.branch, 'dependabot/'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
 
@@ -50,7 +50,7 @@ jobs:
       - name: Check out the bump branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.branch || github.event.pull_request.head.ref }}
+          ref: ${{ github.event.inputs.branch || github.event.pull_request.head.ref }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -77,7 +77,7 @@ jobs:
 
       - name: Push the recut, if there is one
         env:
-          HEAD_REF: ${{ inputs.branch || github.event.pull_request.head.ref }}
+          HEAD_REF: ${{ github.event.inputs.branch || github.event.pull_request.head.ref }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           if git diff --quiet -- package-lock.json; then

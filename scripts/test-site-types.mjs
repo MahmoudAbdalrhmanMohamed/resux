@@ -2,8 +2,8 @@
 // and checks what the server sends for each route. It exercises useResuxImage/ResuxImg, useAsyncData and the
 // resux:i18n module together. Run `npm run build` first.
 import { spawn, spawnSync } from "node:child_process";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { cp, mkdtemp, rm } from "node:fs/promises";
+import { existsSync, mkdirSync, readdirSync, symlinkSync } from "node:fs";
 import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -42,12 +42,8 @@ let server;
 
 try {
   await cp(fixtureRoot, app, { recursive: true });
-  const pkgPath = path.join(app, "package.json");
-  const pkg = JSON.parse(await readFile(pkgPath, "utf8"));
-  pkg.dependencies.resuxjs = `file:${tarball.replaceAll("\\", "/")}`;
-  await writeFile(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
-  run("npm install", npm, npmArgs(["install", "--no-audit", "--no-fund", "--package-lock=false", "--legacy-peer-deps"]));
-  run("npm run build", npm, npmArgs(["run", "build"]));
+  const cliEntry = installFromTarball(app, tarball);
+  run("resux build", process.execPath, [cliEntry, "build"]);
 
   const port = await freePort();
   server = spawn(process.execPath, [path.join(app, ".output", "server", "index.mjs")], {
@@ -131,6 +127,51 @@ function inlineScriptBytes(html) {
 
 function externalScripts(html) {
   return [...html.matchAll(/<script[^>]*\ssrc="[^"]*runtime-client[^"]*"/g)].length;
+}
+
+/**
+ * Installs the packed framework into the app without a registry round trip, and returns its CLI entry.
+ *
+ * A fresh `npm install` resolves the whole tree again against the live registry, so someone else's publish can redden
+ * this check: on 2026-12-17 vue-tsc 3.4.3 resolved within five minutes of its own publish, while the
+ * @vue/language-core 3.4.3 it depends on was still missing from the registry, and Production Quality Gates failed with
+ * ETARGET and then a 404 on the tarball. The framework is unpacked from the tarball `npm pack` just wrote and every
+ * other package is symlinked out of the repo's node_modules, which package-lock.json already pinned - the mechanism
+ * scripts/browser-harness.mjs uses since #777, and it needs no network at all.
+ *
+ * The build runs the CLI directly rather than `npm run build`, because without an install there is no node_modules/.bin
+ * for the script to find.
+ */
+/**
+ * tar by absolute path, never by name. A bare "tar" is resolved through PATH, which a caller can write to, and Sonar
+ * rates that as a vulnerability on new code (javascript:S4036) - it flagged exactly this call. The fixed locations cover
+ * the runners and the usual Linux and macOS layouts, and a machine with none of them says so instead of picking up
+ * whatever PATH happens to offer.
+ */
+function resolveTar() {
+  const candidates = ["/usr/bin/tar", "/bin/tar", "/usr/local/bin/tar", "C:\\Windows\\System32\\tar.exe"];
+  const found = candidates.find((candidate) => existsSync(candidate));
+  if (!found) throw new Error(`No tar at any of ${candidates.join(", ")}; the site-types check needs one to unpack the framework.`);
+  return found;
+}
+
+function installFromTarball(projectRoot, tarballPath) {
+  const modules = path.join(projectRoot, "node_modules");
+  const target = path.join(modules, "resuxjs");
+  mkdirSync(target, { recursive: true });
+  const unpacked = spawnSync(resolveTar(), ["-xzf", tarballPath, "-C", target, "--strip-components=1"], { encoding: "utf8" });
+  if (unpacked.status !== 0) {
+    throw new Error(`unpacking ${path.basename(tarballPath)} failed\n${unpacked.stdout ?? ""}${unpacked.stderr ?? ""}`);
+  }
+  const repoModules = path.join(repoRoot, "node_modules");
+  for (const name of readdirSync(repoModules)) {
+    if (name === "resuxjs" || name.startsWith(".")) continue;
+    const destination = path.join(modules, name);
+    if (!existsSync(destination)) symlinkSync(path.join(repoModules, name), destination, "dir");
+  }
+  const cliEntry = path.join(target, "dist", "bin.js");
+  if (!existsSync(cliEntry)) throw new Error("the unpacked framework has no dist/bin.js");
+  return cliEntry;
 }
 
 async function waitReady(url, deadline = Date.now() + 60_000) {

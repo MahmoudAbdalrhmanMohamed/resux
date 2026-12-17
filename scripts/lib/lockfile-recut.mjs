@@ -7,6 +7,14 @@
 const BUMP_FILES = new Set(["package.json", "package-lock.json"]);
 
 /**
+ * The branch name reaches git as an argument and as a ref, so it is held to the shape a branch can have before anything
+ * runs: no leading dash (which git would read as an option), no `..`, no whitespace, no shell metacharacters.
+ */
+export function isRecutBranchName(name) {
+  return typeof name === "string" && /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(name) && !name.includes("..");
+}
+
+/**
  * A Dependabot branch should only carry the two files a bump owns. Anything else means the branch is not the shape this
  * script knows how to recut, so it says which files stopped it rather than dropping them on the floor.
  */

@@ -2,7 +2,7 @@
 // regenerating the lock actually moved. Both are comparisons over plain data, which is why they live in a lib.
 
 import { describe, expect, it } from "vitest";
-import { formatLockChanges, isEmptySummary, nonBumpFiles, summariseLockChanges } from "../scripts/lib/lockfile-recut.mjs";
+import { formatLockChanges, isEmptySummary, isRecutBranchName, nonBumpFiles, summariseLockChanges } from "../scripts/lib/lockfile-recut.mjs";
 
 const lock = (packages) => ({ lockfileVersion: 3, packages: { "": { name: "resuxjs" }, ...packages } });
 
@@ -21,6 +21,25 @@ describe("which files a bump may carry", () => {
 
   it("treats an empty change set as carrying no strays, so the caller decides what that means", () => {
     expect(nonBumpFiles([])).toEqual([]);
+  });
+});
+
+describe("which branch names the recut will use", () => {
+  it("accepts the shapes a Dependabot branch actually has", () => {
+    expect(isRecutBranchName("dependabot/npm_and_yarn/vite-8.4.4")).toBe(true);
+    expect(isRecutBranchName("dependabot/npm_and_yarn/typescript-eslint-8.75.0")).toBe(true);
+    expect(isRecutBranchName("fix/lockfile-nested-rollup")).toBe(true);
+  });
+
+  it("refuses anything git could read as an option, a ref traversal or a second command", () => {
+    expect(isRecutBranchName("-u")).toBe(false);
+    expect(isRecutBranchName("--upload-pack=curl evil")).toBe(false);
+    expect(isRecutBranchName("dependabot/../../main")).toBe(false);
+    expect(isRecutBranchName("dependabot/x;rm -rf /")).toBe(false);
+    expect(isRecutBranchName("dependabot/x && whoami")).toBe(false);
+    expect(isRecutBranchName("dependabot/x y")).toBe(false);
+    expect(isRecutBranchName("")).toBe(false);
+    expect(isRecutBranchName(undefined)).toBe(false);
   });
 });
 

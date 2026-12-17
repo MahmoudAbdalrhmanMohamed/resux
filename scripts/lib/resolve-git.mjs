@@ -9,8 +9,8 @@ const CANDIDATES = [
   "/bin/git",
   "/usr/local/bin/git",
   "/opt/homebrew/bin/git",
-  "C:\\Program Files\\Git\\cmd\\git.exe",
-  "C:\\Program Files (x86)\\Git\\cmd\\git.exe",
+  String.raw`C:\Program Files\Git\cmd\git.exe`,
+  String.raw`C:\Program Files (x86)\Git\cmd\git.exe`,
 ];
 
 export function resolveGitCommand() {

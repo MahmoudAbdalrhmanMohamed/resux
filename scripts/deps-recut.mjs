@@ -20,7 +20,7 @@ import os from "node:os";
 import path from "node:path";
 import { resolveGitCommand } from "./lib/resolve-git.mjs";
 import { resolveNpmCommand } from "./lib/resolve-npm.mjs";
-import { formatLockChanges, isEmptySummary, nonBumpFiles, summariseLockChanges } from "./lib/lockfile-recut.mjs";
+import { formatLockChanges, isEmptySummary, isRecutBranchName, nonBumpFiles, summariseLockChanges } from "./lib/lockfile-recut.mjs";
 
 const branch = process.argv[2];
 const apply = process.argv.includes("--apply");
@@ -28,9 +28,8 @@ if (!branch) {
   console.error("Usage: node scripts/deps-recut.mjs <branch> [--apply]");
   process.exit(2);
 }
-// The branch name reaches git as an argument and as a ref, so it is held to the shape a branch can have rather than
-// passed through: no leading dash, no `..`, no whitespace, nothing git would read as an option.
-if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(branch) || branch.includes("..")) {
+// Held to the shape a branch can have before it reaches git; see isRecutBranchName.
+if (!isRecutBranchName(branch)) {
   console.error(`"${branch}" is not a branch name this script will use.`);
   process.exit(2);
 }
@@ -112,13 +111,16 @@ try {
   }
 } finally {
   if (existsSync(path.join(repoRoot, ".git"))) {
-    spawnSync("git", ["worktree", "remove", "--force", work], { cwd: repoRoot, encoding: "utf8" });
+    spawnSync(gitCommand, ["worktree", "remove", "--force", work], { cwd: repoRoot, encoding: "utf8" });
   }
   await rm(work, { recursive: true, force: true });
 }
 
 function git(args, cwd = repoRoot) {
-  const result = spawnSync(gitCommand, args, { cwd, encoding: "utf8" });
+  // The only argument that comes from the command line is the branch name, and isRecutBranchName has already held it to
+  // an allow-list of branch characters; the rest are constants in this file. spawn runs without a shell, so an argument
+  // cannot become a command. NOSONAR is for jssecurity:S8705, which cannot see across the call that validated it.
+  const result = spawnSync(gitCommand, args, { cwd, encoding: "utf8" }); // NOSONAR
   if (result.status !== 0) {
     throw new Error(`git ${args.join(" ")} failed\n${result.stdout ?? ""}${result.stderr ?? ""}`);
   }

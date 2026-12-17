@@ -67,6 +67,70 @@ jobs:
             echo "$strays"
             exit 1
           fi
+          # The allowlist proves which file changed; this proves what changed inside it. Only dependency version
+          # strings may differ, so a branch cannot add a dependency, a script, a workspace or a non-registry
+          # specifier and have this workflow write a lock for it - and a dependency it added would run its own
+          # lifecycle scripts in CI, where npm ci is not --ignore-scripts.
+          # Fail closed when there is nothing to compare: a base commit with no package.json means this is not a bump
+          # this workflow can judge, and a guard that crashes there is one someone later removes instead of fixing.
+          if ! git cat-file -e "FETCH_HEAD:package.json" 2>/dev/null; then
+            echo "::error::The base commit has no package.json, so there is no bump to compare against; refusing."
+            exit 1
+          fi
+          git show "FETCH_HEAD:package.json" > "$RUNNER_TEMP/base-package.json"
+          node - "$RUNNER_TEMP/base-package.json" package.json <<'NODE'
+          // Only dependency version strings may change between the base and the bump branch. The file allowlist proves
+          // which files changed; this proves what changed inside package.json, so a branch cannot add a dependency, a
+          // script, a workspace or a non-registry specifier and have this workflow regenerate a lock for it.
+          const fs = require("node:fs");
+
+          const [basePath, headPath] = process.argv.slice(2);
+          const base = JSON.parse(fs.readFileSync(basePath, "utf8"));
+          const head = JSON.parse(fs.readFileSync(headPath, "utf8"));
+          const DEPENDENCY_FIELDS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"];
+          const SAFE_RANGE = /^[~^<>=vV0-9xX*.\s|-]+$/;
+
+          const problems = [];
+          function flatten(object, prefix = "", into = new Map()) {
+            for (const [key, value] of Object.entries(object || {})) {
+              const path = prefix ? `${prefix}.${key}` : key;
+              if (value && typeof value === "object" && !Array.isArray(value)) flatten(value, path, into);
+              else into.set(path, value);
+            }
+            return into;
+          }
+          const baseFlat = flatten(base);
+          const headFlat = flatten(head);
+          for (const path of new Set([...baseFlat.keys(), ...headFlat.keys()])) {
+            const before = baseFlat.get(path);
+            const after = headFlat.get(path);
+            if (before === after) continue;
+            if (after === undefined) {
+              problems.push(`${path}: a bump does not remove a dependency`);
+              continue;
+            }
+            const [field, ...rest] = path.split(".");
+            if (!DEPENDENCY_FIELDS.includes(field) || rest.length !== 1) {
+              problems.push(`${path}: a bump changes dependency versions only, and this is not one`);
+              continue;
+            }
+            if (typeof after !== "string" || !SAFE_RANGE.test(after)) {
+              problems.push(`${path}: ${JSON.stringify(after)} is not a plain version range (a colon, slash or other specifier is not a bump)`);
+              continue;
+            }
+            if (before === undefined) {
+              problems.push(`${path}: a bump does not add a dependency, and this is a new one`);
+              continue;
+            }
+            if (typeof before !== "string") problems.push(`${path}: was not a plain version range before the bump`);
+          }
+          if (problems.length > 0) {
+            console.error("This branch is not a dependency bump:");
+            for (const problem of problems) console.error(`  - ${problem}`);
+            process.exit(1);
+          }
+          console.log("package.json changes are dependency version ranges only.");
+          NODE
 
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7

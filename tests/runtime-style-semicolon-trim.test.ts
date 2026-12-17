@@ -60,8 +60,13 @@ const batchOf = (run: () => void, limitMs: number): number => {
   return performance.now() - started;
 };
 
-const bestOfThree = (run: () => void, limitMs: number): number =>
-  Math.min(batchOf(run, limitMs), batchOf(run, limitMs), batchOf(run, limitMs));
+/**
+ * Five batches, median. A minimum keeps the fastest sample, and the fastest sample is the one most likely to have been
+ * measured during a scheduling gap rather than doing the work: the sibling media suite, same shape, failed the Windows
+ * runner at 20.58x against a bound of 20 with a minimum of three.
+ */
+const medianOfFive = (run: () => void, limitMs: number): number =>
+  Array.from({ length: 5 }, () => batchOf(run, limitMs)).sort((left, right) => left - right)[2];
 
 /** Bounded warm-up: an unbounded one is where a slow implementation sits silently and no timeout can interrupt it. */
 const warmUp = (run: () => void, budgetMs: number): void => {
@@ -139,7 +144,7 @@ describe("the style semicolon trim is a scan, not a backtracking pattern", () =>
     warmUp(() => scan(runaway), 500);
     warmUp(() => scan(small), 500);
     const runawayMs = batchOf(() => scan(runaway), 2_000);
-    const smallMs = bestOfThree(() => scan(small), 2_000);
+    const smallMs = medianOfFive(() => scan(small), 2_000);
     expect(
       runawayMs,
       `run-then-x shape: ${runawayMs.toFixed(3)} ms for ${BATCH} calls`,
@@ -151,13 +156,14 @@ describe("the style semicolon trim is a scan, not a backtracking pattern", () =>
     // The 128 000 leg only once the small one has proved the implementation is affordable.
     expect(scan(big)).toBe("color: red");
     warmUp(() => scan(big), 500);
-    const bigMs = bestOfThree(() => scan(big), 9_000);
+    const bigMs = medianOfFive(() => scan(big), 9_000);
     expect(
       bigMs,
       `run-at-end 128 000 semicolons: ${bigMs.toFixed(3)} ms for ${BATCH} calls`,
     ).toBeLessThan(9_000);
-    // Eight times the input: about 8x for a scan, about 64x for the pattern this replaced. 20 sits in that gap; the
-    // ratio is a noise-excursion detector, not a quadratic detector, and the absolute bounds above fire first.
+    // Eight times the input: about 8x for a scan, about 64x for the pattern this replaced. 30 sits in that gap; a
+    // bound of 20 did not, and failed the Windows runner at 20.58x on the sibling media suite. The ratio is a
+    // noise-excursion detector, not a quadratic detector, and the absolute bounds above fire first.
     const growth = bigMs / Math.max(smallMs, 0.05);
     reportTiming(
       "style semicolon scan growth (client)",
@@ -166,6 +172,6 @@ describe("the style semicolon trim is a scan, not a backtracking pattern", () =>
     expect(
       growth,
       `run-at-end 16k=${smallMs.toFixed(3)}ms 128k=${bigMs.toFixed(3)}ms`,
-    ).toBeLessThan(20);
+    ).toBeLessThan(30);
   }, 60_000);
 });

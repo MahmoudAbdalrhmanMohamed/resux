@@ -47,13 +47,18 @@ const batchOf = (run: () => void, limitMs: number): number => {
 };
 
 /**
- * Three batches, minimum. One sample is a ratio of two single measurements, and on a contended runner either leg can
- * land several times off: the same 4x step that measured 2.95x and 3.98x on an idle machine measured 10.62x with four
- * CPU hogs running, because the small leg happened to land at 6.6 ms. A minimum keeps a scheduling gap on one leg out
- * of the ratio.
+ * Five batches, median. One sample is a ratio of two single measurements, and on a contended runner either leg can land
+ * several times off: the same 4x step that measured 2.95x and 3.98x on an idle machine measured 10.62x with four CPU
+ * hogs running, because the small leg happened to land at 6.6 ms. A minimum of three helped but still let one leg
+ * through - with the code unchanged it crossed a bound of 20 twice on a shared runner - because a minimum keeps the
+ * fastest sample and a fast sample is the one most likely to have been measured during a scheduling gap rather than
+ * doing the work. The median of five is not moved by a single excursion in either direction, and the caller warms the
+ * path first, so the first sample is not the JIT either.
  */
-const bestOfThree = (run: () => void, limitMs: number): number =>
-  Math.min(batchOf(run, limitMs), batchOf(run, limitMs), batchOf(run, limitMs));
+const medianOfFive = (run: () => void, limitMs: number): number => {
+  const samples = Array.from({ length: 5 }, () => batchOf(run, limitMs)).sort((left, right) => left - right);
+  return samples[2];
+};
 
 /**
  * Prints a timing line and, in CI, appends it to the job summary. A passing job's log is not readable without admin
@@ -150,11 +155,13 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
     //   2. The runaway bound and the small leg's absolute bound, both of which stop early. A per-character copy
     //      quadratic blows the 2 000 ms small bound on its first batch, so it reports a number in a few seconds.
     //   3. Only then the 128 000-character leg: its correctness, its absolute bound, and the growth ratio.
-    //   4. The growth ratio is last and is not a quadratic detector. A real quadratic never reaches it. Its job is the
-    //      other failure mode: one noisy sample on a slow or contended runner, which is what crossed on windows-latest
-    //      at 8.0126x on the old 4x step with a bound of 8. The same 4x step measured 2.95x to 3.98x idle and 10.62x
-    //      under four CPU hogs. Eight times the input is about eight times the cost for a scan and about sixty-four for
-    //      a backtracking pattern, so 20 sits in that gap rather than 0.16% from the edge of the linear ratio.
+    //   4. The growth ratio is last and is not a quadratic detector: the absolute bounds catch a real quadratic first,
+    //      because a per-character copy blows the 2 000 ms small bound on its first batch. Its job is the other failure
+    //      mode, a measurement that does not measure the work - one noisy leg on a contended runner. The same 4x step
+    //      measured 2.95x to 3.98x idle and 10.62x under four CPU hogs, and with the code unchanged the 8x step crossed
+    //      a bound of 20 twice on a shared runner. Eight times the input is about eight times the cost for a scan and
+    //      about sixty-four for a quadratic one, so 30 sits in that gap with margin on both sides: a linear scan on a
+    //      busy runner reads well under 10, and a quadratic mutation reads far above 30.
     expect(trimTrailingSlashes(runaway)).toBe(runaway);
     expect(trimTrailingSlashes(small)).toBe("/a");
     // Bounded warm-up: a timing assertion in a cold process measures the JIT, not the algorithm, but an unbounded warm-up
@@ -162,7 +169,7 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
     warmUp(() => trimTrailingSlashes(runaway), 500);
     warmUp(() => trimTrailingSlashes(small), 500);
     const runawayMs = batchOf(() => trimTrailingSlashes(runaway), 2_000);
-    const smallMs = bestOfThree(() => trimTrailingSlashes(small), 2_000);
+    const smallMs = medianOfFive(() => trimTrailingSlashes(small), 2_000);
     // A runaway bound so a backtracking pattern reports itself in seconds rather than minutes.
     expect(
       runawayMs,
@@ -174,7 +181,7 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
     ).toBeLessThan(2_000);
     expect(trimTrailingSlashes(big)).toBe("/a");
     warmUp(() => trimTrailingSlashes(big), 500);
-    const bigMs = bestOfThree(() => trimTrailingSlashes(big), 9_000);
+    const bigMs = medianOfFive(() => trimTrailingSlashes(big), 9_000);
     expect(
       bigMs,
       `run-at-end 128 000 slashes: ${bigMs.toFixed(3)} ms for ${BATCH} calls`,
@@ -189,7 +196,7 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
     expect(
       growth,
       `run-at-end 16k=${smallMs.toFixed(3)}ms 128k=${bigMs.toFixed(3)}ms`,
-    ).toBeLessThan(20);
+    ).toBeLessThan(30);
   }, 60_000);
 
   it(`returns what the client pattern returned for all ${tables.client.length} frozen client cases`, async () => {
@@ -244,12 +251,16 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
         }
         return performance.now() - started;
       };
-      // Three batches, minimum: see bestOfThree in the server test.
-      const bestOfThree = (value, limitMs) =>
-        Math.min(time(value, limitMs), time(value, limitMs), time(value, limitMs));
+      // Five batches, median: see medianOfFive in the server test.
+      const medianOfFive = (value, limitMs) => {
+        const samples = [];
+        for (let sample = 0; sample < 5; sample += 1) samples.push(time(value, limitMs));
+        samples.sort((left, right) => left - right);
+        return samples[2];
+      };
       const result = {
         runawayMs: time(runaway, 2000),
-        smallMs: bestOfThree(small, 2000),
+        smallMs: medianOfFive(small, 2000),
         bigMs: 0,
         ratios: [],
         runaway: runawayTrimmed,
@@ -260,13 +271,11 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
       if (result.smallMs <= 2000) {
         result.big = activeLinkPathname(big);
         warmUp(big, 500);
-        result.bigMs = bestOfThree(big, 9000);
-        // Three ratios rather than one, so the assertion can take the median: see the note there.
-        for (let sample = 0; sample < 3; sample += 1) {
-          const smallLeg = Math.max(time(small, 2000), 0.05);
-          const bigLeg = time(big, 9000);
-          result.ratios.push(bigLeg / smallLeg);
-        }
+        result.bigMs = medianOfFive(big, 9000);
+        // Each leg is the median of five batches, so the ratio is one number rather than a set of pairs: see the note
+        // in the server test for why a single pair is not a measurement on a shared runner.
+        const smallLeg = Math.max(medianOfFive(small, 2000), 0.05);
+        result.ratios.push(result.bigMs / smallLeg);
       }
       return [result];
     `);
@@ -286,13 +295,11 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
       entry.bigMs,
       `run-at-end 128 000 slashes: ${entry.bigMs.toFixed(3)} ms for 200 calls`,
     ).toBeLessThan(9_000);
-    // Eight times the input: about 8x for a scan, about 64x for a backtracking pattern, bound at 20. The ratio is a
-    // noise-excursion detector, not a quadratic detector; the absolute bounds and the correctness assertions above
-    // catch a real quadratic first. See the server test for the measurements behind that.
-    // The median of three ratios, for the reason the sibling timing test on main records: each leg is a few
-    // milliseconds, close enough to a shared runner's scheduling noise that one pair read 22.52 against this ceiling on
-    // a windows-latest job while the same code measures 1.0-2.0 here. A median still cannot hide a quadratic scan, which
-    // lands near 64, so this is a longer proof, not a looser one. Do not tighten it back to a single sample.
+    // Eight times the input: about 8x for a scan, about 64x for a quadratic one, bound at 30. The ratio is a
+    // noise-excursion detector, not a quadratic detector; the absolute bounds and the correctness assertions above catch
+    // a real quadratic first. Each leg is the median of five batches, which is what makes a bound of 30 safe on a shared
+    // runner: one excursion cannot move a median, and a linear scan reads well under 10 there. Do not go back to a single
+    // sample per leg.
     const growth = [...entry.ratios].sort((left, right) => left - right)[Math.floor(entry.ratios.length / 2)];
     reportTiming(
       "trailing-slash growth (client)",
@@ -303,7 +310,7 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
       growth,
       `run-at-end 16k=${entry.smallMs.toFixed(3)}ms 128k=${entry.bigMs.toFixed(3)}ms `
       + `ratios=${entry.ratios.map((ratio) => ratio.toFixed(2)).join(", ")}`,
-    ).toBeLessThan(20);
+    ).toBeLessThan(30);
   }, 60_000);
 
   it("ships the shared scan in the client source and uses it in all three places", async () => {
@@ -330,7 +337,7 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
     expect(trimLeadingSlashes(small)).toBe("a");
     // Bounded warm-up, same reason as the other timing assertions in this file.
     warmUp(() => trimLeadingSlashes(small), 500);
-    const smallMs = bestOfThree(() => trimLeadingSlashes(small), 2_000);
+    const smallMs = medianOfFive(() => trimLeadingSlashes(small), 2_000);
     expect(
       smallMs,
       `16 000 leading slashes: ${smallMs.toFixed(3)} ms for ${BATCH} calls`,
@@ -338,13 +345,14 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
     // The 128 000 leg only once the small one has proved the implementation is affordable.
     expect(trimLeadingSlashes(big)).toBe("a");
     warmUp(() => trimLeadingSlashes(big), 500);
-    const bigMs = bestOfThree(() => trimLeadingSlashes(big), 9_000);
+    const bigMs = medianOfFive(() => trimLeadingSlashes(big), 9_000);
     expect(
       bigMs,
       `128 000 leading slashes: ${bigMs.toFixed(3)} ms for ${BATCH} calls`,
     ).toBeLessThan(9_000);
-    // Eight times the input: about 8x for a scan, about 64x for a backtracking pattern, so 20 sits in that gap. This
-    // assertion carried a 4x step with a bound of 8, the shape that crossed at 8.0126x on windows-latest.
+    // Eight times the input: about 8x for a scan and about 64x for a quadratic one, so 30 sits in that gap. Each leg is
+    // the median of five batches, the same measurement the other two legs use: one excursion on a shared runner cannot
+    // move a median, and the earlier single-pair version of this assertion crossed its own bound on windows-latest.
     const growth = bigMs / Math.max(smallMs, 0.05);
     reportTiming(
       "leading-slash scan growth",
@@ -353,7 +361,7 @@ describe("the trailing-slash trim is a scan, not a backtracking pattern", () => 
     expect(
       growth,
       `leading-run 16k=${smallMs.toFixed(3)}ms 128k=${bigMs.toFixed(3)}ms`,
-    ).toBeLessThan(20);
+    ).toBeLessThan(30);
   });
 
   it("leaves no call site on the old shape: the breadcrumb builder trims through the helper", () => {

@@ -113,7 +113,10 @@ describe("create app", () => {
       expect(appPackage.devDependencies).toMatchObject({
         "@types/node": "^24.10.1",
         "typescript": "^5.9.3",
-        "vue-tsc": "^3.3.8",
+        // Exact, not a range: a caret took vue-tsc 3.4.3 within five minutes of its publish while the
+        // @vue/language-core it depends on was still missing from the registry, and every scaffold in that window failed
+        // to install. The pin is what stops a scaffold resolving a version whose dependency has not been served yet.
+        "vue-tsc": "3.4.2",
       });
       expect(envTypes).toContain("resuxjs/globals");
       expect(appTypes).toContain("resuxjs/globals");

@@ -532,7 +532,12 @@ function createStarterPackageJson(
   const devDependencies: Record<string, string> = {
     "@types/node": "^24.10.1",
     "typescript": "^5.9.3",
-    "vue-tsc": "^3.3.8",
+    // Exact, not a range. A caret resolved vue-tsc 3.4.3 within five minutes of its publish on 2026-12-17, while the
+    // @vue/language-core 3.4.3 it depends on was still missing from the registry - its tarball 404'd for another two
+    // minutes - and every scaffold made in that window failed to install with no hint of why. An exact version means a
+    // scaffold only ever takes a typechecker that has been on the registry long enough to resolve, and moving it is a
+    // deliberate commit rather than whatever npm resolves on the day.
+    "vue-tsc": "3.4.2",
   };
   if (includeTests) {
     devDependencies.vitest = "^4.0.8";

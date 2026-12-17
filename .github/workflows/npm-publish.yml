@@ -718,8 +718,9 @@ jobs:
   # It dispatches the docs repository's own Pages workflow rather than building the site here, because that workflow owns
   # the site's toolchain, its Pages environment and its concurrency. It cannot use this workflow's GITHUB_TOKEN, which
   # reaches only this repository: it needs a token that can dispatch workflows in resux-docs, stored as
-  # DOCS_REBUILD_TOKEN. Without that secret the job says so in a warning and passes, because a docs rebuild is not worth
-  # failing a release that has already published.
+  # DOCS_REBUILD_TOKEN. Without that secret the job says so in a warning and passes, so it can never fail a publish that
+  # already happened. It is not silent otherwise: a dispatch that creates no workflow run within two minutes exits 1 and
+  # reddens this run on purpose, which is the signal for a rebuild that broke without anyone noticing.
   rebuild-docs:
     name: Rebuild the docs site at this version
     needs: publish

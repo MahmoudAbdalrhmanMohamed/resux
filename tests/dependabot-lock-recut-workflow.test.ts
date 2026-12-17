@@ -47,6 +47,15 @@ describe("the recut workflow's confirmation output", () => {
   });
 });
 
+describe("the recut workflow's bump comparison", () => {
+  it("compares the branch with the commit it forked from, not with main's tip", () => {
+    // A Dependabot branch is always behind, and main's package.json moves on its own: against the tip, main's new
+    // script or dependency reads as a removal on the branch and every real bump is refused.
+    expect(workflow).toContain("base_sha=$(git merge-base FETCH_HEAD HEAD)");
+    expect(workflow).not.toContain('git show "FETCH_HEAD:package.json"');
+  });
+});
+
 describe("the recut workflow's payload fields", () => {
   it("does not read a field the workflow_run payload does not have", () => {
     // The payload carries head_branch, head_sha, event and pull_requests; there is no base_branch, so a guard that

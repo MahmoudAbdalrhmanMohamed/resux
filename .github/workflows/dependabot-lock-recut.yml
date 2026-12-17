@@ -173,7 +173,10 @@ jobs:
           for (const path of new Set([...baseFlat.keys(), ...headFlat.keys()])) {
             const before = baseFlat.get(path);
             const after = headFlat.get(path);
-            if (before === after) continue;
+            // Structural, not by reference: keywords, files and deploy.buildOnlyDependencies are arrays, and two
+            // identical arrays built by two JSON.parse calls are never ===, so comparing them that way reported them
+            // as changes on every branch and refused every bump, including a package.json compared with itself.
+            if (JSON.stringify(before) === JSON.stringify(after)) continue;
             if (after === undefined) {
               problems.push(`${path}: a bump does not remove a dependency`);
               continue;

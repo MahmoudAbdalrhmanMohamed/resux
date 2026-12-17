@@ -103,11 +103,16 @@ jobs:
       # Gated on the verification above, so the branch's code is only ever fetched after the API has said whose pull
       # request it is. Nothing from this checkout is executed before the allowlist and the version-only comparison have
       # both passed, and the install that follows is the resolver only (--package-lock-only --ignore-scripts).
+      # NOSONAR: githubactions:S7631 asks that no untrusted code be executed from a fork. This workflow exists to operate
+      # on a Dependabot branch's head, so it must fetch that head; what makes it safe is the order around it - the API
+      # check above decides whose pull request the branch is and this step is gated on its output, credentials are not
+      # persisted, nothing from the checkout runs before the file allowlist and the version-only comparison pass, and the
+      # only thing that runs afterwards is the resolver (--package-lock-only --ignore-scripts).
       - name: Check out the bump branch
         if: steps.verify.outputs.confirmed == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 # NOSONAR
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.event.inputs.branch }}
+          ref: ${{ github.event.workflow_run.head_sha || github.event.inputs.branch }} # NOSONAR
           fetch-depth: 0
           persist-credentials: false
 

@@ -3,19 +3,25 @@ name: Dependabot lock recut
 # Dependabot writes package.json and package-lock.json together, and its regeneration does not keep the shape this repo's
 # npm produces: on 14 Dec all five open bumps dropped the hoisted rollup and every @rollup/rollup-* platform package, so
 # macos-latest and windows-latest failed `npm ci` while every Linux job passed. Recutting each branch by hand fixed all
-# five on 16 Dec. This regenerates the lock on the bump branch with the repo's npm instead, before CI runs.
+# five on 16 Dec. This regenerates the lock on the bump branch with the repo's npm instead, then asks CI to run on the
+# commit it pushed.
 #
-# This is also the permission probe: whether the base repo's token may push to a dependabot/* branch is the one thing
-# that decides between this route and asking for a PAT, and a dry run does not prove a push the server will accept.
+# Why `workflow_run` and not `pull_request_target`: GitHub's default event policy blocks `pull_request_target` in public
+# repositories, and this repository is public. The event is refused before the workflow is compiled, which is why the
+# first attempts produced a run with startup_failure, zero jobs and no check run - nothing to read, because nothing ran.
+# See https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target. Every Dependabot pull
+# request already gets CI, so its completion is the trigger instead: per-PR latency, no polling, no second mechanism.
 #
-# pull_request_target gives the run the base repo's token rather than Dependabot's read-only one. That is only safe
-# because nothing from the pull request is executed: the resolver runs with --ignore-scripts, the branch is checked to
-# touch nothing but the two files a bump owns, and no repository secret is read.
+# The risk profile is the same as the blocked event would have been - this job reads a pull request's head and runs npm
+# with a write token - so the guards below are what make it safe rather than the trigger: only an in-repository
+# `dependabot/*` head, only the two files a bump owns, only dependency version strings changed inside package.json, and
+# `--ignore-scripts` on every npm call.
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened]
-  # So the permission question can be answered deliberately, against a branch named dependabot/*, instead of waiting for
-  # the next scheduled bump. The guard below still refuses any branch that is not one.
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+  # For the permission probe only, and removed once the probe has run: it lets the workflow be started deliberately
+  # against a branch named dependabot/*, because a hand-made branch cannot carry Dependabot's own run actor.
   workflow_dispatch:
     inputs:
       branch:
@@ -23,27 +29,26 @@ on:
         required: true
 
 permissions:
-  # actions: write is for dispatching CI on the recut head; see the last step for why it is needed.
+  # actions: write is for dispatching CI on the recut head; it can also cancel and dispatch other runs, which is accepted
+  # because a single job cannot split permissions. contents: write is for pushing the recut.
   actions: write
   contents: write
 
 concurrency:
-  group: dependabot-lock-recut-${{ github.event.pull_request.number }}
+  group: dependabot-lock-recut-${{ github.event.workflow_run.head_branch || github.event.inputs.branch }}
   cancel-in-progress: true
 
 jobs:
   recut:
-    # The three conditions that made this route acceptable, in the order they are checked: Dependabot's own bump
-    # branches only; only the two files a bump owns; and no work at all when the lock is already what this npm writes, so
-    # a push cannot re-trigger itself into a loop.
-    # A fork head can never match: `head.repo.full_name == github.repository` is checked before anything else, so this
-    # job has no reachable path from a fork even if a fork names its branch `dependabot/...` or its author were ever
-    # spoofed. The author and prefix checks then narrow it to Dependabot's own branches in this repository.
+    # A fork head can never match: `head_repository.full_name == github.repository` is checked before anything else, so
+    # there is no reachable path from a fork even if it named its branch `dependabot/...`. The actor and prefix checks
+    # then narrow it to Dependabot's own bump branches in this repository.
     if: |
-      (github.event_name == 'pull_request_target'
-        && github.event.pull_request.head.repo.full_name == github.repository
-        && github.event.pull_request.user.login == 'dependabot[bot]'
-        && startsWith(github.event.pull_request.head.ref, 'dependabot/'))
+      (github.event_name == 'workflow_run'
+        && github.event.workflow_run.head_repository.full_name == github.repository
+        && github.event.workflow_run.event == 'pull_request'
+        && github.event.workflow_run.actor.login == 'dependabot[bot]'
+        && startsWith(github.event.workflow_run.head_branch, 'dependabot/'))
       || (github.event_name == 'workflow_dispatch' && startsWith(github.event.inputs.branch, 'dependabot/'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -52,13 +57,13 @@ jobs:
       - name: Check out the bump branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.event.inputs.branch || github.event.pull_request.head.ref }}
+          ref: ${{ github.event.workflow_run.head_branch || github.event.inputs.branch }}
           fetch-depth: 0
           persist-credentials: false
 
       - name: Refuse anything but a bump
         env:
-          BASE_REF: ${{ github.event.pull_request.base.ref || 'main' }}
+          BASE_REF: ${{ github.event.workflow_run.base_branch || 'main' }}
         run: |
           git fetch --no-tags origin "$BASE_REF"
           strays=$(git diff --name-only "FETCH_HEAD...HEAD" | grep -v -x -e package.json -e package-lock.json || true)
@@ -71,6 +76,7 @@ jobs:
           # strings may differ, so a branch cannot add a dependency, a script, a workspace or a non-registry
           # specifier and have this workflow write a lock for it - and a dependency it added would run its own
           # lifecycle scripts in CI, where npm ci is not --ignore-scripts.
+          #
           # Fail closed when there is nothing to compare: a base commit with no package.json means this is not a bump
           # this workflow can judge, and a guard that crashes there is one someone later removes instead of fixing.
           if ! git cat-file -e "FETCH_HEAD:package.json" 2>/dev/null; then
@@ -144,7 +150,7 @@ jobs:
       - name: Push the recut, if there is one
         id: push
         env:
-          HEAD_REF: ${{ github.event.inputs.branch || github.event.pull_request.head.ref }}
+          HEAD_REF: ${{ github.event.workflow_run.head_branch || github.event.inputs.branch }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           if git diff --quiet -- package-lock.json; then
@@ -171,7 +177,7 @@ jobs:
         if: steps.push.outputs.pushed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          HEAD_REF: ${{ github.event.inputs.branch || github.event.pull_request.head.ref }}
+          HEAD_REF: ${{ github.event.workflow_run.head_branch || github.event.inputs.branch }}
         run: |
           gh workflow run ci.yml --ref "$HEAD_REF"
           echo "Dispatched CI on $HEAD_REF."

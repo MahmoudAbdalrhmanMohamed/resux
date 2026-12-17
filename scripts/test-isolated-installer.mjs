@@ -13,6 +13,21 @@ import { packFramework } from "./lib/pack-framework.mjs";
 // time. Both failed in that shape while an npm install (flat, everything visible) stayed green, so this check installs
 // the packed framework with pnpm, builds, starts the built server, and asserts the island's markup is in the response.
 // A build-only assertion would have passed while the island was served client-only.
+//
+// This is the one install job deliberately left on a live `pnpm install`, and the reason is the check's own value: it
+// observes pnpm rather than us. What it proves is that a strict installer puts nitropack and vue under the framework's
+// own node_modules when the framework is a `file:` dependency. Constructing that nesting ourselves - unpacking the
+// tarball and installing its tree with a second, locked install - would make it assert our construction, and it would
+// stay green through exactly the pnpm regression it exists to catch. A committed pnpm lock is not an option either:
+// pnpm records a local tarball's integrity hash in the lock, so a rebuilt framework fails `--frozen-lockfile` outright
+// with "Integrity check failed" until someone rewrites the lock, which is a lockfile diff in every PR that touches src.
+//
+// The cost is bounded, and it is why this is acceptable rather than an exception we got tired of: this check is not one
+// of the four required checks, so an upstream publish window reddens it without blocking a merge. It is the "report
+// rather than block" run for the browser job, on every push instead of on a schedule. A red here during an upstream
+// window is expected noise, not a defect in the change under test - read the failing package name before assuming
+// otherwise. The template, deployment and Production Quality Gates jobs are the ones that install from committed
+// lockfiles, and those are the ones that must never reach the registry.
 
 const repoRoot = process.cwd();
 const distCreate = path.join(repoRoot, "dist", "create.js");

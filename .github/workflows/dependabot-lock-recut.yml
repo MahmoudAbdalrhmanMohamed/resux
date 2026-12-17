@@ -44,7 +44,10 @@ jobs:
     # `head_repository` are values a pull request can influence, so the first step asks the API who the pull request
     # actually is and refuses unless it is a Dependabot pull request whose head is a branch in this repository. This
     # condition only decides whether there is anything to ask about.
-    if: github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch'
+    # A filter, not a trust decision: without it the workflow starts, and fails, for every CI completion in the
+    # repository - every merge to main and every pull request - which buries a real failure in its own history. Who the
+    # pull request actually is is still decided by the API call in the first step.
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.event == 'pull_request' && startsWith(github.event.workflow_run.head_branch, 'dependabot/'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
 
@@ -72,9 +75,12 @@ jobs:
             echo "Deliberate run against $PAYLOAD_BRANCH."
             exit 0
           fi
-          pr="$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=$GITHUB_REPOSITORY:$PAYLOAD_BRANCH" --jq '.[0] // empty')"
+          # `head` takes `<user>:<branch>`. The full owner/repo in that position matches no user, so the API answers
+          # with an empty list and every real bump reads as a branch with no pull request at all.
+          query="repos/$GITHUB_REPOSITORY/pulls?state=open&head=$GITHUB_REPOSITORY_OWNER:$PAYLOAD_BRANCH"
+          pr="$(gh api "$query" --jq '.[0] // empty')"
           if [ -z "$pr" ]; then
-            echo "::error::No open pull request from $PAYLOAD_BRANCH in this repository."; exit 1
+            echo "::error::No open pull request from $PAYLOAD_BRANCH in this repository (asked: $query)."; exit 1
           fi
           author="$(printf '%s' "$pr" | jq -r '.user.login')"
           head_repo="$(printf '%s' "$pr" | jq -r '.head.repo.full_name')"
@@ -94,13 +100,14 @@ jobs:
       - name: Check out the bump branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.event.workflow_run.head_branch || github.event.inputs.branch }}
+          ref: ${{ github.event.workflow_run.head_sha || github.event.inputs.branch }}
           fetch-depth: 0
           persist-credentials: false
 
       - name: Refuse anything but a bump
         env:
-          BASE_REF: ${{ github.event.workflow_run.base_branch || 'main' }}
+          # `workflow_run` has no base_branch field; the base is on the pull request it carries.
+          BASE_REF: ${{ github.event.workflow_run.pull_requests[0].base.ref || 'main' }}
         run: |
           git fetch --no-tags origin "$BASE_REF"
           strays=$(git diff --name-only "FETCH_HEAD...HEAD" | grep -v -x -e package.json -e package-lock.json || true)

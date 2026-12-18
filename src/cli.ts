@@ -1878,7 +1878,7 @@ async function assertResuxProject(command: string, appRoot: string): Promise<voi
  * imports resuxjs/nitro-config, and Nitro's loader reports the miss as a resolver stack trace. Naming it before Nitro
  * starts says which package is missing and which command installs it.
  */
-async function assertFrameworkInstalled(appRoot: string): Promise<void> {
+export async function assertFrameworkInstalled(appRoot: string): Promise<void> {
   const project = await inspectResuxProject(appRoot);
   if (!project.declaresResuxjs || project.resolvesResuxjs) {
     return;
@@ -1897,6 +1897,55 @@ async function assertFrameworkInstalled(appRoot: string): Promise<void> {
 function isCiEnvironment(env: NodeJS.ProcessEnv): boolean {
   const value = (env.CI ?? "").trim().toLowerCase();
   return value !== "" && value !== "0" && value !== "false";
+}
+
+/**
+ * What `check` says about the deployment signing secret, before a build enforces it.
+ *
+ * A deployment build needs RESUX_HALAL_REPORT_SIGNING_SECRET, and the artifact needs the same value again when it
+ * starts; a stranger met that as a red build and then as a red start on an artifact that had worked minutes earlier.
+ * Quiet on a CI run, where the secret belongs to the CI secret store and the build fails with the guard's own message
+ * naming it. Exported with the deploy resolver injectable so the outcomes - quiet, a warning, and a deploy target that
+ * cannot be resolved at all - are pinned by a test rather than by reading.
+ */
+export async function deploymentSecretWarnings(
+  appRoot: string,
+  outDir: string,
+  env: NodeJS.ProcessEnv,
+  resolve: typeof resolveDeployment = resolveDeployment,
+): Promise<string[]> {
+  if (isCiEnvironment(env)) {
+    return [];
+  }
+  let deployment: Awaited<ReturnType<typeof resolveDeployment>>;
+  try {
+    deployment = await resolve(appRoot, outDir, env);
+  } catch (error) {
+    // A target that cannot be resolved is worth saying out loud: silence here would look like "nothing to check".
+    return [
+      "Could not resolve this project's deploy target to check the Halal report signing secret: "
+      + `${error instanceof Error ? error.message : String(error)}`,
+    ];
+  }
+  if (!deployment.isProductionDeployment) {
+    return [];
+  }
+  const secret = (env.RESUX_HALAL_REPORT_SIGNING_SECRET ?? "").trim();
+  if (!secret) {
+    return [
+      `This project deploys to ${deployment.target} (${deployment.reason}), so "resux build" needs `
+      + "RESUX_HALAL_REPORT_SIGNING_SECRET (at least 32 characters), and the built artifact needs the same value "
+      + "in its environment when it starts. Set it in .env or the environment for both, or the build fails and a "
+      + "build that did run is refused at start.",
+    ];
+  }
+  if (secret.length < 32) {
+    return [
+      `RESUX_HALAL_REPORT_SIGNING_SECRET is ${secret.length} characters. A deployment build needs at least 32, and `
+      + "the built artifact needs the same value when it starts.",
+    ];
+  }
+  return [];
 }
 
 async function checkProject(appRoot: string, outDir: string, options: ResuxCheckOptions = {}): Promise<ResuxCheckReport> {
@@ -2101,35 +2150,7 @@ async function checkProject(appRoot: string, outDir: string, options: ResuxCheck
     }
   }
 
-  // A build for a deployment needs the report signing secret, and the artifact needs the same value again when it
-  // starts. Saying it here means a stranger hears it before the build rather than from a red build and then a red start
-  // on an artifact that worked minutes earlier. The policy itself is not touched: the build still enforces it.
-  try {
-    const deployment = await resolveDeployment(appRoot, outDir, process.env);
-    // Not in CI: there the secret is a CI secret, the build fails with the guard's own message naming it, and a warning
-    // printed on every run is a warning nobody reads. The check's job is the person building by hand.
-    if (deployment.isProductionDeployment && !isCiEnvironment(process.env)) {
-      const secret = (process.env.RESUX_HALAL_REPORT_SIGNING_SECRET ?? "").trim();
-      if (!secret) {
-        warnings.push(
-          `This project deploys to ${deployment.target} (${deployment.reason}), so "resux build" needs `
-          + "RESUX_HALAL_REPORT_SIGNING_SECRET (at least 32 characters), and the built artifact needs the same value "
-          + "in its environment when it starts. Set it in .env or the environment for both, or the build fails and a "
-          + "build that did run is refused at start.",
-        );
-      } else if (secret.length < 32) {
-        warnings.push(
-          `RESUX_HALAL_REPORT_SIGNING_SECRET is ${secret.length} characters. A deployment build needs at least 32, and `
-          + "the built artifact needs the same value when it starts.",
-        );
-      }
-    }
-  } catch (error) {
-    warnings.push(
-      `Could not resolve this project's deploy target to check the Halal report signing secret: `
-      + `${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
+  warnings.push(...await deploymentSecretWarnings(appRoot, outDir, process.env));
 
   return {
     ok: errors.length === 0,

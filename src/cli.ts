@@ -7518,8 +7518,8 @@ function extractScannableResultBody(result: unknown): { kind: "json" | "text"; b
   if (
     !result ||
     result instanceof Response ||
-    isServerRedirectResult(result) ||
-    isServerAbortResult(result)
+    normalizeServerRedirectResult(result) ||
+    normalizeServerAbortResult(result)
   ) {
     return null;
   }
@@ -7613,17 +7613,20 @@ async function sendServerResult(
     return;
   }
 
-  if (isServerRedirectResult(result)) {
-    response.writeHead(result.statusCode ?? 302, { location: result.to });
+  const redirect = normalizeServerRedirectResult(result);
+  if (redirect) {
+    response.writeHead(redirect.statusCode ?? 302, { location: redirect.to });
     response.end();
     return;
   }
 
-  if (isServerAbortResult(result)) {
-    response.writeHead(result.statusCode ?? 403, {
+  const abort = normalizeServerAbortResult(result);
+  if (abort) {
+    const statusCode = abort.statusCode ?? 403;
+    response.writeHead(statusCode, {
       "content-type": "text/plain; charset=utf-8",
     });
-    response.end(result.message ?? "Request aborted");
+    response.end(abort.message ?? resolveErrorStatusMessage(statusCode));
     return;
   }
 
@@ -7641,25 +7644,62 @@ async function sendServerResult(
   response.end(JSON.stringify(result ?? null));
 }
 
-function isServerRedirectResult(
+// A handler that means to redirect or abort returns the same result object a route middleware returns, because that is
+// the contract the framework documents and the one navigateTo() and abortNavigation() build. Only the tagged forms were
+// read here, so `{ redirect: "/next" }` and the routeRules shape `{ redirect: { to, statusCode } }` - the two a reader
+// writes by hand - fell through to the JSON branch and answered 200 with the object as its body: a handler that
+// believed it had redirected, and a browser that stayed where it was. Both forms are read here, and so is the keyed
+// abort, so the shapes a reader tries do what they say.
+function normalizeServerRedirectResult(
   value: unknown,
-): value is { type: "redirect"; to: string; statusCode?: number } {
-  return Boolean(
-    value &&
-    typeof value === "object" &&
+): { to: string; statusCode?: number } | null {
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+  const redirect = (value as { redirect?: unknown }).redirect;
+  if (typeof redirect === "string" && redirect.length > 0) {
+    return { to: redirect };
+  }
+  if (
+    redirect &&
+    typeof redirect === "object" &&
+    typeof (redirect as { to?: unknown }).to === "string"
+  ) {
+    const target = redirect as { to: string; statusCode?: unknown };
+    return {
+      to: target.to,
+      ...(typeof target.statusCode === "number" ? { statusCode: target.statusCode } : {}),
+    };
+  }
+  if (
     (value as { type?: unknown }).type === "redirect" &&
-    typeof (value as { to?: unknown }).to === "string",
-  );
+    typeof (value as { to?: unknown }).to === "string"
+  ) {
+    const tagged = value as { to: string; statusCode?: unknown };
+    return {
+      to: tagged.to,
+      ...(typeof tagged.statusCode === "number" ? { statusCode: tagged.statusCode } : {}),
+    };
+  }
+  return null;
 }
 
-function isServerAbortResult(
+function normalizeServerAbortResult(
   value: unknown,
-): value is { type: "abort"; message?: string; statusCode?: number } {
-  return Boolean(
-    value &&
-    typeof value === "object" &&
-    (value as { type?: unknown }).type === "abort",
-  );
+): { message?: string; statusCode?: number } | null {
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+  const tagged = (value as { type?: unknown }).type === "abort";
+  const flagged = (value as { abort?: unknown }).abort === true;
+  if (!tagged && !flagged) {
+    return null;
+  }
+  const record = value as { message?: unknown; statusCode?: unknown };
+  return {
+    ...(typeof record.message === "string" ? { message: record.message } : {}),
+    ...(typeof record.statusCode === "number" ? { statusCode: record.statusCode } : {}),
+  };
 }
 
 // Nitro's own server answers a request for a static file with the precompressed copy `compressPublicAssets` wrote and

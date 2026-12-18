@@ -28,18 +28,23 @@ useHead({ ${extraHead} script: [{ key: "inline-analytics", textContent: ${JSON.s
 </template>
 `;
 
+// This script tests the Content-Security-Policy the build emits, not the Halal scanner. The built-output scan is turned
+// off here on purpose: a minified name whose normalised form happens to spell a term is a finding about the bundle, not
+// about the policy, and a fixture about CSP has no business failing on it. The scanner's own suite is where scanning is
+// tested.
 const filesWithHeader = (csp) => ({
   "resux.config.ts": `export default defineResuxConfig({
   deploy: { target: "auto" },
   modules: [["resux:security", { contentSecurityPolicy: ${JSON.stringify(csp)} }]],
-  runtimeConfig: { public: { appName: "Inline hash CSP" } }
+  runtimeConfig: { public: { appName: "Inline hash CSP" } },
+  halalAI: { scanBuiltOutput: false }
 })
 `,
   "pages/index.vue": pageVue(""),
 });
 
 const filesWithMeta = () => ({
-  "resux.config.ts": `export default defineResuxConfig({ deploy: { target: "auto" } })\n`,
+  "resux.config.ts": `export default defineResuxConfig({ deploy: { target: "auto" }, halalAI: { scanBuiltOutput: false } })\n`,
   "pages/index.vue": pageVue(`meta: [{ "http-equiv": "Content-Security-Policy", content: ${JSON.stringify(withHash)} }],`),
 });
 

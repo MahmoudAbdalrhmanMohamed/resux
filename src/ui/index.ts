@@ -788,6 +788,14 @@ export const RxModal = defineComponent({
       const { class: attrClass, onClick: attrClick, ...restAttrs } = attrs as Record<string, any>;
       return h("div", mergeProps(restAttrs, { class: [backdropClasses, attrClass], onClick: [close, attrClick] }), [
         h("div", { class: contentClasses, onClick: [stopAndKeepGoing, attrClick] }, [
+          // The documented second way out. Without it the only control inside the dialog could not dismiss it, and on a
+          // narrow screen the backdrop is a thin strip around the content.
+          h("button", {
+            type: "button",
+            class: props.unstyled ? "" : "rx-modal-close",
+            "aria-label": "Close",
+            onClick: close
+          }, "×"),
           props.title ? h("h3", { style: { marginTop: 0 } }, props.title) : null,
           slots.default ? slots.default() : null
         ])

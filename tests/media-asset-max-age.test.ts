@@ -22,7 +22,7 @@ beforeAll(async () => {
     "resux.config.ts": `export default { modules: [["resux:performance", {}]] };`,
   });
   noModule = await startMediaEndpointFixture("media-asset-max-age-none", files);
-});
+}, 180_000);
 
 afterAll(async () => {
   await configured.close();

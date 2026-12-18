@@ -122,3 +122,14 @@ Prefer:
 ## Commit and review quality
 
 Use clear commit messages that describe the behavior being changed. Resolve review findings by verifying them against current code, adding regression coverage when practical, and avoiding unrelated refactors in the same fix.
+
+## Releasing
+
+A release is a merge, a tag, a GitHub release and a registry version, and the order matters more than any single step.
+
+1. Merge the release pull request. It bumps the version files, so the push to `main` is what starts the publish.
+2. Wait for the "Publish to npm" run on that merge to finish, and for the new version to answer on the registry for both `resuxjs` and `create-resuxjs`. Do not tag before this. A tag cut while the push-triggered run is still working makes that run's bootstrap path find a release already there, skip validation and publishing, and report success having published nothing.
+3. Tag `vX.Y.Z` on the release commit, and publish a GitHub release named after the tag whose body is that version's changelog section, taken from the merged `CHANGELOG.md` rather than retyped. The release event runs the same validation and publishes when the push path did not.
+4. Point the `next` dist-tag at the new version by dispatching "Publish to npm" from the Actions UI with `target: dist-tag-only` and `version: X.Y.Z`. `npm publish` sets `latest` itself; the workflow's own dist-tag job is skipped on the release-event path, and a push token cannot dispatch.
+5. Verify from the registry, not from a green run: install both packages at the new version in a clean directory, run `resux check`, run a build, and start the built server. A version on the registry that cannot install and build is a failed release.
+6. Check that the documentation site's version line moved. The publish workflow dispatches the docs Pages build only when `DOCS_REBUILD_TOKEN` is set; without it the job warns instead of failing, and the site catches up on its own daily rebuild.

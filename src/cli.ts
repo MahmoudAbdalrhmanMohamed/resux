@@ -1890,6 +1890,15 @@ async function assertFrameworkInstalled(appRoot: string): Promise<void> {
   );
 }
 
+/**
+ * Whether this process is a CI run. The conventional CI variable is set to something truthy by every provider that
+ * matters, and to "false" or "0" by a few tools that unset it by hand.
+ */
+function isCiEnvironment(env: NodeJS.ProcessEnv): boolean {
+  const value = (env.CI ?? "").trim().toLowerCase();
+  return value !== "" && value !== "0" && value !== "false";
+}
+
 async function checkProject(appRoot: string, outDir: string, options: ResuxCheckOptions = {}): Promise<ResuxCheckReport> {
   const errors: string[] = [];
   const warnings: string[] = [];
@@ -2090,6 +2099,36 @@ async function checkProject(appRoot: string, outDir: string, options: ResuxCheck
     } catch {
       // ignore
     }
+  }
+
+  // A build for a deployment needs the report signing secret, and the artifact needs the same value again when it
+  // starts. Saying it here means a stranger hears it before the build rather than from a red build and then a red start
+  // on an artifact that worked minutes earlier. The policy itself is not touched: the build still enforces it.
+  try {
+    const deployment = await resolveDeployment(appRoot, outDir, process.env);
+    // Not in CI: there the secret is a CI secret, the build fails with the guard's own message naming it, and a warning
+    // printed on every run is a warning nobody reads. The check's job is the person building by hand.
+    if (deployment.isProductionDeployment && !isCiEnvironment(process.env)) {
+      const secret = (process.env.RESUX_HALAL_REPORT_SIGNING_SECRET ?? "").trim();
+      if (!secret) {
+        warnings.push(
+          `This project deploys to ${deployment.target} (${deployment.reason}), so "resux build" needs `
+          + "RESUX_HALAL_REPORT_SIGNING_SECRET (at least 32 characters), and the built artifact needs the same value "
+          + "in its environment when it starts. Set it in .env or the environment for both, or the build fails and a "
+          + "build that did run is refused at start.",
+        );
+      } else if (secret.length < 32) {
+        warnings.push(
+          `RESUX_HALAL_REPORT_SIGNING_SECRET is ${secret.length} characters. A deployment build needs at least 32, and `
+          + "the built artifact needs the same value when it starts.",
+        );
+      }
+    }
+  } catch (error) {
+    warnings.push(
+      `Could not resolve this project's deploy target to check the Halal report signing secret: `
+      + `${error instanceof Error ? error.message : String(error)}`,
+    );
   }
 
   return {

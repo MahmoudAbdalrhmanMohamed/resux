@@ -661,7 +661,7 @@ async function runResuxCliCommand(args: string[]): Promise<void> {
         `Built ${result.routes.length} route(s) into ${path.relative(process.cwd(), outDir)}`,
       );
       await ensureNitroBuildFiles(appRoot, { updatePrerender: true });
-      await runNitroBuild(appRoot, outDir, buildOptions);
+      await runNitroBuild(appRoot, outDir, buildOptions, result.contributions);
       // The policy the build enforced, beside the Nitro output too: Nitro's own copy of the config is bundled from the
       // project's module and does not carry what the build folded in from resux.halal.config.ts.
       mirrorFoldedPolicyIntoBuiltOutput(appRoot, outDir);
@@ -2729,7 +2729,7 @@ async function collectModuleHandlers(appRoot: string, buildOptions: BuildOptions
  */
 interface NitroInstance {
   close(): Promise<void>;
-  options?: { handlers?: Array<{ route?: string }> };
+  options?: { handlers?: Array<{ route?: string }>; plugins?: unknown[]; prerender?: { routes?: unknown[] } };
 }
 
 interface NitroProgrammaticApi {
@@ -2859,16 +2859,19 @@ function assertSupportedNitro(resolved: ResolvedNitro): void {
 }
 
 /**
- * Builds Nitro in this process with the module handlers in the config, the way the Nitro CLI's own `build` command does
- * it (prepare, public assets, prerender, build, close), so the only difference from the CLI path is the inline config.
- * Used only when a module contributes a handler; a build with none keeps the CLI spawn it has always had.
+ * Builds Nitro in this process with the config the build assembled, the way the Nitro CLI's own `build` command does it
+ * (prepare, public assets, prerender, build, close), so the only difference from the CLI path is the inline config.
+ * Used when a module contributed something Nitro has to receive - a handler, a server plugin, a prerender route, a
+ * config extension - or when a `nitro:config` hook changed the config. A build with none of those keeps the CLI spawn
+ * it has always had, so the common path still runs Nitro in its own process.
  */
-async function buildNitroWithModuleHandlers(
+async function buildNitroInProcess(
   appRoot: string,
-  handlers: NitroHandlerContribution[],
+  config: Record<string, unknown>,
   env: NodeJS.ProcessEnv,
   nitroEntry: string,
 ): Promise<void> {
+  const handlers = Array.isArray(config.handlers) ? config.handlers as NitroHandlerContribution[] : [];
   // Imported by path, from the resolution runNitroBuild already made, so this build and the CLI spawn cannot pick
   // different installs of the same package.
   const nitro = (await import(pathToFileURL(nitroEntry).href)) as NitroProgrammaticApi;
@@ -2886,7 +2889,7 @@ async function buildNitroWithModuleHandlers(
     instance = await nitro.createNitro({
       rootDir: appRoot,
       dev: false,
-      handlers,
+      ...config,
     });
     // A config an earlier build wrote into still carries its own resux:module-handlers block, and the merged list would
     // then register every module route twice. Ours wins, once, and the leftover block is named rather than edited: the
@@ -2895,6 +2898,26 @@ async function buildNitroWithModuleHandlers(
     if (Array.isArray(merged)) {
       const ours = new Set(handlers.map((entry) => entry.route));
       instance.options!.handlers = [...handlers, ...merged.filter((entry) => !ours.has(entry.route ?? ""))];
+    }
+    // The same rule for the two lists a module can add to: the app's own nitro.config.ts is the project's, and its
+    // prerender routes and plugins stay. Ours are appended once, by value, so a route or plugin the module and the
+    // project both name is registered a single time.
+    const mergedPrerender = (instance.options as { prerender?: { routes?: unknown[] } } | undefined)?.prerender?.routes;
+    const ourPrerenderRoutes = ((config.prerender as { routes?: string[] } | undefined)?.routes ?? []);
+    if (ourPrerenderRoutes.length > 0 && Array.isArray(mergedPrerender)) {
+      const ours = new Set<string>(ourPrerenderRoutes);
+      const options = instance.options as { prerender?: { routes?: unknown[] } };
+      options.prerender = {
+        ...options.prerender,
+        routes: [...ourPrerenderRoutes, ...mergedPrerender.filter((route) => !ours.has(String(route)))],
+      };
+    }
+    const mergedPlugins = (instance.options as { plugins?: unknown[] } | undefined)?.plugins;
+    const ourPlugins = ((config.plugins as string[] | undefined) ?? []);
+    if (ourPlugins.length > 0 && Array.isArray(mergedPlugins)) {
+      const ours = new Set<string>(ourPlugins);
+      const options = instance.options as { plugins?: unknown[] };
+      options.plugins = [...ourPlugins, ...mergedPlugins.filter((plugin) => !ours.has(String(plugin)))];
     }
     const configFile = path.join(appRoot, "nitro.config.ts");
     const configSource = await readFile(configFile, "utf8").catch(() => "");
@@ -3015,6 +3038,7 @@ async function runNitroBuild(
   appRoot: string,
   outDir: string,
   buildOptions: BuildOptions,
+  contributions?: ResuxModuleContributions,
 ): Promise<void> {
   await buildOptions.hooks?.callHook("nitro:init", { appRoot });
   const moduleHandlers = await collectModuleHandlers(appRoot, buildOptions);
@@ -3033,12 +3057,39 @@ async function runNitroBuild(
   );
   const nitroEnv: NodeJS.ProcessEnv = { ...process.env };
   const deployment = await resolveDeployment(appRoot, outDir, nitroEnv);
-  await buildOptions.hooks?.callHook("nitro:config", {
-    config: {
-      target: deployment.target,
-      nitroPreset: deployment.nitroPreset,
-    },
-  });
+  // The config this build hands Nitro. What a module contributed through the kit lands here - its server plugins, its
+  // prerender routes, its config extensions - and so does whatever a `nitro:config` hook changes. The hook used to be
+  // handed a fresh literal whose mutations went nowhere, and the three contribution lists used to be collected and
+  // never read: a module author following the kit docs got no error and no effect.
+  const deploymentConfig: Record<string, unknown> = {
+    target: deployment.target,
+    nitroPreset: deployment.nitroPreset,
+  };
+  const nitroConfig: Record<string, unknown> = { ...deploymentConfig };
+  if (moduleHandlers.length > 0) {
+    nitroConfig.handlers = moduleHandlers;
+  }
+  const moduleServerPlugins = contributions?.serverPlugins ?? [];
+  if (moduleServerPlugins.length > 0) {
+    nitroConfig.plugins = [...moduleServerPlugins];
+  }
+  const modulePrerenderRoutes = (contributions?.prerenderRoutes ?? []).map((entry) => entry.route);
+  if (modulePrerenderRoutes.length > 0) {
+    nitroConfig.prerender = { routes: modulePrerenderRoutes };
+  }
+  await buildOptions.hooks?.callHook("nitro:config", { config: nitroConfig });
+  for (const extend of contributions?.nitroConfigExtenders ?? []) {
+    await extend(nitroConfig);
+  }
+  // Anything Nitro has to receive, or anything a hook or an extender changed, can only be delivered in this process:
+  // the Nitro CLI reads the project's own nitro.config.ts and takes no config argument, so a spawned build cannot be
+  // handed one without editing a file the project owns.
+  const configChanged = JSON.stringify(nitroConfig) !== JSON.stringify(deploymentConfig);
+  const needsInProcess = moduleHandlers.length > 0
+    || moduleServerPlugins.length > 0
+    || modulePrerenderRoutes.length > 0
+    || (contributions?.nitroConfigExtenders.length ?? 0) > 0
+    || configChanged;
   if (deployment.nitroPreset && !nitroEnv.NITRO_PRESET) {
     nitroEnv.NITRO_PRESET = deployment.nitroPreset;
     console.log(
@@ -3052,12 +3103,12 @@ async function runNitroBuild(
     preset: deployment.nitroPreset ?? undefined,
   });
 
-  if (moduleHandlers.length > 0) {
-    // A module contributed a route, so the config Nitro reads has to carry it. It is handed over inline instead of
-    // written into the app's nitro.config.ts, and the build runs in this process exactly as the CLI's own build command
-    // would: prepare, public assets, prerender, build, close.
+  if (needsInProcess) {
+    // The build assembled a config Nitro has to receive, so it is handed over inline instead of written into the app's
+    // nitro.config.ts, and the build runs in this process exactly as the CLI's own build command would: prepare, public
+    // assets, prerender, build, close.
     try {
-      await buildNitroWithModuleHandlers(appRoot, moduleHandlers, nitroEnv, resolvedNitro.entry);
+      await buildNitroInProcess(appRoot, nitroConfig, nitroEnv, resolvedNitro.entry);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       // Not a ResuxCliError: what failed inside Nitro is arbitrary, and the stack is the only evidence for it.

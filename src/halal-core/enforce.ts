@@ -488,6 +488,12 @@ interface ReportRejectionState {
   requirementRecorded: boolean;
   reportPresent: boolean;
   neverScannedMarker: boolean;
+  /**
+   * The command whose own rule requires the authenticated report, when the requirement is not the environment's. A
+   * deploy always requires one; saying "because RESUX_HALAL_REPORT_SIGNING_SECRET or
+   * RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED is set" sent a person looking for a variable nobody had set.
+   */
+  requiredBy?: "deploy";
 }
 
 function describeReportRejection(
@@ -509,16 +515,26 @@ function describeReportRejection(
   if (state.requireAuthenticated && !state.authenticatedSignature) {
     const why = state.requirementRecorded
       ? "because the report itself records that its build required an authenticated report (policy.halalAI.requireAuthenticated or RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED at build time)"
-      : "because RESUX_HALAL_REPORT_SIGNING_SECRET or RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED is set";
-    return `${detail} The report is not authenticated: it carries a plain sha256 checksum, and this process requires an authenticated HMAC signature ${why}. Rebuild with RESUX_HALAL_REPORT_SIGNING_SECRET set for the build, then set the same value for start.`;
+      : state.requiredBy === "deploy"
+        ? "because `resux deploy` requires an authenticated report"
+        : "because RESUX_HALAL_REPORT_SIGNING_SECRET or RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED is set";
+    const remedy = state.requiredBy === "deploy"
+      ? "Rebuild with RESUX_HALAL_REPORT_SIGNING_SECRET set for the build, then run `resux deploy` with the same value in the environment."
+      : "Rebuild with RESUX_HALAL_REPORT_SIGNING_SECRET set for the build, then set the same value for start.";
+    return `${detail} The report is not authenticated: it carries a plain sha256 checksum, and this process requires an authenticated HMAC signature ${why}. ${remedy}`;
   }
 
   if (state.authenticatedSignature && !state.hasSecret) {
     if (state.requireAuthenticated) {
       const why = state.requirementRecorded
         ? "while the report records that its build required an authenticated report"
-        : "while this process requires an authenticated report";
-      return `${detail} The report is signed with an HMAC, and only RESUX_HALAL_REPORT_SIGNING_SECRET can check it, ${why}, and this process does not have that secret. Set the same secret the build used for start.`;
+        : state.requiredBy === "deploy"
+          ? "while `resux deploy` requires an authenticated report"
+          : "while this process requires an authenticated report";
+      const remedy = state.requiredBy === "deploy"
+        ? "Set the same secret the build used in the environment that runs `resux deploy`."
+        : "Set the same secret the build used for start.";
+      return `${detail} The report is signed with an HMAC, and only RESUX_HALAL_REPORT_SIGNING_SECRET can check it, ${why}, and this process does not have that secret. ${remedy}`;
     }
     return `${detail} The report is signed with an HMAC, which only RESUX_HALAL_REPORT_SIGNING_SECRET can check, and this process does not have it. Set the same secret the build used for start, or set ${UNVERIFIABLE_REPORT_FLAG}=true to serve this artifact anyway, knowing that nothing in this process can check it.`;
   }
@@ -727,7 +743,7 @@ export function enforceDeploymentGuard(outDir: string): void {
   const check = checkOnDiskReportSignature(outDir, { requireAuthenticated: true });
   if (!check.valid) {
     console.error(
-      `\x1b[31m[resux-halal-core] Deployment rejected: ${describeReportRejection(check.reason, { hasSecret: Boolean(process.env.RESUX_HALAL_REPORT_SIGNING_SECRET), authenticatedSignature: onDiskReportSignatureIsAuthenticated(outDir), requireAuthenticated: true, requirementRecorded: readOnDiskReport(outDir)?.requireAuthenticated === true, reportPresent: onDiskReportIsPresent(outDir), neverScannedMarker: false })}\x1b[0m`,
+      `\x1b[31m[resux-halal-core] Deployment rejected: ${describeReportRejection(check.reason, { hasSecret: Boolean(process.env.RESUX_HALAL_REPORT_SIGNING_SECRET), authenticatedSignature: onDiskReportSignatureIsAuthenticated(outDir), requireAuthenticated: true, requirementRecorded: readOnDiskReport(outDir)?.requireAuthenticated === true, reportPresent: onDiskReportIsPresent(outDir), neverScannedMarker: false, requiredBy: "deploy" })}\x1b[0m`,
     );
     process.exit(1);
   }

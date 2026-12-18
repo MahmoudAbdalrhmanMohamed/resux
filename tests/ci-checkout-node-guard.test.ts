@@ -46,7 +46,9 @@ describe("the checkout retry step and the node it assumes", () => {
     }
   }, 30_000);
 
-  it("says the runner image has no node, instead of failing as a clone error", async () => {
+  // The step is a shell script for the ubuntu and macOS runners; on Windows the runner's shell is not this one, and the
+  // static check above still covers the guard there. Only the way this test executes the script is POSIX.
+  it.skipIf(!POSIX)("says the runner image has no node, instead of failing as a clone error", async () => {
     const [script] = await retrySteps(WORKFLOWS[0]);
     const root = await mkdtemp(path.join(os.tmpdir(), "resux-node-guard-"));
     roots.push(root);

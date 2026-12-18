@@ -1,4 +1,5 @@
 import { h, type VNode } from "vue";
+import { maskUrlForDataUri, paintAttributes, resolveIconPaint } from "./paint.js";
 import type { IconData } from "./types.js";
 
 export function iconDataToSvgString(data: IconData): string {
@@ -8,9 +9,7 @@ export function iconDataToSvgString(data: IconData): string {
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}">${data.body}</svg>`;
   }
 
-  const paths = data.paths?.length
-    ? data.paths
-    : [{ d: data.path || "", opacity: data.opacity, fill: data.fill, stroke: data.stroke }];
+  const paths = data.paths?.length ? data.paths : [{ d: data.path || "", opacity: data.opacity }];
 
   const pathElements = paths
     .map((p) => {
@@ -25,7 +24,8 @@ export function iconDataToSvgString(data: IconData): string {
     })
     .join("");
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}">${pathElements}</svg>`;
+  const paint = paintAttributes(resolveIconPaint(data)).join(" ");
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" ${paint}>${pathElements}</svg>`;
 }
 
 export function svgToDataUri(svg: string): string {
@@ -43,8 +43,7 @@ export function svgToDataUri(svg: string): string {
 
 export function buildCssMaskStyle(data: IconData, size: string): Record<string, string> {
   const svg = iconDataToSvgString(data);
-  const dataUri = svgToDataUri(svg);
-  const maskValue = `url("${dataUri}") no-repeat 50% 50%`;
+  const maskValue = `${maskUrlForDataUri(svgToDataUri(svg))} no-repeat 50% 50%`;
 
   return {
     width: size,

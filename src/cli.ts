@@ -2897,6 +2897,10 @@ async function buildNitroInProcess(
   // Imported by path, from the resolution runNitroBuild already made, so this build and the CLI spawn cannot pick
   // different installs of the same package.
   const nitro = (await import(pathToFileURL(nitroEntry).href)) as NitroProgrammaticApi;
+  // The spawn runs the child with `cwd: appRoot`, so a plugin, a config file or a module's own code that resolves
+  // against process.cwd() sees the app root there. In this process the same has to be true, or the same app built the
+  // same way resolves relative paths differently depending on which path the build took. Restored in the finally.
+  const previousCwd = process.cwd();
   // The CLI path hands the preset to the child through its environment; in this process it has to be this process's.
   const previousPreset = process.env.NITRO_PRESET;
   const previousCompat = process.env.NITRO_COMPATIBILITY_DATE;
@@ -2908,6 +2912,7 @@ async function buildNitroInProcess(
   }
   let instance: NitroInstance | undefined;
   try {
+    process.chdir(appRoot);
     instance = await nitro.createNitro({
       rootDir: appRoot,
       dev: false,
@@ -2954,6 +2959,7 @@ async function buildNitroInProcess(
     await nitro.prerender(instance);
     await nitro.build(instance);
   } finally {
+    process.chdir(previousCwd);
     await instance?.close().catch(() => {});
     if (previousPreset === undefined) {
       delete process.env.NITRO_PRESET;
@@ -3106,6 +3112,9 @@ async function runNitroBuild(
   // Anything Nitro has to receive, or anything a hook or an extender changed, can only be delivered in this process:
   // the Nitro CLI reads the project's own nitro.config.ts and takes no config argument, so a spawned build cannot be
   // handed one without editing a file the project owns.
+  // Two limits worth knowing rather than fixing: a config value that cannot be serialised (a cycle) throws here, before
+  // Nitro runs, and a hook that sets a key to `undefined` reads as unchanged - harmless, since that value would not
+  // survive into a config Nitro reads either.
   const configChanged = JSON.stringify(nitroConfig) !== JSON.stringify(deploymentConfig);
   // `target` and `nitroPreset` are this build's own reading of the deployment, kept in the object so a `nitro:config`
   // hook still receives them the way it always has. They are not Nitro config keys, so they come back out before the

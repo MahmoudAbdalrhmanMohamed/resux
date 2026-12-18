@@ -162,6 +162,10 @@ What it can and cannot do:
 
 A model can be wrong, and it can be talked at by the text it reads. That is why it can only add a human review and never remove a check.
 
+## Deploying a scanned build
+
+`resux deploy` refuses a build whose Halal report is not authenticated, and that is on purpose: `start` and `preview` are local servers, where a warning is read by the person who ran the build, while `deploy` writes the files a production deployment uses, where a warning is clicked past. A build made without `RESUX_HALAL_REPORT_SIGNING_SECRET` writes a plain checksum that anyone who edits the report can recompute, so it cannot prove the deployment serves the build that was scanned. To deploy, build with the secret set and run `resux deploy` with the same value in the environment; the rejection names that remedy and the rule that asked for it.
+
 ## What the build scanner reads
 
 The build scanner reads project text files, including `public/` and `assets/`. It skips `node_modules`, `.git`, `.github`, `.output`, `.nitro`, `.resux`, `dist` and `build`, anything in `.gitignore`, and `package-lock.json`.

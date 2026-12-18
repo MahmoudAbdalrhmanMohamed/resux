@@ -22,16 +22,23 @@ interface Options {
   serverFile: string;
   /** The modules the map records as the bundle's inputs, by path relative to the app root. */
   inputs?: Record<string, string>;
+  /** Project sources written into the app root but not listed as inputs: what the project itself wrote. */
+  appFiles?: Record<string, string>;
   /** Leave the map out entirely, as a build that did not write one. */
   withoutMap?: boolean;
 }
 
-async function build({ serverFile, inputs = {}, withoutMap = false }: Options): Promise<string> {
+async function build({ serverFile, inputs = {}, appFiles = {}, withoutMap = false }: Options): Promise<string> {
   const root = await mkdtemp(path.join(os.tmpdir(), "resux-mangled-names-"));
   roots.push(root);
   const target = path.join(root, ".output/server/index.mjs");
   await mkdir(path.dirname(target), { recursive: true });
   await writeFile(target, serverFile);
+  for (const [relativePath, text] of Object.entries(appFiles)) {
+    const file = path.join(root, relativePath);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, text);
+  }
   if (!withoutMap) {
     for (const [relativePath, text] of Object.entries(inputs)) {
       const file = path.join(root, relativePath);
@@ -81,28 +88,49 @@ describe("built-output scan and names the minifier invented", () => {
     expect(status(root)).toBe("review_required");
   });
 
-  it("falls back to today's verdict when the build wrote no map", async () => {
-    const root = await build({ serverFile: `const ${MANGLED} = 1;\n`, withoutMap: true });
+  // The map is a second opinion, not the record: the project's own sources are. A build that wrote no map no longer
+  // falls back to scanning every name - the tree says what the project wrote, and a name it does not carry is blanked.
+  it("decides on the project's own sources when the build wrote no map", async () => {
+    const root = await build({
+      serverFile: `const ${MANGLED} = 1;\n`,
+      appFiles: { "pages/index.vue": `<template><div>hello</div></template>\n` },
+      withoutMap: true,
+    });
+    expect(status(root)).toBe("allowed");
+  });
+
+  it("still flags the term when the build wrote no map and the project wrote the name", async () => {
+    const root = await build({
+      serverFile: `const ${TERM}Count = 1;\n`,
+      appFiles: { "pages/index.vue": `<script setup>const ${TERM}Count = 1;</script>\n` },
+      withoutMap: true,
+    });
     expect(status(root)).toBe("review_required");
   });
 
-  it("falls back when a source the map lists does not resolve", async () => {
-    const root = await build({ serverFile: `const ${MANGLED} = 1;\n`, inputs: { "src/app.ts": CLEAN_INPUT } });
+  // A map that names a source the build no longer has settles nothing, so that leg is silent - and the tree still
+  // carries the name the project wrote, which is what keeps the hit.
+  it("still flags the term when a source the map lists does not resolve but the project wrote the name", async () => {
+    const root = await build({
+      serverFile: `const ${TERM}Count = 1;\n`,
+      inputs: { "src/app.ts": CLEAN_INPUT },
+      appFiles: { "pages/index.vue": `<script setup>const ${TERM}Count = 1;</script>\n` },
+    });
     await rm(path.join(root, "src/app.ts"));
     expect(status(root)).toBe("review_required");
   });
 
   it("blanks only the names the inputs never carry, and keeps every offset in place", () => {
     const text = `const ${MANGLED} = cacheControls;\n`;
-    const out = withoutMangledIdentifiers(text, new Set(["cacheControls"]));
+    const out = withoutMangledIdentifiers(text, null, new Set(["cacheControls"]));
     expect(out).toHaveLength(text.length);
     expect(out).not.toContain(MANGLED);
     expect(out).toContain("const _");
     expect(out).toContain("cacheControls");
   });
 
-  it("leaves the text alone when the inputs cannot be read", () => {
+  it("leaves the text alone when neither leg can be read", () => {
     const text = `const ${MANGLED} = 1;\n`;
-    expect(withoutMangledIdentifiers(text, null)).toBe(text);
+    expect(withoutMangledIdentifiers(text, null, null)).toBe(text);
   });
 });

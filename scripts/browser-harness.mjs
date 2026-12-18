@@ -52,9 +52,12 @@ export async function startBrowserApp(files, readyRoute, options = {}) {
     console.error("No Chrome or Chromium found. Set CHROME_BIN to the browser binary these checks should use.");
     process.exit(HARNESS_SETUP_EXIT_CODE);
   }
+  const packStarted = Date.now();
   const pack = run(npmExecutable, ["pack"], { cwd: repoRoot, stdio: "pipe" });
+  const packElapsedMs = Date.now() - packStarted;
   if (pack.status !== 0) {
-    process.stderr.write(`${pack.stderr ?? ""}${pack.stdout ?? ""}`);
+    const killed = killedSentence("npm pack", pack.signal, packElapsedMs);
+    process.stderr.write(`${killed ? `${killed}\n` : ""}${pack.stderr ?? ""}${pack.stdout ?? ""}`);
     process.exit(pack.status ?? 1);
   }
   const tarballName = (pack.stdout ?? "").split(/\r?\n/).map((line) => line.trim()).findLast(Boolean);
@@ -74,12 +77,14 @@ export async function startBrowserApp(files, readyRoute, options = {}) {
     if (!keepFiles) await rm(tempRoot, { recursive: true, force: true });
   };
   try {
+    const createStarted = Date.now();
     const create = run(process.execPath, [distCreate, projectName, "--template", template, "--yes", "--no-install"], {
       cwd: tempRoot,
       stdio: "pipe",
     });
+    const createElapsedMs = Date.now() - createStarted;
     if (create.status !== 0) {
-      throw new HarnessSetupError("scaffold", `${create.stdout ?? ""}${create.stderr ?? ""}`);
+      throw new HarnessSetupError("scaffold", setupFailureDetail("the scaffold", create, createElapsedMs));
     }
     for (const [relativePath, source] of Object.entries(files)) {
       const target = path.join(projectRoot, relativePath);
@@ -104,8 +109,22 @@ export async function startBrowserApp(files, readyRoute, options = {}) {
     const logs = [];
     server.stdout.on("data", (chunk) => logs.push(String(chunk)));
     server.stderr.on("data", (chunk) => logs.push(String(chunk)));
-    if (!(await waitForHttp(`http://127.0.0.1:${port}/${readyRoute}`, 60_000))) {
-      throw new HarnessSetupError("start", logs.join(""));
+    // A server that dies before it answers used to be waited on for the full sixty seconds and then reported as a
+    // start failure with whatever it printed - nothing, when it was killed. Track how it stopped and say so.
+    const serverStarted = Date.now();
+    let stopped = null;
+    server.on("exit", (code, signal) => {
+      stopped = { code, signal, elapsedMs: Date.now() - serverStarted };
+    });
+    if (!(await waitForHttp(`http://127.0.0.1:${port}/${readyRoute}`, 60_000, () => stopped))) {
+      const how = stopped === null
+        ? `the app server did not answer ${readyRoute} within 60s and was still running.`
+        : stopped.signal
+          ? `the app server was killed by ${stopped.signal} after ${(stopped.elapsedMs / 1000).toFixed(1)}s, before it `
+            + `answered ${readyRoute}: it did not fail on its own.`
+          : `the app server exited with code ${stopped.code} after ${(stopped.elapsedMs / 1000).toFixed(1)}s, before it `
+            + `answered ${readyRoute}.`;
+      throw new HarnessSetupError("start", `${how}\n${logs.join("")}`);
     }
     try {
       browser = await chromium.launch({ executablePath: chromePath, args: ["--no-sandbox"] });
@@ -142,9 +161,15 @@ function installFromTarball(projectRoot, tarballPath) {
   const modules = path.join(projectRoot, "node_modules");
   const target = path.join(modules, "resuxjs");
   mkdirSync(target, { recursive: true });
+  const unpackStarted = Date.now();
   const unpacked = run("tar", ["-xzf", tarballPath, "-C", target, "--strip-components=1"], { stdio: "pipe" });
+  const unpackElapsedMs = Date.now() - unpackStarted;
   if (unpacked.status !== 0) {
-    throw new HarnessSetupError("install", `unpacking ${path.basename(tarballPath)} failed\n${unpacked.stdout ?? ""}${unpacked.stderr ?? ""}`);
+    const label = `unpacking ${path.basename(tarballPath)}`;
+    throw new HarnessSetupError(
+      "install",
+      `${label} failed\n${setupFailureDetail(label, unpacked, unpackElapsedMs)}`,
+    );
   }
   const repoModules = path.join(repoRoot, "node_modules");
   for (const name of readdirSync(repoModules)) {
@@ -195,13 +220,40 @@ function run(command, args, options) {
   });
 }
 
+/**
+ * The sentence a child that never returned normally earns. spawnSync reports status null for a child killed by a
+ * signal, so `status !== 0` catches it as a setup failure and the captured output is the only detail - a log that ends
+ * mid-sentence, which is what a reader got on 18 Dec when the browser mutation fixture build was killed at mutation 6
+ * of 22: chunk sizes, then nothing. The harness knew the build died and said nothing about why.
+ *
+ * A genuine non-zero exit returns null here: its output is the report, and adding a sentence to it would change what a
+ * real failure looks like.
+ */
+export function killedSentence(label, signal, elapsedMs) {
+  if (!signal) return null;
+  const seconds = (elapsedMs / 1000).toFixed(1);
+  return `${label} was killed by ${signal} after ${seconds}s. It did not fail on its own: something outside it stopped `
+    + "it, and the runner's memory or time limit is the usual cause.";
+}
+
+/**
+ * What a failed setup step reports. The output is always there, in full; a killed child gets the sentence above it.
+ */
+export function setupFailureDetail(label, result, elapsedMs) {
+  const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+  const killed = killedSentence(label, result.signal, elapsedMs);
+  return killed ? `${killed}\n${output}` : output;
+}
+
 function runOrFail(label, command, args, cwd) {
   // Captured rather than inherited: the reason a nested install died is in the child's stderr, and a caller that only
   // gets an exit code reports a mutation that never ran as a mutation that did not go red.
+  const started = Date.now();
   const result = run(command, args, { cwd, stdio: "pipe" });
+  const elapsedMs = Date.now() - started;
   const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
   if (result.status !== 0) {
-    throw new HarnessSetupError(label, output);
+    throw new HarnessSetupError(label, setupFailureDetail(label, result, elapsedMs));
   }
   if (output.trim()) process.stdout.write(output);
 }
@@ -219,9 +271,12 @@ async function getAvailablePort() {
   return port;
 }
 
-async function waitForHttp(url, timeoutMs) {
+async function waitForHttp(url, timeoutMs, stopped = () => null) {
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
+    // Nothing will answer on that port once the child behind it is gone, so a dead server is answered at once rather
+    // than after the timeout.
+    if (stopped()) return false;
     try {
       const response = await fetch(url);
       if (response.status >= 200 && response.status < 500) return true;

@@ -372,7 +372,116 @@ export function createResuxNodeHandler(options: ResuxNodeHandlerOptions = {}) {
   };
 }
 
+/**
+ * A failure the CLI can explain to the person who caused it: a flag it does not have, a value it cannot use, a project
+ * that is not a Resux project, a dependency that is not installed. These print as a sentence (and, when there is one, a
+ * hint that names the fix) instead of a Node stack trace through a resolver, which tells a stranger nothing about what
+ * to do next. Anything else keeps its stack: a stack is the only evidence for a failure the CLI did not plan for.
+ */
+export class ResuxCliError extends Error {
+  readonly hint?: string;
+
+  constructor(message: string, options: { hint?: string; cause?: unknown } = {}) {
+    super(message, options.cause === undefined ? undefined : { cause: options.cause });
+    this.name = "ResuxCliError";
+    this.hint = options.hint;
+  }
+}
+
+// Set by --debug: a failure the CLI already explained keeps its stack trace under it, for the person who wants to know
+// where in the CLI the sentence came from.
+let cliDebugEnabled = false;
+
+/**
+ * The module a resolution failure could not find, or null when the failure is not one. Node reports both the CJS and
+ * the ESM form with the specifier in the message, so the message is the only place the name is available.
+ */
+function missingModuleSpecifier(error: unknown): string | null {
+  if (!(error instanceof Error)) {
+    return null;
+  }
+  const code = (error as NodeJS.ErrnoException).code;
+  if (code !== "MODULE_NOT_FOUND" && code !== "ERR_MODULE_NOT_FOUND") {
+    return null;
+  }
+  const match = /Cannot find (?:package|module) '([^']+)'/.exec(error.message);
+  return match ? match[1] : null;
+}
+
+/**
+ * The package a bare specifier names, or null when the specifier is not one. A relative path, an absolute path, a file
+ * URL and a node: builtin are all resolution failures too, and none of them is a package a reader can install: telling
+ * someone `Cannot find the "" package` for "/tmp/x.mjs" is worse than the stack it replaced.
+ */
+function packageNameFromSpecifier(specifier: string): string | null {
+  if (specifier === "" || specifier.startsWith(".") || specifier.startsWith("/") || specifier.startsWith("node:")) {
+    return null;
+  }
+  if (specifier.includes("://")) {
+    return null;
+  }
+  return specifier.startsWith("@")
+    ? specifier.split("/").slice(0, 2).join("/")
+    : (specifier.split("/")[0] ?? null);
+}
+
+/**
+ * What a failure prints, line by line. Exported so the three cases can be pinned by a test rather than by reading:
+ * a condition the CLI explains, a package that is not installed, and a failure the CLI did not plan for, which keeps
+ * its stack because the stack is the only evidence there is.
+ */
+export function describeCliError(error: unknown): string[] {
+  if (error instanceof ResuxCliError) {
+    const lines = [`\x1b[31m${error.message}\x1b[0m`];
+    if (error.hint) {
+      lines.push(error.hint);
+    }
+    if (cliDebugEnabled && error.stack) {
+      lines.push(error.stack);
+    }
+    return lines;
+  }
+  const specifier = missingModuleSpecifier(error);
+  const packageName = specifier === null ? null : packageNameFromSpecifier(specifier);
+  if (packageName) {
+    const lines = [
+      `\x1b[31mCannot find the "${packageName}" package from this project. Run "npm install" where the project's `
+      + `package.json is, or install it with "npm install ${packageName}", and run the command again.\x1b[0m`,
+    ];
+    if (cliDebugEnabled && error instanceof Error && error.stack) {
+      lines.push(error.stack);
+    }
+    return lines;
+  }
+  return [String(error instanceof Error ? (error.stack ?? error.message) : error)];
+}
+
+function reportCliError(error: unknown): void {
+  process.exitCode = 1;
+  for (const line of describeCliError(error)) {
+    console.error(line);
+  }
+}
+
 export async function runResuxCli(args: string[]): Promise<void> {
+  // Per invocation, not per process: the flag is set while parsing this call's arguments and must not survive into the
+  // next one, which is what a module-level flag does when a test or a long-lived caller runs the CLI twice.
+  cliDebugEnabled = false;
+  // Every command runs inside one catch, so a condition the CLI can explain reads as a sentence wherever it is raised:
+  // an option read before the command body starts used to escape the body's own catch and print a stack trace. A
+  // failure the CLI cannot explain is rethrown untouched, because unwinding it is the only evidence there is.
+  try {
+    await runResuxCliCommand(args);
+  } catch (error) {
+    if (error instanceof ResuxCliError || missingModuleSpecifier(error) !== null) {
+      reportCliError(error);
+      return;
+    }
+    throw error;
+  }
+}
+
+async function runResuxCliCommand(args: string[]): Promise<void> {
   // `resux halal --help` used to land in the generic help, which names no halal command at all: the one place a
   // developer looks for the subcommands was the one place they were missing.
   if (args[0] === "halal" && args.slice(1).some((arg) => arg === "--help" || arg === "-h")) {
@@ -648,7 +757,10 @@ export async function runResuxCli(args: string[]): Promise<void> {
       await ensureEnvDtsTypeReferences(appRoot, outDir);
       const report = await checkProject(appRoot, outDir, { fix: false, debug: cliOptions.debug });
       if (!report.ok) {
-        throw new Error(`resux prepare failed validation. Run "resux check --fix" and retry.`);
+        throw new ResuxCliError(
+          "resux prepare failed validation.",
+          { hint: "Run \"resux check --fix\" and retry." },
+        );
       }
       console.log(`Prepared Resux project at ${path.relative(process.cwd(), appRoot) || "."}.`);
     } else if (command === "dev") {
@@ -710,10 +822,7 @@ export async function runResuxCli(args: string[]): Promise<void> {
       process.exitCode = 1;
     }
   } catch (error) {
-    console.error(
-      error instanceof Error ? (error.stack ?? error.message) : error,
-    );
-    process.exitCode = 1;
+    reportCliError(error);
   }
 }
 
@@ -757,14 +866,14 @@ async function resolveTailwindCliFile(appRoot: string): Promise<string> {
           : Object.values(packageJson.bin ?? {})[0];
 
     if (!binValue) {
-      throw new Error("tailwindcss package does not expose a CLI binary.");
+      throw new ResuxCliError("tailwindcss package does not expose a CLI binary.");
     }
 
     return path.resolve(path.dirname(packageJsonPath), binValue);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(
-      `Detected assets/css/tailwind.css but could not resolve tailwindcss CLI from this app. Install it in app dependencies. ${reason}`,
+    throw new ResuxCliError(
+      `Detected assets/css/tailwind.css but could not resolve the tailwindcss CLI from this app. Install it in the app's dependencies. ${reason}`,
     );
   }
 }
@@ -969,6 +1078,9 @@ function readCliOptions(args: string[], command?: string): CliOptions {
       https = true;
     } else if (arg === "--debug") {
       debug = true;
+      // Set here rather than after the loop: an unknown option a few arguments later is exactly the failure someone
+      // passes --debug to see the stack of, and it throws before the loop ends.
+      cliDebugEnabled = true;
     } else if (arg === "--trace-resume") {
       traceResume = true;
     } else if (arg === "--trace-routes") {
@@ -976,7 +1088,7 @@ function readCliOptions(args: string[], command?: string): CliOptions {
     } else if (arg === "--trace-build") {
       traceBuild = true;
     } else if (arg.startsWith("-")) {
-      throw new Error(`Unknown option "${arg}". Run resux --help for usage.`);
+      throw new ResuxCliError(`Unknown option "${arg}". Run resux --help for usage.`);
     } else if (!arg.startsWith("-")) {
       if (command === "inspect" && inspectTargets.has(arg)) {
         inspectTarget = arg;
@@ -989,6 +1101,8 @@ function readCliOptions(args: string[], command?: string): CliOptions {
       }
     }
   }
+
+  cliDebugEnabled = debug === true;
 
   return {
     appRoot,
@@ -1015,7 +1129,7 @@ function readRequiredOptionValue(
   option: string,
 ): string {
   if (!value || value.startsWith("-")) {
-    throw new Error(`${option} needs a value.`);
+    throw new ResuxCliError(`${option} needs a value.`);
   }
   return value;
 }
@@ -1049,7 +1163,7 @@ function readDeployPreset(value: string): DeployPreset {
   if (value === "node" || value === "docker" || value === "nitro") {
     return value;
   }
-  throw new Error(
+  throw new ResuxCliError(
     `Unknown deploy preset "${value}". Expected "node", "docker", or "nitro".`,
   );
 }
@@ -2477,7 +2591,7 @@ function nitroFromPackageJson(packageJsonPath: string): ResolvedNitro {
       ? String((dot as Record<string, unknown>).import)
       : null;
   if (!importPath) {
-    throw new Error(`${packageJsonPath} exports no ESM entry for ".", so this build cannot load Nitro from it.`);
+    throw new ResuxCliError(`${packageJsonPath} exports no ESM entry for ".", so this build cannot load Nitro from it.`);
   }
   return {
     entry: path.resolve(path.dirname(packageJsonPath), importPath),
@@ -2554,7 +2668,7 @@ function assertSupportedNitro(resolved: ResolvedNitro): void {
   if (major(resolved.version) === major(frameworkVersion)) {
     return;
   }
-  throw new Error(
+  throw new ResuxCliError(
     `This build resolved Nitro ${resolved.version} from ${resolved.packageJson}, but the framework runs Nitro `
     + `${frameworkVersion}. A hoisted or plugin-provided Nitro must not replace the app's: remove the duplicate install, `
     + `or install Nitro ${major(frameworkVersion)}.x at the app root.`,
@@ -2759,6 +2873,7 @@ async function runNitroBuild(
       await buildNitroWithModuleHandlers(appRoot, moduleHandlers, nitroEnv, resolvedNitro.entry);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
+      // Not a ResuxCliError: what failed inside Nitro is arbitrary, and the stack is the only evidence for it.
       throw new Error(`Nitro build failed: ${detail}`, { cause: error });
     }
   } else {
@@ -2805,7 +2920,7 @@ async function runNitroBuild(
 async function assertDirectory(directory: string): Promise<void> {
   const stats = await stat(directory);
   if (!stats.isDirectory()) {
-    throw new Error(`${directory} is not a directory.`);
+    throw new ResuxCliError(`${directory} is not a directory.`);
   }
 }
 
@@ -2828,7 +2943,7 @@ async function writeDeploymentFile(
   const present = await exists(file);
 
   if (!force && present) {
-    throw new Error(
+    throw new ResuxCliError(
       `${relativePath} already exists. Re-run with --force to overwrite it.`,
     );
   }
@@ -3689,7 +3804,7 @@ async function listenOnAvailablePort(
     }
   }
 
-  throw new Error(
+  throw new ResuxCliError(
     `No available port found from ${requestedPort} to ${requestedPort + maxAttempts - 1}.`,
   );
 }
@@ -3976,7 +4091,7 @@ function readPort(value: string | undefined, fallback: number): number {
 
   const parsed = Number(value);
   if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
-    throw new Error(
+    throw new ResuxCliError(
       `PORT must be an integer from 1 to 65535. Received "${value}".`,
     );
   }

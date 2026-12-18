@@ -1175,7 +1175,7 @@ async function resolveConfiguredBuildDir(appRoot: string): Promise<string> {
   return ".resux";
 }
 
-function readDeployPreset(value: string): DeployPreset {
+export function readDeployPreset(value: string): DeployPreset {
   if (value === "node" || value === "docker" || value === "nitro") {
     return value;
   }

@@ -16,6 +16,8 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+- CLI: removed the inert `--trace-resume` and `--trace-routes` switches. Invocations now fail instead of silently accepting them. Use `resux inspect bundles` and `resux inspect routes`, respectively.
+
 ## [1.14.0] - 2026-12-18
 
 ### Changed

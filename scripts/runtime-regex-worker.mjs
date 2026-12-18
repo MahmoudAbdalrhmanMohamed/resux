@@ -94,7 +94,7 @@ for (const shape of shapesFor(body)) {
   // still arrives with the evidence that the pattern was cheap at ten times less input.
   parentPort.postMessage({ type: "small", label: shape.label, small: smallCost });
   if (smallCost > ceilingMs) {
-    const row = { label: shape.label, small: smallCost, large: null, ratio: null, verdict: "pass", tooSlow: true, reason: `${Math.round(smallCost)} ms at ${small} characters, so the ten-times input is not attempted at this size` };
+    const row = { label: shape.label, small: smallCost, large: null, ratio: null, verdict: "incomplete", tooSlow: true, reason: `${Math.round(smallCost)} ms at ${small} characters, so the ten-times input is not attempted at this size` };
     rows.push(row);
     parentPort.postMessage({ type: "row", row });
     continue;

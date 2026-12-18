@@ -400,6 +400,30 @@ function looksGeneratedName(token: string): boolean {
 }
 
 /**
+ * True when the matched span sits strictly inside a longer run of identifier characters in the raw text: both
+ * neighbours are letters, digits, `_` or `$`, and the run is longer than the match. A minifier names its variables
+ * like this - `ebpmyqczednjgzrybflfctwqxxxxqtozs = defineNitroPlugin` - and undoing leetspeak over such a name can
+ * spell a keyword nobody wrote, which is the same chance match as a hash that happens to contain the letters. What
+ * separates it from real content is the shape, not the length: a person disguising a word writes it as a word, with a
+ * space, a punctuation mark or a case boundary beside it, so a match at a token boundary is written text and stays a
+ * finding. A match with identifier characters on both sides has no such boundary and is part of a machine-chosen name.
+ */
+function insideLongerIdentifier(raw: string, offset: number, length: number): boolean {
+  if (length <= 0 || offset <= 0 || offset + length >= raw.length) {
+    return false;
+  }
+  const identifierChar = /[A-Za-z0-9_$]/;
+  if (!identifierChar.test(raw[offset - 1]!) || !identifierChar.test(raw[offset + length]!)) {
+    return false;
+  }
+  let start = offset;
+  while (start > 0 && identifierChar.test(raw[start - 1]!)) start -= 1;
+  let end = offset + length;
+  while (end < raw.length && identifierChar.test(raw[end]!)) end += 1;
+  return end - start > length;
+}
+
+/**
  * Describes one hit offset without printing the matched letters: either it sits inside a
  * longer generated name (a content hash, a build id), where the mask shows the name's shape
  * and its length, or it sits in written text. A hit inside a hash is the scan matching
@@ -446,12 +470,12 @@ function printableWindow(text: string): string {
  * look at, not to print the match again. Without this the report can only say "a normalized form of the text", which
  * is unactionable when the transform is what invented the sequence.
  */
-function describeNormalizedHit(appRoot: string, file: string, needles: string[]): string {
+function describeNormalizedHit(appRoot: string, file: string, needles: string[]): { text: string; generated: boolean } {
   let raw: string;
   try {
     raw = readFileSync(path.join(appRoot, file), "utf8");
   } catch {
-    return "could not be read again";
+    return { text: "could not be read again", generated: false };
   }
   for (const variant of scanNamedVariants(raw)) {
     if (variant.kind === "raw") {
@@ -468,10 +492,17 @@ function describeNormalizedHit(appRoot: string, file: string, needles: string[])
       const window = `${printableWindow(variant.text.slice(start, at))}${"*".repeat(needle.length)}${printableWindow(variant.text.slice(at + needle.length, end))}`;
       const prefix = start > 0 ? "…" : "";
       const suffix = end < variant.text.length ? "…" : "";
-      return `no offset in the raw text; the hit came from the "${variant.kind}" variant at offset ${at}: "${prefix}${window}${suffix}"`;
+      // The variant text maps back to the raw file one character at a time only when the transform kept the length;
+      // a transform that added or removed characters cannot be checked against the raw text, so it stays unlocated.
+      const generated = variant.text.length === raw.length && insideLongerIdentifier(raw, at, needle.length);
+      const where = generated ? "inside a generated identifier" : "not in written text";
+      return {
+        text: `no offset in the raw text; the hit came from the "${variant.kind}" variant at offset ${at}, ${where}: "${prefix}${window}${suffix}"`,
+        generated,
+      };
     }
   }
-  return "no offset in the raw file (the hit came from a normalized form of the text)";
+  return { text: "no offset in the raw file (the hit came from a normalized form of the text)", generated: false };
 }
 
 export function printBuiltOutputHitLocations(
@@ -507,8 +538,15 @@ export function printBuiltOutputHitLocations(
     }
     offsets.sort((a, b) => a - b);
     if (offsets.length === 0) {
-      lines.push(`- ${file}: ${describeNormalizedHit(appRoot, file, needles)}`);
-      result.unlocated += 1;
+      const normalized = describeNormalizedHit(appRoot, file, needles);
+      lines.push(`- ${file}: ${normalized.text}`);
+      // A hit that only exists inside a machine-chosen identifier is a chance match, counted like a hash hit. One
+      // that came from a normalized form of written text is not: it has no boundary to prove it is a name.
+      if (normalized.generated) {
+        result.located += 1;
+      } else {
+        result.unlocated += 1;
+      }
       continue;
     }
     const spans = offsets.map((offset) => {

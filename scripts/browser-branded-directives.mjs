@@ -1,7 +1,23 @@
 import assert from "node:assert/strict";
 
-// The branded spellings in guide/template-syntax.md must survive compilation, initial
-// server rendering, and the browser's first resumable update.
+// Every directive the public guide documents, proved in a real build instead of read out of the compiler.
+//
+// The rewrite is generic: src/compiler/directives.ts turns any `rx-` attribute prefix inside an opening tag into `v-`,
+// so grepping the compiler for a literal directive name proves nothing and has already sent one reader to the wrong
+// conclusion. This table is the answer to "is it handled?":
+//
+//   rx-if / rx-else-if / rx-else   one conditional chain, every branch reached
+//   rx-for                         the list patches its own items
+//   rx-show                        the same node hidden and shown again
+//   rx-text                        a text binding
+//   rx-html                        markup replaced rather than escaped
+//   rx-model                       a text input and a checkbox
+//   rx-bind:disabled               a boolean property
+//   rx-on:click                    the resumed handler that drives every update above
+//   rx-slot:header                 a scoped slot, in parity with v-slot and #
+//
+// Each row is checked twice: in the server response with JavaScript disabled, and again in the browser after resume.
+// A directive added to the guide without a row here is unchecked, and a row that fails names the directive.
 export const brandedDirectiveFixtures = {
   "components/BtDirectiveFrame.vue": `<script setup lang="ts">
 const props = defineProps<{ label: string }>()

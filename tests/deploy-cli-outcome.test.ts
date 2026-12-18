@@ -126,17 +126,31 @@ describe("resux deploy writes the files its preset names", () => {
     expect(guide).not.toBe("# Our deployment notes\n");
   }, 60_000);
 
-  it("leaves a file that is already correct untouched, so a read-only root can still deploy", async () => {
+  it("deploys again without --force and leaves the correct file untouched, so a read-only root can still deploy", async () => {
     const root = await deployableProject();
     await deploy(root, ["--preset", "node"]);
     const before = await stat(path.join(root, "DEPLOYMENT.md"));
 
-    // A second run with --force has nothing to write: the file on disk is exactly what the generator produces.
-    const result = await deploy(root, ["--preset", "node", "--force"]);
+    // Nothing differs, so nothing is written and no flag is needed: the second run is the one a read-only root makes.
+    const result = await deploy(root, ["--preset", "node"]);
     const after = await stat(path.join(root, "DEPLOYMENT.md"));
 
     expect(result.code).toBe(0);
+    expect(result.error).not.toContain("already exists");
     expect(after.mtimeMs).toBe(before.mtimeMs);
+  }, 60_000);
+
+  it("still refuses a file that differs, even by one line", async () => {
+    const root = await deployableProject();
+    await deploy(root, ["--preset", "node"]);
+    const guidePath = path.join(root, "DEPLOYMENT.md");
+    const generated = await readFile(guidePath, "utf8");
+    await writeFile(guidePath, `${generated}\nOur own note.\n`, "utf8");
+
+    const result = await deploy(root, ["--preset", "node"]);
+
+    expect(result.code).toBe(1);
+    expect(result.error).toContain("DEPLOYMENT.md already exists. Re-run with --force to overwrite it.");
   }, 60_000);
 });
 

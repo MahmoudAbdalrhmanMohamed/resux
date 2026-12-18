@@ -3107,6 +3107,12 @@ async function runNitroBuild(
   // the Nitro CLI reads the project's own nitro.config.ts and takes no config argument, so a spawned build cannot be
   // handed one without editing a file the project owns.
   const configChanged = JSON.stringify(nitroConfig) !== JSON.stringify(deploymentConfig);
+  // `target` and `nitroPreset` are this build's own reading of the deployment, kept in the object so a `nitro:config`
+  // hook still receives them the way it always has. They are not Nitro config keys, so they come back out before the
+  // config is handed to Nitro: the preset reaches it through NITRO_PRESET, which both paths already set.
+  const nitroInputConfig: Record<string, unknown> = { ...nitroConfig };
+  delete nitroInputConfig.target;
+  delete nitroInputConfig.nitroPreset;
   const needsInProcess = moduleHandlers.length > 0
     || moduleServerPlugins.length > 0
     || modulePrerenderRoutes.length > 0
@@ -3130,7 +3136,7 @@ async function runNitroBuild(
     // nitro.config.ts, and the build runs in this process exactly as the CLI's own build command would: prepare, public
     // assets, prerender, build, close.
     try {
-      await buildNitroInProcess(appRoot, nitroConfig, nitroEnv, resolvedNitro.entry);
+      await buildNitroInProcess(appRoot, nitroInputConfig, nitroEnv, resolvedNitro.entry);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       // Not a ResuxCliError: what failed inside Nitro is arbitrary, and the stack is the only evidence for it.

@@ -729,7 +729,8 @@ jobs:
     needs: publish
     if: needs.publish.result == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # The registry wait below can take five minutes and the dispatch lookup two, so the budget has to hold both.
+    timeout-minutes: 15
     concurrency:
       group: docs-rebuild
       cancel-in-progress: false
@@ -738,7 +739,7 @@ jobs:
 
     steps:
       - name: Checkout package.json
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           sparse-checkout: package.json
           sparse-checkout-cone-mode: false
@@ -763,12 +764,14 @@ jobs:
           export GH_TOKEN="${DOCS_REBUILD_TOKEN}"
 
           # A dispatch must never build an older number than the one just published, so the registry has to answer this
-          # version for both packages first. Bounded: twenty attempts six seconds apart is two minutes.
+          # version for both packages first. Bounded at five minutes, which covers the worst lag measured: on 1.14.0 the
+          # create-resuxjs document appeared 68 seconds after resuxjs's latest flipped, and the create tarball has taken
+          # up to 3 min 49 s, so a two-minute bound was one slow release away from skipping every time.
           read_latest() {
             curl -fsS --max-time 20 "https://registry.npmjs.org/$1/latest" | jq -r '.version // empty'
           }
           agreed=false
-          for attempt in $(seq 1 20); do
+          for attempt in $(seq 1 50); do
             if [ "$(read_latest resuxjs || true)" = "${VERSION}" ] && [ "$(read_latest create-resuxjs || true)" = "${VERSION}" ]; then
               agreed=true
               break
@@ -776,7 +779,7 @@ jobs:
             sleep 6
           done
           if [ "${agreed}" != "true" ]; then
-            skip "Not dispatched: the registry did not answer ${VERSION} for both resuxjs and create-resuxjs within two minutes, and a rebuild started now would name an older version. The docs repository's hourly version-freshness workflow rebuilds the site once the registry agrees with the page."
+            skip "Not dispatched: the registry did not answer ${VERSION} for both resuxjs and create-resuxjs within five minutes, and a rebuild started now would name an older version. The docs repository's hourly version-freshness workflow rebuilds the site once the registry agrees with the page."
           fi
 
           # Thirty seconds of slack so a run this dispatch creates counts as new even if the clocks disagree.

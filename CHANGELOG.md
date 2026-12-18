@@ -4,6 +4,16 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [1.14.0] - 2026-12-18
+
+### Changed
+
+- halal: a build can now stop for review on a name the bundler generated, and that is deliberate. The built-output pass no longer excuses a hit because it sits inside a name a minifier chose: a generated name and a name composed to slip a term past the scanner are the same artifact, and the terms involved are the short ones, so a rule that excused one excused the other. A bundle whose generated names, or whose leetspeak-normalised names, happen to spell a term now asks for a signed approval instead of passing. That is the price of not excusing a short needle, and it is the side of the trade this release takes. The same pass also stops looking silently: every occurrence in every variant and every matched file now decides the verdict, the offset it prints is the offset in the file, and when it prints only part of a long report it says how many hits it counted and did not print.
+
+- halal: content the scanner cannot inspect is now a review finding rather than a clean verdict, so a project that built green before may now need a signed approval. A long base64 run outside a `data:` URI is decoded when it reads as text and replaced with a placeholder when it does not; the placeholder used to end the story, so a file whose only content was such a run was reported clean although nothing had read its bytes. It is recorded like an undecodable `data:` URI already was: `review_required`, naming the file and the shape the bytes arrived in, and one signed `halal-review-approval.json` lets the build through. The status is `review_required` and not `blocked` because nothing was matched - the content simply was not read. A project that does not want the finding can keep the blob out of the scanned folders or remove it.
+
+- create: a scaffold pins `vue-tsc` to an exact version instead of a caret range (this shipped in 1.13.4). A scaffold created before that took whatever npm resolved, and in the minutes after a `vue-tsc` publish that was a version whose dependency was not on the registry yet: `npm install` failed with `ETARGET`, then `E404` on the tarball, and nothing in the message pointed at a dependency the user had not chosen.
+
 ## [1.13.4] - 2026-12-18
 
 ### Fixed
@@ -16,8 +26,6 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ### Changed
 
-- halal: the built-output hit report no longer stops looking silently. A raw hit used to end the scan of the normalised variants for that needle, so a word inside a name could excuse a disguised word elsewhere in the same file; the report judged five occurrences per needle and the first ten matched files, and whatever it did not judge it did not count. Every occurrence in every variant, and every matched file, now decides the verdict, with printing still capped and the cap stated in the log. A hit that only a normalisation produces - a leetspeak or letter-spaced form inside a run of identifier characters - is a review finding rather than something the scanner excuses: a minified name and a name composed to slip a term past the scanner are the same artifact, so a rule that excused one would excuse the other.
-- halal: content the scanner cannot inspect is now a review finding instead of a clean verdict, so a project that built green before may now need a signed approval. A long base64 run outside a `data:` URI is decoded when it reads as text and replaced with a placeholder when it does not; the placeholder used to end the story, and the file was reported clean although nothing had read its bytes. It is now recorded like an undecodable `data:` URI already was, as `review_required` naming the file and the shape the bytes arrived in. The status is `review_required` and not `blocked`, because nothing was matched - the content simply was not read - and one signed `halal-review-approval.json` lets the build through. A project that does not want the finding can keep the blob out of the scanned folders or remove it. This is a behaviour change rather than a fix: a project that passed before can fail now, which is the point - a verdict that calls uninspected content clean describes less than the project.
 
 - publish: the docs site prints the version npm serves, and it only learns a new version when its Pages workflow runs - on a docs push, on its daily rebuild, or on a manual dispatch - so three releases in a row shipped a site naming the version before them. A `rebuild-docs` job in the publish workflow now dispatches that Pages workflow in the docs repository after a publish that succeeded, and says so in a warning instead of failing the release when its `DOCS_REBUILD_TOKEN` secret is not set.
 

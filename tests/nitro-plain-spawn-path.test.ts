@@ -15,6 +15,10 @@ import { afterAll, describe, expect, it } from "vitest";
 // So this builds an app whose config contributes nothing and asserts on the process boundary rather than on a flag: the
 // resolved Nitro CLI records that it was spawned, with the argv and the working directory the build gave it, and the
 // createNitro probe records nothing at all. Replacing the spawn with the in-process route fails both halves.
+//
+// Two shapes, because "nothing to hand Nitro" has two: a config with no modules, and a config with a module that
+// registers and contributes nothing - no handler, no server plugin, no prerender route, no config extension, no
+// nitro:config hook. The second is the one a real app is likelier to hit, since most apps configure a module.
 
 const roots: string[] = [];
 afterAll(async () => {
@@ -58,15 +62,22 @@ const CLI_STUB = [
 
 const CONFIG_STUB = "export function defineNitroConfig(config) {\n  return config;\n}\n";
 
-async function createFixture(): Promise<{ root: string; createMarker: string; cliMarker: string }> {
+async function createFixture(moduleSource?: string): Promise<{ root: string; createMarker: string; cliMarker: string }> {
   const root = await mkdtemp(path.join(os.tmpdir(), "resux-plain-spawn-"));
   roots.push(root);
   await mkdir(path.join(root, "pages"), { recursive: true });
 
   await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "plain-spawn", private: true, type: "module" }));
   await writeFile(path.join(root, "pages", "index.vue"), "<template><main>home</main></template>");
-  // No modules at all: nothing for the build to hand Nitro, so nothing that could justify running it in this process.
-  await writeFile(path.join(root, "resux.config.ts"), "export default { modules: [] };\n");
+  // Either no modules at all, or one that registers and contributes nothing. Both leave the build with nothing to hand
+  // Nitro, so neither can justify running it in this process.
+  if (moduleSource) {
+    await mkdir(path.join(root, "modules"), { recursive: true });
+    await writeFile(path.join(root, "modules", "idle.ts"), moduleSource);
+    await writeFile(path.join(root, "resux.config.ts"), 'export default { modules: ["./modules/idle.ts"] };\n');
+  } else {
+    await writeFile(path.join(root, "resux.config.ts"), "export default { modules: [] };\n");
+  }
 
   const frameworkDir = path.join(root, "node_modules", "resuxjs");
   await mkdir(frameworkDir, { recursive: true });
@@ -120,29 +131,50 @@ async function exists(target: string): Promise<boolean> {
   return access(target).then(() => true, () => false);
 }
 
+async function expectSpawned(moduleSource?: string): Promise<void> {
+  const { root, createMarker, cliMarker } = await createFixture(moduleSource);
+  const { code, output } = await runBuild(root, createMarker, cliMarker);
+  expect(code, output).toBe(0);
+
+  expect(
+    await exists(cliMarker),
+    "the build did not spawn the Nitro CLI: a build with nothing to hand Nitro has to keep the spawn, because the "
+      + "in-process route runs without Nitro's separate heap",
+  ).toBe(true);
+
+  const spawned = JSON.parse(await readFile(cliMarker, "utf8")) as { spawned?: boolean; argv?: string[]; cwd?: string };
+  expect(spawned.spawned, "the marker was written by something other than the CLI stub").toBe(true);
+  expect(spawned.argv, "the CLI was started with the build command it has always been given").toEqual(["build"]);
+  expect(await realpath(spawned.cwd ?? ""), "the CLI ran in the app root").toBe(await realpath(root));
+
+  expect(
+    await exists(createMarker),
+    "the build created Nitro in this process for a config that contributes nothing, so it lost the separate heap "
+      + "the spawn gives a build",
+  ).toBe(false);
+
+  expect(await exists(path.join(root, ".output", "server", "index.mjs")), "the spawned build produced its artifact").toBe(true);
+}
+
+// A module that registers and contributes nothing: no handler, no server plugin, no prerender route, no config
+// extension, no nitro:config hook. The build has nothing to hand Nitro, so it has to spawn exactly as a build with no
+// modules at all does - and this is the case a real app is likelier to hit, because most apps do configure a module.
+const IDLE_MODULE = [
+  "export default {",
+  '  name: "idle",',
+  "  setup() {",
+  "    // Nothing to contribute.",
+  "  }",
+  "};",
+  "",
+].join("\n");
+
 describe("a build whose config contributes nothing", () => {
   it("spawns the Nitro CLI, in the app root, and does not run Nitro in this process", async () => {
-    const { root, createMarker, cliMarker } = await createFixture();
-    const { code, output } = await runBuild(root, createMarker, cliMarker);
-    expect(code, output).toBe(0);
+    await expectSpawned();
+  }, 180_000);
 
-    expect(
-      await exists(cliMarker),
-      "the build did not spawn the Nitro CLI: a build with nothing to hand Nitro has to keep the spawn, because the "
-        + "in-process route runs without Nitro's separate heap",
-    ).toBe(true);
-
-    const spawned = JSON.parse(await readFile(cliMarker, "utf8")) as { spawned?: boolean; argv?: string[]; cwd?: string };
-    expect(spawned.spawned, "the marker was written by something other than the CLI stub").toBe(true);
-    expect(spawned.argv, "the CLI was started with the build command it has always been given").toEqual(["build"]);
-    expect(await realpath(spawned.cwd ?? ""), "the CLI ran in the app root").toBe(await realpath(root));
-
-    expect(
-      await exists(createMarker),
-      "the build created Nitro in this process for a config that contributes nothing, so it lost the separate heap "
-        + "the spawn gives a build",
-    ).toBe(false);
-
-    expect(await exists(path.join(root, ".output", "server", "index.mjs")), "the spawned build produced its artifact").toBe(true);
+  it("spawns it too when a configured module contributes nothing", async () => {
+    await expectSpawned(IDLE_MODULE);
   }, 180_000);
 });

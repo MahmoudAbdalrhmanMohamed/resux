@@ -12,7 +12,7 @@ describe("a halal command failure that is not a halal rejection", () => {
     vi.restoreAllMocks();
   });
 
-  it("rethrows with its stack intact instead of printing it as a halal message", async () => {
+  it("is reported by the CLI as its own sentence, not as a halal rejection", async () => {
     const errors: string[] = [];
     vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
       errors.push(args.map(String).join(" "));
@@ -25,19 +25,15 @@ describe("a halal command failure that is not a halal rejection", () => {
     }) as never);
 
     // An unknown option is thrown by the CLI's own option reader, not by the halal layer, so it carries no
-    // "[resux-halal-core]" prefix.
-    const failure = await runResuxCli(["halal", "check", "--bogus-option"]).then(
-      () => null,
-      (error: unknown) => error as Error,
-    );
+    // "[resux-halal-core]" prefix: the halal layer rethrows it, and the CLI reports it as a condition it can explain.
+    await expect(runResuxCli(["halal", "check", "--bogus-option"])).resolves.toBeUndefined();
 
-    expect(failure).toBeInstanceOf(Error);
-    expect(failure?.message).toContain('Unknown option "--bogus-option"');
-    // The stack is what a real failure is reported with, and the halal path must not consume it.
-    expect(failure?.stack).toBeTruthy();
-    expect(String(failure?.stack)).toContain("cli");
-    // Nothing was printed as a halal rejection, and no exit code was chosen on its behalf.
-    expect(errors.join("\n")).not.toContain("[resux-halal-core]");
+    const text = errors.join("\n");
+    expect(text).toContain('Unknown option "--bogus-option"');
+    // The halal layer did not claim it, and it did not choose an exit code on the halal layer's behalf: the CLI's own
+    // reporter did.
+    expect(text).not.toContain("[resux-halal-core]");
     expect(codes).toEqual([]);
+    expect(process.exitCode).toBe(1);
   });
 });

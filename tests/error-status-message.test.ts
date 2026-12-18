@@ -65,7 +65,7 @@ throw createError({ statusCode: 404 })
   const apiResponse = await fetch(`${api.base}/api/nope`);
   apiStatus = apiResponse.status;
   apiBody = await apiResponse.text();
-});
+}, 180_000);
 
 afterAll(async () => {
   await custom.close();

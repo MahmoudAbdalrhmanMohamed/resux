@@ -62,6 +62,22 @@ describe("a base64 blob whose decoded bytes are not text", () => {
     expect(JSON.stringify(report)).toContain("pages/index.vue");
   }, 30_000);
 
+  it("records a binary run outside a data URI, which used to be dropped without a word", async () => {
+    // A long mixed-case run with no data: prefix decodes to bytes that are not text. The scan replaces it with a
+    // placeholder and never reads it, so the file is uninspected rather than clean, and the finding says which shape it
+    // came in - a reader who looks for a data URI and finds none has been sent to the wrong place.
+    const payload = Buffer.from("hidden content here and more of it ".repeat(12), "utf16le").toString("base64");
+    const root = await projectWithPage(`<template><main>ok</main></template>\n<!-- token ${payload} end -->\n`);
+
+    const { scanned, report } = reviewReport(root);
+
+    expect(scanned.dynamicFindings.length).toBeGreaterThan(0);
+    expect(scanned.dynamicFindings[0]!.file).toBe("pages/index.vue");
+    expect(scanned.dynamicFindings[0]!.construct).toContain("embedded data");
+    expect(JSON.stringify(scanned.dynamicFindings[0])).toContain("outside a data: URI");
+    expect(report.status).toBe("review_required");
+  }, 30_000);
+
   it("still scans a text data URI it can decode, and reports nothing for it", async () => {
     const payload = Buffer.from("visit our online casino jackpot", "utf8").toString("base64");
     const root = await projectWithPage(`<template><main>ok</main></template>\n<!-- data:text/plain;base64,${payload} -->\n`);

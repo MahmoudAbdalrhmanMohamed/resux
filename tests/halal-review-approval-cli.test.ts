@@ -46,6 +46,17 @@ async function reviewRequiredProject(): Promise<string> {
   return root;
 }
 
+/** The same project, with the uninspected bytes arriving as a bare base64 run instead of a data URI. */
+async function reviewRequiredProjectWithBinaryRun(): Promise<string> {
+  const root = await mkdtemp(path.join(os.tmpdir(), "resux-review-approval-"));
+  roots.push(root);
+  await mkdir(path.join(root, "pages"), { recursive: true });
+  await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "review-approval", private: true, type: "module" }));
+  const payload = Buffer.from("hidden content here and more of it ".repeat(12), "utf16le").toString("base64");
+  await writeFile(path.join(root, "pages", "index.vue"), `<template><main>ok</main></template>\n<!-- token ${payload} end -->\n`);
+  return root;
+}
+
 async function approve(root: string): Promise<void> {
   const policy = await loadProjectPolicy(root);
   const scanned = scanProject(root);
@@ -68,6 +79,16 @@ async function approve(root: string): Promise<void> {
 describe("the halal CLI honours a signed review approval", () => {
   it("fails a review_required project with no approval, and passes it once the approval is in place", async () => {
     const root = await reviewRequiredProject();
+
+    expect(await runHalalCheck(root, root)).toBe(false);
+
+    await approve(root);
+
+    expect(await runHalalCheck(root, root)).toBe(true);
+  }, 30_000);
+
+  it("does the same for a binary run outside a data URI, which is now a finding too", async () => {
+    const root = await reviewRequiredProjectWithBinaryRun();
 
     expect(await runHalalCheck(root, root)).toBe(false);
 

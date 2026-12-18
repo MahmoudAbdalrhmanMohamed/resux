@@ -116,8 +116,11 @@ describe("Halal Core scan scope", () => {
       expect(await status({ "assets/font.css": `@font-face{src:url(data:font/woff2;base64,${noise})}` })).toBe("allowed");
     });
 
-    it("does not block a long mixed-case run outside a data URI that is binary", async () => {
-      expect(await status({ "public/blob.txt": `token ${noise} end` })).toBe("allowed");
+    it("reviews a long mixed-case run outside a data URI that is binary instead of calling it clean", async () => {
+      // Changed deliberately: this used to expect "allowed". The run decodes to bytes that are not text, so the scan
+      // never reads it, and a file whose only content is uninspected is not a clean file. It is review_required - the
+      // build refuses unless a signed approval says a human looked at it - not blocked, because nothing was matched.
+      expect(await status({ "public/blob.txt": `token ${noise} end` })).toBe("review_required");
     });
 
     it("still blocks a text data URI whose decoded content is a violation", async () => {

@@ -479,6 +479,30 @@ export async function resolveDevHalalOverlay(appRoot: string, outDir: string): P
   return report.status === "allowed" ? null : formatBrowserOverlayScript(report);
 }
 
+/**
+ * Whether this run serves the default security headers.
+ *
+ * A production server (`preview`, `start`, and the artifact a `build` writes) sends them; the dev server does not, because
+ * the pages it serves are the developer's own work in progress and a header that blocks an inline script turns a dev
+ * loop into a mystery. The flags win over both: `--security-headers` turns them on in dev, `--no-security-headers` turns
+ * them off on a production server for a host or reverse proxy that owns them.
+ */
+export function resolveSecurityHeaders(command: string, flag: boolean | undefined): boolean {
+  return flag ?? command !== "dev";
+}
+
+/**
+ * The address the banner prints.
+ *
+ * `--https` changes the scheme in the URL the server advertises, not the transport it listens on, and the CLI warns
+ * about exactly that when the flag is set. Keeping the rule in one function is what lets a test hold the scheme to the
+ * flag without starting a listener.
+ */
+export function formatServerUrl(options: { https?: boolean; host?: string; port: number }): string {
+  const protocol = options.https ? "https" : "http";
+  return `${protocol}://${options.host ?? "localhost"}:${options.port}`;
+}
+
 export async function runResuxCli(args: string[]): Promise<void> {
   // Per invocation, not per process: the flag is set while parsing this call's arguments and must not survive into the
   // next one, which is what a module-level flag does when a test or a long-lived caller runs the CLI twice.
@@ -591,7 +615,7 @@ async function runResuxCliCommand(args: string[]): Promise<void> {
   };
   const resuxCore = createResux({ rootDir: appRoot, buildDir: outDir, config: {} });
   buildOptions.hooks = resuxCore.hooks;
-  const securityHeaders = cliOptions.securityHeaders ?? command !== "dev";
+  const securityHeaders = resolveSecurityHeaders(command, cliOptions.securityHeaders);
   const port = readPort(cliOptions.port ?? process.env.PORT, 3000);
   const tailwind = await resolveTailwindPipeline(appRoot);
 
@@ -3882,8 +3906,7 @@ async function startServer(options: {
     console.log(`Port ${options.port} is busy, using ${boundPort} instead.`);
   }
 
-  const protocol = options.https ? "https" : "http";
-  const url = `${protocol}://${options.host ?? "localhost"}:${boundPort}`;
+  const url = formatServerUrl({ https: options.https, host: options.host, port: boundPort });
   // `start` and `preview` run the same production server, so the banner names the command that was run: a project
   // following the README's `npm run start` used to be told it had started a preview server.
   console.log(

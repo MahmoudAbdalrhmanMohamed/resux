@@ -1,7 +1,7 @@
 import { writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { scanProject } from "../scanner/scanProject.js";
-import { createProjectSummary } from "../ai/createProjectSummary.js";
+import { createReviewSample } from "./createReviewSample.js";
 import type { ResuxHalalPolicy } from "../config.js";
 import { resolveProjectName } from "./projectName.js";
 import { resolveScanBuildDir } from "../scanOptions.js";
@@ -14,7 +14,7 @@ export function createReviewRequest(
   // What a reviewer is asked to read is the project's own sources, the same tree the build guard scans: its build
   // directory is output the framework wrote, and sending it read as project code nobody reviewed.
   const scanned = scanProject(appRoot, { buildDir: resolveScanBuildDir(appRoot, outDir) });
-  const summary = createProjectSummary(scanned);
+  const summary = createReviewSample(scanned);
 
   const requestPayload = {
     // The same name the verifying side computes, so the approval the reviewer signs

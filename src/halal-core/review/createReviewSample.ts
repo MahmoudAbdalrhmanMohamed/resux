@@ -1,6 +1,10 @@
-import { redactSensitiveData } from "./redactSensitiveData.js";
+import { redactSensitiveData } from "../ai/redactSensitiveData.js";
 
-export function createProjectSummary(scannedData: {
+const FILE_EXCERPT_LIMIT = 100;
+const TRANSLATION_LIMIT = 50;
+
+/** A redacted sample for human review. It is never an integrity or policy verdict. */
+export function createReviewSample(scannedData: {
   routes: string[];
   pages: string[];
   components: string[];
@@ -37,7 +41,7 @@ export function createProjectSummary(scannedData: {
       forms,
       hasCrypto: isSecure,
       // Provide a highly redacted, minimal snippet representation (first 100 characters)
-      snippet: redactedText.slice(0, 100).replace(/\s+/g, " ").trim()
+      snippet: redactedText.slice(0, FILE_EXCERPT_LIMIT).replace(/\s+/g, " ").trim()
     };
   });
 
@@ -50,7 +54,14 @@ export function createProjectSummary(scannedData: {
     envNames: scannedData.envNames,
     dependencies: Object.keys(scannedData.dependencies),
     endpoints: scannedData.endpoints,
-    i18nWords: scannedData.i18nWords.slice(0, 50), // Limit translations
-    files: filesSummary
+    i18nWords: scannedData.i18nWords.slice(0, TRANSLATION_LIMIT),
+    files: filesSummary,
+    evidenceCoverage: {
+      authoritative: false,
+      kind: "sample",
+      fileExcerptLimit: FILE_EXCERPT_LIMIT,
+      translationLimit: TRANSLATION_LIMIT,
+      totalTranslations: scannedData.i18nWords.length,
+    },
   };
 }

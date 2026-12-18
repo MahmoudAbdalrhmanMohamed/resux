@@ -3,7 +3,7 @@ import type {
   HalalRuntimeAiOptions,
   HalalRuntimeContent,
 } from "../runtime/types.js";
-import { resolveAiTimeoutMs, validateAiEndpoint } from "./classifyProject.js";
+import { resolveAiTimeoutMs, validateAiEndpoint } from "./aiRequestConfig.js";
 import { validateAiResponse } from "./validateAiResponse.js";
 
 const HALAL_RUNTIME_CLASSIFIER_PROMPT = `

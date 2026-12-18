@@ -3180,16 +3180,18 @@ async function writeDeploymentFile(
   const file = path.join(appRoot, relativePath);
   const present = await exists(file);
 
+  // A file that is already exactly what this preset writes has nothing to replace. Checking that before the --force
+  // gate is what lets a project deploy again without a flag it does not need, and what lets a built app boot on a
+  // read-only root filesystem: nothing is written when nothing differs. A file that differs is still refused by name
+  // unless --force says to replace it.
+  if (present && (await fileContents(file)) === contents) {
+    return relativePath;
+  }
+
   if (!force && present) {
     throw new ResuxCliError(
       `${relativePath} already exists. Re-run with --force to overwrite it.`,
     );
-  }
-
-  // A built app must boot on a read-only root filesystem, so a framework-owned file that is already exactly right is
-  // left untouched instead of being rewritten on every start. Anything that differs is still written.
-  if (present && (await fileContents(file)) === contents) {
-    return relativePath;
   }
 
   await mkdir(path.dirname(file), { recursive: true });

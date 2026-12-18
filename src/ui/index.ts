@@ -542,7 +542,7 @@ export const RxAlert = defineComponent({
       return h("div", { ...attrs, class: classes, role: "alert" }, [
         props.title ? h("div", { class: props.unstyled ? "" : "rx-alert-title" }, props.title) : null,
         h("div", { class: props.unstyled ? "" : "rx-alert-content" }, slots.default ? slots.default() : []),
-        props.dismissible ? h("button", { class: props.unstyled ? "" : "rx-alert-close", onClick: () => emit("dismiss") }, "×") : null
+        props.dismissible ? h("button", { type: "button", class: props.unstyled ? "" : "rx-alert-close", onClick: () => emit("dismiss") }, "×") : null
       ]);
     };
   }
@@ -566,7 +566,7 @@ export const RxAccordion = defineComponent({
         ? (attrs.class || "")
         : ["rx-accordion", isOpen.value ? "open" : "", attrs.class].filter(Boolean).join(" ");
       return h("div", { ...attrs, class: classes }, [
-        h("button", { class: props.unstyled ? "" : "rx-accordion-header", onClick: toggle }, [
+        h("button", { type: "button", class: props.unstyled ? "" : "rx-accordion-header", onClick: toggle }, [
           h("span", props.title),
           h("span", isOpen.value ? "−" : "+")
         ]),
@@ -614,7 +614,7 @@ export const RxDropdown = defineComponent({
     const toggle = () => emit("update:open", !props.open);
     return () => {
       return h("div", mergeProps(attrs, { class: props.unstyled ? undefined : "rx-dropdown" }), [
-        h("div", { class: props.unstyled ? undefined : "rx-dropdown-trigger", onClick: toggle }, slots.trigger ? slots.trigger() : [h("button", "Menu")]),
+        h("div", { class: props.unstyled ? undefined : "rx-dropdown-trigger", onClick: toggle }, slots.trigger ? slots.trigger() : [h("button", { type: "button" }, "Menu")]),
         props.open
           ? h("ul", { class: props.unstyled ? undefined : "rx-dropdown-menu" },
               props.items.map((item) =>
@@ -649,6 +649,7 @@ export const RxTabs = defineComponent({
         h("div", { class: props.unstyled ? "" : "rx-tabs-header" },
           props.items.map((item) =>
             h("button", {
+              type: "button",
               class: [props.unstyled ? "" : "rx-tab-btn", item.key === props.modelValue ? "active" : ""].filter(Boolean).join(" "),
               onClick: () => emit("update:modelValue", item.key)
             }, item.label)

@@ -40,85 +40,60 @@ const SEGMENT_WORDS = new Set([
   "video", "videos", "web", "win", "wins", "world", "xxx", "zone",
 ]);
 
-const MAX_TEXT_LENGTH = 2_000_000;
 const MIN_TOKEN_LENGTH = 5;
-const MAX_TOKEN_LENGTH = 40;
 const TOKEN_PATTERN = /[a-zA-Z]+/g;
-
-const stemLookup = new Map<string, GuardedStem>();
-for (const stem of GUARDED_STEMS) {
-  stemLookup.set(stem, stem);
-}
-
-// Decisions are memoized across the whole run: degenerate input repeats the
-// same token, so each distinct token pays the segmentation cost once.
+const MAX_CACHE_ENTRIES = 4096;
+const MAX_CACHED_TOKEN_LENGTH = 40;
+const MAX_WORD_LENGTH = Math.max(...[...SEGMENT_WORDS, ...GUARDED_STEMS].map((word) => word.length));
+const stemLookup = new Set<string>(GUARDED_STEMS);
 const parseCache = new Map<string, GuardedStem | null>();
 
 function segmentToken(token: string): GuardedStem | null {
-  const cached = parseCache.get(token);
-  if (cached !== undefined) {
-    return cached;
-  }
+  const cacheable = token.length <= MAX_CACHED_TOKEN_LENGTH;
+  const cached = cacheable ? parseCache.get(token) : undefined;
+  if (cached !== undefined) return cached;
   const result = computeSegmentation(token);
-  parseCache.set(token, result);
+  if (cacheable) {
+    if (parseCache.size >= MAX_CACHE_ENTRIES) parseCache.clear();
+    parseCache.set(token, result);
+  }
   return result;
 }
 
 function computeSegmentation(token: string): GuardedStem | null {
-  const length = token.length;
-  let anyStem = false;
-  for (const stem of GUARDED_STEMS) {
-    if (token.includes(stem)) {
-      anyStem = true;
-      break;
-    }
-  }
-  if (!anyStem) {
-    return null;
-  }
+  const stem = GUARDED_STEMS.find((candidate) => token.includes(candidate));
+  if (!stem) return null;
 
-  // Exact search over tilings, not a greedy first fit: a tiling counts only
-  // when the whole token parses into pieces of two letters or more, with at
-  // least two pieces, one guarded stem, and one non-stem partner word.
-  const stemIndex = new Map<GuardedStem, number>();
-  GUARDED_STEMS.forEach((stem, index) => stemIndex.set(stem, index));
-  const memo = new Map<string, boolean>();
-
-  const tiles = (i: number, stemMask: number, hasPartner: boolean, hasTwoPieces: boolean): boolean => {
-    if (i === length) {
-      return stemMask !== 0 && hasPartner && hasTwoPieces;
+  // Four reachable states at each offset: neither word kind, a stem, a partner, or both. Reaching the end with
+  // both implies at least two pieces. A dictionary word cannot cross more than MAX_WORD_LENGTH offsets, so a
+  // ring holds all the state we need even for a very long token. Neither text nor token length bounds the scan.
+  const offsets = new Uint8Array(MAX_WORD_LENGTH + 1);
+  offsets[0] = 1;
+  let unreachable = 0;
+  for (let start = 0; start < token.length; start += 1) {
+    const slot = start % offsets.length;
+    const reachable = offsets[slot];
+    offsets[slot] = 0;
+    if (reachable === 0) {
+      unreachable += 1;
+      if (unreachable >= MAX_WORD_LENGTH) return null;
+      continue;
     }
-    const key = `${i}|${stemMask}|${hasPartner ? 1 : 0}|${hasTwoPieces ? 1 : 0}`;
-    const seen = memo.get(key);
-    if (seen !== undefined) {
-      return seen;
-    }
-    let ok = false;
-    for (let end = i + 2; end <= length; end += 1) {
-      const piece = token.slice(i, end);
-      const stem = stemLookup.get(piece);
-      if (stem === undefined && !SEGMENT_WORDS.has(piece)) {
-        continue;
-      }
-      const nextMask = stem === undefined ? stemMask : stemMask | (1 << (stemIndex.get(stem) ?? 0));
-      if (tiles(end, nextMask, hasPartner || stem === undefined, true)) {
-        ok = true;
-        break;
+    unreachable = 0;
+    const maxEnd = Math.min(token.length, start + MAX_WORD_LENGTH);
+    for (let end = start + 2; end <= maxEnd; end += 1) {
+      const piece = token.slice(start, end);
+      const kinds = (stemLookup.has(piece) ? 1 : 0) | (SEGMENT_WORDS.has(piece) ? 2 : 0);
+      if (kinds === 0) continue;
+      const next = end % offsets.length;
+      for (let state = 0; state < 4; state += 1) {
+        if (!(reachable & (1 << state))) continue;
+        if (kinds & 1) offsets[next] |= 1 << (state | 1);
+        if (kinds & 2) offsets[next] |= 1 << (state | 2);
       }
     }
-    memo.set(key, ok);
-    return ok;
-  };
-
-  if (!tiles(0, 0, false, false)) {
-    return null;
   }
-  for (const stem of GUARDED_STEMS) {
-    if (token.includes(stem)) {
-      return stem;
-    }
-  }
-  return null;
+  return (offsets[token.length % offsets.length] & (1 << 3)) ? stem : null;
 }
 
 export interface SegmentedStemFinding {
@@ -127,13 +102,10 @@ export interface SegmentedStemFinding {
 }
 
 export function findSegmentedStems(text: string): SegmentedStemFinding[] {
-  if (text.length > MAX_TEXT_LENGTH) {
-    return [];
-  }
   const findings = new Map<string, GuardedStem>();
-  for (const match of text.toLowerCase().matchAll(TOKEN_PATTERN)) {
-    const token = match[0];
-    if (token.length < MIN_TOKEN_LENGTH || token.length > MAX_TOKEN_LENGTH || stemLookup.has(token)) {
+  for (const match of text.matchAll(TOKEN_PATTERN)) {
+    const token = match[0].toLowerCase();
+    if (token.length < MIN_TOKEN_LENGTH || stemLookup.has(token)) {
       continue;
     }
     const stem = segmentToken(token);

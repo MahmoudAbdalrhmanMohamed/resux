@@ -90,6 +90,23 @@ describe("a file past the analysis budget", () => {
 });
 
 describe("the verdict for a project the scan could not fully inspect", () => {
+  it("names the file when the template expression budget omits analysis", async () => {
+    const root = await project("template-expression-budget");
+    await writeFile(path.join(root, "pages", "many.vue"), `<template><main>${"{{ 'small' + 'label' }}".repeat(2001)}</main></template>`);
+    const verdict = evaluateRules(scanProject(root), { projectType: "website" } as never);
+    expect(verdict.status).toBe("review_required");
+    expect(verdict.reasons.join("\n")).toContain("pages/many.vue");
+    expect(verdict.reasons.join("\n")).toContain("2000 template expressions");
+  }, 30_000);
+
+  it("keeps results it could fold and marks a size-capped expression as unchecked", () => {
+    const reasons: string[] = [];
+    const found = foldDerivedStrings("source.ts", 'const a = "first" + " part"; const b = "x".repeat(5000);', (reason) => reasons.push(reason));
+    expect(found).toContain("first part");
+    expect(reasons).toHaveLength(1);
+    expect(reasons[0]).toContain("4096 result characters");
+  });
+
   it("is review_required, not allowed, when a file is past the budget", async () => {
     const root = await project("verdict-budget");
     const padding = `// ${"pad ".repeat(20)}\n`.repeat(Math.ceil(BUDGET / 84));

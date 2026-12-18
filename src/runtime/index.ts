@@ -2,6 +2,7 @@ import { readBody as h3ReadBody, setHeader as h3SetHeader } from "h3";
 import { registerNodeIconSources } from "../icons/node-sources.js";
 import { iconRegistry, type IconData } from "../icons/registry.js";
 import { isIconComponentTag, normalizeIconSize } from "../icons/constants.js";
+import { maskUrlForDataUri, paintAttributes, resolveIconPaint } from "../icons/paint.js";
 import { cspAllowsInlineScriptHash } from "../head/csp-hash.js";
 import { cspDirectiveSources, dedupeHeadScripts, escapeScriptContent } from "../head/utils.js";
 import {
@@ -6816,18 +6817,16 @@ function renderResuxIcon(node: ElementTemplateNode, context: RenderTemplateConte
       return `<path ${pathAttrs.join(" ")}></path>`;
     })
     .join("");
+  // The paint comes from the same resolution every other renderer reads, so a colour cannot fill an outline here while
+  // the client component keeps it unfilled.
   const svgAttrs = [
     `data-icon-name="${escapeAttribute(iconName)}"`,
     `viewBox="${escapeAttribute(data.viewBox || "0 0 24 24")}"`,
     'width="1em"',
     'height="1em"',
-    `fill="${escapeAttribute(iconColor ? "currentColor" : (data.fill || "currentColor"))}"`,
+    ...paintAttributes(resolveIconPaint(data, Boolean(iconColor)), escapeAttribute),
     'aria-hidden="true"',
   ];
-  if (data.stroke) svgAttrs.push(`stroke="${escapeAttribute(data.stroke)}"`);
-  if (data.strokeWidth) svgAttrs.push(`stroke-width="${escapeAttribute(data.strokeWidth)}"`);
-  if (data.strokeLinecap) svgAttrs.push(`stroke-linecap="${escapeAttribute(data.strokeLinecap)}"`);
-  if (data.strokeLinejoin) svgAttrs.push(`stroke-linejoin="${escapeAttribute(data.strokeLinejoin)}"`);
   if (data.fillRule) svgAttrs.push(`fill-rule="${escapeAttribute(data.fillRule)}"`);
   if (data.clipRule) svgAttrs.push(`clip-rule="${escapeAttribute(data.clipRule)}"`);
   if (data.opacity && data.paths?.length) svgAttrs.push(`opacity="${escapeAttribute(data.opacity)}"`);
@@ -6835,7 +6834,8 @@ function renderResuxIcon(node: ElementTemplateNode, context: RenderTemplateConte
   if (iconMode === "css") {
     // A mask span instead of an svg: the glyph comes from CSS, so the element carries no icon markup at all.
     const cssSize = iconSize || "1em";
-    const maskUri = `url('data:image/svg+xml;utf8,${encodeIconDataUri(iconSvgMarkupForMask(data, iconColor))}') no-repeat 50% 50%`;
+    // The url quoting is the mask helper's decision, shared with css-mode.ts: see maskUrlForDataUri.
+    const maskUri = `${maskUrlForDataUri(`data:image/svg+xml;utf8,${encodeIconDataUri(iconSvgMarkupForMask(data, iconColor))}`)} no-repeat 50% 50%`;
     const maskStyle = [
       `width: ${cssSize}`,
       `height: ${cssSize}`,
@@ -6881,8 +6881,8 @@ function iconSvgMarkupForMask(data: IconData, iconColor: string): string {
       return `<path ${entryAttrs.join(" ")}/>`;
     })
     .join("");
-  const fill = iconColor ? "currentColor" : (data.fill || "currentColor");
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" fill="${fill}">${paths}</svg>`;
+  const paint = paintAttributes(resolveIconPaint(data, Boolean(iconColor))).join(" ");
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" ${paint}>${paths}</svg>`;
 }
 
 function encodeIconDataUri(svg: string): string {

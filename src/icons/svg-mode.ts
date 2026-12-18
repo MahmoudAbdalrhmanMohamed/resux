@@ -1,4 +1,5 @@
 import { h, type Ref, type VNode } from "vue";
+import { resolveIconPaint } from "./paint.js";
 import type { IconData } from "./types.js";
 
 export function renderSvgIcon(
@@ -9,6 +10,7 @@ export function renderSvgIcon(
   nodeRef?: Ref<HTMLElement | null>
 ): VNode {
   const viewBox = data.viewBox || "0 0 24 24";
+  const paint = resolveIconPaint(data);
   const classes = ["inline-block shrink-0 align-middle", customClass].filter(Boolean).join(" ");
 
   const childVNodes: VNode[] = [];
@@ -51,11 +53,11 @@ export function renderSvgIcon(
       viewBox,
       width: size,
       height: size,
-      fill: data.fill || "currentColor",
-      stroke: data.stroke,
-      "stroke-width": data.strokeWidth,
-      "stroke-linecap": data.strokeLinecap,
-      "stroke-linejoin": data.strokeLinejoin,
+      fill: paint.fill,
+      stroke: paint.stroke,
+      "stroke-width": paint.strokeWidth,
+      "stroke-linecap": paint.strokeLinecap,
+      "stroke-linejoin": paint.strokeLinejoin,
       "fill-rule": data.fillRule,
       "clip-rule": data.clipRule,
       opacity: data.paths?.length ? data.opacity : undefined,

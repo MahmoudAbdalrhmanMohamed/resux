@@ -79,7 +79,11 @@ it("inlines an icon from an installed offline collection", () => {
 it("renders the css mask span when mode is css", () => {
   expect(icon("custom:logo", 1)).toContain("resux-icon--css");
   expect(icon("custom:logo", 1)).not.toContain("<svg");
-  expect(html).toContain("mask: url('data:image/svg+xml");
+  // Double quotes around the url, escaped in the attribute because the attribute is double-quoted. The encoded svg's
+  // own attributes are single quotes, so a single-quoted url ended at the first of them, the declaration was dropped and
+  // the span painted as a solid square of background-color: this assertion used to require exactly that, and 1.14.0
+  // shipped it for every icon in css mode.
+  expect(html).toContain("mask: url(&quot;data:image/svg+xml");
 });
 
 it("inlines a sprite glyph so its symbol and local use both survive", () => {

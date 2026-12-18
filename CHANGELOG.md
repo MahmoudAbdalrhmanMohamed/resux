@@ -4,6 +4,14 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [1.14.1] - 2026-12-18
+
+### Fixed
+
+- icons: a built-in icon whose set draws an outline is drawn as an outline, and a colour no longer fills it. The built-in table parsed every row as a name and a path with no fill and no stroke, so every renderer defaulted `fill` to `currentColor`: `<Icon name="gg:mouse" />` came out as a solid pill where its set draws an outlined mouse, and a `color` prop made it a pill again on the server while the client kept the outline. The seven rows whose sets draw outlines - css.gg, iconoir, Lucide, Solar's linear and outline styles, Phosphor's thin weight, svg-spinners - now carry `fill="none"` and a stroke in `currentColor` at the weight their set draws at, a colour reaches an outline through its stroke, and the paint is resolved in one place that the Vue component, the server renderer, the build-time transform and the css mask all read, because the transform and the css mask had been dropping the stroke. A tag carrying a prop the inlined markup cannot reproduce - `color`, `title`, `unstyled`, `style`, `loading`, `lazy` - now stays a component instead of being inlined with that prop silently gone. `tests/icons-builtin-paint.test.ts` and `tests/icons-colour-and-mask.test.ts` pin the glyph attributes.
+
+- icons: css mode no longer paints a solid square in server-rendered HTML. The server wrapped the mask's data URI in single quotes while the URI's own attribute quotes are single quotes, so the declaration ended at the first attribute and was dropped: the span painted as `background-color` with no mask at all, which is what 1.14.0 does for every icon in css mode. The server and `css-mode.ts` now build that url through one helper, so the two cannot disagree again.
+
 ## [Unreleased]
 
 ### Fixed

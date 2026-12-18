@@ -49,9 +49,42 @@ export const iconRegistry: Record<string, IconData> = {
   },
 };
 
+/**
+ * Built-in rows whose source set draws the icon as an outline rather than a filled shape.
+ *
+ * Every other row is a filled design, and filling it with currentColor is what its set intends.
+ * These are not: css.gg, iconoir, Lucide, Solar's linear and outline styles, Phosphor's thin weight
+ * and svg-spinners all ship the glyph as a stroked line, and a stroked line filled with currentColor
+ * paints solid. gg:mouse came out as a filled pill on a ported Nuxt site (18 Dec 2026) where Nuxt
+ * draws an outlined mouse, because the table below had no way to say "outline".
+ *
+ * The registry already carried per-path fill and stroke for line-md:email-filled; these rows now use
+ * the same mechanism. strokeWidth is the weight each set draws at, and every one of them draws with
+ * round caps and joins.
+ */
+export const STROKE_DESIGN_ICONS: Record<string, { strokeWidth: string }> = {
+  "gg:mouse": { strokeWidth: "2" },
+  "iconoir:flash": { strokeWidth: "1.5" },
+  "lucide-lab:flower-lotus": { strokeWidth: "2" },
+  "ph:check-circle-thin": { strokeWidth: "1" },
+  "solar:command-linear": { strokeWidth: "1.5" },
+  "solar:info-circle-outline": { strokeWidth: "1.5" },
+  "svg-spinners:ring-resize": { strokeWidth: "2" },
+};
+
 for (const row of BUILTIN_ICON_ROWS) {
   const [name, path, viewBox] = row.split("|");
-  iconRegistry[name] = viewBox ? { path, viewBox } : { path };
+  const outline = STROKE_DESIGN_ICONS[name];
+  const paint: IconData = outline
+    ? {
+        fill: "none",
+        stroke: "currentColor",
+        strokeWidth: outline.strokeWidth,
+        strokeLinecap: "round",
+        strokeLinejoin: "round",
+      }
+    : {};
+  iconRegistry[name] = viewBox ? { path, viewBox, ...paint } : { path, ...paint };
 }
 
 export const iconAliases: Record<string, string> = {

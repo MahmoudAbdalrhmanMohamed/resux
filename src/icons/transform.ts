@@ -1,5 +1,6 @@
 import { DEFAULT_ICON_SIZE, normalizeIconSize } from "./constants.js";
 import { buildCssMaskStyle } from "./css-mode.js";
+import { paintAttributes, resolveIconPaint } from "./paint.js";
 import { resolveIconSync } from "./resolver.js";
 import type { IconData, ResuxIconsConfig } from "./types.js";
 
@@ -12,9 +13,21 @@ function hasBooleanAttr(tag: string, name: string, value: string): boolean {
   return new RegExp(String.raw`(?:^|\s):?${name}\s*=\s*(?:"${value}"|'${value}')`, "i").test(tag);
 }
 
+// Props the inlined markup cannot reproduce. The static path writes the glyph, the size, the class and the mode, and
+// nothing else, so a tag that asks for anything more has to stay a component: inlining it drops what the caller asked
+// for, silently. <Icon name="gg:mouse" color="#e11" /> used to inline and render in the inherited colour with the colour
+// gone from the markup entirely, which is the same server-and-client disagreement as the fill bug in the row table.
+const RUNTIME_ONLY_PROPS = ["color", "title", "unstyled", "style", "loading", "lazy"];
+
+function asksForRuntimeOnlyProp(attrs: string): boolean {
+  return RUNTIME_ONLY_PROPS.some((prop) =>
+    new RegExp(String.raw`(?:^|\s):?${prop}(?:\s*=|\s|/>|$)`, "i").test(attrs)
+  );
+}
+
 function iconDataToSvgMarkup(data: IconData, size: string, customClass: string): string {
   const viewBox = data.viewBox || "0 0 24 24";
-  const fill = data.fill || "currentColor";
+  const paint = paintAttributes(resolveIconPaint(data));
   const classes = ["inline-block shrink-0 align-middle", customClass].filter(Boolean).join(" ");
 
   let content = "";
@@ -27,6 +40,8 @@ function iconDataToSvgMarkup(data: IconData, size: string, customClass: string):
         if (p.fill) attrs += ` fill="${p.fill}"`;
         if (p.stroke) attrs += ` stroke="${p.stroke}"`;
         if (p.strokeWidth) attrs += ` stroke-width="${p.strokeWidth}"`;
+        if (p.strokeLinecap) attrs += ` stroke-linecap="${p.strokeLinecap}"`;
+        if (p.strokeLinejoin) attrs += ` stroke-linejoin="${p.strokeLinejoin}"`;
         if (p.opacity) attrs += ` opacity="${p.opacity}"`;
         return `<path ${attrs}/>`;
       })
@@ -36,7 +51,7 @@ function iconDataToSvgMarkup(data: IconData, size: string, customClass: string):
     content = `<path d="${data.path}"${opacityAttr}/>`;
   }
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" width="${size}" height="${size}" fill="${fill}" class="${classes}" style="width: ${size}; height: ${size};" aria-hidden="true">${content}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" width="${size}" height="${size}" ${paint.join(" ")} class="${classes}" style="width: ${size}; height: ${size};" aria-hidden="true">${content}</svg>`;
 }
 
 export function transformStaticIcons(templateCode: string, config?: ResuxIconsConfig): string {
@@ -52,6 +67,11 @@ export function transformStaticIcons(templateCode: string, config?: ResuxIconsCo
 
     // If name is dynamic (:name="..."), skip compile-time inlining
     if (/\s:name\s*=/i.test(attrs)) {
+      return fullMatch;
+    }
+
+    // A prop the inlined markup cannot carry means the tag stays a component.
+    if (asksForRuntimeOnlyProp(attrs)) {
       return fullMatch;
     }
 

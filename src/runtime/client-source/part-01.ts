@@ -91,7 +91,7 @@ if (typeof globalThis !== "undefined") {
   defineProp("router", () => globalThis.$router);
 
   defineProp("$fetch", () => {
-    return (url, init) => fetch(url, init).then(r => r.json());
+    return (url, init) => fetch(withFetchQuery(url, init?.query), prepareFetchInit(init)).then(r => r.json());
   });
 
   defineProp("$t", () => {

@@ -174,6 +174,15 @@ function scenarios() {
       ],
     },
     {
+      route: "bt-query",
+      ready: "#search",
+      steps: [
+        ["text", "#filters", "one:two", "SSR keeps the two useFetch query variants separate"],
+        ["click", "#search"],
+        ["text", "#result", "three & four,five:yes", "the resumed handler sends repeated encoded query values"],
+      ],
+    },
+    {
       route: "bt-dynamic",
       ready: "#dyn .badge",
       steps: [

@@ -1081,8 +1081,33 @@ function isPlainJsonBody(body) {
   return proto === Object.prototype || proto === null;
 }
 
+function withFetchQuery(url, query) {
+  if (!query) return url;
+  const entries = Object.entries(query).filter(([, value]) => value != null);
+  if (!entries.length) return url;
+  const hashAt = url.indexOf("#");
+  const base = hashAt < 0 ? url : url.slice(0, hashAt);
+  const hash = hashAt < 0 ? "" : url.slice(hashAt);
+  const queryAt = base.indexOf("?");
+  const pathname = queryAt < 0 ? base : base.slice(0, queryAt);
+  const params = new URLSearchParams(queryAt < 0 ? "" : base.slice(queryAt + 1));
+  for (const [key, value] of entries) {
+    params.delete(key);
+    for (const item of Array.isArray(value) ? value : [value]) {
+      if (item != null) params.append(key, String(item));
+    }
+  }
+  const search = params.toString();
+  return pathname + (search ? "?" + search : "") + hash;
+}
+
 function prepareFetchInit(init) {
-  if (!init || !isPlainJsonBody(init.body)) return init;
+  if (!init) return undefined;
+  if ("query" in init) {
+    const { query: _query, ...requestInit } = init;
+    init = requestInit;
+  }
+  if (!isPlainJsonBody(init.body)) return init;
   const headers = new Headers(init.headers);
   if (!headers.has("content-type")) headers.set("content-type", "application/json");
   return Object.assign({}, init, { headers, body: JSON.stringify(init.body) });
@@ -1521,7 +1546,7 @@ export function createClientComponent(definition) {
           return url;
         },
         useFetch(url, init) {
-          const key = createFetchAsyncDataKey(url, init);
+          const key = createFetchAsyncDataKey(withFetchQuery(url, init?.query), init);
           return setupContext.useAsyncData(key, () => setupContext.$fetch(url, init));
         },
         useRequestHeaders() {
@@ -1532,6 +1557,7 @@ export function createClientComponent(definition) {
         async $fetch(url, init) {
           const endDataLoading = beginDataLoading();
           try {
+            url = withFetchQuery(url, init?.query);
             const response = await fetch(url, prepareFetchInit(init));
             if (!response.ok) {
               throw await createFetchError(url, response);

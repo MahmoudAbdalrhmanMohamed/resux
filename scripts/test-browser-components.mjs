@@ -880,6 +880,94 @@ function checks() {
           page.waitForFunction(() => document.querySelector("#cr-seen-inline")?.textContent?.trim() === "inline-label", null, { timeout: 5000 }));
       },
     },
+    {
+      // The popover's trigger is the only way in, and a div with a click handler opens for a mouse and never for a
+      // keyboard. This focuses the trigger and presses Enter: only a real button turns that key into a click.
+      name: "ui: the popover opens from the keyboard, and closes the same way",
+      run: async (page) => {
+        await page.goto(url("/bc-ui"));
+        await step("the popover renders a button as its trigger", () =>
+          page.waitForSelector("#ui-pop button", { timeout: 5000 }));
+        await page.focus("#ui-pop button");
+        const focused = await page.evaluate(() => document.activeElement?.tagName ?? "nothing");
+        assert(focused === "BUTTON", `focusing the popover trigger landed on ${focused}, so the trigger is not a button`);
+        await page.keyboard.press("Enter");
+        await step("the popover body appears after Enter", () =>
+          page.waitForSelector("#ui-pop-body", { state: "visible", timeout: 5000 }));
+        await page.keyboard.press("Enter");
+        await step("the popover body goes away after a second Enter", () =>
+          page.waitForSelector("#ui-pop-body", { state: "detached", timeout: 5000 }));
+      },
+    },
+    {
+      // Hover is the whole of the tooltip's contract, and only a real pointer produces it.
+      name: "ui: the tooltip shows its text on hover and takes it away on leave",
+      run: async (page) => {
+        await page.goto(url("/bc-ui"));
+        await page.waitForSelector("#ui-tip-target");
+        assert((await page.locator("#ui-tip .rx-tooltip").count()) === 0, "the tooltip was on screen before any pointer reached it");
+        await page.hover("#ui-tip-target");
+        await step("the tooltip appears on hover", () =>
+          page.waitForSelector("#ui-tip .rx-tooltip", { state: "visible", timeout: 5000 }));
+        const text = (await page.textContent("#ui-tip .rx-tooltip"))?.trim();
+        assert(text === "Copy link", `the tooltip showed ${JSON.stringify(text)}`);
+        await page.mouse.move(0, 0);
+        await step("the tooltip goes away when the pointer leaves", () =>
+          page.waitForSelector("#ui-tip .rx-tooltip", { state: "detached", timeout: 5000 }));
+      },
+    },
+    {
+      name: "ui: the accordion discloses its content on click, and hides it again",
+      run: async (page) => {
+        await page.goto(url("/bc-ui"));
+        await page.waitForSelector("#ui-acc .rx-accordion-header");
+        assert((await page.locator("#ui-acc-body").count()) === 0, "the accordion body was rendered before it was opened");
+        await page.click("#ui-acc .rx-accordion-header");
+        await step("the accordion body appears", () =>
+          page.waitForSelector("#ui-acc-body", { state: "visible", timeout: 5000 }));
+        await page.click("#ui-acc .rx-accordion-header");
+        await step("the accordion body goes away again", () =>
+          page.waitForSelector("#ui-acc-body", { state: "detached", timeout: 5000 }));
+      },
+    },
+    {
+      // The one control inside the dialog. Without it the only way out is the backdrop, which on a narrow screen is a
+      // strip around the content.
+      name: "ui: the modal closes from its own button",
+      run: async (page) => {
+        await page.goto(url("/bc-ui"));
+        await page.waitForSelector("#ui-open-modal");
+        await page.click("#ui-open-modal");
+        await step("the modal opens", () =>
+          page.waitForSelector(".rx-modal-backdrop", { state: "visible", timeout: 5000 }));
+        await step("the modal has a close button", () => page.click(".rx-modal-close", { timeout: 5000 }));
+        await step("the modal closes from its own button", () =>
+          page.waitForSelector(".rx-modal-backdrop", { state: "detached", timeout: 5000 }));
+      },
+    },
+    {
+      // Typing and pasting into a field that is one hidden input behind decorative cells. The paste goes through the
+      // real clipboard: a synthetic paste event would not insert text, so it could not prove the field takes what a
+      // person actually pastes, and the cap at the field's length is what the last assertion is about.
+      name: "ui: the verification code takes typing and a real paste",
+      run: async (page) => {
+        await page.goto(url("/bc-ui"));
+        await page.waitForSelector("#ui-otp input");
+        await page.click("#ui-otp");
+        await page.keyboard.type("12");
+        await step("the typed digits reach the model", () =>
+          page.waitForFunction(() => document.querySelector("#ui-otp-model")?.textContent?.trim() === "12", null, { timeout: 5000 }));
+        const filled = await page.locator("#ui-otp .rx-verification-code-cell[data-filled='true']").count();
+        assert(filled === 2, `${filled} cells show as filled after typing 12`);
+        await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+        await page.evaluate(() => globalThis.navigator.clipboard.writeText("9876"));
+        await page.keyboard.press("ControlOrMeta+V");
+        await step("the paste reaches the model, capped at the field's length", () =>
+          page.waitForFunction(() => document.querySelector("#ui-otp-model")?.textContent?.trim() === "1298", null, { timeout: 5000 }));
+        const complete = (await page.textContent("#ui-otp-complete"))?.trim();
+        assert(complete === "1298", `the complete event carried ${JSON.stringify(complete)}`);
+      },
+    },
   ];
 }
 

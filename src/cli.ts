@@ -296,8 +296,6 @@ interface CliOptions {
   open?: boolean;
   https?: boolean;
   debug?: boolean;
-  traceResume?: boolean;
-  traceRoutes?: boolean;
   traceBuild?: boolean;
   inspectTarget?: string;
   securityHeaders?: boolean;
@@ -619,12 +617,6 @@ async function runResuxCliCommand(args: string[]): Promise<void> {
   const port = readPort(cliOptions.port ?? process.env.PORT, 3000);
   const tailwind = await resolveTailwindPipeline(appRoot);
 
-  if (cliOptions.traceResume) {
-    process.env.RESUX_TRACE_RESUME = "1";
-  }
-  if (cliOptions.traceRoutes) {
-    process.env.RESUX_TRACE_ROUTES = "1";
-  }
   if (cliOptions.traceBuild) {
     process.env.RESUX_TRACE_BUILD = "1";
   }
@@ -1083,8 +1075,6 @@ function readCliOptions(args: string[], command?: string): CliOptions {
   let open: boolean | undefined;
   let https: boolean | undefined;
   let debug: boolean | undefined;
-  let traceResume: boolean | undefined;
-  let traceRoutes: boolean | undefined;
   let traceBuild: boolean | undefined;
   let inspectTarget: string | undefined;
   let securityHeaders: boolean | undefined;
@@ -1132,10 +1122,9 @@ function readCliOptions(args: string[], command?: string): CliOptions {
       // Set here rather than after the loop: an unknown option a few arguments later is exactly the failure someone
       // passes --debug to see the stack of, and it throws before the loop ends.
       cliDebugEnabled = true;
-    } else if (arg === "--trace-resume") {
-      traceResume = true;
-    } else if (arg === "--trace-routes") {
-      traceRoutes = true;
+    } else if (arg === "--trace-resume" || arg === "--trace-routes") {
+      const replacement = arg === "--trace-resume" ? "resux inspect bundles" : "resux inspect routes";
+      throw new ResuxCliError(`${arg} never produced trace output and has been removed. Run ${replacement} instead.`);
     } else if (arg === "--trace-build") {
       traceBuild = true;
     } else if (arg.startsWith("-")) {
@@ -1162,8 +1151,6 @@ function readCliOptions(args: string[], command?: string): CliOptions {
     open,
     https,
     debug,
-    traceResume,
-    traceRoutes,
     traceBuild,
     inspectTarget,
     securityHeaders,
@@ -4269,8 +4256,6 @@ Options:
   --open              Open the app in your default browser
   --https             Emit HTTPS dev/preview URL (transport stays HTTP locally)
   --debug             Print debug diagnostics
-  --trace-resume      Enable resumability tracing diagnostics
-  --trace-routes      Enable route trace diagnostics
   --trace-build       Enable build trace diagnostics
   --preset <preset>   Deployment preset for deploy: node, docker, or nitro
   --force             Overwrite existing deployment files

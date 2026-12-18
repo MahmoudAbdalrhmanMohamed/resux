@@ -31,9 +31,20 @@ jobs:
 
     steps:
       - name: Checkout
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+        # A clone that cannot reach github.com fails the step, not the job: the step below retries it with backoff. On
+        # 18 Dec 2026 this cost two clean heads a red each, before any check ran.
+        continue-on-error: true
+      - name: Checkout again, with backoff, when the first clone did not connect
+        if: steps.checkout.outcome == 'failure'
+        run: |
+          curl -fsSL --proto "=https" --proto-redir "=https" --tlsv1.2 --retry 5 --retry-delay 2 \
+            "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/scripts/ci-checkout-retry.mjs" \
+            -o "$RUNNER_TEMP/ci-checkout-retry.mjs"
+          node "$RUNNER_TEMP/ci-checkout-retry.mjs" --path . --attempts 3
 
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
@@ -59,9 +70,20 @@ jobs:
 
     steps:
       - name: Checkout
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+        # A clone that cannot reach github.com fails the step, not the job: the step below retries it with backoff. On
+        # 18 Dec 2026 this cost two clean heads a red each, before any check ran.
+        continue-on-error: true
+      - name: Checkout again, with backoff, when the first clone did not connect
+        if: steps.checkout.outcome == 'failure'
+        run: |
+          curl -fsSL --proto "=https" --proto-redir "=https" --tlsv1.2 --retry 5 --retry-delay 2 \
+            "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/scripts/ci-checkout-retry.mjs" \
+            -o "$RUNNER_TEMP/ci-checkout-retry.mjs"
+          node "$RUNNER_TEMP/ci-checkout-retry.mjs" --path . --attempts 3
 
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
@@ -167,9 +189,20 @@ jobs:
 
     steps:
       - name: Checkout
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+        # A clone that cannot reach github.com fails the step, not the job: the step below retries it with backoff. On
+        # 18 Dec 2026 this cost two clean heads a red each, before any check ran.
+        continue-on-error: true
+      - name: Checkout again, with backoff, when the first clone did not connect
+        if: steps.checkout.outcome == 'failure'
+        run: |
+          curl -fsSL --proto "=https" --proto-redir "=https" --tlsv1.2 --retry 5 --retry-delay 2 \
+            "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/scripts/ci-checkout-retry.mjs" \
+            -o "$RUNNER_TEMP/ci-checkout-retry.mjs"
+          node "$RUNNER_TEMP/ci-checkout-retry.mjs" --path . --attempts 3
 
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
@@ -207,9 +240,20 @@ jobs:
 
     steps:
       - name: Checkout
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+        # A clone that cannot reach github.com fails the step, not the job: the step below retries it with backoff. On
+        # 18 Dec 2026 this cost two clean heads a red each, before any check ran.
+        continue-on-error: true
+      - name: Checkout again, with backoff, when the first clone did not connect
+        if: steps.checkout.outcome == 'failure'
+        run: |
+          curl -fsSL --proto "=https" --proto-redir "=https" --tlsv1.2 --retry 5 --retry-delay 2 \
+            "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/scripts/ci-checkout-retry.mjs" \
+            -o "$RUNNER_TEMP/ci-checkout-retry.mjs"
+          node "$RUNNER_TEMP/ci-checkout-retry.mjs" --path . --attempts 3
 
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
@@ -241,9 +285,20 @@ jobs:
 
     steps:
       - name: Checkout
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+        # A clone that cannot reach github.com fails the step, not the job: the step below retries it with backoff. On
+        # 18 Dec 2026 this cost two clean heads a red each, before any check ran.
+        continue-on-error: true
+      - name: Checkout again, with backoff, when the first clone did not connect
+        if: steps.checkout.outcome == 'failure'
+        run: |
+          curl -fsSL --proto "=https" --proto-redir "=https" --tlsv1.2 --retry 5 --retry-delay 2 \
+            "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/scripts/ci-checkout-retry.mjs" \
+            -o "$RUNNER_TEMP/ci-checkout-retry.mjs"
+          node "$RUNNER_TEMP/ci-checkout-retry.mjs" --path . --attempts 3
 
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
@@ -288,9 +343,20 @@ jobs:
 
     steps:
       - name: Checkout
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+        # A clone that cannot reach github.com fails the step, not the job: the step below retries it with backoff. On
+        # 18 Dec 2026 this cost two clean heads a red each, before any check ran.
+        continue-on-error: true
+      - name: Checkout again, with backoff, when the first clone did not connect
+        if: steps.checkout.outcome == 'failure'
+        run: |
+          curl -fsSL --proto "=https" --proto-redir "=https" --tlsv1.2 --retry 5 --retry-delay 2 \
+            "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/scripts/ci-checkout-retry.mjs" \
+            -o "$RUNNER_TEMP/ci-checkout-retry.mjs"
+          node "$RUNNER_TEMP/ci-checkout-retry.mjs" --path . --attempts 3
 
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
@@ -322,9 +388,19 @@ jobs:
     env:
       CHROME_BIN: /usr/bin/google-chrome
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+        continue-on-error: true
+      - name: Checkout again, with backoff, when the first clone did not connect
+        if: steps.checkout.outcome == 'failure'
+        run: |
+          curl -fsSL --proto "=https" --proto-redir "=https" --tlsv1.2 --retry 5 --retry-delay 2 \
+            "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/scripts/ci-checkout-retry.mjs" \
+            -o "$RUNNER_TEMP/ci-checkout-retry.mjs"
+          node "$RUNNER_TEMP/ci-checkout-retry.mjs" --path . --attempts 3
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
@@ -399,9 +475,20 @@ jobs:
 
     steps:
       - name: Checkout
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+        # A clone that cannot reach github.com fails the step, not the job: the step below retries it with backoff. On
+        # 18 Dec 2026 this cost two clean heads a red each, before any check ran.
+        continue-on-error: true
+      - name: Checkout again, with backoff, when the first clone did not connect
+        if: steps.checkout.outcome == 'failure'
+        run: |
+          curl -fsSL --proto "=https" --proto-redir "=https" --tlsv1.2 --retry 5 --retry-delay 2 \
+            "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/scripts/ci-checkout-retry.mjs" \
+            -o "$RUNNER_TEMP/ci-checkout-retry.mjs"
+          node "$RUNNER_TEMP/ci-checkout-retry.mjs" --path . --attempts 3
 
       - name: Setup build Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
@@ -466,20 +553,38 @@ jobs:
 
     steps:
       - name: Checkout framework
+        id: checkout-framework
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           path: framework
           persist-credentials: false
+        continue-on-error: true
+      - name: Checkout again, with backoff, when the first clone did not connect
+        if: steps.checkout-framework.outcome == 'failure'
+        run: |
+          curl -fsSL --proto "=https" --proto-redir "=https" --tlsv1.2 --retry 5 --retry-delay 2 \
+            "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/scripts/ci-checkout-retry.mjs" \
+            -o "$RUNNER_TEMP/ci-checkout-retry.mjs"
+          node "$RUNNER_TEMP/ci-checkout-retry.mjs" --path framework --attempts 3
 
       # The documentation repository is public and its parity script imports nothing but the node standard library, so
       # this needs no token and no install step.
       - name: Checkout documentation
+        id: checkout-docs
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: MahmoudAbdalrhmanMohamed/resux-docs
           ref: main
           path: docs
           persist-credentials: false
+        continue-on-error: true
+      - name: Checkout again, with backoff, when the first clone did not connect
+        if: steps.checkout-docs.outcome == 'failure'
+        run: |
+          curl -fsSL --proto "=https" --proto-redir "=https" --tlsv1.2 --retry 5 --retry-delay 2 \
+            "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/scripts/ci-checkout-retry.mjs" \
+            -o "$RUNNER_TEMP/ci-checkout-retry.mjs"
+          node "$RUNNER_TEMP/ci-checkout-retry.mjs" --path docs --attempts 3 --repository MahmoudAbdalrhmanMohamed/resux-docs --ref main
 
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
@@ -562,9 +667,20 @@ jobs:
 
     steps:
       - name: Checkout
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+        # A clone that cannot reach github.com fails the step, not the job: the step below retries it with backoff. On
+        # 18 Dec 2026 this cost two clean heads a red each, before any check ran.
+        continue-on-error: true
+      - name: Checkout again, with backoff, when the first clone did not connect
+        if: steps.checkout.outcome == 'failure'
+        run: |
+          curl -fsSL --proto "=https" --proto-redir "=https" --tlsv1.2 --retry 5 --retry-delay 2 \
+            "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/scripts/ci-checkout-retry.mjs" \
+            -o "$RUNNER_TEMP/ci-checkout-retry.mjs"
+          node "$RUNNER_TEMP/ci-checkout-retry.mjs" --path . --attempts 3
 
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7

@@ -34,9 +34,20 @@ jobs:
 
     steps:
       - name: Checkout
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+        # Same as the pull-request path: a clone that cannot reach github.com is retried before it is a verdict.
+        continue-on-error: true
+
+      - name: Checkout again, with backoff, when the first clone did not connect
+        if: steps.checkout.outcome == 'failure'
+        run: |
+          curl -fsSL --proto "=https" --proto-redir "=https" --tlsv1.2 --retry 5 --retry-delay 2 \
+            "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/scripts/ci-checkout-retry.mjs" \
+            -o "$RUNNER_TEMP/ci-checkout-retry.mjs"
+          node "$RUNNER_TEMP/ci-checkout-retry.mjs" --path . --attempts 3
 
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7

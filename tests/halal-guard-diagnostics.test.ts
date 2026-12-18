@@ -46,11 +46,15 @@ describe("built-output hit locations", () => {
     const located = printBuiltOutputHitLocations(root, { matchedFiles: [file], matchedSnippets: [WORD] }, log);
 
     const text = lines.join("\n");
-    expect(located).toEqual({ located: 2, generatedOnly: true, unlocated: 0 });
-    expect(text).toContain("generated name");
-    expect(text).toContain("not written text");
+    // Changed deliberately with the decision that nothing the scanner can see is excused: a hit inside a generated
+    // name is counted like any other, so the file is no longer reported as generated-only.
+    expect(located).toEqual({ located: 2, generatedOnly: false, unlocated: 0 });
+    expect(text).toContain("in the file");
+    expect(text).toContain("in written text");
     // The name is shown masked, so the report says where to look without repeating the letters.
-    expect(text).toContain(`c3oc${"*".repeat(WORD.length)}j`);
+    // The window comes from the file, not from the lowercased variant: a reader who searches for the variant's
+    // spelling finds nothing.
+    expect(text).toContain(`C3oC${"*".repeat(WORD.length)}J`);
     expect(text).not.toContain(WORD);
     expect(text).toContain(file);
   });
@@ -73,8 +77,10 @@ describe("built-output hit locations", () => {
     const { lines, log } = collect();
     const located = printBuiltOutputHitLocations(root, { matchedFiles: [file], matchedSnippets: [WORD] }, log);
 
-    expect(located).toEqual({ located: 0, generatedOnly: true, unlocated: 1 });
-    expect(lines.join("\n")).toContain("no offset in the raw file");
+    // Changed deliberately: a hit that no variant explains is unlocated, and an unlocated hit may not be excused, so
+    // the file is not "generated only" any more. The old expectation recorded the looser behaviour.
+    expect(located).toEqual({ located: 0, generatedOnly: false, unlocated: 1 });
+    expect(lines.join("\n")).toContain("no offset in the file");
   });
 });
 

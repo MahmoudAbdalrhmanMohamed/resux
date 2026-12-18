@@ -168,8 +168,23 @@ export async function readRuntimeBudgets() {
   return JSON.parse(await readFile(budgetPath, "utf8"));
 }
 
-export function checkRuntimeBudgets(metrics, budgets) {
+const REQUIRED_RUNTIME_BUDGETS = [
+  "sourceRuntimeBytes",
+  "distRuntimeJavaScriptBytes",
+  "distRuntimeDeclarationBytes",
+  "generatedClientRuntimeBytes",
+  "generatedClientRuntimeGzipBytes",
+  "generatedMediaRuntimeBytes",
+  "generatedMediaRuntimeGzipBytes",
+  "generatedResumeBootstrapBytes",
+  "generatedResumeBootstrapGzipBytes",
+];
+
+export function checkRuntimeBudgets(metrics, budgets, required = []) {
   const failures = [];
+  for (const name of required) {
+    if (!Object.hasOwn(budgets, name)) failures.push(`${name}: required budget is missing`);
+  }
   for (const [name, limit] of Object.entries(budgets)) {
     // Keys starting with an underscore are notes, not budgets: runtime-size-budget.json records why a limit moved
     // next to the limit itself, so nobody has to rediscover it.
@@ -179,6 +194,10 @@ export function checkRuntimeBudgets(metrics, budgets) {
     const actual = metrics[name];
     if (typeof actual !== "number") {
       failures.push(`${name}: metric is missing`);
+      continue;
+    }
+    if (!Number.isSafeInteger(actual) || actual <= 0) {
+      failures.push(`${name}: metric must be a positive finite integer`);
       continue;
     }
     if (typeof limit !== "number" || !Number.isFinite(limit) || limit <= 0) {
@@ -239,7 +258,7 @@ function renderMarkdown(metrics, budgets) {
 }
 
 function renderText(metrics, budgets) {
-  const failures = checkRuntimeBudgets(metrics, budgets);
+  const failures = checkRuntimeBudgets(metrics, budgets, REQUIRED_RUNTIME_BUDGETS);
   return [
     `source runtime: ${formatBytes(metrics.sourceRuntimeBytes)} (${metrics.sourceRuntimeLines} lines)`,
     `built runtime JS: ${formatBytes(metrics.distRuntimeJavaScriptBytes)}`,
@@ -259,7 +278,7 @@ async function main() {
   const args = new Set(process.argv.slice(2));
   const metrics = await collectRuntimeMetrics();
   const budgets = await readRuntimeBudgets();
-  const failures = checkRuntimeBudgets(metrics, budgets);
+  const failures = checkRuntimeBudgets(metrics, budgets, REQUIRED_RUNTIME_BUDGETS);
 
   if (args.has("--json")) {
     process.stdout.write(`${JSON.stringify({ metrics, budgets, failures }, null, 2)}\n`);

@@ -12,6 +12,7 @@ export { runHalalReport } from "./cli/report.js";
 export { runHalalExplain } from "./cli/explain.js";
 export { runHalalSubmitReview } from "./cli/submitReview.js";
 export { runHalalVerifyReview } from "./cli/verifyReview.js";
+export { resolveScanBuildDir } from "./scanOptions.js";
 export { verifyCoreIntegrity } from "./tamper/verifyCoreIntegrity.js";
 
 // Scanner, rules, and overlay utilities

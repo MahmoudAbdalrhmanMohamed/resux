@@ -86,7 +86,8 @@ import {
   runHalalReport,
   runHalalExplain,
   runHalalSubmitReview,
-  runHalalVerifyReview
+  runHalalVerifyReview,
+  resolveScanBuildDir
 } from "./halal-core/index.js";
 import {
   findApplicationRootFromModule,
@@ -463,6 +464,20 @@ function reportCliError(error: unknown): void {
   }
 }
 
+/**
+ * The dev server's halal overlay, decided on the same tree `check` and the build guard scan.
+ *
+ * The overlay is what a developer sees in the browser while `resux dev` runs. Scanning the build directory here showed
+ * a blocking overlay for a project whose own sources are clean, on a file the framework had just written - a red screen
+ * naming generated code as the violation, while `check` on the same project said allowed.
+ */
+export async function resolveDevHalalOverlay(appRoot: string, outDir: string): Promise<string | null> {
+  const policy = await loadProjectPolicy(appRoot);
+  const scanned = scanProject(appRoot, { buildDir: resolveScanBuildDir(appRoot, outDir) });
+  const report = evaluateRules(scanned, policy);
+  return report.status === "allowed" ? null : formatBrowserOverlayScript(report);
+}
+
 export async function runResuxCli(args: string[]): Promise<void> {
   // Per invocation, not per process: the flag is set while parsing this call's arguments and must not survive into the
   // next one, which is what a module-level flag does when a test or a long-lived caller runs the CLI twice.
@@ -537,7 +552,7 @@ async function runResuxCliCommand(args: string[]): Promise<void> {
         return;
       }
       if (subcommand === "explain") {
-        await runHalalExplain(appRoot);
+        await runHalalExplain(appRoot, outDir);
         return;
       }
       if (subcommand === "submit-review") {
@@ -545,7 +560,7 @@ async function runResuxCliCommand(args: string[]): Promise<void> {
         return;
       }
       if (subcommand === "verify-review") {
-        const ok = await runHalalVerifyReview(appRoot);
+        const ok = await runHalalVerifyReview(appRoot, outDir);
         if (!ok) process.exit(1);
         return;
       }
@@ -782,12 +797,7 @@ async function runResuxCliCommand(args: string[]): Promise<void> {
     } else if (command === "dev") {
       warnOnSymlinkedFramework(appRoot);
       await enforceDevGuard(appRoot, outDir);
-      const policy = await loadProjectPolicy(appRoot);
-      const scanned = scanProject(appRoot);
-      const report = evaluateRules(scanned, policy);
-      if (report.status !== "allowed") {
-        devHalalOverlayScript = formatBrowserOverlayScript(report);
-      }
+      devHalalOverlayScript = (await resolveDevHalalOverlay(appRoot, outDir)) ?? "";
       await runTailwindBuild(appRoot, tailwind, false);
       startTailwindWatch(appRoot, tailwind);
       const devBuildResult = await runCompilerBuild(appRoot, outDir, { ...buildOptions, vite: "dev" });

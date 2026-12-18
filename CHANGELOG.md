@@ -4,6 +4,12 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [Unreleased]
+
+### Fixed
+
+- halal: a hit inside a name the minifier invented no longer asks for review. The built-output pass reads the source map the build writes beside each bundle, which lists the modules that bundle was made from, and an identifier that occurs in none of them is a name nobody wrote: it is blanked before the rules read the text, in place and at the same length so every reported offset stays where it was. A name the project or a dependency did write occurs in one of those modules and is judged exactly as before, and a string literal is never a name. 1.14.0 stopped excusing generated names because a name composed to slip a term past the scanner and a minifier's name looked the same; the bundle's own inputs tell them apart, so the rule keeps the composed name and drops the coincidence. When the inputs cannot settle it - no map, an unreadable map, a source that does not resolve, more than 400 sources or 32 MB of source text - the verdict is what it was. Client chunks carry no map today, so a coincidence in one of them still refuses a build; closing that needs the build to record the same provenance, which is separate work.
+
 ## [1.14.0] - 2026-12-18
 
 ### Changed

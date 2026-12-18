@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 import { scanContentFiles, type ScanResult } from "./scanContent.js";
 import type { DynamicConstructFinding } from "./dynamicConstructs.js";
 import type { ResuxHalalPolicy } from "../config.js";
@@ -77,6 +78,89 @@ export function withoutGeneratedNames(text: string): string {
   return out;
 }
 
+// A minifier renames identifiers, and the names it invents are base64 of a content digest: any four letters turn up in
+// one now and then, so a clean build can fail on letters nobody wrote. The build already records what it built each
+// bundle from - the source map Nitro writes beside it lists every input module - so the distinction is checkable: a name
+// a person wrote occurs in one of those modules, and a name the minifier invented occurs in none of them. Only
+// identifiers that occur in no input are blanked, in place and at the same length so every reported offset stays where
+// it was. Anything the inputs cannot settle - no map, an unreadable map, a source that does not resolve, a list too
+// large to read - is left alone and scanned as before, which is the fail-closed side of the same rule.
+const MAX_INPUT_FILES = 400;
+const MAX_INPUT_CHARACTERS = 32 * 1024 * 1024;
+const IDENTIFIER = /[_$A-Za-z][A-Za-z0-9_$]{3,}/g;
+
+/** The identifier names a bundle was built from, or null when its inputs cannot be read. */
+function readBundleInputNames(mapFile: string): Set<string> | null {
+  let parsed: { sources?: unknown };
+  try {
+    parsed = JSON.parse(readFileSync(mapFile, "utf8")) as { sources?: unknown };
+  } catch {
+    return null;
+  }
+  const sources = Array.isArray(parsed.sources) ? parsed.sources : null;
+  if (!sources || sources.length === 0 || sources.length > MAX_INPUT_FILES) {
+    return null;
+  }
+  const names = new Set<string>();
+  let characters = 0;
+  for (const source of sources) {
+    if (typeof source !== "string" || source.length === 0) {
+      return null;
+    }
+    const file = path.isAbsolute(source) ? source : path.resolve(path.dirname(mapFile), source);
+    let text: string;
+    try {
+      text = readFileSync(file, "utf8");
+    } catch {
+      return null;
+    }
+    characters += text.length;
+    if (characters > MAX_INPUT_CHARACTERS) {
+      return null;
+    }
+    for (const match of text.matchAll(IDENTIFIER)) {
+      names.add(match[0]);
+    }
+  }
+  return names;
+}
+
+/**
+ * Blanks the identifiers a bundle's own inputs never name: those are the minifier's, not text anyone wrote. Reads the
+ * text with the TypeScript parser, so only names are considered - a string literal is never a name, however much it
+ * looks like one, and the word inside it stays in the scan.
+ */
+export function withoutMangledIdentifiers(text: string, inputNames: Set<string> | null): string {
+  if (inputNames === null) {
+    return text;
+  }
+  const source = ts.createSourceFile("bundle.js", text, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
+  const spans: Array<[number, number]> = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isIdentifier(node) || ts.isPrivateIdentifier(node)) {
+      if (!inputNames.has(node.text)) {
+        spans.push([node.getStart(source), node.end]);
+      }
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  if (spans.length === 0) {
+    return text;
+  }
+  let out = "";
+  let at = 0;
+  for (const [start, end] of spans.sort((a, b) => a[0] - b[0])) {
+    if (start < at) {
+      continue;
+    }
+    out += text.slice(at, start) + "_".repeat(end - start);
+    at = end;
+  }
+  return out + text.slice(at);
+}
+
 /** Drops findings the framework's own generated files produced: they are not app code, and no review can answer them. */
 export function withoutFrameworkGeneratedFindings<T extends { file: string }>(findings: readonly T[]): T[] {
   return findings.filter((finding) => !isFrameworkGeneratedAsset(finding.file));
@@ -148,6 +232,14 @@ export function scanBuiltOutputParts(appRoot: string, outDir?: string): BuiltOut
   const dependencyTexts: ScanResult[] = [];
   // The construct check stays off in this pass: only the analyzer failures are collected.
   const analyzerFindings: DynamicConstructFinding[] = [];
+  const inputNamesByFile = new Map<string, Set<string> | null>();
+  const bundleInputNames = (file: string): Set<string> | null => {
+    const mapFile = `${file}.map`;
+    if (!inputNamesByFile.has(mapFile)) {
+      inputNamesByFile.set(mapFile, readBundleInputNames(mapFile));
+    }
+    return inputNamesByFile.get(mapFile) ?? null;
+  };
   const all = scanContentFiles(
     path.join(appRoot, ".output"),
     appRoot,
@@ -166,7 +258,11 @@ export function scanBuiltOutputParts(appRoot: string, outDir?: string): BuiltOut
         dependencyTexts.push({ file: relativePath, text });
         return null;
       }
-      return withoutFrameworkOwnLiterals(withoutGeneratedNames(withoutAssetEtags(text)));
+      const file = path.join(appRoot, relativePath);
+      return withoutMangledIdentifiers(
+        withoutFrameworkOwnLiterals(withoutGeneratedNames(withoutAssetEtags(text))),
+        bundleInputNames(file),
+      );
     },
     analyzerFindings,
   );

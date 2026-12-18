@@ -3,12 +3,14 @@
 // (CHROME_BIN, or google-chrome-stable / chromium on PATH).
 import { fixtureFiles } from "./browser-fixtures.mjs";
 import { startBrowserApp } from "./browser-harness.mjs";
+import { checkNitroResponses, nitroResponseFixtures } from "./browser-nitro-responses.mjs";
 
 let app;
 let failed = false;
 
 try {
-  app = await startBrowserApp(fixtureFiles, "bt-vif");
+  app = await startBrowserApp({ ...fixtureFiles, ...nitroResponseFixtures }, "bt-vif");
+  await checkNitroResponses(app.port);
   for (const scenario of scenarios()) {
     const page = await app.browser.newPage();
     const errors = [];

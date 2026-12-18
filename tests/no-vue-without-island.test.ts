@@ -14,6 +14,10 @@ import { renderAppAsync, renderDocument } from "resuxjs/runtime";
 // The plain page here is resumable - it has a click handler - so its document really does load client JavaScript, the
 // resumable runtime. The assertion is therefore not "the page loads nothing", which an empty build directory would
 // satisfy: it is "everything this page loads, followed through its imports, carries no Vue".
+//
+// Three legs, because no single signal covers every shape Vue can arrive in: the build manifest names a package the
+// compiler saw a client entry import; chunk-name identity catches a Vue module split into its own chunk; the content
+// markers catch whatever survived minification. Each comment below says what that leg cannot see.
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..");
 const roots: string[] = [];
@@ -23,23 +27,85 @@ afterAll(async () => {
   }
 });
 
-// Property keys Vue's runtime defines on objects and functions it creates. A minifier renames local bindings but not
-// these: isRef, isReactive, isReadonly and markRaw all read them, so any bundle that carries the Vue runtime carries
-// at least one. The island case below proves the list finds Vue in this build's own output before the plain page's
-// absence is allowed to mean anything.
-// The names are Vue's own, not Vue-compatible ones Resux also defines: Resux's reactivity uses __v_isRef,
-// __v_isReactive and __v_raw too, and its client runtime defines h and renderSlot, so none of those can tell the two
-// apart. A vnode type symbol, the app/instance markers and the component-options flag belong to Vue's runtime alone.
+// Tokens that appear in Vue's runtime and nowhere in Resux's own client code. Matched on the token rather than on a
+// quoted literal: Symbol.for("v-fgt") is emitted with whichever quote character the bundler picks, so a marker that
+// carried the quotes could be evaded by a change of style - measured, an injected Symbol.for("v-fgt") stayed green when
+// the bundle wrote it in backticks. Vue-compatible names Resux defines itself are deliberately absent: __v_isRef,
+// __v_isReactive, __v_raw, h and renderSlot are in Resux's own client runtime, so they would report every page.
 const VUE_RUNTIME_MARKERS = [
-  'Symbol.for("v-fgt")',
+  "v-fgt",
+  "v-txt",
+  "v-cmt",
   "__vue_app__",
   "__vueParentComponent",
   "__vccOpts",
   "onVnodeMounted",
 ];
 
+// Names Vue's reactivity package exports. A module that imports only `ref` pulls this package and none of the runtime
+// markers above - it has no app, instance or vnode code - and these names survive minification because they are exports.
+// ReactiveEffect is the one to watch: it is a local binding in Resux's own src/runtime/index.ts, reactivity.ts and
+// client-source/part-03.ts, renamed away by the minifier, so it is absent from a plain build today - but if Resux ever
+// exports it, this marker would report every page. Check that before adding it to the list again.
+const VUE_REACTIVITY_MARKERS = [
+  "ReactiveEffect",
+  "TrackOpTypes",
+  "TriggerOpTypes",
+  "EffectFlags",
+  "proxyRefs",
+];
+
+// Vite names a shared chunk after the module it was split from, so a chunk called reactivity.esm-bundler-<hash>.mjs is
+// Vue's reactivity by identity rather than by anything in its contents.
+const VUE_CHUNK_NAME = /(vue\.runtime|vue|reactivity|runtime-core|runtime-dom|shared|server-renderer)\.esm-bundler[-.]/;
+
 function vueMarkersIn(source: string): string[] {
-  return VUE_RUNTIME_MARKERS.filter((marker) => source.includes(marker));
+  return [...VUE_RUNTIME_MARKERS, ...VUE_REACTIVITY_MARKERS].filter((marker) => source.includes(marker));
+}
+
+/**
+ * The build's own record of the packages the compiler saw imported by client entries. It is the third leg: it names the
+ * package even when the bundler inlined it into a chunk with no Vue name and no surviving marker. It only lists imports
+ * the compiler saw in a client entry, so a Vue import reached through a dependency's dependency may not appear here -
+ * which is why the chunk-name identity and the content markers stay.
+ */
+function vuePackagesIn(packages: Array<{ name?: string; specifiers?: string[] }>): string[] {
+  return packages
+    .filter((entry) => {
+      const names = [entry.name ?? "", ...(entry.specifiers ?? [])];
+      return names.some((name) => name === "vue" || name.startsWith("vue/") || name.startsWith("@vue/"));
+    })
+    .map((entry) => `${entry.name ?? "?"} (${(entry.specifiers ?? []).join(", ")})`);
+}
+
+async function buildManifestPackages(outDir: string): Promise<Array<{ name?: string; specifiers?: string[] }>> {
+  const raw = await readFile(path.join(outDir, "manifest", "build-manifest.json"), "utf8");
+  return (JSON.parse(raw) as { packages?: Array<{ name?: string; specifiers?: string[] }> }).packages ?? [];
+}
+
+/**
+ * Identity rather than content: a module whose name is one of Vue's own, or one that imports a Vue entry. This is what
+ * catches a Vue module split into its own chunk, and it does not depend on which identifiers the minifier left behind.
+ */
+function vueIdentityIn(files: Map<string, string>): string[] {
+  const found: string[] = [];
+  for (const [file, source] of files) {
+    const name = path.basename(file);
+    if (VUE_CHUNK_NAME.test(name)) {
+      found.push(`${name}: a chunk named after one of Vue's own modules`);
+    }
+    for (const match of source.matchAll(/(?:from|import)\s*\(?\s*["']([^"']+)["']/g)) {
+      const specifier = match[1];
+      const resolvesToVue = specifier === "vue"
+        || specifier.startsWith("vue/")
+        || specifier.startsWith("@vue/")
+        || /node_modules[\\/](vue|@vue)[\\/]/.test(specifier);
+      if (resolvesToVue) {
+        found.push(`${name}: imports ${specifier}`);
+      }
+    }
+  }
+  return found;
 }
 
 const PLAIN_PAGE = `<script setup lang="ts">
@@ -186,6 +252,14 @@ async function renderPage(root: string, routePath: string): Promise<string> {
 }
 
 describe("a page with no island ships no Vue", () => {
+  it("matches a marker whatever quote character the bundler chose", () => {
+    // The evasion that made the first version of this file green while Vue was present: Symbol.for("v-fgt") written with
+    // backticks. The marker is the token, so the quote style cannot matter.
+    for (const quote of ['"', "'", "`"]) {
+      expect(vueMarkersIn(`Symbol.for(${quote}v-fgt${quote})`), `v-fgt in ${quote} quotes`).toContain("v-fgt");
+    }
+  });
+
   it("loads client JavaScript that carries none, while the island page loads Vue", async () => {
     const { root, clientDir } = await buildMixedApp();
 
@@ -203,6 +277,11 @@ describe("a page with no island ships no Vue", () => {
       if (markers.length > 0) plainOffenders.push(`${path.basename(file)}: ${markers.join(", ")}`);
     }
     expect(plainOffenders, "Vue runtime markers in the module graph a page without an island loads").toEqual([]);
+    // Identity as well as content: no module the page loads is one of Vue's own, and none imports a Vue entry. This is
+    // the half that does not depend on which identifiers survived minification.
+    expect(vueIdentityIn(plainGraph), "Vue modules in the module graph a page without an island loads").toEqual([]);
+    // And the build's own record: no package the compiler saw imported by a client entry is Vue's.
+    expect(vuePackagesIn(await buildManifestPackages(path.join(root, ".resux"))), "Vue packages in the build manifest").toEqual([]);
 
     // The control. Same build, same reader, an island page: Vue has to be found here, or the check above is blind and
     // would pass on a page that ships Vue under any name.
@@ -232,5 +311,52 @@ describe("a page with no island ships no Vue", () => {
       if (markers.length > 0) offenders.push(`${path.relative(clientDir, file)}: ${markers.join(", ")}`);
     }
     expect(offenders, "Vue runtime markers in an app with no islands").toEqual([]);
+    expect(vuePackagesIn(await buildManifestPackages(path.join(root, ".resux"))), "Vue packages in the build manifest").toEqual([]);
+  }, 240_000);
+
+  it("finds Vue when a page's client code pulls in only its reactivity", async () => {
+    // The case the runtime markers cannot see on their own: a module that imports only `ref` pulls Vue's reactivity
+    // package, which carries no app, instance or vnode code, and the Fragment symbol is the only runtime marker it might
+    // hold. If a build like this were not detected, the plain-page assertion above would be blind to it.
+    const root = await mkdtemp(path.join(os.tmpdir(), "resux-vue-reactivity-"));
+    roots.push(root);
+    await mkdir(path.join(root, "pages"), { recursive: true });
+    await mkdir(path.join(root, "plugins"), { recursive: true });
+    await mkdir(path.join(root, "node_modules"), { recursive: true });
+    await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "vue-reactivity", private: true, type: "module" }));
+    await writeFile(path.join(root, "pages", "index.vue"), RESUMABLE_PAGE);
+    // Imported by its package name rather than through the `vue` alias, which client builds point at Resux's own entry:
+    // this is the deliberate act that puts Vue's reactivity in a page's bundle.
+    await writeFile(
+      path.join(root, "plugins", "reactivity.client.ts"),
+      'import { ref } from "@vue/reactivity";\nexport default () => { const n = ref(0); void n; };\n',
+    );
+    await writeFile(path.join(root, "resux.config.ts"), `export default defineResuxConfig({})`);
+    await symlink(path.join(REPO_ROOT, "node_modules", "vue"), path.join(root, "node_modules", "vue"), "dir");
+    await symlink(path.join(REPO_ROOT, "node_modules", "@vue"), path.join(root, "node_modules", "@vue"), "dir");
+    await buildProject(root);
+
+    const clientDir = path.join(root, ".resux", "client");
+    const files = (await readdir(clientDir, { recursive: true }))
+      .filter((entry) => typeof entry === "string" && entry.endsWith(".mjs"))
+      .map((entry) => path.join(clientDir, entry as string));
+    const sources = new Map<string, string>();
+    for (const file of files) sources.set(file, await readFile(file, "utf8"));
+
+    const byIdentity = vueIdentityIn(sources);
+    expect(byIdentity.some((line) => line.includes("reactivity.esm-bundler")), `identity found Vue's reactivity: ${JSON.stringify(byIdentity)}`).toBe(true);
+
+    // And through the same reader the plain-page assertion uses: the page's own module graph, not a scan of the output.
+    // Why this is asserted over the whole client output rather than over the page's module graph: a client plugin is not
+    // named by the document - the runtime loads it from its own registry - so the page-graph reader cannot see a plugin's
+    // module at all. The output-level case is what covers plugins, and the graph-level assertion above covers everything
+    // a page names for itself.
+    const byMarker = [...sources.values()].flatMap((source) => vueMarkersIn(source));
+    expect(byMarker.length, "the reactivity package carries reactivity markers as a backstop").toBeGreaterThan(0);
+
+    // The leg that needs no ids and no surviving identifiers: the build records the package it saw a client entry import.
+    const byPackage = vuePackagesIn(await buildManifestPackages(path.join(root, ".resux")));
+    expect(byPackage, "the build manifest names the Vue package the client entry imported").not.toEqual([]);
+    expect(byPackage.join(" ")).toContain("@vue/reactivity");
   }, 240_000);
 });

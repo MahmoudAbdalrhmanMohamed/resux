@@ -77,6 +77,10 @@ export function resolveMinConfidence(value: unknown): number {
 }
 
 export function buildExcerpts(report: HalalCheckResult, scanned: ScannedContent): string[] {
+  return collectExcerpts(report, scanned).excerpts;
+}
+
+function collectExcerpts(report: HalalCheckResult, scanned: ScannedContent): { excerpts: string[]; incomplete?: string } {
   const excerpts: string[] = [];
   const texts = scanned.contentTexts ?? [];
   const seen = new Set<string>();
@@ -91,14 +95,19 @@ export function buildExcerpts(report: HalalCheckResult, scanned: ScannedContent)
         break;
       }
     }
-    const safe = redactSensitiveData(excerpt).slice(0, MAX_EXCERPT_CHARS);
+    const safe = redactSensitiveData(excerpt);
+    if (safe.length > MAX_EXCERPT_CHARS) {
+      return { excerpts, incomplete: `an excerpt exceeds ${MAX_EXCERPT_CHARS} characters after redaction` };
+    }
     if (!seen.has(safe)) {
+      if (excerpts.length >= MAX_EXCERPTS) {
+        return { excerpts, incomplete: `the findings need more than ${MAX_EXCERPTS} distinct excerpts` };
+      }
       seen.add(safe);
       excerpts.push(safe);
     }
-    if (excerpts.length >= MAX_EXCERPTS) break;
   }
-  return excerpts;
+  return { excerpts };
 }
 
 export function parseSecondOpinion(raw: unknown): { verdict: "benign" | "violation" | "unsure"; confidence: number } {
@@ -164,7 +173,8 @@ export async function runSecondOpinion(
     return failure(modelId, error instanceof Error ? error.message : "invalid AI endpoint");
   }
 
-  const excerpts = buildExcerpts(report, scanned);
+  const { excerpts, incomplete } = collectExcerpts(report, scanned);
+  if (incomplete) return failure(modelId, incomplete);
   if (excerpts.length === 0) return failure(modelId, "no excerpt to check");
 
   const payload = JSON.stringify({ excerpts });

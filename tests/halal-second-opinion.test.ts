@@ -88,6 +88,23 @@ describe("Halal Core model second opinion", () => {
     expect(applied.secondOpinion?.verdict).toBe("benign");
   });
 
+  it.each([
+    { snippets: Array.from({ length: 21 }, (_, i) => `finding-${i}`), reason: "20 distinct excerpts" },
+    { snippets: ["x".repeat(601)], reason: "600 characters" },
+  ])("does not ask for a benign verdict on a capped set of evidence ($reason)", async ({ snippets, reason }) => {
+    const { scanned, report } = warningCase();
+    let calls = 0;
+    const fetchImpl = ((...args: Parameters<typeof fetch>) => {
+      calls += 1;
+      return answer(verdict("benign", 1))(...args);
+    }) as typeof fetch;
+    const capped = { ...report, matchedSnippets: snippets };
+    const outcome = await runSecondOpinion(capped, scanned, {}, opts(fetchImpl));
+    expect(outcome?.record.failure).toContain(reason);
+    expect(applySecondOpinion(capped, outcome).status).toBe("review_required");
+    expect(calls).toBe(0);
+  });
+
   it("escalates a warning to review_required on violation or unsure", async () => {
     const { scanned, report } = warningCase();
     for (const v of ["violation", "unsure"]) {

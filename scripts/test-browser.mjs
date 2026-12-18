@@ -121,6 +121,21 @@ function scenarios() {
       ],
     },
     {
+      // The browser factory returns 0, so the first click producing 42 proves the SSR value (41) was serialized.
+      // Another instance with the same key must keep its own value.
+      route: "bt-named-state",
+      ready: "#first button",
+      steps: [
+        ["text", "#first button", "41", "the server rendered the first instance"],
+        ["text", "#second button", "41", "the server rendered the second instance"],
+        ["click", "#first button"],
+        ["text", "#first button", "42", "the resumed instance increments the serialized value"],
+        ["text", "#second button", "41", "the same key in another instance stays independent"],
+        ["click", "#second button"],
+        ["text", "#second button", "42", "the second instance also resumes from its own serialized value"],
+      ],
+    },
+    {
       // The value is this page's own scope state, so the payload carries {"count":1}, the seed writes 5 into it, and the
       // boot resumes from 5. The click is the proof: from a seeded state it reads 6, and from the server's 1 it reads 2,
       // so a run that only checked the text at first paint would pass on a page whose state the seed never reached.

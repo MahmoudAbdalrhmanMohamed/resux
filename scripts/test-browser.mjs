@@ -4,13 +4,15 @@
 import { fixtureFiles } from "./browser-fixtures.mjs";
 import { startBrowserApp } from "./browser-harness.mjs";
 import { checkNitroResponses, nitroResponseFixtures } from "./browser-nitro-responses.mjs";
+import { brandedDirectiveFixtures, checkBrandedDirectives } from "./browser-branded-directives.mjs";
 
 let app;
 let failed = false;
 
 try {
-  app = await startBrowserApp({ ...fixtureFiles, ...nitroResponseFixtures }, "bt-vif");
+  app = await startBrowserApp({ ...fixtureFiles, ...nitroResponseFixtures, ...brandedDirectiveFixtures }, "bt-vif");
   await checkNitroResponses(app.port);
+  await checkBrandedDirectives(app);
   for (const scenario of scenarios()) {
     const page = await app.browser.newPage();
     const errors = [];

@@ -598,6 +598,22 @@ async function runResuxCliCommand(args: string[]): Promise<void> {
   }
 
   try {
+    // Every command that writes scaffold files runs only inside a Resux project. A directory that carries none of the
+    // markers is refused here, before the first file lands, instead of being scaffolded into and then failing inside a
+    // resolver because the nitro.config.ts just written imports resuxjs and resuxjs is not installed there.
+    if (
+      command === "dev"
+      || command === "build"
+      || command === "preview"
+      || command === "start"
+      || command === "prepare"
+      || command === "compile"
+      || command === "deploy"
+      || (command === "check" && cliOptions.fix === true)
+    ) {
+      await assertResuxProject(command, appRoot);
+    }
+
     if (command === "dev" || command === "build" || command === "preview" || command === "start" || command === "prepare") {
       const safeFiles = await ensureSafeProjectFiles(appRoot, { fix: true });
       for (const created of safeFiles.created) {
@@ -1767,6 +1783,113 @@ function missingGitignoreEntries(source: string): string[] {
   return REQUIRED_GITIGNORE_ENTRIES.filter((entry) => !existing.has(entry));
 }
 
+const RESUX_CONFIG_FILE_NAMES = ["resux.config.ts", "resux.config.mjs", "resux.config.js"];
+
+interface ResuxProjectMarkers {
+  packageJsonPresent: boolean;
+  /** The parse error, when package.json is there but is not JSON. Reported in its own words, not as a missing dependency. */
+  packageJsonError: string | null;
+  declaresResuxjs: boolean;
+  /** resuxjs resolves from this directory, whichever package.json declares it: a workspace root can hoist it. */
+  resolvesResuxjs: boolean;
+  configFile: string | null;
+  hasBuiltOutput: boolean;
+}
+
+/**
+ * What makes a directory a Resux project, read from the directory itself: resuxjs declared here or resolvable from here,
+ * the config file the scaffolder writes, or build output a Resux build already wrote. A directory with none of the four
+ * is not a Resux app whatever it happens to contain: a package.json and a pages/index.vue are what any folder looks
+ * like, and they used to be enough for a build to write a whole scaffold into it.
+ */
+async function inspectResuxProject(appRoot: string): Promise<ResuxProjectMarkers> {
+  const packageFile = path.join(appRoot, "package.json");
+  const packageJsonPresent = await exists(packageFile);
+  let packageJsonError: string | null = null;
+  let declaresResuxjs = false;
+  if (packageJsonPresent) {
+    try {
+      const manifest = JSON.parse(await readFile(packageFile, "utf8")) as Record<string, unknown>;
+      declaresResuxjs = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]
+        .some((field) => {
+          const declared = manifest[field];
+          return typeof declared === "object" && declared !== null
+            && typeof (declared as Record<string, unknown>).resuxjs === "string";
+        });
+    } catch (error) {
+      // A package.json that does not parse is a different answer from one that does not declare resuxjs, and the
+      // command that stops here has to say which: the parse error names the line.
+      packageJsonError = error instanceof Error ? error.message : String(error);
+    }
+  }
+  let resolvesResuxjs = false;
+  if (packageJsonPresent && packageJsonError === null) {
+    try {
+      createRequire(packageFile).resolve("resuxjs/package.json");
+      resolvesResuxjs = true;
+    } catch {
+      resolvesResuxjs = false;
+    }
+  }
+  const configFile = await firstExistingPath(RESUX_CONFIG_FILE_NAMES.map((name) => path.join(appRoot, name)));
+  const hasBuiltOutput = await exists(path.join(appRoot, ".resux"));
+  return { packageJsonPresent, packageJsonError, declaresResuxjs, resolvesResuxjs, configFile, hasBuiltOutput };
+}
+
+/**
+ * Refuses, before anything is written, when the directory the command was pointed at is not a Resux project.
+ *
+ * The check command already tells a reader that a project needs resuxjs in package.json and a Resux config file; this
+ * makes every writing command apply that same rule before the first byte lands. The message names each marker that is
+ * missing rather than only the first, so a reader sees the whole shape of what is not there.
+ */
+async function assertResuxProject(command: string, appRoot: string): Promise<void> {
+  const project = await inspectResuxProject(appRoot);
+  if (project.packageJsonError !== null) {
+    throw new ResuxCliError(
+      `package.json in ${appRoot} could not be read: ${project.packageJsonError}`,
+      { hint: "Fix the JSON and run the command again." },
+    );
+  }
+  if (project.declaresResuxjs || project.resolvesResuxjs || project.configFile !== null || project.hasBuiltOutput) {
+    return;
+  }
+  const missing: string[] = [];
+  if (!project.packageJsonPresent) {
+    missing.push("there is no package.json");
+  } else {
+    missing.push('package.json does not list "resuxjs" in its dependencies, and resuxjs cannot be resolved from here');
+  }
+  missing.push("there is no resux.config.ts, resux.config.mjs or resux.config.js");
+  missing.push("there is no .resux build output, so no Resux build has run here");
+  throw new ResuxCliError(
+    `resux ${command} runs inside a Resux project, and ${appRoot} is not one:\n`
+    + `${missing.map((line) => `  - ${line}`).join("\n")}\n`
+    + "Nothing was written.",
+    {
+      hint: "Run \"resux check\" to see what this directory is missing, or create a new app with "
+        + "\"npm create resuxjs@latest\".",
+    },
+  );
+}
+
+/**
+ * A project that declares resuxjs but cannot resolve it is a half-finished install: the generated nitro.config.ts
+ * imports resuxjs/nitro-config, and Nitro's loader reports the miss as a resolver stack trace. Naming it before Nitro
+ * starts says which package is missing and which command installs it.
+ */
+async function assertFrameworkInstalled(appRoot: string): Promise<void> {
+  const project = await inspectResuxProject(appRoot);
+  if (!project.declaresResuxjs || project.resolvesResuxjs) {
+    return;
+  }
+  throw new ResuxCliError(
+    `package.json in ${appRoot} lists resuxjs, but the package cannot be found from there, so the Nitro config this `
+    + "build writes cannot import it.",
+    { hint: `Run "npm install" in ${appRoot} and run the command again.` },
+  );
+}
+
 async function checkProject(appRoot: string, outDir: string, options: ResuxCheckOptions = {}): Promise<ResuxCheckReport> {
   const errors: string[] = [];
   const warnings: string[] = [];
@@ -2835,6 +2958,10 @@ async function runNitroBuild(
 ): Promise<void> {
   await buildOptions.hooks?.callHook("nitro:init", { appRoot });
   const moduleHandlers = await collectModuleHandlers(appRoot, buildOptions);
+  // The generated nitro.config.ts imports resuxjs/nitro-config, and Nitro loads that file from the app root. A project
+  // that declares resuxjs but has not installed it fails there, as a resolver stack trace from inside jiti; naming it
+  // here turns that into a sentence with the fix in it, before Nitro starts.
+  await assertFrameworkInstalled(appRoot);
   // One resolution for both paths: a build with a module handler and a build without must run the same Nitro.
   const resolvedNitro = resolveNitro(appRoot);
   assertSupportedNitro(resolvedNitro);

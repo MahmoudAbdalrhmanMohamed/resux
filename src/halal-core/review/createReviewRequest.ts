@@ -1,4 +1,4 @@
-import { writeFileSync, existsSync } from "node:fs";
+import { writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { scanProject } from "../scanner/scanProject.js";
 import { createProjectSummary } from "../ai/createProjectSummary.js";
@@ -26,6 +26,10 @@ export function createReviewRequest(
   };
 
   const targetPath = path.join(outDir, "halal-review-request.json");
+  // The project that most needs a review request is the one that has just been scanned for the first time, and it has
+  // no build directory yet: the request used to die here with ENOENT. The report creates the directory it writes into,
+  // and the request is written beside the report, so it creates it the same way.
+  mkdirSync(path.dirname(targetPath), { recursive: true });
   writeFileSync(targetPath, JSON.stringify(requestPayload, null, 2), "utf8");
 
   return targetPath;

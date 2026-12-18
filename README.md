@@ -322,7 +322,7 @@ npm run build
 npm run start
 ```
 
-Keep it in the environment of both steps, not in the repository. See [Halal Core](https://mahmoudabdalrhmanmohamed.github.io/resux-docs/guide/halal-core) for the policy keys and what the scan covers.
+Keep it in the environment of both steps, not in the repository. See the [build-time scan scope](https://github.com/MahmoudAbdalrhmanMohamed/resux/blob/main/docs/halal-runtime.md#build-time-scan-scope) for what a passing report does and does not cover, or [Halal Core](https://mahmoudabdalrhmanmohamed.github.io/resux-docs/guide/halal-core) for the policy keys and what the scan covers.
 
 ## Development
 

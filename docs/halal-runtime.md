@@ -1,4 +1,4 @@
-# Halal Runtime Guard
+# Halal Build and Runtime Guards
 
 The build-time Halal Core scanner cannot see content that arrives later from APIs, CMS platforms, ad networks, or users. The runtime guard checks that content on the server before it is rendered.
 
@@ -9,6 +9,24 @@ It combines:
 3. signed reviewed memory for exact content that a trusted reviewer has already checked.
 
 The guard is an engineering policy mechanism. It does not issue fatwas or replace qualified Islamic review.
+
+## Build-time scan scope
+
+A passing result describes the content the scanner inspected. It does not say that excluded binaries, skipped paths or values that exist only at request time were checked.
+
+### What the build checks
+
+The source pass checks project text, including source and public text assets. It checks both the literal text and strings it can derive from supported constant expressions, without executing the application. A file the scan cannot read stops the build. When an analysis budget prevents it from checking a derived expression, it keeps what it could inspect and reports the unfinished analysis for review.
+
+The built-output pass checks the bundled application. It reports counts for the paths or spans left out of keyword matching, such as source maps, generated hash segments, framework-owned literal runs and minifier-generated identifiers identified using bundle provenance. Dependency-only client chunks still go through the domain check. An unreadable or oversized source map does not excuse an identifier: the bundle text stays in the scan.
+
+### What a pass does not cover
+
+- The signed source report lists recorded exclusions under `scanSkips`, including ignored paths and non-text embedded `data:` URIs. A path can name a file that was partly checked; for example, the text around an embedded image is still scanned. The installed binary assets themselves are outside the keyword check.
+- The human review request contains a redacted sample for context, not a scan result or an approval. The optional build-time model second opinion can ask for review on an existing warning, but cannot clear it. If the excerpts exceed its budget, it reports that the opinion could not be completed.
+- The build cannot inspect content that only exists at request time. See [Automatic response scanning](#automatic-response-scanning) below for its separate coverage and limits.
+
+For false positives in data-only files, see the [documented owner review and data-file mechanism](https://mahmoudabdalrhmanmohamed.github.io/resux-docs/guide/halal-core). Changing the report does not fix a finding and invalidates its signature.
 
 ## Automatic response scanning
 

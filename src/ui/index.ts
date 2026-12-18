@@ -560,7 +560,11 @@ export const RxAccordion = defineComponent({
     const isOpen = ref(props.open);
     const toggle = () => (isOpen.value = !isOpen.value);
     return () => {
-      const classes = props.unstyled ? (attrs.class || "") : ["rx-accordion", attrs.class].filter(Boolean).join(" ");
+      // `open` on the root is a documented styling hook: the docs say the open state adds it, and a consumer styling
+      // `.rx-accordion.open` got nothing before this.
+      const classes = props.unstyled
+        ? (attrs.class || "")
+        : ["rx-accordion", isOpen.value ? "open" : "", attrs.class].filter(Boolean).join(" ");
       return h("div", { ...attrs, class: classes }, [
         h("button", { class: props.unstyled ? "" : "rx-accordion-header", onClick: toggle }, [
           h("span", props.title),
@@ -610,7 +614,7 @@ export const RxDropdown = defineComponent({
     const toggle = () => emit("update:open", !props.open);
     return () => {
       return h("div", mergeProps(attrs, { class: props.unstyled ? undefined : "rx-dropdown" }), [
-        h("div", { onClick: toggle }, slots.trigger ? slots.trigger() : [h("button", "Menu")]),
+        h("div", { class: props.unstyled ? undefined : "rx-dropdown-trigger", onClick: toggle }, slots.trigger ? slots.trigger() : [h("button", "Menu")]),
         props.open
           ? h("ul", { class: props.unstyled ? undefined : "rx-dropdown-menu" },
               props.items.map((item) =>

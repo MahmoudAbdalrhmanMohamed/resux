@@ -729,8 +729,9 @@ jobs:
     needs: publish
     if: needs.publish.result == 'success'
     runs-on: ubuntu-latest
-    # The registry wait below can take five minutes and the dispatch lookup two, so the budget has to hold both.
-    timeout-minutes: 15
+    # The registry wait can take five minutes, the dispatch lookup two and the run's conclusion five, so the budget has
+    # to hold all three plus setup. A job killed by its own timeout would read as a different failure than the one it is.
+    timeout-minutes: 20
     concurrency:
       group: docs-rebuild
       cancel-in-progress: false
@@ -752,21 +753,25 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="$(jq -r .version package.json)"
-          skip() {
+          # A publish that leaves the docs naming the previous version is the failure this job exists to prevent, so
+          # every way of not rebuilding ends red. The release itself has already published by this point; the red step
+          # is the signal that the served site was not brought up to date, and it is one line to reverse if that trade
+          # is ever judged wrong.
+          fail() {
             printf '### Docs rebuild after publishing %s\n\n%s\n' "${VERSION}" "$1" >> "$GITHUB_STEP_SUMMARY"
-            echo "::warning title=docs rebuild skipped::$1"
-            exit 0
+            echo "::error title=docs rebuild failed::$1"
+            exit 1
           }
 
           if [ -z "${DOCS_REBUILD_TOKEN}" ]; then
-            skip "Not dispatched: DOCS_REBUILD_TOKEN is not set, so this repository cannot start a workflow in resux-docs. The docs repository's hourly version-freshness workflow rebuilds the site when the deployed page names a different version from the registry, so the page catches up without this job."
+            fail "Not dispatched: DOCS_REBUILD_TOKEN is not set, so this repository cannot dispatch the docs rebuild. Set the repository secret to a fine-grained token with Actions: write on resux-docs; without it the served site keeps naming the previous version."
           fi
           export GH_TOKEN="${DOCS_REBUILD_TOKEN}"
 
           # A dispatch must never build an older number than the one just published, so the registry has to answer this
           # version for both packages first. Bounded at five minutes, which covers the worst lag measured: on 1.14.0 the
           # create-resuxjs document appeared 68 seconds after resuxjs's latest flipped, and the create tarball has taken
-          # up to 3 min 49 s, so a two-minute bound was one slow release away from skipping every time.
+          # up to 3 min 49 s.
           read_latest() {
             curl -fsS --max-time 20 "https://registry.npmjs.org/$1/latest" | jq -r '.version // empty'
           }
@@ -779,24 +784,43 @@ jobs:
             sleep 6
           done
           if [ "${agreed}" != "true" ]; then
-            skip "Not dispatched: the registry did not answer ${VERSION} for both resuxjs and create-resuxjs within five minutes, and a rebuild started now would name an older version. The docs repository's hourly version-freshness workflow rebuilds the site once the registry agrees with the page."
+            fail "Not dispatched: the registry did not answer ${VERSION} for both resuxjs and create-resuxjs within five minutes. The release published, but the docs were not rebuilt and a rebuild started now would name an older version."
           fi
 
           # Thirty seconds of slack so a run this dispatch creates counts as new even if the clocks disagree.
           SINCE="$(date -u -d '-30 seconds' +%Y-%m-%dT%H:%M:%SZ)"
           gh workflow run "Deploy docs to GitHub Pages" --repo MahmoudAbdalrhmanMohamed/resux-docs --ref main
           # A dispatch that created no run is the failure this job exists to prevent, so the run is looked for rather
-          # than assumed. Twelve attempts ten seconds apart is two minutes, well inside the job's budget.
+          # than assumed. Twelve attempts ten seconds apart is two minutes.
+          RUN_ID=""
           for attempt in $(seq 1 12); do
             sleep 10
-            CREATED="$(gh run list --repo MahmoudAbdalrhmanMohamed/resux-docs --workflow "Deploy docs to GitHub Pages" --event workflow_dispatch --limit 1 --json createdAt --jq '.[0].createdAt // empty' 2>/dev/null || true)"
+            LISTED="$(gh run list --repo MahmoudAbdalrhmanMohamed/resux-docs --workflow "Deploy docs to GitHub Pages" --event workflow_dispatch --limit 1 --json createdAt,databaseId --jq '.[0] | (.createdAt // "") + " " + ((.databaseId // "") | tostring)' 2>/dev/null || true)"
+            CREATED="${LISTED%% *}"
+            CANDIDATE="${LISTED##* }"
             if [ -n "${CREATED}" ] && [[ ! "${CREATED}" < "${SINCE}" ]]; then
-              URL="$(gh run list --repo MahmoudAbdalrhmanMohamed/resux-docs --workflow "Deploy docs to GitHub Pages" --event workflow_dispatch --limit 1 --json url --jq '.[0].url // empty' 2>/dev/null || true)"
-              echo "docs rebuild dispatched, created ${CREATED}${URL:+ at ${URL}}"
-              printf '### Docs rebuild after publishing %s\n\nDispatched Deploy docs to GitHub Pages, created %s%s\n' "${VERSION}" "${CREATED}" "${URL:+ at ${URL}}" >> "$GITHUB_STEP_SUMMARY"
-              exit 0
+              RUN_ID="${CANDIDATE}"
+              break
             fi
           done
-          printf '### Docs rebuild after publishing %s\n\nThe dispatch created no workflow run within two minutes, which is a failure of the rebuild rather than of the release.\n' "${VERSION}" >> "$GITHUB_STEP_SUMMARY"
-          echo "The docs rebuild dispatch created no workflow run within two minutes."
-          exit 1
+          if [ -z "${RUN_ID}" ]; then
+            fail "The dispatch created no workflow run within two minutes, so the docs were not rebuilt."
+          fi
+
+          # A run that exists is not a run that worked: poll its conclusion, bounded, and fail on anything but success.
+          # Thirty attempts ten seconds apart is five minutes, and the build itself has taken about a minute.
+          for attempt in $(seq 1 30); do
+            STATE="$(gh run view "${RUN_ID}" --repo MahmoudAbdalrhmanMohamed/resux-docs --json status,conclusion --jq '.status + "/" + (.conclusion // "null")' 2>/dev/null || true)"
+            case "${STATE}" in
+              completed/success)
+                echo "docs rebuild run ${RUN_ID} completed successfully"
+                printf '### Docs rebuild after publishing %s\n\nDispatched Deploy docs to GitHub Pages and it completed successfully: run %s.\n' "${VERSION}" "${RUN_ID}" >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+                ;;
+              completed/*)
+                fail "The docs rebuild run ${RUN_ID} concluded ${STATE#completed/}, so the served site was not brought up to date."
+                ;;
+            esac
+            sleep 10
+          done
+          fail "The docs rebuild run ${RUN_ID} had not concluded within five minutes, so whether the site was brought up to date is unknown."

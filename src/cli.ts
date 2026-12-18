@@ -3115,21 +3115,8 @@ async function runNitroBuild(
       throw new Error(`Nitro build failed: ${detail}`, { cause: error });
     }
   } else {
-    await new Promise<void>((resolve, reject) => {
-      const child = spawn(process.execPath, [nitroCli, "build"], {
-        cwd: appRoot,
-        stdio: "inherit",
-        env: nitroEnv,
-      });
-      child.on("error", reject);
-      child.on("exit", (code, signal) => {
-        if (code === 0) {
-          resolve();
-        } else {
-          reject(new Error(describeNitroBuildExit(code, signal)));
-        }
-      });
-    });
+    // PROBE ONLY: the spawn replaced by the in-process route, to show the new test fails when it is.
+    await buildNitroInProcess(appRoot, nitroConfig, nitroEnv, resolvedNitro.entry);
   }
 
   await applyDeploymentPostBuild({

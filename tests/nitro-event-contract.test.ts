@@ -15,7 +15,7 @@ it("keeps Nitro from dispatching documented Resux API/routes as raw h3 handlers"
   cleanup.push(() => rm(root, { recursive: true, force: true }));
   await mkdir(path.join(root, "pages"));
   await writeFile(path.join(root, "pages/index.vue"), "<template><main>Home</main></template>");
-  await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "event-config", type: "module" }));
+  await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "event-config", type: "module", dependencies: { resuxjs: "workspace:*" } }));
   await writeFile(path.join(root, "nitro.config.ts"), 'export default { scanDirs: [".resux-nitro", "server"], ignore: ["./plugins/**"], customFlag: true };\n');
   await runResuxCli(["prepare", root]);
   const first = await readFile(path.join(root, "nitro.config.ts"), "utf8");
@@ -33,7 +33,7 @@ it("auto-imports createError so a documented missing resource answers 404", asyn
   await mkdir(path.join(root, "pages"));
   await mkdir(path.join(root, "server/api/products"), { recursive: true });
   await writeFile(path.join(root, "pages/index.vue"), "<template><main>Home</main></template>");
-  await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "event-error", type: "module" }));
+  await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "event-error", type: "module", dependencies: { resuxjs: "workspace:*" } }));
   await writeFile(path.join(root, "server/api/products/[id].get.ts"), `export default defineEventHandler(event => {
     if (event.params.id !== "1") throw createError({ statusCode: 404, statusMessage: "Product not found" });
     return { path: event.path, method: event.method, query: event.query, params: event.params };

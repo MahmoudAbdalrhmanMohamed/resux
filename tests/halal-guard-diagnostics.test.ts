@@ -73,7 +73,9 @@ describe("built-output hit locations", () => {
     const { lines, log } = collect();
     const located = printBuiltOutputHitLocations(root, { matchedFiles: [file], matchedSnippets: [WORD] }, log);
 
-    expect(located).toEqual({ located: 0, generatedOnly: true, unlocated: 1 });
+    // Changed deliberately: a hit that no variant explains is unlocated, and an unlocated hit may not be excused, so
+    // the file is not "generated only" any more. The old expectation recorded the looser behaviour.
+    expect(located).toEqual({ located: 0, generatedOnly: false, unlocated: 1 });
     expect(lines.join("\n")).toContain("no offset in the raw file");
   });
 });

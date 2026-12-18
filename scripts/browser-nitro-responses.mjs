@@ -20,7 +20,7 @@ export async function checkNitroResponses(port) {
   for (const [name, , status, location, body] of cases) {
     const response = await fetch(`http://127.0.0.1:${port}/api/bt-results/${name}`, {
       redirect: "manual",
-      signal: AbortSignal.timeout(10_000),
+      signal: globalThis.AbortSignal.timeout(10_000),
     });
     assert.equal(response.status, status, `${name}: status`);
     assert.equal(response.headers.get("location"), location, `${name}: location`);

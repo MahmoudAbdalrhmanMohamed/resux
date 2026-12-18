@@ -327,25 +327,11 @@ export async function enforceBuiltOutputGuard(appRoot: string, outDir?: string):
     projectName: reviewProjectName,
     evidenceHash: reviewEvidenceHash,
   });
-  // A hit that only exists because a content hash or a build id happens to spell a banned sequence is not a finding
-  // about the project: nobody wrote it, it changes when the chunk's code changes, and failing the build on it makes a
-  // build fail at random on a hash roll. That kind of hit is reported and skipped, and the build says why. Every other
-  // hit still stops the build exactly as before: written text, a hit that came from a normalized form of written text
-  // (it has no offset in the raw file), a file this pass could not read, and a file an analyzer could not analyze.
+  // Nothing the scanner can see is excused: a hit that came from a name the build generated is a review finding like
+  // any other. A minifier's name and a name composed to slip a term past the scanner are the same artifact, and intent
+  // is the only thing that separates them, so the file goes to a human with the offset and the variant named.
   const captured: string[] = [];
   const located = printBuiltOutputHitLocations(appRoot, report, (message) => captured.push(message));
-  const chanceMatchOnly =
-    located.located > 0
-    && located.generatedOnly
-    && located.unlocated === 0
-    && analyzerFindings.length === 0;
-  if (chanceMatchOnly) {
-    console.warn(captured.join("\n"));
-    console.warn(
-      `\x1b[33m[resux-halal-core] Built output passed: every hit sits inside a generated name or identifier (a content hash, a build id, or a name a minifier chose), not in text anyone wrote, so the scan matched a name by chance. Skipped for that reason; nothing in the project's own code matched.\x1b[0m`,
-    );
-    return;
-  }
   if (!checkReview.approved) {
     console.error(formatTerminalReport(report));
     console.error(captured.join("\n"));
@@ -355,201 +341,123 @@ export async function enforceBuiltOutputGuard(appRoot: string, outDir?: string):
   }
 }
 
-const MAX_LOCATED_FILES = 10;
-const MAX_OFFSETS_PER_FILE = 5;
+/** How many files and how many hits per file the report prints. Every hit is counted; the printing is bounded. */
+const MAX_PRINTED_FILES = 10;
+const MAX_PRINTED_HITS_PER_FILE = 10;
+/** Characters a window may show on each side of a hit. */
+const NORMALIZED_HIT_WINDOW = 24;
 
 export interface BuiltOutputHitLocations {
-  /** How many hit offsets were found in the raw files. */
+  /** How many hit occurrences were found and judged. */
   located: number;
-  /** True when every located hit sits inside a longer generated name instead of written text. */
+  /** Kept for callers that still read it: nothing is excused any more, so this is always false once a hit exists. */
   generatedOnly: boolean;
-  /**
-   * Matched files whose hits have no offset in the raw text, or that could not be read again. A hit the raw file does
-   * not contain came from a normalized form of text somebody wrote, so it is not a chance match inside a name and it
-   * cannot be excused as one.
-   */
+  /** Hits a transform produced with no offset in the file, or a file that could not be read. */
   unlocated: number;
 }
-
-/** Characters that make up a generated name in built output: a hash, a build id, a chunk name. */
-const GENERATED_NAME_CHAR = /[A-Za-z0-9_$-]/;
-
-/**
- * Whether a run of name characters is a name the build generated rather than something a person typed. The guard
- * excuses a hit that falls inside one of these, so the test has to be about how the name is built, not about how long it
- * is: a bundler's content hash is eight to forty characters of letters with digits mixed into them, while written code
- * is words - `csamDetection` and `csamDetection2024` are identifiers a person wrote, and they must still stop a build.
- * The signal is a digit with a letter on both sides: a hash mixes them, an identifier keeps its digits in a run at the
- * end (or has none).
- */
-function looksGeneratedName(token: string): boolean {
-  if (token.length < 8) {
-    return false;
-  }
-  if (!/[A-Za-z]/.test(token) || !/[0-9]/.test(token)) {
-    return false;
-  }
-  if (!/[A-Za-z][0-9][A-Za-z]/.test(token) && !/[0-9][A-Za-z][0-9]/.test(token)) {
-    return false;
-  }
-  // A mangled name can carry a prefix like `__`; separators inside a name are what written code has.
-  if ((token.replace(/^[_$-]+/, "").match(/[_$-]/g) ?? []).length > 1) {
-    return false;
-  }
-  return new Set(token).size / token.length >= 0.4;
-}
-
-/**
- * A hit that exists only in a normalised variant of the text, inside a run of identifier characters, is review-required.
- *
- * It is not excused, and that is deliberate. A minifier's name and a name someone composed to slip a term past the
- * scanner are the same artifact: neither is text anybody wrote in a form the scanner can see, both exist only because
- * a transform invented the letters, and intent is the only thing that separates them. A rule that excuses one excuses
- * the other, and the needles this would excuse are the short ones - four and five letters - which are exactly where a
- * miss costs the most. So the file goes to a human with the offset and the variant named, and one signed approval lets
- * the build through.
- */
-/**
- * Describes one hit offset without printing the matched letters: either it sits inside a
- * longer generated name (a content hash, a build id), where the mask shows the name's shape
- * and its length, or it sits in written text. A hit inside a hash is the scan matching
- * letters nobody wrote, and the report has to say so, because the developer cannot act on
- * an offset into a filename they never typed.
- */
-function describeBuiltOutputSpan(raw: string, offset: number, length: number): { generated: boolean; text: string } {
-  if (length <= 0) {
-    return { generated: false, text: `offset ${offset}` };
-  }
-  let start = offset;
-  while (start > 0 && GENERATED_NAME_CHAR.test(raw[start - 1])) start -= 1;
-  let end = offset + length;
-  while (end < raw.length && GENERATED_NAME_CHAR.test(raw[end])) end += 1;
-  const tokenLength = end - start;
-  if (tokenLength <= length || !looksGeneratedName(raw.slice(start, end))) {
-    return { generated: false, text: `offset ${offset} in written text` };
-  }
-  const masked = `${raw.slice(start, offset)}${"*".repeat(length)}${raw.slice(offset + length, end)}`;
-  return {
-    generated: true,
-    text: `offset ${offset} inside a ${tokenLength}-character generated name "${masked}", not written text`,
-  };
-}
-
-/**
- * Prints where in `.output` each hit sits: the file, the character offsets and, for each, whether the
- * matched letters are inside a generated name or in written text. The matched letters are always masked,
- * so a hit that looks random can be found with an editor and judged without the report repeating it. A hit
- * that came from a normalized form of the text (spaced letters, lookalike characters, joined literals) has
- * no offset in the raw file and is counted without one.
- */
-/** Characters a window may show on each side of a hit that came from a normalized variant. */
-const NORMALIZED_HIT_WINDOW = 24;
 
 /** Keeps a window taken from a bundle on one line: control characters become spaces, runs collapse. */
 function printableWindow(text: string): string {
   return text.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ");
 }
 
+/** The raw text around an offset, with the matched letters masked. */
+function maskedRawWindow(raw: string, offset: number, length: number): string {
+  const start = Math.max(0, offset - NORMALIZED_HIT_WINDOW);
+  const end = Math.min(raw.length, offset + length + NORMALIZED_HIT_WINDOW);
+  const before = printableWindow(raw.slice(start, offset));
+  const after = printableWindow(raw.slice(offset + length, end));
+  return `${start > 0 ? "…" : ""}${before}${"*".repeat(length)}${after}${end < raw.length ? "…" : ""}`;
+}
+
+/**
+ * Prints where in `.output` each hit sits: the file, the offset in the file, and a masked window around it. The matched
+ * letters are never printed, so a report can be pasted into a ticket without repeating them.
+ *
+ * Three things this owes the reader. An offset it can give, it gives: for a transform that keeps the text length, the
+ * offset in the variant is the offset in the file, and saying "no offset" while printing the number sends a reader
+ * looking for something else. A window it prints, it prints from the file: the lowercased leetspeak variant of a bundle
+ * says definenitroplugin where the file says defineNitroPlugin, and a reader who searches for the first finds nothing.
+ * And every hit is counted even when the printing is capped, because a cap that reports nothing is how "I stopped
+ * looking" becomes "clean".
+ */
 export function printBuiltOutputHitLocations(
   appRoot: string,
   report: { matchedFiles: string[]; matchedSnippets: string[] },
   log: (message: string) => void,
 ): BuiltOutputHitLocations {
-  const result: BuiltOutputHitLocations = { located: 0, generatedOnly: true, unlocated: 0 };
-  // Every matched file is judged. Printing is capped below so the log stays readable, but a file that is not
-  // printed is still counted, because a limit that stops judging turns "I stopped looking" into "clean".
+  const result: BuiltOutputHitLocations = { located: 0, generatedOnly: false, unlocated: 0 };
   const files = report.matchedFiles.filter((file) => file.startsWith(".output/"));
   if (files.length === 0) {
     return result;
   }
   const needles = Array.from(new Set(report.matchedSnippets.map((snippet) => snippet.toLowerCase()).filter((snippet) => snippet.length > 0)));
-  const lines = ["[resux-halal-core] Where the built-output hits are (file and character offset; the matched letters are masked):"];
+  const lines = ["[resux-halal-core] Where the built-output hits are (file, offset in the file, and a masked window; the matched letters are not printed):"];
+  let printedFiles = 0;
   for (const file of files) {
     let rawOriginal: string;
     try {
       rawOriginal = readFileSync(path.join(appRoot, file), "utf8");
     } catch {
-      lines.push(`- ${file}: could not be read again`);
-      // A file this pass cannot read is a hit it cannot judge, so nothing here may be excused as generated.
-      result.generatedOnly = false;
+      // A file this pass cannot read is a hit it cannot judge, so it is a finding rather than a pass.
       result.unlocated += 1;
+      if (printedFiles < MAX_PRINTED_FILES) {
+        lines.push(`- ${file}: could not be read again`);
+        printedFiles += 1;
+      }
       continue;
     }
-    // Matching is case-insensitive, but the classification below needs the case: a camelCase step is how a person
-    // writes a name and how a minifier does not.
     const raw = rawOriginal.toLowerCase();
-    const texts: string[] = [];
+    const hits: string[] = [];
     for (const needle of needles) {
-      // Every occurrence of every needle decides the verdict, not the first one found: a file that holds both a chance
-      // identifier and a line of real text is not excused by whichever the scan reached first.
-      // Every occurrence counts, with no cap: three chance identifiers beside one written word is a file that has a
-      // finding in it, and a cap that stops judging turns "I stopped looking" into "clean".
-      const rawOffsets: number[] = [];
+      // Every occurrence of every needle decides the verdict, and each is printed once however many transforms produce
+      // it: leetspeak and leetspeak-raw both match the same letters at the same offset.
+      const seen = new Set<number>();
       for (let at = raw.indexOf(needle); at !== -1; at = raw.indexOf(needle, at + needle.length)) {
-        rawOffsets.push(at);
+        seen.add(at);
+        result.located += 1;
+        hits.push(`offset ${at} in the file, in written text: "${maskedRawWindow(rawOriginal, at, needle.length)}"`);
       }
-      // A raw hit does not stop the variant scan: the same needle can also be disguised elsewhere in the file, and
-      // the earlier version stopped at the first kind it found, so a plain word in a name excused a leetspeak hit.
-      {
-        for (const offset of rawOffsets) {
-          const span = describeBuiltOutputSpan(raw, offset, needle.length);
-          result.located += 1;
-          if (!span.generated) {
-            result.generatedOnly = false;
-          }
-          texts.push(span.text);
-        }
-      }
-      // No occurrence in the raw file, so the hit exists only in a transform of the text. Each occurrence in each
-      // transform is judged: one chance match beside one disguised word must not excuse the file.
-      let judged = 0;
       for (const variant of scanNamedVariants(rawOriginal)) {
-        if (variant.kind === "raw") {
-          continue;
-        }
+        if (variant.kind === "raw") continue;
         const haystack = variant.text.toLowerCase();
-        // Only a transform that kept the length maps an offset in the variant back to the same offset in the raw file.
-        // Anything else cannot be placed, so it stays unlocated and the build still refuses.
         const lengthPreserving = variant.text.length === rawOriginal.length;
         for (let at = haystack.indexOf(needle); at !== -1; at = haystack.indexOf(needle, at + needle.length)) {
-          judged += 1;
-          const windowStart = Math.max(0, at - NORMALIZED_HIT_WINDOW);
-          const windowEnd = Math.min(variant.text.length, at + needle.length + NORMALIZED_HIT_WINDOW);
-          const window = `${printableWindow(variant.text.slice(windowStart, at))}${"*".repeat(needle.length)}${printableWindow(variant.text.slice(at + needle.length, windowEnd))}`;
-          const shown = `"${windowStart > 0 ? "…" : ""}${window}${windowEnd < variant.text.length ? "…" : ""}"`;
-          if (!lengthPreserving) {
-            result.generatedOnly = false;
-            result.unlocated += 1;
-            texts.push(`no offset in the raw text; the hit came from the "${variant.kind}" variant at offset ${at}, which changes the text length so it cannot be placed in the file: ${shown}`);
+          // The raw pass already judged this occurrence; a transform that only changed its case is not a second hit.
+          if (lengthPreserving && raw.startsWith(needle, at)) continue;
+          if (lengthPreserving) {
+            if (seen.has(at)) continue;
+            seen.add(at);
+            result.located += 1;
+            hits.push(`offset ${at} in the file, from the "${variant.kind}" variant: "${maskedRawWindow(rawOriginal, at, needle.length)}"`);
             continue;
           }
-          // A variant hit that lands where the raw text already holds the same needle is the same occurrence the raw
-          // pass judged; counting it twice would inflate the report and say nothing new.
-          // Case-insensitive: the raw pass judged this occurrence already, and a transform that only changed the case
-          // of a letter here is not a second hit.
-          if (raw.startsWith(needle, at)) {
-            judged -= 1;
-            continue;
-          }
-          // Inside a run of identifier characters or in plain text, a hit a transform produced is a finding: the
-          // reviewer's point is that the two cannot be told apart, so neither is excused.
-          result.generatedOnly = false;
+          result.located += 1;
           result.unlocated += 1;
-          const where = "not in the raw text, so a human has to judge it";
-          texts.push(`no offset in the raw text; the hit came from the "${variant.kind}" variant at offset ${at}, ${where}: ${shown}`);
+          const start = Math.max(0, at - NORMALIZED_HIT_WINDOW);
+          const end = Math.min(variant.text.length, at + needle.length + NORMALIZED_HIT_WINDOW);
+          const window = `${start > 0 ? "…" : ""}${printableWindow(variant.text.slice(start, at))}${"*".repeat(needle.length)}${printableWindow(variant.text.slice(at + needle.length, end))}${end < variant.text.length ? "…" : ""}`;
+          hits.push(`no offset in the file; the hit came from the "${variant.kind}" variant, which changes the text length, at its offset ${at}: "${window}"`);
         }
       }
-      if (judged === 0 && rawOffsets.length === 0) {
-        result.generatedOnly = false;
-        result.unlocated += 1;
-        texts.push("no offset in the raw file (the hit came from a normalized form of the text)");
+    }
+    if (hits.length === 0) {
+      result.unlocated += 1;
+      if (printedFiles < MAX_PRINTED_FILES) {
+        lines.push(`- ${file}: no offset in the file (the hit came from a normalized form of the text)`);
+        printedFiles += 1;
       }
+      continue;
     }
-    if (lines.length <= MAX_LOCATED_FILES) {
-      lines.push(`- ${file}: ${texts.join("; ")}, of ${raw.length} characters`);
-    } else if (lines.length === MAX_LOCATED_FILES + 1) {
-      lines.push(`- (further matched files are counted but not printed)`);
+    if (printedFiles < MAX_PRINTED_FILES) {
+      const shown = hits.slice(0, MAX_PRINTED_HITS_PER_FILE);
+      const rest = hits.length - shown.length;
+      lines.push(`- ${file}: ${shown.join("; ")}${rest > 0 ? ` (+${rest} more in this file, counted but not printed)` : ""}, of ${raw.length} characters`);
+      printedFiles += 1;
     }
+  }
+  if (files.length > printedFiles) {
+    lines.push(`- (${files.length - printedFiles} more matched files, counted but not printed)`);
   }
   log(lines.join("\n"));
   return result;
@@ -560,11 +468,8 @@ export function printBuiltOutputHitLocations(
  * generated name are the scan matching a hash by chance, and saying "dependency code" would send them to
  * the wrong place: the name changes when the chunk's code changes, and nothing else about the project is wrong.
  */
-function describeBuiltOutputReviewRemedy(located: BuiltOutputHitLocations): string {
-  if (located.located > 0 && located.generatedOnly) {
-    return "Every located hit sits inside a generated name or identifier (a content hash, a build id, or a name a minifier chose), not in text anyone wrote, so the scan matched the name by chance. Changing that chunk's code produces a different name; you can also approve it with a signed review-approval.json, or turn this pass off with halalAI.scanBuiltOutput: false.";
-  }
-  return "The hits are in .output, which bundles code the project did not write; approve them with a signed review-approval.json, or turn this pass off with halalAI.scanBuiltOutput: false.";
+function describeBuiltOutputReviewRemedy(_located: BuiltOutputHitLocations): string {
+  return "The hits are in .output, which bundles code the project did not write, and a hit inside a name the build generated counts like any other: approve them with a signed review-approval.json, or turn this pass off with halalAI.scanBuiltOutput: false.";
 }
 
 /**

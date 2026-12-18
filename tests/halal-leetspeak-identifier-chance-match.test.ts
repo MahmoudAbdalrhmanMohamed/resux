@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { enforceBuiltOutputGuard } from "../src/halal-core/enforce.js";
+import { enforceBuiltOutputGuard, printBuiltOutputHitLocations } from "../src/halal-core/enforce.js";
 
 // A hit that only a normalisation produces, inside a run of identifier characters, is review_required rather than
 // excused. A minifier's name and a name someone composed to slip a term past the scanner are the same artifact - neither
@@ -93,21 +93,36 @@ describe("a hit that only a normalisation produced", () => {
   });
 });
 
-describe("a hit the raw text contains is judged by the span rule", () => {
-  it("passes a raw occurrence inside a generated-looking run, and counts it once", async () => {
-    // The dedup case: this occurrence is excused as a generated name, and the normalised variant of the same text must
-    // not count it a second time as a finding.
-    expect(await codeFor(`var ${RAW_IN_RUN}=1;\n`)).toBeNull();
+describe("a hit the raw text contains is a finding too", () => {
+  it("refuses a raw occurrence inside a generated-looking run", async () => {
+    // Changed deliberately: this used to pass, because a raw hit inside a run that looked generated was excused. That
+    // excuse is gone for the same reason the variant one is - a minifier's name and a composed name are the same
+    // artifact - so nothing the scanner can see is excused now.
+    expect(await codeFor(`var ${RAW_IN_RUN}=1;\n`)).toBe(1);
   });
 
-  it("does not let an excused raw hit hide a disguised word elsewhere in the same file", async () => {
-    // The raw hit for this needle is excused; the same needle as a leetspeak word further down is not.
+  it("does not let one raw hit hide a disguised word elsewhere in the same file", async () => {
     expect(await codeFor(`var ${RAW_IN_RUN}=1;\nexport const label = "play ${LONG_LEET} tonight";\n`)).toBe(1);
   });
 
-  it("judges every occurrence, so three excused runs cannot hide one written word", async () => {
-    const three = `var ${RAW_IN_RUN}=1,${RAW_IN_RUN}b=2,${RAW_IN_RUN}c=3;\nexport const label = "play ${LONG_LEET} tonight";\n`;
+  it("judges every occurrence, so three chance identifiers cannot hide one written word", async () => {
+    // Three disguised identifiers plus a letter-spaced word: the identifiers and the word are all findings in the
+    // variant pass, which is where a five-occurrence cap used to stop judging.
+    const three = `var ${IDENTIFIER}a=1,${IDENTIFIER}b=2,${IDENTIFIER}c=3;\nexport const label = "play ${LONG.split("").join(" ")} tonight";\n`;
     expect(await codeFor(three)).toBe(1);
+  });
+
+  it("counts a matched file it cannot read back as unjudged rather than as clean", async () => {
+    // The fail-closed branch: a file the report names but this pass cannot open is a hit it cannot judge. It is counted
+    // as unlocated, and the report says so instead of leaving the file looking read.
+    const root = await appWith({ "index.mjs": "export default 1;\n" });
+    const located = printBuiltOutputHitLocations(
+      root,
+      { matchedFiles: [".output/server/gone.mjs"], matchedSnippets: [LONG] },
+      () => {},
+    );
+    expect(located.unlocated).toBe(1);
+    expect(located.located).toBe(0);
   });
 
   it("judges matched files past the number it prints", async () => {
@@ -115,7 +130,9 @@ describe("a hit the raw text contains is judged by the span rule", () => {
     // finding in a different variant - the shape a capped scan would never reach.
     const files: Record<string, string> = {};
     for (let i = 0; i < 12; i += 1) {
-      files[`chunk${i}.mjs`] = i === 11
+      // Named so it sorts last: the scan walks the directory in name order, and a written word that lands inside the
+      // first ten files would survive a ten-file cap and prove nothing.
+      files[i === 11 ? "z12.mjs" : `chunk${i}.mjs`] = i === 11
         ? `export const label = "play ${LONG.split("").join(" ")} tonight";\n`
         : `var ${RAW_IN_RUN}${i}=1;\n`;
     }

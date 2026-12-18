@@ -1,3 +1,5 @@
+import path from "node:path";
+import { ALLOWED_DATA_EXTENSIONS, DATA_ALLOWLIST_FILE } from "../scanner/dataAllowlist.js";
 import type { HalalCheckResult } from "../status.js";
 
 export function formatTerminalReport(report: HalalCheckResult): string {
@@ -37,6 +39,15 @@ export function formatTerminalReport(report: HalalCheckResult): string {
 
   lines.push("\nAction:");
   lines.push(report.recommendedAction);
+  if (report.status === "blocked" && report.matchedFiles.some(isProjectDataPath)) {
+    lines.push(`For a false positive in a data-only .json or .csv file, the project owner can review ${DATA_ALLOWLIST_FILE} at the project root. Its "files" array takes entries with "path", "sha256", and "reason". The hash must match the exact file bytes; other findings still block the build.`);
+  }
 
   return lines.join("\n");
+}
+
+function isProjectDataPath(file: string): boolean {
+  return !file.includes(":") && !path.isAbsolute(file)
+    && !file.startsWith(".output/") && !file.startsWith("node_modules/")
+    && ALLOWED_DATA_EXTENSIONS.has(path.extname(file).toLowerCase());
 }

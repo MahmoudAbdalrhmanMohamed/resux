@@ -207,8 +207,8 @@ describe("font-family scanning", () => {
       expect(message).toContain('Cannot find the licence text for the font family "Inter" from google, used in assets/app.css:3');
       expect(message).toContain("https://raw.githubusercontent.com/google/fonts/main/ofl/inter/OFL.txt");
       expect(message).toContain("https://raw.githubusercontent.com/google/fonts/main/apache/inter/LICENSE.txt");
-      expect(message).toContain('fonts.scan.onLicenceMissing: "warn"');
-      expect(message).toContain('add "Inter" to fonts.scan.ignore');
+      expect(message).toContain('scan.onLicenceMissing: "warn" in the resuxjs/fonts module options in resux.config.ts');
+      expect(message).toContain('add "Inter" to fonts.scan.ignore in resux.config.ts');
       await expect(readFile(path.join(root, "public/_resux/fonts/inter-LICENSE.txt"), "utf8")).rejects.toThrow();
     });
   });
@@ -329,8 +329,8 @@ describe("font-family scanning", () => {
       await expect(failure).rejects.toThrow(/Cannot self-host the font family "Inter" used in assets\/theme\.css:7/);
       await expect(failure).rejects.toThrow(/No configured font provider has a family named "Inter"/);
       await expect(failure).rejects.toThrow(/provider: "local"/);
-      await expect(failure).rejects.toThrow(/fonts\.scan\.ignore/);
-      await expect(failure).rejects.toThrow(/fonts\.autoScan: false/);
+      await expect(failure).rejects.toThrow(/fonts\.scan\.ignore in resux\.config\.ts/);
+      await expect(failure).rejects.toThrow(/autoScan: false in the resuxjs\/fonts module options in resux\.config\.ts/);
     });
   });
 

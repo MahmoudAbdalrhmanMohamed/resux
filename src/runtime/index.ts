@@ -1112,8 +1112,14 @@ export interface DeviceInfo {
 
 export function parseUserAgent(ua?: string): DeviceInfo {
   const userAgent = ua || "";
-  const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(userAgent);
-  const isTablet = /iPad|PlayBook|Silk/i.test(userAgent) || (isMobile && /Tablet/i.test(userAgent));
+  // A device is one of phone, tablet or desktop. An Android tablet's user agent carries "Android" and no "Mobile"
+  // token, and an iPad carries "Mobile" - so asking only for "Android" read a tablet as a phone, and a project's
+  // phone layout was served to it. The tablet answer is decided first and a tablet is never also mobile.
+  const phoneLike = /Android|webOS|iPhone|iPod|BlackBerry|IEMobile|Opera Mini/i.test(userAgent);
+  const isTablet = /iPad|PlayBook|Silk/i.test(userAgent)
+    || (/Android/i.test(userAgent) && !/Mobile/i.test(userAgent))
+    || (phoneLike && /Tablet/i.test(userAgent));
+  const isMobile = !isTablet && phoneLike;
   const isIos = /iPhone|iPad|iPod/i.test(userAgent);
   const isAndroid = /Android/i.test(userAgent);
   const isDesktop = !isMobile && !isTablet;

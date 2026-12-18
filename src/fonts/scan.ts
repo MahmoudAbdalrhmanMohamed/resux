@@ -10,7 +10,6 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
 import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -356,44 +355,67 @@ export function extractFontFamilyDeclarations(source: string): Array<{ family: s
   return declarations;
 }
 
-async function listScannableFiles(rootDir: string): Promise<string[]> {
+type ScanWarning = (message: string) => void;
+const printScanWarning: ScanWarning = (message) => console.warn(message);
+
+function warnNotScanned(rootDir: string, file: string, reason: string, warn: ScanWarning): void {
+  const relative = path.relative(rootDir, file).split(path.sep).join("/");
+  warn(`[resux:fonts] ${relative} was not inspected by the font scan: ${reason}.`);
+}
+
+function isMissingScanPath(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
+}
+
+async function listScannableFiles(rootDir: string, warn: ScanWarning): Promise<string[]> {
   const files: string[] = [];
-  const visit = async (directory: string): Promise<void> => {
+  const addFile = async (file: string, optional = false): Promise<void> => {
+    try {
+      const info = await stat(file);
+      if (info.size > MAX_SCANNED_FILE_BYTES) {
+        warnNotScanned(rootDir, file, `the file is larger than the ${MAX_SCANNED_FILE_BYTES / 1024} KiB scan limit; split it or configure its fonts in resux.config.ts`, warn);
+      } else if (info.isFile()) {
+        files.push(file);
+      } else {
+        warnNotScanned(rootDir, file, "the source is not a regular file", warn);
+      }
+    } catch (error) {
+      if (!(optional && isMissingScanPath(error))) {
+        warnNotScanned(rootDir, file, "the source's metadata could not be read", warn);
+      }
+    }
+  };
+  const visit = async (directory: string, optional = false): Promise<void> => {
     let entries;
     try {
       entries = await readdir(directory, { withFileTypes: true });
-    } catch {
+    } catch (error) {
+      if (!(optional && isMissingScanPath(error))) {
+        warnNotScanned(rootDir, directory, "the directory could not be read", warn);
+      }
       return;
     }
     for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
       if (entry.isDirectory()) {
-        if (SKIPPED_DIRECTORIES.has(entry.name) || entry.name.startsWith(".")) {
-          continue;
-        }
+        if (SKIPPED_DIRECTORIES.has(entry.name) || entry.name.startsWith(".")) continue;
         await visit(path.join(directory, entry.name));
-        continue;
+      } else if (entry.isFile() && SCANNABLE_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
+        await addFile(path.join(directory, entry.name));
       }
-      if (!entry.isFile() || !SCANNABLE_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
-        continue;
-      }
-      const file = path.join(directory, entry.name);
-      const info = await stat(file).catch(() => null);
-      if (!info || info.size > MAX_SCANNED_FILE_BYTES) {
-        continue;
-      }
-      files.push(file);
     }
   };
-  for (const directory of SCAN_DIRECTORIES) {
-    await visit(path.join(rootDir, directory));
-  }
-  for (const file of SCAN_ROOT_FILES) {
-    const candidate = path.join(rootDir, file);
-    if (existsSync(candidate)) {
-      files.push(candidate);
-    }
-  }
+  for (const directory of SCAN_DIRECTORIES) await visit(path.join(rootDir, directory), true);
+  for (const file of SCAN_ROOT_FILES) await addFile(path.join(rootDir, file), true);
   return files;
+}
+
+async function readFontSource(rootDir: string, file: string, warn: ScanWarning): Promise<string> {
+  try {
+    return await readFile(file, "utf8");
+  } catch {
+    warnNotScanned(rootDir, file, "the source could not be read", warn);
+    return "";
+  }
 }
 
 /**
@@ -451,10 +473,10 @@ export function extractFontWeightDeclarations(source: string): Array<{ weight: s
  * weights are checked against: a family that serves a discrete set cannot serve a weight it does not name, and the
  * browser silently snaps the request to the nearest face it does have.
  */
-export async function scanDeclaredWeights(rootDir: string): Promise<string[]> {
+export async function scanDeclaredWeights(rootDir: string, warn: ScanWarning = printScanWarning): Promise<string[]> {
   const weights = new Set<string>();
-  for (const file of await listScannableFiles(rootDir)) {
-    const source = await readFile(file, "utf8").catch(() => "");
+  for (const file of await listScannableFiles(rootDir, warn)) {
+    const source = await readFontSource(rootDir, file, warn);
     if (!source) {
       continue;
     }
@@ -473,15 +495,16 @@ function compareDeclaredWeights(left: string, right: string): number {
 
 export async function scanFontDeclarations(
   rootDir: string,
-  options: { ignore?: string[]; configured?: string[] } = {},
+  options: { ignore?: string[]; configured?: string[]; warn?: ScanWarning } = {},
 ): Promise<ScannedFontFamily[]> {
+  const warn = options.warn ?? printScanWarning;
   const ignored = new Set((options.ignore ?? []).map((name) => name.trim().toLowerCase()).filter(Boolean));
   const configured = new Set((options.configured ?? []).map((name) => name.trim().toLowerCase()).filter(Boolean));
   const provided = new Set<string>();
   const collected: FontFamilyDeclaration[] = [];
 
-  for (const file of await listScannableFiles(rootDir)) {
-    const source = await readFile(file, "utf8").catch(() => "");
+  for (const file of await listScannableFiles(rootDir, warn)) {
+    const source = await readFontSource(rootDir, file, warn);
     if (!source) {
       continue;
     }

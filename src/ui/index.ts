@@ -466,8 +466,15 @@ export const RxPopover = defineComponent({
   setup(props, { slots, emit, attrs }) {
     const toggle = () => emit("update:open", !props.open);
     return () => {
+      // The trigger is the only way into the content, so it is a native button: a div with a click handler cannot be
+      // reached with the keyboard and has no role for a screen reader to announce, which left the content behind it
+      // unreachable without a mouse. The class is the one the docs already name.
       return h("div", mergeProps(attrs, { class: props.unstyled ? undefined : "rx-popover" }), [
-        h("div", { onClick: toggle }, slots.trigger ? slots.trigger() : [h("button", "Toggle")]),
+        h("button", {
+          type: "button",
+          class: props.unstyled ? undefined : "rx-popover-trigger",
+          onClick: toggle
+        }, slots.trigger ? slots.trigger() : ["Toggle"]),
         props.open
           ? h("div", { class: props.unstyled ? undefined : "rx-popover-content" }, slots.default ? slots.default() : [])
           : null

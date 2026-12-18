@@ -85,6 +85,12 @@ export const RxVerificationCode = defineComponent({
       }
     };
 
+    // Declared before the transition that calls it on a rejection: the field is where a re-type starts.
+    const focusInput = () => {
+      if (props.disabled || (phase.value !== "input" && phase.value !== "error")) return;
+      inputRef.value?.focus();
+    };
+
     const settleRequestedStatus = () => {
       transitionTimer = undefined;
       phase.value = requestedStatus === "success" ? "success" : "verifying";
@@ -102,6 +108,9 @@ export const RxVerificationCode = defineComponent({
       if (nextStatus === "error") {
         clearTransitionTimer();
         phase.value = "error";
+        // Documented: on a rejected code the field takes focus back so the user can re-type. nextTick, because the
+        // input is read-only until this render has switched the phase.
+        void nextTick(focusInput);
         return;
       }
 
@@ -128,11 +137,6 @@ export const RxVerificationCode = defineComponent({
       () => props.status,
       (status) => transitionToStatus(normalizeStatus(status))
     );
-
-    const focusInput = () => {
-      if (props.disabled || (phase.value !== "input" && phase.value !== "error")) return;
-      inputRef.value?.focus();
-    };
 
     const handleInput = (event: Event) => {
       const input = event.target as HTMLInputElement;

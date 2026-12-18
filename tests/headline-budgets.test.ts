@@ -7,15 +7,19 @@ import { afterAll, describe, expect, it } from "vitest";
 import { buildProject } from "resuxjs/compiler";
 import { renderAppAsync, renderDocument } from "resuxjs/runtime";
 
-// The README and the announcement quote sizes: the client runtime chunk at 185,878 B on disk, 58,394 B gzipped and
-// 50,468 B brotli, and what a page with an island loads. Nothing failed if those grew, so a size regression reached
-// users before it reached CI. The per-feature budgets (the snapshot program, the theme script) are pinned in their own
-// tests the same way; these are the headline totals.
+// The README and the announcement quote sizes: the client runtime chunk and the .gz and .br copies `resux build` writes
+// beside it, and what a page with an island loads. Nothing failed if those grew, so a size regression reached users
+// before it reached CI. The per-feature budgets (the snapshot program, the theme script) are pinned in their own tests
+// the same way; these are the headline totals.
 //
-// The ruler is the one this repository can reproduce: templates/default built by this checkout, so the Vite the
-// lockfile pins. That is deliberately not the README's 185,878, which was measured on Vite 8.4.4 from an installed
-// app; the same framework source gives 187,282 B here, and the difference is the minifier, not the code. A budget has
-// to be measured on the ruler CI runs, or it fails for the wrong reason.
+// The ruler is the one this repository can reproduce: templates/default built by this checkout, so the Vite the lockfile
+// pins. That is deliberately not the 185,878 B the README quoted before, which was measured on Vite 8.4.4 from an
+// installed app; the same framework source gives 187,282 B here, and the difference is the minifier, not the code.
+//
+// This measures the chunk the compiler writes under .resux/client, which is nine bytes larger than the chunk `resux
+// build` writes: the README quotes the built file, 187,273 B raw / 58,763 gzip / 50,857 brotli, and this quotes what the
+// runner sees. Brotli also moves by tens of bytes between builds of identical source, which is why the caps are
+// percentages rather than exact figures.
 //
 // Sizes are measured on the files the build wrote, uncompressed on disk plus gzip and brotli at Node's default level.
 

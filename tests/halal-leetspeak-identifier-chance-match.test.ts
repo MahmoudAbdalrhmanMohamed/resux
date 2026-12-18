@@ -4,21 +4,21 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { enforceBuiltOutputGuard } from "../src/halal-core/enforce.js";
 
-// A minifier names its variables after a hash, and undoing leetspeak over one of those names can spell a term nobody
-// wrote: a 35-character identifier in a real build normalised to a four-letter term and refused the build for want of a
-// signed approval, while the same commit built green locally because the minifier emitted different names.
+// A hit that only a normalisation produces, inside a run of identifier characters, is review_required rather than
+// excused. A minifier's name and a name someone composed to slip a term past the scanner are the same artifact - neither
+// is text anybody wrote in a form the scanner can see - so a rule that excuses one excuses the other, and the needles
+// that would be excused are the short ones, four and five letters, which are exactly where a miss costs the most.
 //
-// The rule is about the needle, not the name: a needle shorter than six characters needs a boundary to count, because
-// four letters turn up inside a random name often enough to matter and six do not (the measurement and the arithmetic
-// are in enforce.ts). So every case below is one of two things - a short needle with no boundary, which is chance, or
-// anything with a boundary or a longer needle, which is written text and refuses.
-const SHORT = ["c", "s", "a", "m"].join("");        // four letters: the shape that false-positived
-const LONG = ["c", "a", "s", "i", "n", "o"].join(""); // six letters: never chance under the rule
-const LONG_LEET = "c4s1n0";
-// The four-letter term as it appeared in the real build: only the leetspeak undo produces it.
+// The consequence is deliberate and has a price: a minified name can still ask for a signed approval. That is the side
+// of the trade this product takes.
+const SHORT = ["c", "s", "a", "m"].join("");
 const SHORT_LEET = "c5am";
+const LONG = ["c", "a", "s", "i", "n", "o"].join("");
+const LONG_LEET = "c4s1n0";
 // A mangled name of the shape a bundler emits: 35 characters, letters with digits mixed into them, no separator.
 const IDENTIFIER = `ebpmyqczednjgzrybflfctwq${SHORT_LEET}qtozs`;
+// A raw occurrence inside a long generated-looking run, which the span rule already excuses.
+const RAW_IN_RUN = `a1bc${LONG}abcdef2g`;
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -26,19 +26,22 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
 });
 
-async function appWith(serverFile: string): Promise<string> {
-  const root = await mkdtemp(path.join(os.tmpdir(), "resux-chance-match-"));
+async function appWith(files: Record<string, string>): Promise<string> {
+  const root = await mkdtemp(path.join(os.tmpdir(), "resux-normalised-hit-"));
   roots.push(root);
-  const target = path.join(root, ".output/server/index.mjs");
-  await mkdir(path.dirname(target), { recursive: true });
-  await writeFile(target, serverFile);
   await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "probe-app", version: "0.0.0" }));
+  for (const [name, content] of Object.entries(files)) {
+    const target = path.join(root, ".output/server", name);
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, content);
+  }
   return root;
 }
 
-async function run(root: string): Promise<{ code: number | null; warnings: string[] }> {
+async function run(root: string): Promise<{ code: number | null; warnings: string[]; errors: string[] }> {
   const codes: number[] = [];
   const warnings: string[] = [];
+  const errors: string[] = [];
   vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
     codes.push(code ?? 0);
     throw new Error(`exit ${code ?? 0}`);
@@ -46,103 +49,77 @@ async function run(root: string): Promise<{ code: number | null; warnings: strin
   vi.spyOn(console, "warn").mockImplementation(((...args: unknown[]) => {
     warnings.push(args.map(String).join(" "));
   }) as never);
-  vi.spyOn(console, "error").mockImplementation((() => {}) as never);
+  vi.spyOn(console, "error").mockImplementation(((...args: unknown[]) => {
+    errors.push(args.map(String).join(" "));
+  }) as never);
   try {
     await enforceBuiltOutputGuard(root);
   } catch (error) {
     if (!/^exit /.test((error as Error).message)) throw error;
   }
-  return { code: codes.length > 0 ? codes[0] : null, warnings };
+  return { code: codes.length > 0 ? codes[0] : null, warnings, errors };
 }
 
 async function codeFor(serverFile: string): Promise<number | null> {
-  const { code } = await run(await appWith(serverFile));
+  const { code } = await run(await appWith({ "index.mjs": serverFile }));
   return code;
 }
 
-describe("a short needle inside a generated identifier", () => {
-  it("is a chance match and does not stop the build", async () => {
-    const { code, warnings } = await run(await appWith(`var ${IDENTIFIER}=defineNitroPlugin(function(e){return e});\nexport default ${IDENTIFIER};\n`));
+describe("a hit that only a normalisation produced", () => {
+  it("refuses the build for review, naming the file, the offset and the variant", async () => {
+    const { code, errors } = await run(await appWith({ "index.mjs": `var ${IDENTIFIER}=1;\n` }));
 
-    expect(code).toBeNull();
-    expect(warnings.join("\n")).toContain("chance");
-  });
-
-  it("still stops the build for the same short needle as a delimited word", async () => {
-    expect(await codeFor(`export const label = "notes about ${SHORT}";\n`)).toBe(1);
-  });
-
-  it("still stops the build for the short needle at a case boundary inside a name", async () => {
-    // The term exists only after the leetspeak undo, and the name starts a new camelCase word at the match.
-    expect(await codeFor(`export const my${SHORT_LEET[0]!.toUpperCase()}${SHORT_LEET.slice(1)}Value = 1;\n`)).toBe(1);
-  });
-
-  it("judges every hit in the file: a chance identifier does not excuse a word beside it", async () => {
-    expect(await codeFor(`var ${IDENTIFIER}=1;\nexport const label = "play ${LONG_LEET} tonight";\n`)).toBe(1);
-    expect(await codeFor(`export const label = "play ${LONG_LEET} tonight";\nvar ${IDENTIFIER}=1;\n`)).toBe(1);
-  });
-
-  it("judges every occurrence: three chance identifiers do not excuse one written word", async () => {
-    const three = `var ${IDENTIFIER}=1,${IDENTIFIER}b=2,${IDENTIFIER}c=3;\nexport const label = "play ${LONG_LEET} tonight";\n`;
-    expect(await codeFor(three)).toBe(1);
-  });
-});
-
-describe("the limits that could hide a finding", () => {
-  it("does not let a raw hit excused as a generated name excuse the same needle disguised elsewhere", async () => {
-    // The raw hit is inside a generated name, so it is a chance match; the same needle as a leetspeak word elsewhere is
-    // not, and the earlier version stopped scanning variants for a needle once the raw text had one.
-    const nameWithRawTerm = `m68.${LONG_LEET.toUpperCase()}-KMr.mjs`;
-    expect(await codeFor(`import("./chunks/raw/${nameWithRawTerm}");\nexport const label = "play ${LONG_LEET} tonight";\n`)).toBe(1);
-  });
-
-  it("judges matched files past the number it prints", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "resux-chance-match-"));
-    roots.push(root);
-    await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "probe-app", version: "0.0.0" }));
-    await mkdir(path.join(root, ".output/server"), { recursive: true });
-    // Twelve matched files: eleven chance identifiers and, in the last one, a written word.
-    for (let i = 0; i < 12; i += 1) {
-      const word = i === 11 ? `export const label = "play ${LONG_LEET} tonight";\n` : `var ${IDENTIFIER}${i}=1;\n`;
-      await writeFile(path.join(root, ".output/server", `chunk${i}.mjs`), word);
-    }
-    const { code } = await run(root);
     expect(code).toBe(1);
+    const printed = errors.join("\n");
+    expect(printed).toContain(".output/server/index.mjs");
+    expect(printed).toMatch(/offset \d+/);
+    expect(printed).toContain("variant");
   });
-});
 
-describe("a longer needle is never chance, whatever it sits inside", () => {
-  it("stops the build for a six-letter term inside a generated identifier", async () => {
+  it("refuses a four-letter term inside a generated identifier, the case that started this", async () => {
+    expect(await codeFor(`var ${IDENTIFIER}=1;\n`)).toBe(1);
+  });
+
+  it("refuses a six-letter term inside a generated identifier", async () => {
     expect(await codeFor(`var ebpmyqczednjgzrybflfctwq${LONG_LEET}qtozs=defineNitroPlugin();\n`)).toBe(1);
   });
 
-  it("stops the build for the long shapes a person composes", async () => {
-    const written = [
-      `export const my${LONG_LEET}Games = 1;`,
-      `export const my_${LONG_LEET}_list = [];`,
-      `export const label = "my_${LONG_LEET}_list";`,
-      `export const url = "https://my${LONG_LEET}site.example";`,
-      `export const $${LONG_LEET}$ = 1;`,
-      `export const MY_${LONG_LEET.toUpperCase()}_LIST = [];`,
-      // A 37-character snake_case and a 34-character camelCase, the shapes a length-based rule would have excused.
-      `export const averylongsnakecasenamewith${LONG_LEET}_and_more_here = 1;`,
-      `export const aVeryLongCamelCaseNameWith${LONG_LEET}AndMore = 1;`,
-    ];
-    for (const line of written) {
-      expect(await codeFor(`${line}\n`), line).toBe(1);
-    }
-  });
-
-  it("stops the build for a disguised word at a boundary", async () => {
+  it("refuses a disguised word at a boundary, in plain text", async () => {
     expect(await codeFor(`export const label = "play ${LONG_LEET} tonight";\n`)).toBe(1);
   });
 
-  it("stops the build for a diacritic form", async () => {
-    expect(await codeFor(`export const my_cásínó_list = [];\n`)).toBe(1);
+  it("refuses a letter-spaced word, whose variant cannot be placed in the file at all", async () => {
+    expect(await codeFor(`export const label = "play ${LONG.split("").join(" ")} tonight";\n`)).toBe(1);
+  });
+});
+
+describe("a hit the raw text contains is judged by the span rule", () => {
+  it("passes a raw occurrence inside a generated-looking run, and counts it once", async () => {
+    // The dedup case: this occurrence is excused as a generated name, and the normalised variant of the same text must
+    // not count it a second time as a finding.
+    expect(await codeFor(`var ${RAW_IN_RUN}=1;\n`)).toBeNull();
   });
 
-  it("stops the build for a letter-spaced word, whose variant cannot be placed in the file", async () => {
-    const spaced = LONG.split("").join(" ");
-    expect(await codeFor(`export const label = "play ${spaced} tonight";\n`)).toBe(1);
+  it("does not let an excused raw hit hide a disguised word elsewhere in the same file", async () => {
+    // The raw hit for this needle is excused; the same needle as a leetspeak word further down is not.
+    expect(await codeFor(`var ${RAW_IN_RUN}=1;\nexport const label = "play ${LONG_LEET} tonight";\n`)).toBe(1);
+  });
+
+  it("judges every occurrence, so three excused runs cannot hide one written word", async () => {
+    const three = `var ${RAW_IN_RUN}=1,${RAW_IN_RUN}b=2,${RAW_IN_RUN}c=3;\nexport const label = "play ${LONG_LEET} tonight";\n`;
+    expect(await codeFor(three)).toBe(1);
+  });
+
+  it("judges matched files past the number it prints", async () => {
+    // Twelve matched files: eleven whose only hit is excused, and in the last one a letter-spaced word, which is a
+    // finding in a different variant - the shape a capped scan would never reach.
+    const files: Record<string, string> = {};
+    for (let i = 0; i < 12; i += 1) {
+      files[`chunk${i}.mjs`] = i === 11
+        ? `export const label = "play ${LONG.split("").join(" ")} tonight";\n`
+        : `var ${RAW_IN_RUN}${i}=1;\n`;
+    }
+    const { code } = await run(await appWith(files));
+    expect(code).toBe(1);
   });
 });

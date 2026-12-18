@@ -16,6 +16,8 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ### Changed
 
+- halal: the built-output hit report no longer stops looking silently. A raw hit used to end the scan of the normalised variants for that needle, so a word inside a name could excuse a disguised word elsewhere in the same file; the report judged five occurrences per needle and the first ten matched files, and whatever it did not judge it did not count. Every occurrence in every variant, and every matched file, now decides the verdict, with printing still capped and the cap stated in the log. A hit that only a normalisation produces - a leetspeak or letter-spaced form inside a run of identifier characters - is a review finding rather than something the scanner excuses: a minified name and a name composed to slip a term past the scanner are the same artifact, so a rule that excused one would excuse the other.
+
 - publish: the docs site prints the version npm serves, and it only learns a new version when its Pages workflow runs - on a docs push, on its daily rebuild, or on a manual dispatch - so three releases in a row shipped a site naming the version before them. A `rebuild-docs` job in the publish workflow now dispatches that Pages workflow in the docs repository after a publish that succeeded, and says so in a warning instead of failing the release when its `DOCS_REBUILD_TOKEN` secret is not set.
 
 ## [1.13.3] - 2026-12-17

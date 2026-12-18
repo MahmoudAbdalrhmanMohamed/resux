@@ -400,51 +400,15 @@ function looksGeneratedName(token: string): boolean {
 }
 
 /**
- * The needle length at or above which a match is never treated as chance, whatever it sits inside.
+ * A hit that exists only in a normalised variant of the text, inside a run of identifier characters, is review-required.
  *
- * Measured rather than chosen. The question is how often a needle appears by chance inside an identifier a minifier
- * generated, so I took every run of twenty or more identifier characters out of 120 minified and production JavaScript
- * files - 32,157 runs - and ran the scanner's own rules over each run and over each length-preserving variant of it.
- * No needle matched inside a run at any length in that set. That zero is the useful part: it is what the arithmetic
- * predicts for the longer needles and not for the shortest ones. A run of twenty characters contains a specific
- * four-letter sequence by chance with probability about 20 / 26^4, one in 23,000; at six letters it is about
- * 20 / 26^6, one in 1.5 million; at eight, one in a billion. Four and five letters are where a match inside a name
- * happens, and six is where it stops being plausible: the false positive that started this was a four-letter needle
- * inside a 35-character name, and a six-letter needle inside any name we can produce is a word somebody wrote.
- *
- * So a needle shorter than this needs a boundary to count, and a longer one matches anywhere. The rule is about the
- * needle, not about the run: it cannot be fooled by making a name longer, and it does not need to tell a hash from a
- * word. `myc4s1n0siteexamplecom` is caught, because "casino" is six letters.
+ * It is not excused, and that is deliberate. A minifier's name and a name someone composed to slip a term past the
+ * scanner are the same artifact: neither is text anybody wrote in a form the scanner can see, both exist only because
+ * a transform invented the letters, and intent is the only thing that separates them. A rule that excuses one excuses
+ * the other, and the needles this would excuse are the short ones - four and five letters - which are exactly where a
+ * miss costs the most. So the file goes to a human with the offset and the variant named, and one signed approval lets
+ * the build through.
  */
-const MIN_DELIMITED_NEEDLE = 6;
-
-/**
- * True when a short needle matched inside a run of identifier characters with no delimiter at either edge. That is the
- * shape of a chance match: four letters turn up inside a name a minifier chose often enough to matter, and they do not
- * turn up as a delimited word by chance. A match with a space, a quote, punctuation or a case boundary beside it is
- * written text, whatever the needle's length.
- */
-function chanceMatchInsideRun(raw: string, offset: number, length: number): boolean {
-  if (length >= MIN_DELIMITED_NEEDLE) {
-    return false;
-  }
-  if (length <= 0 || offset <= 0 || offset + length >= raw.length) {
-    return false;
-  }
-  const identifierChar = /[A-Za-z0-9_$]/;
-  if (!identifierChar.test(raw[offset - 1]!) || !identifierChar.test(raw[offset + length]!)) {
-    return false;
-  }
-  // A case step at either edge is a word boundary a person wrote, even inside a long name.
-  if (/[a-z]/.test(raw[offset - 1]!) && /[A-Z]/.test(raw[offset]!)) {
-    return false;
-  }
-  if (/[A-Z]/.test(raw[offset + length - 1]!) && /[a-z]/.test(raw[offset + length]!)) {
-    return false;
-  }
-  return true;
-}
-
 /**
  * Describes one hit offset without printing the matched letters: either it sits inside a
  * longer generated name (a content hash, a build id), where the mask shows the name's shape
@@ -567,14 +531,11 @@ export function printBuiltOutputHitLocations(
             judged -= 1;
             continue;
           }
-          const machine = chanceMatchInsideRun(rawOriginal, at, needle.length);
-          if (machine) {
-            result.located += 1;
-          } else {
-            result.generatedOnly = false;
-            result.unlocated += 1;
-          }
-          const where = machine ? "inside a run of identifier characters, so the match is chance" : "not in written text";
+          // Inside a run of identifier characters or in plain text, a hit a transform produced is a finding: the
+          // reviewer's point is that the two cannot be told apart, so neither is excused.
+          result.generatedOnly = false;
+          result.unlocated += 1;
+          const where = "not in the raw text, so a human has to judge it";
           texts.push(`no offset in the raw text; the hit came from the "${variant.kind}" variant at offset ${at}, ${where}: ${shown}`);
         }
       }

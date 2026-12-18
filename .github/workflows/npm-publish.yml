@@ -718,9 +718,12 @@ jobs:
   # It dispatches the docs repository's own Pages workflow rather than building the site here, because that workflow owns
   # the site's toolchain, its Pages environment and its concurrency. It cannot use this workflow's GITHUB_TOKEN, which
   # reaches only this repository: it needs a token that can dispatch workflows in resux-docs, stored as
-  # DOCS_REBUILD_TOKEN. Without that secret the job says so in a warning and passes, so it can never fail a publish that
-  # already happened. It is not silent otherwise: a dispatch that creates no workflow run within two minutes exits 1 and
-  # reddens this run on purpose, which is the signal for a rebuild that broke without anyone noticing.
+  # DOCS_REBUILD_TOKEN. Without that secret the job passes rather than failing a publish that already happened, but it no
+  # longer passes quietly: the reason and the version it published go into the run's summary, because a warning buried in
+  # a log reads the same as a job that worked, and that is how the site lagged three releases. A dispatch that creates no
+  # workflow run within two minutes still exits 1 and reddens this run on purpose, which is the signal for a rebuild that
+  # broke without anyone noticing. Before dispatching, the job waits for the registry to serve this version for both
+  # packages, so a rebuild can never be started for a version npm does not have yet.
   rebuild-docs:
     name: Rebuild the docs site at this version
     needs: publish
@@ -734,17 +737,48 @@ jobs:
       contents: read
 
     steps:
+      - name: Checkout package.json
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: package.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
       - name: Dispatch the docs Pages rebuild
         shell: bash
         env:
           DOCS_REBUILD_TOKEN: ${{ secrets.DOCS_REBUILD_TOKEN }}
         run: |
           set -euo pipefail
-          if [ -z "${DOCS_REBUILD_TOKEN}" ]; then
-            echo "::warning title=docs rebuild skipped::DOCS_REBUILD_TOKEN is not set, so the docs site was not rebuilt after this publish; the daily docs rebuild picks the version up within a day."
+          VERSION="$(jq -r .version package.json)"
+          skip() {
+            printf '### Docs rebuild after publishing %s\n\n%s\n' "${VERSION}" "$1" >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=docs rebuild skipped::$1"
             exit 0
+          }
+
+          if [ -z "${DOCS_REBUILD_TOKEN}" ]; then
+            skip "Not dispatched: DOCS_REBUILD_TOKEN is not set, so this repository cannot start a workflow in resux-docs. The docs repository's hourly version-freshness workflow rebuilds the site when the deployed page names a different version from the registry, so the page catches up without this job."
           fi
           export GH_TOKEN="${DOCS_REBUILD_TOKEN}"
+
+          # A dispatch must never build an older number than the one just published, so the registry has to answer this
+          # version for both packages first. Bounded: twenty attempts six seconds apart is two minutes.
+          read_latest() {
+            curl -fsS --max-time 20 "https://registry.npmjs.org/$1/latest" | jq -r '.version // empty'
+          }
+          agreed=false
+          for attempt in $(seq 1 20); do
+            if [ "$(read_latest resuxjs || true)" = "${VERSION}" ] && [ "$(read_latest create-resuxjs || true)" = "${VERSION}" ]; then
+              agreed=true
+              break
+            fi
+            sleep 6
+          done
+          if [ "${agreed}" != "true" ]; then
+            skip "Not dispatched: the registry did not answer ${VERSION} for both resuxjs and create-resuxjs within two minutes, and a rebuild started now would name an older version. The docs repository's hourly version-freshness workflow rebuilds the site once the registry agrees with the page."
+          fi
+
           # Thirty seconds of slack so a run this dispatch creates counts as new even if the clocks disagree.
           SINCE="$(date -u -d '-30 seconds' +%Y-%m-%dT%H:%M:%SZ)"
           gh workflow run "Deploy docs to GitHub Pages" --repo MahmoudAbdalrhmanMohamed/resux-docs --ref main
@@ -756,8 +790,10 @@ jobs:
             if [ -n "${CREATED}" ] && [[ ! "${CREATED}" < "${SINCE}" ]]; then
               URL="$(gh run list --repo MahmoudAbdalrhmanMohamed/resux-docs --workflow "Deploy docs to GitHub Pages" --event workflow_dispatch --limit 1 --json url --jq '.[0].url // empty' 2>/dev/null || true)"
               echo "docs rebuild dispatched, created ${CREATED}${URL:+ at ${URL}}"
+              printf '### Docs rebuild after publishing %s\n\nDispatched Deploy docs to GitHub Pages, created %s%s\n' "${VERSION}" "${CREATED}" "${URL:+ at ${URL}}" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
           done
+          printf '### Docs rebuild after publishing %s\n\nThe dispatch created no workflow run within two minutes, which is a failure of the rebuild rather than of the release.\n' "${VERSION}" >> "$GITHUB_STEP_SUMMARY"
           echo "The docs rebuild dispatch created no workflow run within two minutes."
           exit 1

@@ -57,7 +57,11 @@ function decodeReadable(base64: string): string | null {
  * `onUndecodable` is called for each blob whose decoded bytes are not text, because those bytes are content the scan
  * never read. The caller decides what to do with that; the scanner records it as a review finding naming the file.
  */
-export function neutralizeBlobs(text: string, onUndecodable?: (detail: string) => void): string {
+export function neutralizeBlobs(
+  text: string,
+  onUndecodable?: (detail: string) => void,
+  onNonTextDataUri?: () => void,
+): string {
   // A short document can still hold a short text data URI, so only skip text
   // that is too short for a blob and has no data: URI in it.
   if (text.length < MIN_RUN && !text.toLowerCase().includes("data:")) return text;
@@ -80,6 +84,8 @@ export function neutralizeBlobs(text: string, onUndecodable?: (detail: string) =
             const decoded = decodeReadable(text.slice(payloadStart, end));
             if (decoded) decodedParts.push(decoded);
             else onUndecodable?.("a text data URI whose decoded bytes are not text");
+          } else {
+            onNonTextDataUri?.();
           }
           pieces.push(text.slice(cursor, i), "data:[embedded data]");
           cursor = end;

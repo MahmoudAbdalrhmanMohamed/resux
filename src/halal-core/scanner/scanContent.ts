@@ -21,7 +21,9 @@ import { isMissingPathError } from "./readErrors.js";
  * that leaves no trace is indistinguishable from a folder that was read and found clean, and the two are not the same
  * claim. Every skip is recorded in the report with one of these reasons.
  */
-export type ScanSkipReason = "gitignored" | "generated output" | "node_modules" | "version control" | "symlink";
+export type ScanSkipReason = "gitignored" | "generated output" | "node_modules" | "version control" | "symlink"
+  | "embedded non-text data URI" | "generated hash or build ID" | "source map" | "dependency-only chunk (domains checked)"
+  | "framework-owned literals" | "minifier-generated identifiers";
 
 export interface ScanSkip {
   /** Path relative to the project root, with forward slashes. */
@@ -351,7 +353,10 @@ function scanEntry(realDirectory: string, file: string, context: ScanContext): v
   // file, because a clean verdict for a file the scanner could not read is the failure this whole scanner exists to
   // prevent. A caller with no sink to record it in gets the old behaviour rather than a throw.
   const undecodableBlobs: string[] = [];
-  for (const chunk of splitIntoChunks(neutralizeBlobs(text, (detail) => undecodableBlobs.push(detail)))) {
+  let containsNonTextDataUri = false;
+  const neutralized = neutralizeBlobs(text, (detail) => undecodableBlobs.push(detail), () => { containsNonTextDataUri = true; });
+  if (containsNonTextDataUri) context.skips.push({ path: relativePath, reason: "embedded non-text data URI" });
+  for (const chunk of splitIntoChunks(neutralized)) {
     context.results.push({ file: relativePath, text: chunk });
   }
   if (analyzerSink && undecodableBlobs.length > 0) {

@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { scanBuiltOutput, withBuiltOutputReviewPolicy, withoutGeneratedNames } from "../src/halal-core/scanner/scanBuiltOutput.js";
+import { scanBuiltOutput, scanBuiltOutputParts, withBuiltOutputReviewPolicy, withoutGeneratedNames } from "../src/halal-core/scanner/scanBuiltOutput.js";
 import { evaluateRules } from "../src/halal-core/rules/defaultBlockedRules.js";
 
 // A build failed the built-output scan on a clean app. The hit was the four letters of a child-safety term at offset 4
@@ -41,6 +41,13 @@ describe("built-output scan and generated names", () => {
     expect(CHUNK_HASH).toHaveLength(8);
     const root = await build(`const lazy = () => import("./chunks/raw/m68.${CHUNK_HASH}.mjs");\n`);
     expect(status(root)).toBe("allowed");
+  });
+
+  it("records a generated name filter as a partial exclusion, not a clean read of that span", async () => {
+    const root = await build(`const lazy = () => import("./chunks/raw/m68.${CHUNK_HASH}.mjs");\n`);
+    const scan = scanBuiltOutputParts(root);
+    expect(scan.appTexts.some(({ file }) => file === ".output/server/index.mjs")).toBe(true);
+    expect(scan.scanSkips).toContainEqual({ path: ".output/server/index.mjs", reason: "generated hash or build ID" });
   });
 
   it("does not flag it in the compressed copies Nitro writes beside a chunk", async () => {

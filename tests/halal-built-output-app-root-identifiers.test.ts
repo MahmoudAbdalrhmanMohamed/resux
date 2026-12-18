@@ -139,7 +139,9 @@ describe("built-output scan and the names the project wrote", () => {
 
   // A project source the walk could not read leaves names unknown, and an unknown name is one that would be blanked.
   // The file is named as a finding, and the partial record is not used at all, so the term is still seen.
-  it("names a project source the walk could not read instead of assuming it clean", async () => {
+  // A mode of 0000 does not stop a read on Windows, so the walk would read the file and the case would prove nothing
+  // there. The rule it pins is not platform-specific; only the way this test makes a file unreadable is.
+  it.skipIf(process.platform === "win32")("names a project source the walk could not read instead of assuming it clean", async () => {
     const root = await build({
       serverFile: `const ${MANGLED} = 1;\n`,
       appFiles: { "pages/index.vue": CLEAN_VUE, "pages/locked.vue": CLEAN_VUE },

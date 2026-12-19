@@ -14,6 +14,7 @@ import path from "node:path";
 
 const CHECKS = [
   "scripts/test-browser.mjs",
+  "scripts/test-browser-slot-refresh.mjs",
   "scripts/test-theme-browser.mjs",
   "scripts/test-theme-tailwind.mjs",
   "scripts/test-theme-csp.mjs",

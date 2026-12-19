@@ -689,9 +689,6 @@ async function runResuxCliCommand(args: string[]): Promise<void> {
       });
       await ensureGeneratedDirectories(appRoot, outDir, { debug: cliOptions.debug === true });
       await ensureGeneratedPlaceholders(appRoot, outDir);
-      console.log(
-        `Built ${result.routes.length} route(s) into ${path.relative(process.cwd(), outDir)}`,
-      );
       await ensureNitroBuildFiles(appRoot, { updatePrerender: true });
       await runNitroBuild(appRoot, outDir, buildOptions, result.contributions);
       // The policy the build enforced, beside the Nitro output too: Nitro's own copy of the config is bundled from the
@@ -703,6 +700,11 @@ async function runResuxCliCommand(args: string[]): Promise<void> {
       await enforceBuiltOutputGuard(appRoot, outDir);
       // Last, after every pass that can rewrite the report: the artifact has to be one a start accepts.
       enforceBuildReportGuard(outDir);
+      // The completed-build line goes after every step that can fail. Printed earlier, it told a user the build was
+      // done and then showed them the error, which is worse than saying nothing: the reassurance is the part they read.
+      console.log(
+        `Built ${result.routes.length} route(s) into ${path.relative(process.cwd(), outDir)}`,
+      );
     } else if (command === "compile") {
       // A compile writes the report a start reads, so it answers the same question a build does: is this a deployment.
       const halalCompileDeployment = await resolveDeployment(appRoot, outDir, process.env);
@@ -1763,15 +1765,17 @@ async function ensureGeneratedDirectories(
   for (const dir of generatedDirs) {
     const absoluteDir = path.resolve(dir);
     const alreadyExists = await exists(absoluteDir);
+    const displayPath = toAppRelativePath(appRoot, absoluteDir);
     if (!alreadyExists) {
-      const displayPath = toAppRelativePath(appRoot, absoluteDir);
       missingBeforeCreation.push(displayPath);
       created.push(displayPath);
-      if (options.debug && topLevelDirs.has(absoluteDir)) {
-        console.log(`[resux] Created generated directory: ${displayPath}`);
-      }
     }
     await mkdir(absoluteDir, { recursive: true });
+    // After the mkdir, not before it: a debug line that says the directory was created when the call below can still
+    // fail is the same premature completion claim as the build's, only quieter.
+    if (!alreadyExists && options.debug && topLevelDirs.has(absoluteDir)) {
+      console.log(`[resux] Created generated directory: ${displayPath}`);
+    }
   }
 
   return { created, missingBeforeCreation };
@@ -2321,8 +2325,18 @@ export async function generateDeploymentFiles(
       : []),
   ];
   const written: string[] = [];
+  const unchanged: string[] = [];
 
   for (const file of files) {
+    const absolute = path.join(appRoot, file.relativePath);
+    // writeDeploymentFile leaves a file that already matches the preset untouched, so the report has to separate the
+    // files this run wrote from the ones it found correct. A second deploy run is how a read-only root deploys, and it
+    // used to be told it had generated every file it had just skipped.
+    if ((await exists(absolute)) && (await fileContents(absolute)) === file.contents) {
+      unchanged.push(file.relativePath);
+      continue;
+    }
+
     written.push(
       await writeDeploymentFile(
         appRoot,
@@ -2333,9 +2347,14 @@ export async function generateDeploymentFiles(
     );
   }
 
-  console.log(`Generated Resux ${preset} deployment file(s):`);
-  for (const file of written) {
-    console.log(`  ${file}`);
+  if (written.length > 0) {
+    console.log(`Wrote Resux ${preset} deployment file(s):`);
+    for (const file of written) {
+      console.log(`  ${file}`);
+    }
+  }
+  if (unchanged.length > 0) {
+    console.log(`Already up to date, nothing written: ${unchanged.join(", ")}`);
   }
 }
 

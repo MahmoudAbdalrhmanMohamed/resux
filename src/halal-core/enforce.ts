@@ -124,7 +124,7 @@ export async function enforceBuildGuard(
       const target = options.deployTarget ? ` (${options.deployTarget})` : "";
       const reason = options.deployReason ? ` Detected by: ${options.deployReason}.` : "";
       console.error(
-        `\x1b[31m[resux-halal-core] Build failed: this build targets a deployment${target} and RESUX_HALAL_REPORT_SIGNING_SECRET is not configured, so the Halal report would be signed with an unauthenticated checksum.${reason} Anyone who can write to the deployed output can edit that report and recompute the checksum, so a report served in production must be signed with a secret. Set RESUX_HALAL_REPORT_SIGNING_SECRET (at least 32 characters) in your environment or .env file for the build, or build for the local default target if this is not a production build.\x1b[0m`,
+        `\x1b[31m[resux-halal-core] Build failed: this build targets a deployment${target} and RESUX_HALAL_REPORT_SIGNING_SECRET is not configured, so the Halal report would be written with an unauthenticated checksum.${reason} Anyone who can write to the deployed output can edit that report and recompute the checksum, so a report served in production must be signed with a secret. Set RESUX_HALAL_REPORT_SIGNING_SECRET (at least 32 characters) in your environment or .env file for the build, or build for the local default target if this is not a production build.\x1b[0m`,
       );
       process.exit(1);
     }

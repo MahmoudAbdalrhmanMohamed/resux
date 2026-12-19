@@ -484,12 +484,25 @@ jobs:
         env:
           PACKAGE_NAME: ${{ needs.validate.outputs.package_name }}
           PACKAGE_VERSION: ${{ needs.validate.outputs.package_version }}
+          DIST_TAG: ${{ needs.validate.outputs.dist_tag }}
+          PUBLISHED_THIS_RUN: ${{ steps.framework_published.outputs.exists == 'false' }}
         run: |
           set -euo pipefail
+          # A version published before this workflow used staging tags has no staging-<version> tag at all, so a re-run
+          # for it would wait out the retry budget on a tag that was never created and then fail a package that is
+          # fine. The tarball is checked where that version actually sits: under staging-<version> when this run
+          # published it, under the release tag when it was already on the registry. The budget stays the staging
+          # one's, because the release-tag case is a version that has been serving since an earlier run.
+          if [ "${PUBLISHED_THIS_RUN}" = "true" ]; then
+            VERIFY_TAG="staging-${PACKAGE_VERSION}"
+          else
+            VERIFY_TAG="${DIST_TAG}"
+          fi
+          echo "verifying ${PACKAGE_NAME}@${PACKAGE_VERSION} under the ${VERIFY_TAG} tag (published by this run: ${PUBLISHED_THIS_RUN})"
           node scripts/verify-published-package.mjs \
             --name "$PACKAGE_NAME" \
             --version "$PACKAGE_VERSION" \
-            --dist-tag "staging-${PACKAGE_VERSION}" \
+            --dist-tag "$VERIFY_TAG" \
             --attempts 20 \
             --delay-ms 15000
 
@@ -512,12 +525,22 @@ jobs:
         env:
           PACKAGE_NAME: ${{ needs.validate.outputs.create_package_name }}
           PACKAGE_VERSION: ${{ needs.validate.outputs.create_package_version }}
+          DIST_TAG: ${{ needs.validate.outputs.dist_tag }}
+          PUBLISHED_THIS_RUN: ${{ steps.create_published.outputs.exists == 'false' && steps.create_package.outputs.exists == 'true' }}
         run: |
           set -euo pipefail
+          # Same fallback as the framework check above, for the same reason: a create package published before the
+          # staging tags existed sits on the release tag, not on a staging-<version> tag that was never created.
+          if [ "${PUBLISHED_THIS_RUN}" = "true" ]; then
+            VERIFY_TAG="staging-${PACKAGE_VERSION}"
+          else
+            VERIFY_TAG="${DIST_TAG}"
+          fi
+          echo "verifying ${PACKAGE_NAME}@${PACKAGE_VERSION} under the ${VERIFY_TAG} tag (published by this run: ${PUBLISHED_THIS_RUN})"
           node scripts/verify-published-package.mjs \
             --name "$PACKAGE_NAME" \
             --version "$PACKAGE_VERSION" \
-            --dist-tag "staging-${PACKAGE_VERSION}" \
+            --dist-tag "$VERIFY_TAG" \
             --attempts 20 \
             --delay-ms 15000
 
@@ -525,6 +548,12 @@ jobs:
       # Both packages move here together: a reader who installs resuxjs@latest and create-resuxjs@latest in the same
       # minute gets a pair that were both serving when the tag moved, rather than one of each side of a replication gap.
       - name: Point the release dist-tag at this version
+        # Only the run that published the version moves the tag. A re-run, or a dispatch from a ref whose package.json
+        # is an older version, published nothing, and pointing the tag at that version would move latest backwards
+        # past whatever shipped since - silently, in a green run, and every install after it would get the older
+        # version. The guard below is the half this condition cannot cover: a release that landed while this run was
+        # waiting on the registry.
+        if: steps.framework_published.outputs.exists == 'false'
         shell: bash
         env:
           PACKAGE_NAME: ${{ needs.validate.outputs.package_name }}
@@ -534,6 +563,17 @@ jobs:
           DIST_TAG: ${{ needs.validate.outputs.dist_tag }}
         run: |
           set -euo pipefail
+          # Read the tag before touching it, and refuse to lower it. The read is what the guard compares against, so a
+          # failed read is passed on as a failure rather than read as "nothing there".
+          CURRENT_FRAMEWORK="$(npm view "${PACKAGE_NAME}" "dist-tags.${DIST_TAG}" 2>/dev/null || true)"
+          CURRENT_CREATE="$(npm view "${CREATE_PACKAGE_NAME}" "dist-tags.${DIST_TAG}" 2>/dev/null || true)"
+          node scripts/guard-release-dist-tag.mjs \
+            --tag "${DIST_TAG}" \
+            --version "${PACKAGE_VERSION}" \
+            --name "${PACKAGE_NAME}" \
+            --current "${CURRENT_FRAMEWORK}" \
+            --create-name "${CREATE_PACKAGE_NAME}" \
+            --create-current "${CURRENT_CREATE}"
           # A false positive, and the flag is here only to answer it. githubactions:S6505 reads every npm invocation
           # without --ignore-scripts as an install that could run lifecycle scripts; `npm dist-tag add` installs
           # nothing and runs no script - it edits the registry's tag metadata - so there is no install for the flag to

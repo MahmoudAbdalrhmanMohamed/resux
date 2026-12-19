@@ -16,12 +16,61 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
-- CLI: removed the inert `--trace-resume` and `--trace-routes` switches. Invocations now fail instead of silently accepting them. Use `resux inspect bundles` and `resux inspect routes`, respectively.
+## [1.15.0] - 2026-12-19
+
+### Added
+
+- fetch: `$fetch` and `useFetch` accept a `query` option, on the server and in the browser. The keys are merged into the address rather than appended blind: a key in `query` replaces the same key the URL already carries, an array value repeats the key (`?tag=one&tag=two`), and a `null` or `undefined` value is left out, so a filter nobody set does not reach the server as the string `"null"`. Keys the URL carries and `query` does not name stay where they are, and a `#fragment` stays at the end. Before this the option was accepted and dropped: `useFetch("/api/items?keep=yes", { query: { tag: "one" } })` sent `keep=yes` and no `tag` at all, and the same on both sides.
 
 ### Changed
 
-- halal: with no source map beside a bundle, the project's own sources now decide which names a person wrote, where before every name stayed in the scan. The built-output pass reads the project itself - pages, components, server, plugins, utils, config files - and blanks only the identifiers that occur in none of those sources and in none of the bundle's recorded inputs, so a name either record carries keeps its place in the scan and the map becomes a second opinion rather than the only record. The bundle's own chunks are where this matters: Nitro fills `sources` for index.mjs and leaves it empty for the chunks/raw/*.mjs stubs, and the app's compiled code lives in those stubs, so a coincidence in one of them used to refuse a build with nothing to appeal to. That is a narrower scan in this one case, and it is the direction the rule already takes - blanking a name nobody wrote is the point, and scanning the whole bundle was the fallback. A project source the walk cannot read is named as a review finding and the map decides on its own, as before; the walk prints what it read and which directories it did not, each with a reason, and a walk stopped at its file or size cap is discarded and named the same way, so the size of a project never decides its verdict; and an identifier shorter than the four characters the rule set's shortest term needs is never blanked at all, which it could be before.
+- halal: every command now scans the tree the build guard scans. `resux halal check`, the build guard and the dev overlay each read the build directory as if it were project code, so a project whose own sources were clean could show a blocking hit on a file the framework had just written, while `check` on the same project said allowed. All of them exclude the build directory now, so what `check` reports is what the build will decide. The generated output is still scanned by the built-output pass, so nothing that mattered stopped being scanned; what changed is that the same file is no longer judged twice, once as project source and once as built output, with the two answers disagreeing.
 
+- halal: an expression the constant folder could not analyze because it ran out of budget is now reported instead of passing silently. A template or a source expression that hits the expression-count, depth, step, array or output budget leaves a single deduplicated finding naming the reason, which routes the build to review. A string split across a concatenation - `"ri" + "ba"` - is exactly what this catches: the raw parts read clean and only folding sees the whole. This makes the gate stricter: a project that built green before may now ask for a signed approval, and the approval is the way through. The depth budget also moved from 40 to 200 after measuring: the framework's own cloudflare output folds to a depth of 108, so 40 refused the framework's own deploy, and anything still past 200 is reported the same way.
+
+- halal: the segmented word analysis reads the whole input. It used to skip any text over two million characters and any token over forty, so a long unbroken run of letters was never segmented and a guarded term buried inside one was never found. It analyzes the full input with a bounded matcher now, which measured at no cost on a real minified chunk. This makes the gate stricter: a project that read clean because a term sat inside a long run can come back for review.
+
+- halal: with no source map beside a bundle, the project's own sources now decide which names a person wrote. The built-output pass reads the project itself - pages, components, server, plugins, utils, config files - and blanks only the identifiers that occur in none of those sources and in none of the bundle's recorded inputs, so a name either record carries keeps its place in the scan and the map becomes a second opinion rather than the only record. The bundle's own chunks are where this matters: Nitro fills `sources` for index.mjs and leaves it empty for the chunks/raw/*.mjs stubs, and the app's compiled code lives in those stubs, so a coincidence in one of them used to refuse a build with nothing to appeal to. This narrows the scan in that one case, and it is the direction the rule already takes: blanking a name nobody wrote is the point, and scanning the whole bundle was the fallback.
+
+- halal: a project's size no longer decides its verdict. The identifier walk stops at a file count and a character count so a pathological tree cannot run forever, and a walk that stopped at either cap is now discarded the way an unreadable source is - the map decides alone and the report names the cap that stopped it - instead of being treated as an unread project that needs a signed approval. The caps themselves moved to 50,000 files and 256 MiB, far above a real project, so the cap is a backstop rather than a limit anyone meets. This makes the gate looser for large projects and changes nothing for a project under the old caps.
+
+- halal: the second opinion no longer answers from part of the evidence. When the findings need more distinct excerpts than fit in one request, or one excerpt is too long to send, the check reports that it could not run rather than asking the model about a subset - a verdict from a sample is a verdict about the sample.
+
+- halal: the report now names what the content scan did not check. Paths and spans the built-output pass excludes - generated names it blanked, blobs it could not decode, the paths it skips - are listed with the reason for each, in the terminal summary and in the report's own section. The section says plainly that an excluded row was not inspected or cleared, so a clean verdict cannot be read as covering text nobody read.
+
+- halal: the verdict built from a sample of the project is gone. The classifier used to summarize a few files, ask the model about them and let that answer decide the build; it no longer does, so a build is decided by what the scanner read rather than by a judgement about a sample of it.
+
+- fonts: a font file the scan could not inspect is named instead of skipped. When a directory or file the scan walks cannot be read, the build says which path it missed and why, so a font that was never checked is visible rather than silently absent from the report.
+
+- cli: the `--trace-resume` and `--trace-routes` switches are gone. They were accepted and did nothing - they set a flag no code read - so an invocation that passed one now fails instead of pretending to work. Use `resux inspect bundles` and `resux inspect routes`, which print what the switches were named after. Nothing that worked stops working: the switches only ever changed the exit status of a typo.
+
+- build: the refusal messages that name a font or build option now name the configuration shape that exists. They said `fonts.scan.onLicenceMissing` and `fonts.autoScan`, which is not how either is set; they say `scan.onLicenceMissing` and `autoScan` in the `resuxjs/fonts` module options in `resux.config.ts` now, and the same for `scan.ignore`.
+
+- deploy: one deployment guide, written by the generator, for every preset and every scaffold. The scaffold shipped its own `DEPLOYMENT.md`, `Dockerfile` and `.dockerignore` while `resux deploy` wrote different ones, so deploying a fresh scaffold refused its own project's files and two documents answered one question. One module owns all three now, the guide covers Node, Docker and Nitro whichever preset is deployed, and a scaffolded app writes those same files - so a fresh scaffold deploys with no flag.
+
+- deploy: a file that is already correct no longer needs `--force`. The generator refused every existing file before comparing it, so a project deploying twice, or a built app booting on a read-only root, was told to re-run with `--force` for files that were already exactly what the preset writes. The comparison runs first now: nothing differs, nothing is written, no flag needed. A file that differs is still refused by name.
+
+- deploy: `resux deploy` names its own rule when it refuses. The message credited `RESUX_HALAL_REPORT_SIGNING_SECRET` or `RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED` for a requirement that `deploy` makes itself, so a person with neither set went looking for a variable nobody had set. It names `resux deploy`, the rule, and the remedy for it.
+
+### Fixed
+
+- ui: a popover's trigger is a button, so it can be opened from the keyboard. It rendered a `div` with a click handler, which has no role and no tab stop: a keyboard user tabbed past the popover and a screen reader had nothing to announce as the control. It now renders `<button type="button">`, which is what the docs already promised, and the click behaviour and the default text are unchanged.
+
+- ui: a rejected verification code hands focus back to the code field. The docs promise that `status="error"` returns focus so the code can be re-typed, and the component switched to its error phase and left focus where it was, so on a phone the field that had just said the code was wrong had to be found again with the mouse.
+
+- ui: the two styling hooks the docs name now exist. The accordion page says the open state adds `open` to the root, and the dropdown page says styled markup uses `rx-dropdown-trigger`; neither class was rendered, so CSS written against either one matched nothing. Both are on markup that was already there, with no extra element and nothing added to the runtime payload.
+
+- ui: no UI control submits the form it is in. A `<button>` with no `type` is a submit button, and four of the package's controls are not form actions - an accordion's disclosure header, an alert's dismiss control, a dropdown's trigger and a tab selector - so inside a form each of them submitted it, and dismissing an alert lost the form's contents to a navigation nobody asked for. All of them are `type="button"` now, and a sweep over every button the package renders holds it.
+
+- resume: a server slot survives the first refresh of a child's props. The slot was kept on the first child update and dropped on the first prop refresh, so a page that re-rendered its child with new props lost the server-rendered slot content on the way.
+
+- runtime: a tablet is no longer also a phone. `$device.isMobile` answered true for an Android tablet, whose user agent carries "Android" and no "Mobile", and for an iPad, whose user agent carries "Mobile", so a phone layout was served to a tablet. The tablet answer is decided first now, and the browser's copy of the user-agent parse makes the same decision as the server's, so server render and hydration agree.
+
+- halal: `resux halal submit-review` creates the directory it writes into. On a project that had never been built it died with `ENOENT` and a Node stack trace, because the request was written into the build directory without creating it. It creates the directory the same way the report already did.
+
+- halal: `resux halal verify-review` says what it verified. It printed "Review approval verified successfully" for a project whose status was allowed - no approval file, nothing to verify - so the one line a person reads to decide the project is signed off claimed a check that never happened. It now says the project needs no approval and names its status, and still reports a verified approval when there was one.
+
+- budgets: `npm run report:runtime` refuses a missing limit and an invalid measurement. A budget file that dropped one of the nine required limits passed, because a limit that is absent has nothing to compare; a metric that was zero, negative or not an integer was compared anyway. Both are failures now, named one by one.
 
 ## [1.14.0] - 2026-12-18
 

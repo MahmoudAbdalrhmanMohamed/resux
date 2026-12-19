@@ -53,6 +53,10 @@ export async function verifyPublishedPackage(options) {
     registry = "https://registry.npmjs.org",
     attempts = 20,
     delayMs = 30_000,
+    // A registry that accepts the connection and never answers must not hold the job open: the attempt budget bounds
+    // the sleeps, and this bounds each request, body included. AbortSignal.timeout covers the body read as well as the
+    // headers, so a server that sends headers and stalls mid-body is bounded too.
+    requestTimeoutMs = 15_000,
     fetchImpl = globalThis.fetch,
     sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     log = () => {},
@@ -61,10 +65,21 @@ export async function verifyPublishedPackage(options) {
   const tags = distTagsUrl(registry, name);
   let lastTarball = "not attempted";
   let lastTag = "not attempted";
+  // One elapsed deadline for the whole stage. `attempts x delayMs` is the budget the workflow documents, and it has to
+  // cover the requests as well as the sleeps, or a slow registry turns a sixteen-minute check into an unbounded one.
+  // The budget is the sleeps plus one request's worth of slack: without the slack, a caller with a small delay
+  // (a test, or a fast registry) would have a deadline shorter than a single request and stop after one attempt.
+  const deadline = Date.now() + attempts * delayMs + requestTimeoutMs;
+  // Clamped to what is left of the budget: the last request may not run past the deadline the stage documents.
+  const bounded = (url) =>
+    fetchImpl(url, {
+      redirect: "follow",
+      signal: globalThis.AbortSignal.timeout(Math.max(1_000, Math.min(requestTimeoutMs, deadline - Date.now()))),
+    });
 
-  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+  for (let attempt = 1; attempt <= attempts && Date.now() < deadline; attempt += 1) {
     try {
-      const response = await fetchImpl(tarball, { redirect: "follow" });
+      const response = await bounded(tarball);
       if (response.status === 200) {
         const packed = versionFromTarball(Buffer.from(await response.arrayBuffer()));
         lastTarball = packed === version ? "ok" : `tarball holds ${packed}`;
@@ -76,7 +91,7 @@ export async function verifyPublishedPackage(options) {
     }
 
     try {
-      const response = await fetchImpl(tags, { redirect: "follow" });
+      const response = await bounded(tags);
       if (response.status === 200) {
         const published = await response.json();
         const tagged = published?.[distTag];
@@ -94,7 +109,8 @@ export async function verifyPublishedPackage(options) {
     }
     log(`[verify-published-package] attempt ${attempt}/${attempts}: tarball ${lastTarball}, tag ${distTag} ${lastTag}`);
     if (attempt < attempts) {
-      await sleep(delayMs);
+      // Never sleep past the deadline: the last attempt starts inside the budget, not one delay after it.
+      await sleep(Math.max(0, Math.min(delayMs, deadline - Date.now())));
     }
   }
 
@@ -103,7 +119,10 @@ export async function verifyPublishedPackage(options) {
   // all means the publish never landed and a re-run will publish it. One extra read, only on the failing path.
   let registryDocument = "could not be read";
   try {
-    const response = await fetchImpl(`${registry.replace(/\/+$/, "")}/${name}`, { redirect: "follow" });
+    const response = await fetchImpl(`${registry.replace(/\/+$/, "")}/${name}`, {
+      redirect: "follow",
+      signal: globalThis.AbortSignal.timeout(requestTimeoutMs),
+    });
     if (response.status === 200) {
       const document = await response.json();
       const publishedAt = document?.time?.[version];
@@ -154,6 +173,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       registry: args.registry ?? process.env.NPM_REGISTRY ?? "https://registry.npmjs.org",
       attempts: Number(args.attempts ?? 20),
       delayMs: Number(args["delay-ms"] ?? 30_000),
+      requestTimeoutMs: Number(args["request-timeout-ms"] ?? 15_000),
       log: (line) => console.log(line),
     });
   } catch (error) {

@@ -4,15 +4,19 @@
 // The publish job points the release tag at the version it released. A run that published nothing - a re-run, or a
 // dispatch from a ref whose package.json is an older version - would otherwise point the tag at that older version,
 // silently, in a green run, and every `npm i resuxjs` after it would install something older than what shipped. The
-// step that moves the tag is guarded so it only runs in the run that published the version; this is the second guard,
-// for the case that condition cannot see: a release that landed while this run was waiting on the registry.
+// guard is the invariant, not the step conditions: it reads the tag, reads whether each package's tarball for this
+// version actually serves, and refuses to move anything it cannot prove is both published and forward.
 //
-// The tag is read by the caller, not here, so the comparison can be exercised without the network.
+// That is what makes the two interrupted shapes safe to retry. A run that published the framework and failed before
+// the create package has a tarball for one package and nothing for the other, so the guard refuses and latest stays
+// where it was until a retry publishes the rest. A run that published both under staging and died before the tag
+// moved has both tarballs serving and a forward move, so the guard allows it and the retry finishes the release.
 //
-// Usage: node scripts/guard-release-dist-tag.mjs --tag latest --version 1.15.1 \
-//          --name resuxjs --current 1.15.0 [--create-name create-resuxjs --create-current 1.15.0]
+// Usage: node scripts/guard-release-dist-tag.mjs --tag latest --version 1.15.2 \
+//          --name resuxjs --current 1.15.1 [--create-name create-resuxjs --create-current 1.15.1] \
+//          [--registry https://registry.npmjs.org] [--tarball-status 200] [--create-tarball-status 200]
 //
-// Exit 0 when the tag may move, 1 when moving it would lower the tag, 2 on a usage error.
+// Exit 0 when the tag may move, 1 when it may not, 2 on a usage error.
 import { pathToFileURL } from "node:url";
 
 /**
@@ -81,19 +85,31 @@ export function compareVersions(a, b) {
   return comparePrerelease(left.pre, right.pre);
 }
 
+export function tarballUrl(registry, name, version) {
+  return `${registry.replace(/\/+$/, "")}/${name}/-/${name}-${version}.tgz`;
+}
+
 /**
- * Decides whether each package's tag may move to `version`. `entries` is [{ name, current }], where `current` is the
- * version the tag points at today, or an empty string when the tag points at nothing yet.
+ * Decides whether each package's tag may move to `version`. `entries` is [{ name, current, tarballStatus }], where
+ * `current` is the version the tag points at today (an empty string when it points at nothing yet) and `tarballStatus`
+ * is the HTTP status the package's tarball for `version` answered.
  */
 export function checkTagMove({ tag, version, entries }) {
   const lines = [];
   const refusals = [];
   for (const entry of entries) {
-    const { name, current } = entry;
+    const { name, current, tarballStatus } = entry;
     if (typeof current !== "string") {
       // An unread tag is not the same as an absent one: treating a failed read as "nothing there" is how a guard
       // waves through the case it exists for.
       throw new TypeError(`the current value of ${tag} for ${name} was not read`);
+    }
+    if (tarballStatus !== 200) {
+      // The publish can land in the registry's metadata before its bytes are served, and a half-published release is
+      // exactly what the staging tag exists to keep out of `latest`. Both packages move together, so one missing
+      // tarball stops both.
+      refusals.push(`${name}: the ${version} tarball answered HTTP ${tarballStatus}, so it is not installable yet`);
+      continue;
     }
     const trimmed = current.trim();
     if (trimmed === "") {
@@ -110,6 +126,27 @@ export function checkTagMove({ tag, version, entries }) {
     }
   }
   return { ok: refusals.length === 0, lines, refusals };
+}
+
+async function tarballStatus(url, fetchImpl = globalThis.fetch, requestTimeoutMs = 15_000) {
+  // Every request is bounded. A registry that accepts the connection and never answers is the shape that hung the
+  // verify steps; "unreachable" is the fail-closed answer, because a tarball that did not answer is not one the guard
+  // can prove is installable, so the tag does not move.
+  try {
+    const response = await fetchImpl(url, {
+      method: "HEAD",
+      redirect: "follow",
+      signal: globalThis.AbortSignal.timeout(requestTimeoutMs),
+    });
+    if (response.status !== 405) {
+      return response.status;
+    }
+    // A registry that refuses HEAD is not a registry without the tarball: ask again the way an installer would.
+    const fallback = await fetchImpl(url, { redirect: "follow", signal: globalThis.AbortSignal.timeout(requestTimeoutMs) });
+    return fallback.status;
+  } catch {
+    return "unreachable";
+  }
 }
 
 function parseArgs(argv) {
@@ -133,6 +170,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const createName = args["create-name"] ?? process.env.CREATE_PACKAGE_NAME;
   const current = args.current ?? process.env.CURRENT_FRAMEWORK_VERSION;
   const createCurrent = args["create-current"] ?? process.env.CURRENT_CREATE_VERSION;
+  const registry = args.registry ?? process.env.NPM_REGISTRY ?? "https://registry.npmjs.org";
   if (!tag || !version || !name || current === undefined) {
     console.error("[guard-release-dist-tag] --tag, --version, --name and --current are required.");
     process.exit(2);
@@ -141,9 +179,21 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.error("[guard-release-dist-tag] --create-name was given without --create-current.");
     process.exit(2);
   }
-  const entries = [{ name, current }];
+  // A status is a number when the registry answered and a word when it did not ("unreachable"). Number() would turn
+  // that word into NaN and the refusal would name "HTTP NaN", which tells the reader nothing about what happened.
+  const asStatus = (value) => {
+    const parsed = Number(value);
+    return Number.isNaN(parsed) ? String(value) : parsed;
+  };
+  const requestTimeoutMs = Number(args["request-timeout-ms"] ?? 15_000);
+  const frameworkStatus =
+    args["tarball-status"] ?? (await tarballStatus(tarballUrl(registry, name, version), globalThis.fetch, requestTimeoutMs));
+  const entries = [{ name, current, tarballStatus: asStatus(frameworkStatus) }];
   if (createName) {
-    entries.push({ name: createName, current: createCurrent });
+    const createStatus =
+      args["create-tarball-status"] ??
+      (await tarballStatus(tarballUrl(registry, createName, version), globalThis.fetch, requestTimeoutMs));
+    entries.push({ name: createName, current: createCurrent, tarballStatus: asStatus(createStatus) });
   }
   let result;
   try {
@@ -159,7 +209,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     for (const refusal of result.refusals) {
       console.error(`[guard-release-dist-tag] refusing to move ${tag}: ${refusal}`);
     }
-    console.error(`[guard-release-dist-tag] ${tag} is left where it is. A run that did not publish ${version} must not repoint it.`);
+    console.error(`[guard-release-dist-tag] ${tag} is left where it is. Nothing is repointed until every package for ${version} is installable and the move is forward.`);
     process.exit(1);
   }
   console.log(`[guard-release-dist-tag] ${tag} may move to ${version}.`);

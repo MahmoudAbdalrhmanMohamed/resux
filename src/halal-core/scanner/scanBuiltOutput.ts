@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
-import { scanContentFiles, type ScanResult } from "./scanContent.js";
+import { scanContentFiles, type ScanResult, type ScanSkip } from "./scanContent.js";
 import type { DynamicConstructFinding } from "./dynamicConstructs.js";
 import type { ResuxHalalPolicy } from "../config.js";
 import { withoutFrameworkOwnLiterals } from "./frameworkOwnLines.js";
@@ -173,6 +173,8 @@ export interface BuiltOutputScan {
   dependencyTexts: ScanResult[];
   /** Files the analyzers could read but not analyze. Never clean: each one is a review finding naming the file. */
   analyzerFindings: DynamicConstructFinding[];
+  /** Paths or spans excluded by policy, not examined and found clean. */
+  scanSkips: ScanSkip[];
 }
 
 const DEPENDENCY_CHUNKS_MANIFEST = path.join("manifest", "dependency-chunks.json");
@@ -226,10 +228,11 @@ function readDependencyChunks(outDir: string | undefined): Map<string, string> {
 export function scanBuiltOutputParts(appRoot: string, outDir?: string): BuiltOutputScan {
   // A project that has not been built has no output to scan, which is not a failure: the source scan already ran.
   if (!existsSync(path.join(appRoot, ".output"))) {
-    return { appTexts: [], dependencyTexts: [], analyzerFindings: [] };
+    return { appTexts: [], dependencyTexts: [], analyzerFindings: [], scanSkips: [] };
   }
   const dependencyChunks = readDependencyChunks(outDir);
   const dependencyTexts: ScanResult[] = [];
+  const scanSkips: ScanSkip[] = [];
   // The construct check stays off in this pass: only the analyzer failures are collected.
   const analyzerFindings: DynamicConstructFinding[] = [];
   const inputNamesByFile = new Map<string, Set<string> | null>();
@@ -250,28 +253,34 @@ export function scanBuiltOutputParts(appRoot: string, outDir?: string): BuiltOut
     // Source maps are debugging copies of sources, not code that runs; they repeat every bundled file's source.
     (text, relativePath) => {
       if (relativePath.endsWith(".map")) {
+        scanSkips.push({ path: relativePath, reason: "source map" });
         return null;
       }
       const recorded = dependencyChunks.get(relativePath.replace(/\\/g, "/"));
       if (recorded !== undefined && createHash("sha256").update(text).digest("hex") === recorded) {
         // Kept apart, not dropped: the caller still checks it for domains.
         dependencyTexts.push({ file: relativePath, text });
+        scanSkips.push({ path: relativePath, reason: "dependency-only chunk (domains checked)" });
         return null;
       }
       const file = path.join(appRoot, relativePath);
-      return withoutMangledIdentifiers(
-        withoutFrameworkOwnLiterals(withoutGeneratedNames(withoutAssetEtags(text))),
-        bundleInputNames(file),
-      );
+      const identifiers = withoutGeneratedNames(withoutAssetEtags(text));
+      if (identifiers !== text) scanSkips.push({ path: relativePath, reason: "generated hash or build ID" });
+      const projectText = withoutFrameworkOwnLiterals(identifiers);
+      if (projectText !== identifiers) scanSkips.push({ path: relativePath, reason: "framework-owned literals" });
+      const scannedText = withoutMangledIdentifiers(projectText, bundleInputNames(file));
+      if (scannedText !== projectText) scanSkips.push({ path: relativePath, reason: "minifier-generated identifiers" });
+      return scannedText;
     },
     analyzerFindings,
+    { skips: scanSkips },
   );
   // The framework's own client runtime is generated code the project did not write: an unfoldable join in it cannot be
   // answered by a review of the project's content, and the user has no way to fix it. The keyword rules already leave
   // out the framework's own literals; the construct analyzer has to leave out its files, or every app ships a review
   // requirement nobody can satisfy.
   const appFindings = withoutFrameworkGeneratedFindings(analyzerFindings);
-  return { appTexts: all, dependencyTexts, analyzerFindings: appFindings };
+  return { appTexts: all, dependencyTexts, analyzerFindings: appFindings, scanSkips };
 }
 
 export function scanBuiltOutput(appRoot: string, outDir?: string): ScanResult[] {

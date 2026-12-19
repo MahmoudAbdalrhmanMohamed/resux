@@ -89,3 +89,12 @@ describe("a base64 blob whose decoded bytes are not text", () => {
     expect(report.status).not.toBe("allowed");
   }, 30_000);
 });
+
+it("records non-text media excluded by scope without changing the keyword verdict", async () => {
+  const payload = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 1, 2, 3]).toString("base64");
+  const root = await projectWithPage(`<template><img src="data:image/png;base64,${payload}"></template>`);
+  const scanned = scanProject(root);
+  const report = evaluateRules(scanned, {});
+  expect(report.status).toBe("allowed");
+  expect(report.scanSkips).toContainEqual({ path: "pages/index.vue", reason: "embedded non-text data URI" });
+});

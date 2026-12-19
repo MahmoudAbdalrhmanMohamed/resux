@@ -86,8 +86,8 @@ ${finalReport.allowedDataFiles.map((file) => `- ${file.path} (sha256 ${file.sha2
 ${finalReport.allowlistNotes.map((note) => `- ${note.path}: ${note.reason}`).join("\n")}
 `
     : ""}${finalReport.scanSkips?.length
-    ? `## Paths Not Read By The Content Scan
-These paths were left out by rule, not by failure: generated output, dependencies, version control metadata, and folders the project's own .gitignore excludes. They are outside what the build ships. They are named here so the report says what it did not read instead of leaving it to be assumed.
+    ? `## Content Scan Scope Exclusions
+These paths or parts of files were not checked by the content scan. A row names the reason; it does not say the excluded content was inspected or cleared.
 ${finalReport.scanSkips.map((skip) => `- ${skip.path} (${skip.reason})`).join("\n")}
 `
     : ""}

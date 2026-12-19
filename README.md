@@ -177,6 +177,8 @@ The package also exports `defineUiTokens()`, `isReducedMotion()`, `useAnimate()`
 
 Important current limits are documented per component. For example, component names do not imply unimplemented behavior: `RxReveal` currently animates on mount rather than viewport visibility, and `RxAutoAnimate` currently performs one mount animation rather than mutation-aware layout animation.
 
+None of the components is an accessible widget out of the box. The [UI accessibility limits](https://mahmoudabdalrhmanmohamed.github.io/resux-docs/reference/limits#ui-components-and-accessibility) page lists what each one does not provide: `RxModal` is not a dialog (no `role`, no focus trap, no Escape) until you add that contract, and the menus, tabs and tooltip are the same kind of primitive. Read that page before you ship a component as a dialog, a menu or a tab set.
+
 Component catalog: https://mahmoudabdalrhmanmohamed.github.io/resux-docs/components/
 
 ## Icons (`resuxjs/icons`)

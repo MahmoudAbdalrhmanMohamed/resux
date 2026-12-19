@@ -3,11 +3,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-// The publish job verifies that a package is installable after publishing it, and the order of those steps is the whole
-// point: the create package was verified before it was published, gated on whether the package NAME exists on npm, which
-// is true on every release after the first. The next release would have checked create-resuxjs@<version> before that
-// version existed, waited out the whole retry budget and failed the job after the framework package had already
-// published. This holds the order, the re-run case, and the job budget that the retries have to fit inside.
+// The publish job publishes under a staging tag, verifies that each tarball serves, and only then moves the release tag.
+// The order of those steps is the whole point, twice over. The create package was once verified before it was published,
+// gated on whether the package NAME exists on npm, which is true on every release after the first, so the next release
+// checked create-resuxjs@<version> before that version existed and failed the job after the framework package had already
+// published. And on 1.15.1 create-resuxjs@latest pointed at a version whose tarball answered 404 for about four minutes,
+// because the release tag moved at publish time. This holds the order, the re-run case, the staging tag before the
+// release tag, and the job budget the retries have to fit inside.
 const workflowPath = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
@@ -75,22 +77,25 @@ describe("the publish job verifies a package after it publishes it", () => {
   it("verifies the create package after publishing it, not before", () => {
     const { steps } = publishJobSteps();
     const publish = stepNamed(steps, "Publish create package with provenance");
-    const verify = stepNamed(steps, "Verify the create package is installable");
+    const verify = stepNamed(steps, "Verify the create tarball serves under the staging tag");
     expect(verify.index).toBeGreaterThan(publish.index);
   });
 
   it("runs the create verify on a re-run, where the version already exists", () => {
     const { steps } = publishJobSteps();
-    const verify = stepNamed(steps, "Verify the create package is installable");
+    const verify = stepNamed(steps, "Verify the create tarball serves under the staging tag");
     // `create_package` only runs when the version is missing, so a condition on it alone skips the verify on exactly the
     // re-run the check exists for.
     expect(verify.text).toMatch(/if: .*create_published\.outputs\.exists == 'true'/);
   });
 
-  it("gives the job enough time for both verifies at the full retry budget", () => {
+  it("gives the job enough time for every verify at the full retry budget", () => {
     const { steps, timeoutMinutes } = publishJobSteps();
-    const verifies = steps.filter((step) => step.name.startsWith("Verify the ") && step.name.endsWith(" is installable"));
-    expect(verifies).toHaveLength(2);
+    const verifies = steps.filter(
+      (step) => step.name.endsWith(" serves under the staging tag") || step.name.endsWith(" installable from the release tag"),
+    );
+    // One staging check per package plus the read-back that proves the release tag points at both.
+    expect(verifies).toHaveLength(3);
     const worstCaseMs = verifies.reduce((total, step) => total + retryBudgetMs(step), 0);
     expect(worstCaseMs).toBeGreaterThan(0);
     // Five minutes of slack for checkout, install and the publishes themselves, on top of the waiting.
@@ -99,12 +104,35 @@ describe("the publish job verifies a package after it publishes it", () => {
 
   it("keeps a retry budget per check that a slow tarball cannot outlast", () => {
     const { steps } = publishJobSteps();
-    const verifies = steps.filter((step) => step.name.startsWith("Verify the ") && step.name.endsWith(" is installable"));
+    const verifies = steps.filter(
+      (step) => step.name.endsWith(" serves under the staging tag") || step.name.endsWith(" installable from the release tag"),
+    );
     for (const step of verifies) {
       // 1.12.0: the publish step reported success at 14:23:33Z and the framework tarball answered 404 for every attempt
       // of a ten minute budget, only starting to serve at about 14:38. A budget shorter than that lag fails a publish
       // that already happened, which is a red run for a registry that was merely slow.
-      expect(retryBudgetMs(step), `${step.name} waits long enough for a slow registry`).toBeGreaterThanOrEqual(15 * 60_000);
+      // The read-back against the release tag carries the long budget: it is the check that a person installing from
+      // latest is answered. The staging checks only have to see the tarball appear, which is minutes at worst, and a
+      // short budget there fails the job before the release tag moves - the safe direction.
+      const floor = step.name.includes("release tag") ? 15 * 60_000 : 5 * 60_000;
+      expect(retryBudgetMs(step), `${step.name} waits long enough for a slow registry`).toBeGreaterThanOrEqual(floor);
+    }
+  });
+
+  it("moves the release tag only after both tarballs have served", () => {
+    const { steps } = publishJobSteps();
+    const frameworkStaging = stepNamed(steps, "Verify the framework tarball serves under the staging tag");
+    const createStaging = stepNamed(steps, "Verify the create tarball serves under the staging tag");
+    const move = stepNamed(steps, "Point the release dist-tag at this version");
+    expect(move.index).toBeGreaterThan(frameworkStaging.index);
+    expect(move.index).toBeGreaterThan(createStaging.index);
+    // Published under a staging tag, never straight to the release tag: a publish that cannot be un-tagged is what put
+    // latest on a version whose tarball was still missing.
+    const frameworkPublish = stepNamed(steps, "Publish framework package with provenance");
+    const createPublish = stepNamed(steps, "Publish create package with provenance");
+    for (const step of [frameworkPublish, createPublish]) {
+      expect(step.text).toContain('--tag "staging-');
+      expect(step.text).not.toContain('--tag "${DIST_TAG}"');
     }
   });
 

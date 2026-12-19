@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 // below is the part a reader acts on - a client plugin counts on every page, and a `.server.ts` name is how a project
 // keeps its pages script-free - so both files have to carry it, word for word the same.
 
-const START = "Server-rendered pages ship no client JavaScript unless the page has client work:";
+const START = "A page with no client work requests no JavaScript.";
 const END = "or move the client work into the page that needs it.";
 
 const files = {
@@ -52,7 +52,7 @@ describe("the resume-first claim", () => {
 // nothing until the first interaction. The end anchor is the last clause of that sentence, so the span still covers the
 // whole claim and the two files still have to carry it word for word.
 const FULL_START = "`full` is the exception to the resume-first startup:";
-const FULL_END = "`minimal` downloads nothing until the first interaction.";
+const FULL_END = "and a feature that writes a client plugin (`package-compatibility` does) fetches the runtime at load.";
 
 function fullTemplateClaim(markdown: string): string | null {
   const start = markdown.indexOf(FULL_START);

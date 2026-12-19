@@ -7,6 +7,7 @@ const VUE_DIRECTIVE_PREFIX = "v-";
  * Converts Resux-branded directive attributes (`rx-*`) to the directive names
  * understood by Vue's template parser. Only attribute names inside opening
  * template tags are changed; text, comments and attribute values are preserved.
+ * @internal
  */
 export function normalizeResuxDirectiveSyntax(template: string): string {
   let output = "";
@@ -48,6 +49,7 @@ export function normalizeResuxDirectiveSyntax(template: string): string {
 /**
  * Normalizes only the `<template>` block of a Vue SFC. Script and style blocks
  * are intentionally untouched, so strings such as `"rx-if"` keep their value.
+ * @internal
  */
 export function normalizeResuxSfcSource(source: string, filename = "component.vue"): string {
   if (!source.includes(RX_DIRECTIVE_PREFIX)) {

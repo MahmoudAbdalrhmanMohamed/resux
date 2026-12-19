@@ -141,6 +141,7 @@ function describeMatchedSnippets(snippets: readonly string[]): string {
   return shown.join(", ") + rest;
 }
 
+/** @internal */
 export function createHalalResponseScanner(
   options: CreateHalalResponseScannerOptions,
 ): HalalResponseScanner {
@@ -290,7 +291,9 @@ export function createHalalResponseScanner(
 
 const scannersByRoot = new Map<string, HalalResponseScanner>();
 
-/** One scanner per app root; the server keeps it for the process lifetime. */
+/** One scanner per app root; the server keeps it for the process lifetime.
+ * @internal
+ */
 export function getHalalResponseScanner(appRoot: string): HalalResponseScanner {
   const existing = scannersByRoot.get(appRoot);
   if (existing) {

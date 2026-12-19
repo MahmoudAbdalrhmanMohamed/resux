@@ -78,6 +78,7 @@ function isMode(value: unknown): value is ResuxThemeName {
   return value === "light" || value === "dark";
 }
 
+/** @internal */
 export function resolveThemeConfig(options: ResuxThemeModuleOptions = {}): ResolvedThemeConfig {
   return {
     defaultTheme: isPreference(options.defaultTheme) ? options.defaultTheme : "system",
@@ -125,7 +126,9 @@ function renderVariables(vars: Record<string, string> | undefined): string {
   return declarations.join(";");
 }
 
-/** Builds the CSS-variable block. Light values live on :root, dark values on the dark selector. */
+/** Builds the CSS-variable block. Light values live on :root, dark values on the dark selector.
+ * @internal
+ */
 export function createThemeCss(config: ResolvedThemeConfig): string {
   const light = renderVariables(config.colors.light);
   const dark = renderVariables(config.colors.dark);
@@ -148,7 +151,9 @@ function sanitizeThemeColor(value: unknown): string | null {
   return text && /^[#A-Za-z0-9(),.%\s/-]+$/.test(text) ? text : null;
 }
 
-/** Builds the theme-color metas. Each carries its own media query so system mode works without JS. */
+/** Builds the theme-color metas. Each carries its own media query so system mode works without JS.
+ * @internal
+ */
 export function createThemeColorMetas(config: ResolvedThemeConfig): Array<Record<string, string>> {
   const metas: Array<Record<string, string>> = [];
   for (const mode of ["light", "dark"] as const) {
@@ -170,6 +175,7 @@ export function createThemeColorMetas(config: ResolvedThemeConfig): Array<Record
  * keeps it in sync (system change, other tabs, forced pages after client navigation) and
  * exposes `window.__RESUX_THEME__` for useTheme(). It is a plain inline string, so the client
  * bootstrap is untouched.
+ * @internal
  */
 export function createThemeScript(config: ResolvedThemeConfig): string {
   const settings = JSON.stringify({

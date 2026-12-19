@@ -277,6 +277,7 @@ function halalPolicySourceFiles(appRoot: string): string[] {
  * what sees bundled dependency code. Hits are review-required, never an automatic
  * block (libraries can contain dictionary words), and the signed review file
  * covers them. Off with `halalAI.scanBuiltOutput: false`.
+ * @internal
  */
 export async function enforceBuiltOutputGuard(appRoot: string, outDir?: string): Promise<void> {
   const policy = await loadPolicyOrExit(appRoot, "Built-output guard");
@@ -394,6 +395,7 @@ function maskedRawWindow(raw: string, offset: number, length: number): string {
  * says definenitroplugin where the file says defineNitroPlugin, and a reader who searches for the first finds nothing.
  * And every hit is counted even when the printing is capped, because a cap that reports nothing is how "I stopped
  * looking" becomes "clean".
+ * @internal
  */
 export function printBuiltOutputHitLocations(
   appRoot: string,
@@ -764,6 +766,7 @@ export function enforceProductionServerGuard(outDir: string): void {
  * The last thing a build does: the artifact it just wrote has to be one a start or preview will accept.
  * Failing here leaves the previous deployment serving; failing at cold start takes every route down with a
  * platform error nobody can read.
+ * @internal
  */
 export function enforceBuildReportGuard(outDir: string): void {
   const secret = process.env.RESUX_HALAL_REPORT_SIGNING_SECRET;

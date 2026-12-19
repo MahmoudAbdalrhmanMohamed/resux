@@ -54,6 +54,7 @@ function iconDataToSvgMarkup(data: IconData, size: string, customClass: string):
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" width="${size}" height="${size}" ${paint.join(" ")} class="${classes}" style="width: ${size}; height: ${size};" aria-hidden="true">${content}</svg>`;
 }
 
+/** @internal */
 export function transformStaticIcons(templateCode: string, config?: ResuxIconsConfig): string {
   if (!templateCode || typeof templateCode !== "string") return templateCode;
 

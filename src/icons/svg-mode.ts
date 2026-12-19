@@ -2,6 +2,7 @@ import { h, type Ref, type VNode } from "vue";
 import { resolveIconPaint } from "./paint.js";
 import type { IconData } from "./types.js";
 
+/** @internal */
 export function renderSvgIcon(
   data: IconData,
   size: string,

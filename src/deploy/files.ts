@@ -70,13 +70,15 @@ The generated Nitro handler wraps the Resux Node request handler. \`resux build\
 \`\`\`sh
 npm install
 npm run build
-npm run start
+npm run start:public
 \`\`\`
+
+\`npm run start\` binds \`localhost\`, which is what you want when you run the build on the machine that made it. \`npm run start:public\` binds every interface, which is what a host or a container needs; the Dockerfile below uses it.
 
 The production server reads \`PORT\`, so most Node hosts can run the same start command:
 
 \`\`\`sh
-PORT=3000 npm run start
+PORT=3000 npm run start:public
 \`\`\`
 
 Health checks can call:
@@ -132,7 +134,9 @@ COPY --from=build --chown=node:node /app /app
 RUN chown node:node /app
 USER node
 EXPOSE 3000
-CMD ["npm", "run", "start"]
+# \`start\` binds loopback, which is right for a laptop and wrong for a container: this entrypoint serves the
+# artifact to whoever reaches the host, so it uses the all-interfaces script.
+CMD ["npm", "run", "start:public"]
 `;
 }
 

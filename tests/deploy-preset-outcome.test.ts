@@ -77,9 +77,21 @@ describe("what --preset changes in a deploy", () => {
     expect(dockerGuide.toLowerCase()).toContain("docker");
 
     const node = await deployInto("node");
+    // A node deploy ships no Dockerfile, and its guide does not hand the reader one to build: the node section comes
+    // first, tells them to run the build, and the container recipe lives in the Docker section below as the other way
+    // to deploy. The one guide documents every target, so the word Dockerfile appears in it; what it must never do is
+    // present an image build as this deploy's own instruction.
     expect(node.files).not.toContain("Dockerfile");
     const nodeGuide = await readFile(path.join(node.root, "DEPLOYMENT.md"), "utf8");
-    expect(nodeGuide.toLowerCase()).not.toContain("dockerfile");
+    const nodeSectionAt = nodeGuide.indexOf("## Node Server");
+    const dockerSectionAt = nodeGuide.indexOf("## Docker");
+    expect(nodeSectionAt).toBeGreaterThan(-1);
+    expect(dockerSectionAt).toBeGreaterThan(nodeSectionAt);
+    const nodeSection = nodeGuide.slice(nodeSectionAt, dockerSectionAt).toLowerCase();
+    expect(nodeSection).toContain("npm run start:public");
+    expect(nodeSection).not.toContain("docker build");
+    expect(nodeSection).not.toContain("docker run");
+    expect(nodeGuide.slice(dockerSectionAt).toLowerCase()).toContain("docker build");
   }, 120_000);
 
   it("nitro writes a nitro.config.ts the other presets do not", async () => {

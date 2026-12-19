@@ -150,6 +150,10 @@ describe("public API contract", () => {
       const section = contract.entries[entry];
       for (const name of Object.keys(module)) {
         if (name === "default" || name === "__esModule") continue;
+        // One named exception, and it is named rather than general: ./vue-server-renderer re-exports vue/server-renderer,
+        // which is CommonJS, so Node adds its "module.exports" interop key to that namespace. It is not an export a
+        // caller writes. Any other unclassified name, on any entry, is still a failure.
+        if (entry === "./vue-server-renderer" && name === "module.exports") continue;
         if (!section.public.includes(name) && !section.internal.includes(name)) unclassified.push(`${entry} ${name}`);
       }
     }

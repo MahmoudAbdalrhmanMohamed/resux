@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -149,13 +150,18 @@ const HOOK_MODULE = [
 describe("what a module contributes to the Nitro build", () => {
   it("reaches Nitro: server plugin, prerender routes and a config extension", async () => {
     const { root, marker } = await createFixture(KIT_MODULE);
+    // The module reads the root the CLI resolved, and the CLI resolves it from the process's working directory, which the
+    // OS canonicalizes: on macOS the system temp directory is reached through /var, a link to /private/var. Compare
+    // against the resolved form, not the spelling this test handed to spawn. The platform's own resolver, because on
+    // Windows the JavaScript one answers with the 8.3 short name while the CLI prints the long one.
+    const resolvedRoot = realpathSync.native ? realpathSync.native(root) : realpathSync(root);
     const { code, output } = await runBuild(root, marker);
     expect(code, output).toBe(0);
     expect(await exists(marker), "Nitro was created with a config the build assembled").toBe(true);
     const config = JSON.parse(await readFile(marker, "utf8")) as Record<string, any>;
     expect(config.spawned, "the build handed its config to Nitro in this process instead of spawning the CLI").toBeUndefined();
 
-    expect(config.plugins, "the module's server plugin").toEqual([path.join(root, "server", "module-plugin.ts")]);
+    expect(config.plugins, "the module's server plugin").toEqual([path.join(resolvedRoot, "server", "module-plugin.ts")]);
     expect(config.prerender?.routes, "the module's prerender routes").toEqual(["/about", "/pricing"]);
     expect(config.routeRules?.["/api/**"], "the config extension").toEqual({ cors: true });
   }, 180_000);

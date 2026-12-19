@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -41,6 +42,11 @@ function runCheck(root: string, args: string[]): string {
 describe("resux check --debug", () => {
   it("prints the run's resolved command, root, output directory, port and host", async () => {
     const root = await createApp();
+    // The line prints the directory the process actually runs in, and the OS canonicalizes it: on macOS the system temp
+    // directory is reached through /var, a link to /private/var. Compare against the resolved form, not the spelling
+    // this test handed to spawn. The platform's own resolver, because on Windows the JavaScript one answers with the
+    // 8.3 short name while the CLI prints the long one.
+    const resolvedRoot = realpathSync.native ? realpathSync.native(root) : realpathSync(root);
 
     const withoutFlag = runCheck(root, []);
     expect(withoutFlag, "no debug line without the flag").not.toContain("[resux:debug]");
@@ -49,8 +55,8 @@ describe("resux check --debug", () => {
     const debugLine = withFlag.split("\n").find((line) => line.includes("[resux:debug]"));
     expect(debugLine, "the debug line the flag adds").toBeTruthy();
     expect(debugLine).toContain("command=check");
-    expect(debugLine).toContain(`root=${root}`);
-    expect(debugLine).toContain(`outDir=${path.join(root, ".resux")}`);
+    expect(debugLine).toContain(`root=${resolvedRoot}`);
+    expect(debugLine).toContain(`outDir=${path.join(resolvedRoot, ".resux")}`);
     expect(debugLine).toContain("port=3000");
     expect(debugLine).toContain("host=localhost");
   }, 120_000);

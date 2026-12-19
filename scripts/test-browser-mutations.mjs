@@ -259,7 +259,10 @@ function proveRed(mutation) {
     throw new Error("the check passed against a build without the behaviour it claims to guard, so it does not guard it");
   }
   const detail = line.replace(/^\[components\] failed\s+/, "");
-  const name = detail.slice(0, detail.indexOf(": "));
+  // A check name can itself contain ": " ("ui: the modal closes from its own button"), so the exact name this
+  // mutation targets is tried first: splitting at the first ": " would read "ui" and call the right failure a
+  // different check.
+  const name = detail.startsWith(`${mutation.check}: `) ? mutation.check : detail.slice(0, detail.indexOf(": "));
   if (name !== mutation.check) throw new Error(`a different check failed: "${name}"`);
   return detail.slice(detail.indexOf(": ") + 2);
 }

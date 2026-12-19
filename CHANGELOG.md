@@ -4,16 +4,6 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
-## [1.14.1] - 2026-12-18
-
-### Fixed
-
-- halal: a hit inside a name the minifier invented no longer asks for review. The built-output pass reads the source map the build writes beside each bundle, which lists the modules that bundle was made from, and an identifier that occurs in none of them is a name nobody wrote: it is blanked before the rules read the text, in place and at the same length so every reported offset stays where it was. A name the project or a dependency did write occurs in one of those modules and is judged exactly as before, and a string literal is never a name. 1.14.0 stopped excusing generated names because a name composed to slip a term past the scanner and a minifier's name looked the same; the bundle's own inputs tell them apart, so the rule keeps the composed name and drops the coincidence. When the inputs cannot settle it - no map, an unreadable map, a source that does not resolve, more than 400 sources or 32 MB of source text - the verdict is what it was. Client chunks carry no map today, so a coincidence in one of them still refuses a build; closing that needs the build to record the same provenance, which is separate work.
-
-- icons: a built-in icon whose set draws an outline is drawn as an outline, and a colour no longer fills it. The built-in table parsed every row as a name and a path with no fill and no stroke, so every renderer defaulted `fill` to `currentColor`: `<Icon name="gg:mouse" />` came out as a solid pill where its set draws an outlined mouse, and a `color` prop made it a pill again on the server while the client kept the outline. The seven rows whose sets draw outlines - css.gg, iconoir, Lucide, Solar's linear and outline styles, Phosphor's thin weight, svg-spinners - now carry `fill="none"` and a stroke in `currentColor` at the weight their set draws at, a colour reaches an outline through its stroke, and the paint is resolved in one place that the Vue component, the server renderer, the build-time transform and the css mask all read, because the transform and the css mask had been dropping the stroke. A tag carrying a prop the inlined markup cannot reproduce - `color`, `title`, `unstyled`, `style`, `loading`, `lazy` - now stays a component instead of being inlined with that prop silently gone. `tests/icons-builtin-paint.test.ts` and `tests/icons-colour-and-mask.test.ts` pin the glyph attributes.
-
-- icons: css mode no longer paints a solid square in server-rendered HTML. The server wrapped the mask's data URI in single quotes while the URI's own attribute quotes are single quotes, so the declaration ended at the first attribute and was dropped: the span painted as `background-color` with no mask at all, which is what 1.14.0 does for every icon in css mode. The server and `css-mode.ts` now build that url through one helper, so the two cannot disagree again.
-
 ## [Unreleased]
 
 ## [1.15.0] - 2026-12-19
@@ -52,6 +42,8 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 - deploy: `resux deploy` names its own rule when it refuses. The message credited `RESUX_HALAL_REPORT_SIGNING_SECRET` or `RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED` for a requirement that `deploy` makes itself, so a person with neither set went looking for a variable nobody had set. It names `resux deploy`, the rule, and the remedy for it.
 
+- cli: `resux check` warns about the Halal report signing secret a production build needs. When the project's deploy target resolves to production, `check` prints a warning if `RESUX_HALAL_REPORT_SIGNING_SECRET` is unset, and a different one if it is set but shorter than 32 characters, naming the target and the reason it was read that way; when the target cannot be resolved at all it says that instead, because silence there would read as nothing to check. The rule itself is unchanged and the build still enforces it - this only states it earlier, where a person runs `check`. It stays quiet under CI, where the build's own failure is the message.
+
 ### Fixed
 
 - ui: a popover's trigger is a button, so it can be opened from the keyboard. It rendered a `div` with a click handler, which has no role and no tab stop: a keyboard user tabbed past the popover and a screen reader had nothing to announce as the control. It now renders `<button type="button">`, which is what the docs already promised, and the click behaviour and the default text are unchanged.
@@ -60,7 +52,7 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 - ui: the two styling hooks the docs name now exist. The accordion page says the open state adds `open` to the root, and the dropdown page says styled markup uses `rx-dropdown-trigger`; neither class was rendered, so CSS written against either one matched nothing. Both are on markup that was already there, with no extra element and nothing added to the runtime payload.
 
-- ui: no UI control submits the form it is in. A `<button>` with no `type` is a submit button, and four of the package's controls are not form actions - an accordion's disclosure header, an alert's dismiss control, a dropdown's trigger and a tab selector - so inside a form each of them submitted it, and dismissing an alert lost the form's contents to a navigation nobody asked for. All of them are `type="button"` now, and a sweep over every button the package renders holds it.
+- ui: no UI control submits the form it is in. A `<button>` with no `type` is a submit button, and four of the package's controls are not form actions - an accordion's disclosure header, an alert's dismiss control, the default `Menu` button a dropdown renders inside its trigger, and a tab selector - so inside a form each of them submitted it, and dismissing an alert lost the form's contents to a navigation nobody asked for. All four are `type="button"` now; the dropdown's trigger itself is still the `div` it was, and it is the button inside it that changed. `tests/ui-form-buttons.test.ts` pins the five cases - the accordion header, the alert's dismiss button, the dropdown's default button, a tab button, and a guard that `RxButton` and `RxSwitch` still do not submit - each inside a form.
 
 - resume: a server slot survives the first refresh of a child's props. The slot was kept on the first child update and dropped on the first prop refresh, so a page that re-rendered its child with new props lost the server-rendered slot content on the way.
 
@@ -71,6 +63,16 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 - halal: `resux halal verify-review` says what it verified. It printed "Review approval verified successfully" for a project whose status was allowed - no approval file, nothing to verify - so the one line a person reads to decide the project is signed off claimed a check that never happened. It now says the project needs no approval and names its status, and still reports a verified approval when there was one.
 
 - budgets: `npm run report:runtime` refuses a missing limit and an invalid measurement. A budget file that dropped one of the nine required limits passed, because a limit that is absent has nothing to compare; a metric that was zero, negative or not an integer was compared anyway. Both are failures now, named one by one.
+
+## [1.14.1] - 2026-12-18
+
+### Fixed
+
+- halal: a hit inside a name the minifier invented no longer asks for review. The built-output pass reads the source map the build writes beside each bundle, which lists the modules that bundle was made from, and an identifier that occurs in none of them is a name nobody wrote: it is blanked before the rules read the text, in place and at the same length so every reported offset stays where it was. A name the project or a dependency did write occurs in one of those modules and is judged exactly as before, and a string literal is never a name. 1.14.0 stopped excusing generated names because a name composed to slip a term past the scanner and a minifier's name looked the same; the bundle's own inputs tell them apart, so the rule keeps the composed name and drops the coincidence. When the inputs cannot settle it - no map, an unreadable map, a source that does not resolve, more than 400 sources or 32 MB of source text - the verdict is what it was. Client chunks carry no map today, so a coincidence in one of them still refuses a build; closing that needs the build to record the same provenance, which is separate work.
+
+- icons: a built-in icon whose set draws an outline is drawn as an outline, and a colour no longer fills it. The built-in table parsed every row as a name and a path with no fill and no stroke, so every renderer defaulted `fill` to `currentColor`: `<Icon name="gg:mouse" />` came out as a solid pill where its set draws an outlined mouse, and a `color` prop made it a pill again on the server while the client kept the outline. The seven rows whose sets draw outlines - css.gg, iconoir, Lucide, Solar's linear and outline styles, Phosphor's thin weight, svg-spinners - now carry `fill="none"` and a stroke in `currentColor` at the weight their set draws at, a colour reaches an outline through its stroke, and the paint is resolved in one place that the Vue component, the server renderer, the build-time transform and the css mask all read, because the transform and the css mask had been dropping the stroke. A tag carrying a prop the inlined markup cannot reproduce - `color`, `title`, `unstyled`, `style`, `loading`, `lazy` - now stays a component instead of being inlined with that prop silently gone. `tests/icons-builtin-paint.test.ts` and `tests/icons-colour-and-mask.test.ts` pin the glyph attributes.
+
+- icons: css mode no longer paints a solid square in server-rendered HTML. The server wrapped the mask's data URI in single quotes while the URI's own attribute quotes are single quotes, so the declaration ended at the first attribute and was dropped: the span painted as `background-color` with no mask at all, which is what 1.14.0 does for every icon in css mode. The server and `css-mode.ts` now build that url through one helper, so the two cannot disagree again.
 
 ## [1.14.0] - 2026-12-18
 

@@ -624,6 +624,49 @@ function warnUnverifiableByChoice(reason: string): void {
   );
 }
 
+/**
+ * The refusals that need no signature, in the order they run: a verdict this framework cannot read, a blocked
+ * verdict, a report format it does not write, and a current-format report with no recorded requirement. Each one
+ * prints the reason and exits; the caller keeps the signature check and the two warnings that may still serve.
+ */
+function refuseUnservableReport(
+  report: Record<string, unknown> | undefined,
+  rejection: string,
+  state: {
+    verdict: ReturnType<typeof normalizeReportStatus>;
+    rawReportFormat: unknown;
+    reportFormat: number | undefined;
+    reportFormatInvalid: boolean;
+    requirementMissing: boolean;
+  },
+): void {
+  if (report && !state.verdict) {
+    console.error(
+      `\x1b[31m[resux-halal-core] ${rejection}: the Halal report carries a status this framework does not write (${Array.isArray(report.status) ? "an array" : JSON.stringify(report.status)}), so its verdict cannot be read. A report this framework writes carries allowed, warning, review_required or blocked. Rebuild and serve the report that build wrote.\x1b[0m`,
+    );
+    process.exit(1);
+  }
+  if (state.verdict === "blocked") {
+    const reasons = Array.isArray(report?.reasons) ? (report?.reasons as unknown[]).map(String).join(", ") : "";
+    console.error(
+      `\x1b[31m[resux-halal-core] ${rejection}: the Halal report records a blocked build${reasons ? ` (${reasons})` : ""}. A blocked build cannot be served: remove what the policy blocks and rebuild, or restore the artifact the last allowed build wrote.\x1b[0m`,
+    );
+    process.exit(1);
+  }
+  if (state.reportFormatInvalid) {
+    console.error(
+      `\x1b[31m[resux-halal-core] ${rejection}: the Halal report declares a format this framework does not write (${JSON.stringify(state.rawReportFormat)}). Rebuild and serve the report that build wrote.\x1b[0m`,
+    );
+    process.exit(1);
+  }
+  if (state.requirementMissing) {
+    console.error(
+      `\x1b[31m[resux-halal-core] ${rejection}: the Halal report declares format ${state.reportFormat} and carries no authentication requirement, and a report this framework writes at that format always records one. This file was edited after the build. Rebuild and serve the report that build wrote.\x1b[0m`,
+    );
+    process.exit(1);
+  }
+}
+
 // The CLI start path and the programmatic handler have to agree: the same artifact, the same secret, the same
 // answer. They did not, and a build made without the signing secret was refused by `resux start` at cold start
 // while the handler served it with a warning.
@@ -660,33 +703,11 @@ function guardReportAtStart(outDir: string, rejection: string, options: { localO
   // The verdict is normalised, and a verdict this framework does not write is refused rather than read as
   // allowed: an editor can spell it "Blocked" or " blocked " and recompute the checksum.
   const verdict = normalizeReportStatus(report?.status);
-  if (report && !verdict) {
-    console.error(
-      `\x1b[31m[resux-halal-core] ${rejection}: the Halal report carries a status this framework does not write (${Array.isArray(report.status) ? "an array" : JSON.stringify(report.status)}), so its verdict cannot be read. A report this framework writes carries allowed, warning, review_required or blocked. Rebuild and serve the report that build wrote.\x1b[0m`,
-    );
-    process.exit(1);
-  }
-  if (verdict === "blocked") {
-    const reasons = Array.isArray(report?.reasons) ? (report?.reasons as unknown[]).map(String).join(", ") : "";
-    console.error(
-      `\x1b[31m[resux-halal-core] ${rejection}: the Halal report records a blocked build${reasons ? ` (${reasons})` : ""}. A blocked build cannot be served: remove what the policy blocks and rebuild, or restore the artifact the last allowed build wrote.\x1b[0m`,
-    );
-    process.exit(1);
-  }
-
-  if (reportFormatInvalid) {
-    console.error(
-      `\x1b[31m[resux-halal-core] ${rejection}: the Halal report declares a format this framework does not write (${JSON.stringify(rawReportFormat)}). Rebuild and serve the report that build wrote.\x1b[0m`,
-    );
-    process.exit(1);
-  }
-
-  if (requirementMissing) {
-    console.error(
-      `\x1b[31m[resux-halal-core] ${rejection}: the Halal report declares format ${reportFormat} and carries no authentication requirement, and a report this framework writes at that format always records one. This file was edited after the build. Rebuild and serve the report that build wrote.\x1b[0m`,
-    );
-    process.exit(1);
-  }
+  // The four states that refuse an artifact outright, in the order a report that fails more than one of them is
+  // refused for: an unreadable verdict, a blocked verdict, a format this framework does not write, and a report at
+  // the current format that lost its recorded requirement. None of them looks at a signature, so an artifact nothing
+  // in this process can verify is still refused for what it says about itself.
+  refuseUnservableReport(report, rejection, { verdict, rawReportFormat, reportFormat, reportFormatInvalid, requirementMissing });
 
   const check = checkOnDiskReportSignature(outDir, { requireAuthenticated, secret });
   if (check.valid) {

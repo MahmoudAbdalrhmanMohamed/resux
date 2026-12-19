@@ -6,10 +6,25 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+## [1.15.2] - 2026-12-19
+
+### Added
+
+- api: `public-api.json` now publishes which runtime exports are promised. Every export of every package entry point is listed there as documented public API or framework internal, `@internal` marks the framework's own internals, and a contract test fails when an export is in neither list, when a marked name is public or a public name is marked, or when a listed name is no longer exported. A new export goes into that file in the same change that adds it.
+
 ### Fixed
 
 - halal: a source map the built-output pass cannot use no longer weakens the scan. The reader answered "no names" both for "there is no map" and for "this map is over the 400-input or 32 MiB cap", and the identifier blanking treats that answer as "let the project's own sources decide" - a leg that never reads `node_modules`, so every name only a dependency wrote was blanked. The larger the map, the less the scan saw, and a term inside one of those names never reached the rules; nothing in the report or the console said the map had been dropped. A map that exists and cannot be used now leaves the bundle's identifiers alone and the bundle is scanned as it stands, the report names the map and what stopped it under `scanSkips`, and both caps are covered by tests that assert a dependency-written name matching a rule is still seen. A map that is absent, or one whose `sources` is empty - the stub Nitro writes beside `chunks/raw/*.mjs`, where the app's own compiled code lives - is unchanged: the project's own sources decide, as documented. An identifier walk that stopped at its file or character cap, or could not run at all, is named in `scanSkips` too, where before it was only a console line.
+
 - ui: a popover's trigger slot is rendered as given. With a `trigger` slot, `RxPopover` wrapped the slot in a `<button>`, so a store's own button became a button inside a button - invalid markup, and the inner control took the click and the keyboard the outer one documented. The slot is now rendered inside `div.rx-popover-trigger`, which carries the click; with no slot the trigger is still a button labelled "Toggle", so the keyboard behaviour it documents is unchanged.
+
+- node: a ranged request for a public asset answers once. Every ranged request for a public file answered 206 with the right bytes and then logged `[request error] [unhandled] ... ERR_HTTP_HEADERS_SENT` - on Vercel, a function error on every video seek. The cause was worse than a double write: the range answer assigned to `event.handled`, which h3 exposes as a getter with no setter, so the assignment threw and the request fell into nitro's error handler, and it ran in a request hook, which cannot stop a request anyway. The decision now runs in an h3 layer in front of nitro's public asset middleware, so its return value ends the request, and both forms share one decision function. `publicAssetRangeResponse` is exported from `resuxjs/node`.
+
+### Changed
+
+- ci: a publish re-run cannot lower the latest tag, and a staging verify checks the tag that exists. The "point the release dist-tag at this version" step ran unconditionally, so dispatching the publish job at an older ref repointed latest backwards and went green; it now carries the publish step's condition, reads the tag before writing it, and refuses to lower it through a script that compares semver precedence, where an unread tag counts as a failure rather than as absent. Each staging verify picks its tag: `staging-<version>` when the run published the version, the release tag when the version was already on the registry, and it says which it used. The final read-back is deliberately left unguarded: a re-run of an older version after a newer release should fail there.
+
+- ci: the publish workflow passes `--ignore-scripts` to its two npm dist-tag commands, to answer a false-positive S6505 finding from the analyzer. The flag is inert there: a dist-tag edit changes registry metadata and installs nothing.
 
 ## [1.15.1] - 2026-12-19
 

@@ -1,7 +1,7 @@
 import { readBody as h3ReadBody, setHeader as h3SetHeader } from "h3";
 import { registerNodeIconSources } from "../icons/node-sources.js";
 import { iconRegistry, type IconData } from "../icons/registry.js";
-import { isIconComponentTag, normalizeIconSize } from "../icons/constants.js";
+import { DEFAULT_ICON_SIZE, isIconComponentTag, normalizeIconSize } from "../icons/constants.js";
 import { maskUrlForDataUri, paintAttributes, resolveIconPaint } from "../icons/paint.js";
 import { cspAllowsInlineScriptHash } from "../head/csp-hash.js";
 import { cspDirectiveSources, dedupeHeadScripts, escapeScriptContent } from "../head/utils.js";
@@ -6788,14 +6788,15 @@ function renderResuxIcon(node: ElementTemplateNode, context: RenderTemplateConte
   const props = collectComponentProps(node, context.scope, locals);
   const iconName = String(props.name ?? props.icon ?? "").trim().toLowerCase();
   // docs/components/icon.md: a numeric size becomes pixels. A template's size="24" is the string "24".
-  // The icons module publishes defaultSize only when the project set one, so its presence here means the project chose
-  // it. An unset option must render exactly what it rendered before this read existed: no size style at all.
+  // The icons module publishes defaultSize only when the project set one; when it did not, the renderer falls back to
+  // the same DEFAULT_ICON_SIZE the Vue component's size prop defaults to. A size that changed when the component took
+  // over would be a layout shift on every dynamically named icon, so both paths answer with one number.
   const iconsDefaultSize = (context.runtimeConfig as { public?: { icons?: { defaultSize?: unknown } } } | undefined)
     ?.public?.icons?.defaultSize;
   const iconSize = props.size === undefined || props.size === null || String(props.size).trim() === ""
-    ? (typeof iconsDefaultSize === "string" || typeof iconsDefaultSize === "number"
-        ? normalizeIconSize(iconsDefaultSize)
-        : "")
+    ? normalizeIconSize(
+        typeof iconsDefaultSize === "string" || typeof iconsDefaultSize === "number" ? iconsDefaultSize : DEFAULT_ICON_SIZE,
+      )
     : normalizeIconSize(props.size);
   // The colour the caller asked for is applied to the icon itself, and the glyph inherits it through currentColor, so
   // an icon with a hardcoded fill would silently ignore it.
@@ -6859,8 +6860,8 @@ function renderResuxIcon(node: ElementTemplateNode, context: RenderTemplateConte
   const svgAttrs = [
     `data-icon-name="${escapeAttribute(iconName)}"`,
     `viewBox="${escapeAttribute(data.viewBox || "0 0 24 24")}"`,
-    'width="1em"',
-    'height="1em"',
+    `width="${escapeAttribute(iconSize)}"`,
+    `height="${escapeAttribute(iconSize)}"`,
     ...paintAttributes(resolveIconPaint(data, Boolean(iconColor)), escapeAttribute),
     'aria-hidden="true"',
   ];
@@ -6870,7 +6871,8 @@ function renderResuxIcon(node: ElementTemplateNode, context: RenderTemplateConte
 
   if (iconMode === "css") {
     // A mask span instead of an svg: the glyph comes from CSS, so the element carries no icon markup at all.
-    const cssSize = iconSize || "1em";
+    // iconSize is always resolved above, so the CSS-mode span and the SVG answer with the same number.
+    const cssSize = iconSize;
     // The url quoting is the mask helper's decision, shared with css-mode.ts: see maskUrlForDataUri.
     const maskUri = `${maskUrlForDataUri(`data:image/svg+xml;utf8,${encodeIconDataUri(iconSvgMarkupForMask(data, iconColor))}`)} no-repeat 50% 50%`;
     const maskStyle = [

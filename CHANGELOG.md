@@ -8,6 +8,8 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ### Fixed
 
+- icons: a dynamically named icon renders at the size the component renders it at. The server rendered such an icon with no size style at all, and the Vue component then took over with its own default, so every icon whose name is computed changed size on the page - a layout shift, not a preference. Both paths answer with one number, the component's own size default, and a project that set `icons.defaultSize` still wins.
+
 - halal: a source map the built-output pass cannot use no longer weakens the scan. The reader answered "no names" both for "there is no map" and for "this map is over the 400-input or 32 MiB cap", and the identifier blanking treats that answer as "let the project's own sources decide" - a leg that never reads `node_modules`, so every name only a dependency wrote was blanked. The larger the map, the less the scan saw, and a term inside one of those names never reached the rules; nothing in the report or the console said the map had been dropped. A map that exists and cannot be used now leaves the bundle's identifiers alone and the bundle is scanned as it stands, the report names the map and what stopped it under `scanSkips`, and both caps are covered by tests that assert a dependency-written name matching a rule is still seen. A map that is absent, or one whose `sources` is empty - the stub Nitro writes beside `chunks/raw/*.mjs`, where the app's own compiled code lives - is unchanged: the project's own sources decide, as documented. An identifier walk that stopped at its file or character cap, or could not run at all, is named in `scanSkips` too, where before it was only a console line.
 
 ## [1.15.1] - 2026-12-19

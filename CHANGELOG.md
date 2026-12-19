@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+### Changed
+
+- halal: the review request's project sample says what it did not read. It carried the first 100 characters of each file and the first 50 translations, and nothing in it told a reader whether that was the whole catalog or the first page of it - a sample that reads like a description of the project is a verdict about files nobody read, which is why it matters even though it is not on the enforcement path. It now states that it is a sample, that it carries no status, and that nothing in it can allow or block a build, and it names the gaps: per file how many characters the excerpt left out, how many translations were not shown, every path the content scan skipped with the reason for each and a count for those past the 50 it lists, the data files the project owner allowed the scan to skip, and the kinds of file it never contains. In `halal-review-request.json` the key is `projectSample` rather than `projectSummary`, `files[].hasCrypto` is `files[].mentionsHttpsOrCrypto`, and `i18nWords` is `translations.shown` beside its total and the number not shown. The request is written fresh by `resux halal review`, and nothing in the framework reads the old names.
+
 ## [1.15.0] - 2026-12-19
 
 ### Added

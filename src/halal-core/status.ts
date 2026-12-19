@@ -20,6 +20,13 @@ export interface HalalCheckResult {
    * Part of the signed report.
    */
   scanSkips?: Array<{ path: string; reason: string }>;
+  /**
+   * The translation catalogs the scan read for the review sample, and the ones it found in `i18n/` or `locales/` and
+   * did not read, with the reason. Part of the signed report: a sample with no translations and no line here reads as
+   * a project that has none, and a catalog the scan found but could not parse is the one case that must never be
+   * silent. Only written when the scan produced it, so a report from a built-output pass does not carry an empty one.
+   */
+  translationCatalogs?: { read: string[]; notRead: Array<{ path: string; reason: string }> };
   explanation?: string;
   /**
    * The report format this file was written at. Format 2 always records `requireAuthenticated`, true or false, so a

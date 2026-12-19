@@ -85,6 +85,12 @@ ${finalReport.allowedDataFiles.map((file) => `- ${file.path} (sha256 ${file.sha2
     ? `## Allowlist Entries Not Applied
 ${finalReport.allowlistNotes.map((note) => `- ${note.path}: ${note.reason}`).join("\n")}
 `
+    : ""}${finalReport.translationCatalogs && (finalReport.translationCatalogs.read.length || finalReport.translationCatalogs.notRead.length)
+    ? `## Translation Catalogs
+These are the catalog files the translation sample was built from, and the ones the scan found in \`i18n/\` or \`locales/\` and did not read. A catalog that is not read here is still keyword-checked as project text unless its path is listed under Content Scan Scope Exclusions below; this list is what the translation sample has nothing from.
+${finalReport.translationCatalogs.read.map((catalog) => `- read: ${catalog}`).join("\n")}
+${finalReport.translationCatalogs.notRead.map((catalog) => `- not read: ${catalog.path} (${catalog.reason})`).join("\n")}
+`
     : ""}${finalReport.scanSkips?.length
     ? `## Content Scan Scope Exclusions
 These paths or parts of files were not checked by the content scan. A row names the reason; it does not say the excluded content was inspected or cleared.

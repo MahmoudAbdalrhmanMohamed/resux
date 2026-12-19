@@ -7,7 +7,7 @@ import { scanApiRoutes } from "./scanApiRoutes.js";
 import { scanMetadata } from "./scanMetadata.js";
 import { scanEnvNames } from "./scanEnvNames.js";
 import { scanDependencies, scanDependencyMetadata } from "./scanDependencies.js";
-import { scanTranslations } from "./scanTranslations.js";
+import { scanTranslationCatalogs } from "./scanTranslations.js";
 import { scanContentFiles, type ScanSkip } from "./scanContent.js";
 import { isFrameworkGeneratedAsset } from "./frameworkAssets.js";
 import type { DynamicConstructFinding } from "./dynamicConstructs.js";
@@ -115,7 +115,8 @@ export function scanProject(appRoot: string, options: ScanProjectOptions = {}) {
   // A dependency whose own manifest cannot be read would be judged by its name alone, so it is reported for review.
   const dynamicFindings: DynamicConstructFinding[] = [];
   const dependencyMetadata = scanDependencyMetadata(appRoot, (finding) => dynamicFindings.push(finding));
-  const i18nWords = scanTranslations(appRoot);
+  const translationScan = scanTranslationCatalogs(appRoot);
+  const i18nWords = translationScan.words;
   
   const allowlist = loadDataAllowlist(appRoot);
   const allowedData: DataAllowOutcome = { applied: [], rejected: [...allowlist.rejected] };
@@ -155,6 +156,12 @@ export function scanProject(appRoot: string, options: ScanProjectOptions = {}) {
     dependencies,
     dependencyMetadata,
     i18nWords,
+    // Which catalogs the translation sample was built from, and which were found and not read: a sample with no
+    // translations and no line here reads as a project with no translations, and that is a different claim.
+    translationCatalogs: {
+      read: translationScan.catalogsRead,
+      notRead: translationScan.catalogsNotRead,
+    },
     contentTexts,
     endpoints,
     allowedData,

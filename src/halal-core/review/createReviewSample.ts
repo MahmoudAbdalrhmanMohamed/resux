@@ -6,6 +6,8 @@ const TRANSLATION_LIMIT = 50;
 // the list: a reader has to be able to tell "these 50 paths were left out" from "these 50 paths were left out and 300
 // more were not named here", so a list that stops says how many it stopped before.
 const SKIP_LIST_LIMIT = 50;
+// The catalog lists are bounded the same way the skip list is, and a list that stops says how many it stopped before.
+const CATALOG_LIST_LIMIT = 50;
 
 // Files the content scan never opens, whatever the project contains. A sample that stayed quiet about them would read
 // as a description of the whole project.
@@ -28,6 +30,8 @@ export function createReviewSample(scannedData: {
   envNames: string[];
   dependencies: Record<string, string>;
   i18nWords: string[];
+  /** Which catalogs the translation list came from, and which were found and not read. */
+  translationCatalogs?: { read: string[]; notRead: Array<{ path: string; reason: string }> };
   contentTexts: Array<{ file: string; text: string }>;
   endpoints: string[];
   /** Paths the content scan left out, with the reason. Named here so the sample can say what it has nothing from. */
@@ -89,6 +93,8 @@ export function createReviewSample(scannedData: {
 
   const totalTranslations = scannedData.i18nWords.length;
   const translationsShown = Math.min(totalTranslations, TRANSLATION_LIMIT);
+  const catalogsRead = scannedData.translationCatalogs?.read ?? [];
+  const catalogsNotRead = scannedData.translationCatalogs?.notRead ?? [];
 
   return {
     projectName: scannedData.metadata.title || "ResuxJS Application",
@@ -110,6 +116,17 @@ export function createReviewSample(scannedData: {
       shown: scannedData.i18nWords.slice(0, TRANSLATION_LIMIT),
       total: totalTranslations,
       notShown: totalTranslations - translationsShown,
+      // A list of translations with no line saying where it came from reads as the project's whole catalog set. The
+      // catalogs are read from `i18n/` and `locales/`, nested folders included, as JSON; a catalog in another folder
+      // is not found, and one in a format the i18n module does not parse is listed below instead of being passed over.
+      catalogs: {
+        read: catalogsRead.slice(0, CATALOG_LIST_LIMIT),
+        readNotListed: Math.max(0, catalogsRead.length - CATALOG_LIST_LIMIT),
+        notRead: catalogsNotRead.slice(0, CATALOG_LIST_LIMIT),
+        notReadNotListed: Math.max(0, catalogsNotRead.length - CATALOG_LIST_LIMIT),
+        foldersRead: ["i18n/", "locales/"],
+        note: "Translation strings come from the JSON catalogs in i18n/ and locales/, nested folders included. A catalog elsewhere, or in a format the i18n module does not parse, is not in this list; the ones this scan found in those folders are named under notRead. The content scan keyword-checks catalog files as text whether or not they are parsed here.",
+      },
     },
     files: filesSummary,
     evidenceCoverage: {
@@ -125,6 +142,8 @@ export function createReviewSample(scannedData: {
       filesWithCharactersNotShown: filesSummary.filter(entry => entry.excerpt.charactersNotShown > 0).length,
       translationsShown,
       translationsNotShown: totalTranslations - translationsShown,
+      translationCatalogsRead: catalogsRead.length,
+      translationCatalogsNotRead: catalogsNotRead.length,
       // What the sample has nothing from at all. A path that was left out and a path that was read and found clean
       // both leave no trace in the fields above, and only this record tells them apart.
       pathsNotRead: {

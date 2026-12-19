@@ -51,6 +51,8 @@ export function evaluateRules(
       rejected: Array<{ path: string; reason: string }>;
     };
     scanSkips?: Array<{ path: string; reason: string }>;
+    /** Catalogs the translation sample was built from, and the ones found and not read. */
+    translationCatalogs?: { read: string[]; notRead: Array<{ path: string; reason: string }> };
   },
   policy: ResuxHalalPolicy
 ): HalalCheckResult {
@@ -324,6 +326,9 @@ export function evaluateRules(
     // Always present, empty or not: a report that carries no skip list cannot be told apart from one whose scan
     // recorded nothing, and the difference is the whole point of recording them.
     scanSkips: scannedData.scanSkips ?? [],
+    // Only when the scan produced one: the built-output and runtime passes read no project catalogs, and an empty list
+    // there would say they looked and found none.
+    ...(scannedData.translationCatalogs ? { translationCatalogs: scannedData.translationCatalogs } : {}),
     recommendedAction:
       status === "blocked"
         ? "Block all official Resux commands for this project."

@@ -8,6 +8,12 @@ Before `1.0.0`, security fixes are applied to the latest published `0.x` release
 
 After `1.0.0` is released, the latest stable `1.x` release line is the supported production line. Older minors may receive fixes when a safe backport is practical, but users should upgrade to the latest stable release for security updates. Prerelease versions are not intended for production use.
 
+## Build-time dependency advisories
+
+`npm audit --omit=dev` on a fresh scaffold reports advisories in two chains that nitro pulls in at build time: `archiver` -> `readdir-glob` -> `minimatch`, and `@vercel/nft` -> `@mapbox/node-pre-gyp` -> `tar`. Neither chain is part of what a build deploys. The archive chain is reachable only through nitro's Azure preset packaging, the tar chain only through the install of a native binary used for dependency tracing, and nothing from either appears in `.output`.
+
+No upstream release clears them yet. `archiver` 8 pins `readdir-glob` `^3` (which pins `minimatch` 10) while `readdir-glob` 4 takes `minimatch` 11, and `@mapbox/node-pre-gyp` pins `tar` `^7` while the fixes past the 7.5 line are in `tar` 8. The generated scaffold therefore pins the patched versions in the `overrides` block of its own `package.json`, which is the one place npm honours an override for that install, and this repository's own tree pins them the same way. Those pins are dropped when the upstream packages move; until then `npm audit --omit=dev` on a fresh scaffold reads zero.
+
 ## Reporting a vulnerability
 
 Please do not publish exploit details, credentials, private data, or a working proof of concept in a public issue.

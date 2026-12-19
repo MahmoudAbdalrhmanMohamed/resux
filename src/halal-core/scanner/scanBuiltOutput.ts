@@ -162,8 +162,25 @@ const IDENTIFIER_WALK_SKIPS = new Map<string, string>([
 const APP_SOURCE_EXTENSIONS = new Set([
   ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".vue",
 ]);
-const MAX_APP_SOURCE_FILES = 5000;
-const MAX_APP_SOURCE_CHARACTERS = 64 * 1024 * 1024;
+// A backstop against a walk that runs away - a symlinked tree, a committed cache directory - not a limit on how big a
+// project may be. The numbers come from measurement rather than from taste: this repository is 816 source files and
+// 5.5 MiB, a large monorepo is tens of thousands of files and a few hundred MiB, and both clear these with room. The
+// measured rate is 5001 files read in 58 ms, so the worst case here is about a second of reading on a build that spends
+// far longer in the bundler, and 256 MiB is under a second more. A walk that hits either cap is discarded and named in
+// the report; it never changes a verdict, because a file count is not evidence about anybody's content.
+const MAX_APP_SOURCE_FILES = 50_000;
+const MAX_APP_SOURCE_CHARACTERS = 256 * 1024 * 1024;
+
+/** The walk's backstop. A caller may pass a smaller one; production callers pass nothing and get the numbers above. */
+export interface IdentifierWalkLimits {
+  files: number;
+  characters: number;
+}
+
+const DEFAULT_WALK_LIMITS: IdentifierWalkLimits = {
+  files: MAX_APP_SOURCE_FILES,
+  characters: MAX_APP_SOURCE_CHARACTERS,
+};
 
 /** One directory the identifier walk did not enter, and why it is not a record of what someone wrote. */
 export interface IdentifierWalkSkip {
@@ -207,7 +224,10 @@ const emptyWalk = (): IdentifierWalk => ({ files: 0, skipped: [], unread: [], st
  * and the map becomes a second opinion. Anything the walk cannot read makes the whole record unusable and is named,
  * which leaves the map leg deciding on its own rather than a partial tree silently blanking names it never saw.
  */
-export function readAppSourceIdentifiers(appRoot: string): AppSourceIdentifiers {
+export function readAppSourceIdentifiers(
+  appRoot: string,
+  limits: IdentifierWalkLimits = DEFAULT_WALK_LIMITS,
+): AppSourceIdentifiers {
   const names = new Set<string>();
   const walk = emptyWalk();
   walk.ran = true;
@@ -241,8 +261,8 @@ export function readAppSourceIdentifiers(appRoot: string): AppSourceIdentifiers 
       if (!entry.isFile() || !APP_SOURCE_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
         continue;
       }
-      if (walk.files + 1 > MAX_APP_SOURCE_FILES) {
-        walk.stoppedBy = `${MAX_APP_SOURCE_FILES}-file cap`;
+      if (walk.files + 1 > limits.files) {
+        walk.stoppedBy = `${limits.files}-file cap`;
         return;
       }
       let text: string;
@@ -254,8 +274,8 @@ export function readAppSourceIdentifiers(appRoot: string): AppSourceIdentifiers 
       }
       walk.files += 1;
       characters += text.length;
-      if (characters > MAX_APP_SOURCE_CHARACTERS) {
-        walk.stoppedBy = `${MAX_APP_SOURCE_CHARACTERS}-character cap`;
+      if (characters > limits.characters) {
+        walk.stoppedBy = `${limits.characters}-character cap`;
         return;
       }
       for (const match of text.matchAll(IDENTIFIER)) {
@@ -403,7 +423,11 @@ function readDependencyChunks(outDir: string | undefined): Map<string, string> {
  * the library's vocabulary, not text the project wrote. A chunk that holds even one module the
  * project wrote stays in `appTexts`.
  */
-export function scanBuiltOutputParts(appRoot: string, outDir?: string): BuiltOutputScan {
+export function scanBuiltOutputParts(
+  appRoot: string,
+  outDir?: string,
+  identifierWalkLimits?: IdentifierWalkLimits,
+): BuiltOutputScan {
   // A project that has not been built has no output to scan, which is not a failure: the source scan already ran.
   if (!existsSync(path.join(appRoot, ".output"))) {
     return { appTexts: [], dependencyTexts: [], analyzerFindings: [], scanSkips: [], identifierWalk: emptyWalk() };
@@ -413,7 +437,7 @@ export function scanBuiltOutputParts(appRoot: string, outDir?: string): BuiltOut
   const scanSkips: ScanSkip[] = [];
   // The construct check stays off in this pass: only the analyzer failures are collected.
   const analyzerFindings: DynamicConstructFinding[] = [];
-  const appSources = readAppSourceIdentifiers(appRoot);
+  const appSources = readAppSourceIdentifiers(appRoot, identifierWalkLimits);
   // A project source the walk could not read leaves names unknown, and an unknown name is one that would be blanked.
   // Naming the file is what keeps that from being a silent clean verdict; the record is unusable, so the map leg decides.
   for (const unread of appSources.walk.unread) {
@@ -423,13 +447,10 @@ export function scanBuiltOutputParts(appRoot: string, outDir?: string): BuiltOut
       snippet: "",
     });
   }
-  if (appSources.walk.stoppedBy !== null) {
-    analyzerFindings.push({
-      file: ".",
-      construct: `the identifier walk stopped at its ${appSources.walk.stoppedBy}, so names written in the files it did not reach are not known here`,
-      snippet: "",
-    });
-  }
+  // A walk stopped at its cap is incomplete in exactly the way an unread file is, and the same answer applies: the record
+  // is discarded and the map decides alone. It is not a finding, because nothing was excused - a discarded record blanks
+  // nothing the map would not have blanked anyway - and because a file count on its own must never gate a build. The
+  // report still names the cap, so a reader can see the record was short rather than assume it was whole.
   const inputNamesByFile = new Map<string, Set<string> | null>();
   const bundleInputNames = (file: string): Set<string> | null => {
     const mapFile = `${file}.map`;

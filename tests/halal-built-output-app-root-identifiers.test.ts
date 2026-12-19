@@ -5,8 +5,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   formatIdentifierWalk,
   readAppSourceIdentifiers,
-  scanBuiltOutput,
   scanBuiltOutputParts,
+  type IdentifierWalkLimits,
   withBuiltOutputReviewPolicy,
   withoutMangledIdentifiers,
 } from "../src/halal-core/scanner/scanBuiltOutput.js";
@@ -56,11 +56,13 @@ async function build({ serverFile, appFiles = {}, mapSources = [], withoutMap = 
   return root;
 }
 
-function status(root: string) {
+function status(root: string, limits?: IdentifierWalkLimits) {
+  const parts = scanBuiltOutputParts(root, undefined, limits);
   return evaluateRules(
     {
       routes: [], pages: [], components: [], apiRoutes: [], metadata: {}, envNames: [], dependencies: {}, i18nWords: [],
-      contentTexts: scanBuiltOutput(root), endpoints: [], dynamicFindings: [], allowedData: { applied: [], rejected: [] },
+      contentTexts: parts.appTexts, endpoints: [], dynamicFindings: parts.analyzerFindings,
+      allowedData: { applied: [], rejected: [] },
     } as never,
     withBuiltOutputReviewPolicy({}),
   ).status;
@@ -153,19 +155,64 @@ describe("built-output scan and the names the project wrote", () => {
     expect(status(root)).toBe("review_required");
   });
 
-  it("names the cap that stopped the walk, when one does", async () => {
-    const root = await build({ serverFile: `const x = 1;\n`, appFiles: { "pages/index.vue": CLEAN_VUE } });
+  // The fixture the audit measured: a clean build with more than 5000 project sources used to come back review_required
+  // because the walk stopped at its file cap. A file count is not evidence about anybody's content, so it cannot gate a
+  // build; the walk reads this tree whole now and the verdict is what the bundle says.
+  it("builds clean on a project with more sources than the old cap", async () => {
+    const root = await build({ serverFile: `const ${MANGLED} = 1;\n`, appFiles: { "pages/index.vue": CLEAN_VUE } });
     const many = path.join(root, "utils/many");
     await mkdir(many, { recursive: true });
-    const batch = 200;
+    const batch = 500;
     for (let start = 0; start < 5100; start += batch) {
       await Promise.all(
         Array.from({ length: batch }, (_, offset) => writeFile(path.join(many, `m${start + offset}.ts`), "export const a = 1;\n")),
       );
     }
     const parts = scanBuiltOutputParts(root);
-    expect(parts.identifierWalk.stoppedBy).toBe("5000-file cap");
-    expect(parts.analyzerFindings.some((finding) => finding.construct.includes("5000-file cap"))).toBe(true);
+    expect(parts.identifierWalk.stoppedBy).toBeNull();
+    expect(parts.identifierWalk.files).toBeGreaterThan(5000);
+    expect(parts.analyzerFindings).toEqual([]);
+    expect(status(root)).toBe("allowed");
+  }, 30_000);
+
+  // A walk stopped at its cap is incomplete in the same way an unread file is, so it is discarded rather than trusted in
+  // part: the map decides alone, the report says the cap stopped it, and nothing about the verdict changes.
+  it("discards a walk stopped at its cap, names the cap, and does not ask for review", async () => {
+    const root = await build({
+      serverFile: `const ${MANGLED} = 1;\n`,
+      mapSources: ["src/app.ts"],
+      appFiles: {
+        "src/app.ts": CLEAN_SOURCE,
+        "pages/index.vue": CLEAN_VUE,
+        "utils/a.ts": CLEAN_SOURCE,
+        "utils/b.ts": CLEAN_SOURCE,
+      },
+    });
+    const limits: IdentifierWalkLimits = { files: 2, characters: 1024 * 1024 };
+    const parts = scanBuiltOutputParts(root, undefined, limits);
+    expect(parts.identifierWalk.stoppedBy).toBe("2-file cap");
+    expect(parts.identifierWalk.files).toBe(2);
+    expect(readAppSourceIdentifiers(root, limits).names).toBeNull();
+    expect(formatIdentifierWalk(parts.identifierWalk)).toContain("stopped at the 2-file cap");
+    expect(parts.analyzerFindings).toEqual([]);
+    expect(status(root, limits)).toBe("allowed");
+  });
+
+  // And the strict direction survives the discard: a name the project wrote is still in the scan, because the bundle's
+  // own map carries it and the map is what decides when the tree record is unusable.
+  it("still keeps a name the project wrote when the walk is capped", async () => {
+    const root = await build({
+      serverFile: `const ${TERM}Count = 1;\n`,
+      mapSources: ["src/app.ts"],
+      appFiles: {
+        "src/app.ts": `export const ${TERM}Count = 1;\n`,
+        "utils/a.ts": CLEAN_SOURCE,
+        "utils/b.ts": CLEAN_SOURCE,
+      },
+    });
+    const limits: IdentifierWalkLimits = { files: 2, characters: 1024 * 1024 };
+    expect(scanBuiltOutputParts(root, undefined, limits).identifierWalk.stoppedBy).toBe("2-file cap");
+    expect(status(root, limits)).toBe("review_required");
   });
 
   it("records every directory it did not walk, each with a reason", async () => {

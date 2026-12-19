@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -114,13 +114,43 @@ async function createFixture(moduleSource: string): Promise<{ root: string; mark
   return { root, marker: path.join(root, "nitro-config.json") };
 }
 
+// This test spawns the built CLI, so it exercises dist, not src: applying a change to src and running vitest without a
+// build tests the previous build and fails exactly as it did before the change - which reads as "the fix does nothing"
+// when the fix is only absent from what ran. A stale dist is caught here, with the thing to do about it, rather than
+// reported as a failing assertion about the build.
+async function assertDistIsCurrent(): Promise<void> {
+  const bin = path.resolve("dist", "bin.js");
+  const built = await stat(bin).then((entry) => entry.mtimeMs, () => null);
+  const sources = await newestSourceMtime(path.resolve("src"));
+  if (built === null || built <= sources) {
+    throw new Error(
+      "run npm run build; this test exercises the built CLI. "
+      + `dist/bin.js is ${built === null ? "missing" : "older than the newest file under src"}.`,
+    );
+  }
+}
+
+async function newestSourceMtime(directory: string): Promise<number> {
+  let newest = 0;
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const entryPath = path.join(directory, entry.name);
+    if (entry.isDirectory()) {
+      newest = Math.max(newest, await newestSourceMtime(entryPath));
+      continue;
+    }
+    const stats = await stat(entryPath);
+    newest = Math.max(newest, stats.mtimeMs);
+  }
+  return newest;
+}
+
 function runBuild(
   root: string,
   marker: string,
   options: { cwd?: string; args?: string[] } = {},
 ): Promise<{ code: number | null; output: string }> {
   const bin = path.resolve("dist", "bin.js");
-  return new Promise((resolve, reject) => {
+  return assertDistIsCurrent().then(() => new Promise<{ code: number | null; output: string }>((resolve, reject) => {
     const child = spawn(process.execPath, [bin, "build", ...(options.args ?? [])], {
       cwd: options.cwd ?? root,
       env: { ...process.env, NO_COLOR: "1", PROBE_MARKER: marker },
@@ -130,7 +160,7 @@ function runBuild(
     child.stderr.on("data", (chunk) => { output += String(chunk); });
     child.on("error", reject);
     child.on("close", (code) => resolve({ code, output }));
-  });
+  }));
 }
 
 async function exists(target: string): Promise<boolean> {

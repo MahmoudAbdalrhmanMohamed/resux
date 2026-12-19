@@ -8,6 +8,7 @@ import {
   fontCacheKey,
   FontFetchError,
   ResuxFontScanError,
+  scanDeclaredWeights,
   scanFontDeclarations,
   scannedFontRequest,
   type FontFamilyResolver,
@@ -15,6 +16,23 @@ import {
   type ScannedFontFamily,
 } from "../src/fonts/scan.js";
 import { startMediaEndpointFixture } from "./support/media-endpoint-fixture.ts";
+
+it.each(["assets/large.css", "app.vue"])("names an input too large to scan: %s", async (relative) => {
+  await withAppRoot(async (root) => {
+    await mkdir(path.dirname(path.join(root, relative)), { recursive: true });
+    await writeFile(path.join(root, relative), " ".repeat(512 * 1024) + '.test { font-family: Inter; font-weight: 700; }');
+    const warnings: string[] = [];
+    const warn = (message: string) => warnings.push(message);
+    expect(await scanFontDeclarations(root, { warn })).toEqual([]);
+    expect(await scanDeclaredWeights(root, warn)).toEqual([]);
+    expect(warnings).toHaveLength(2);
+    for (const warning of warnings) {
+      expect(warning).toContain(relative);
+      expect(warning).toContain("not inspected");
+      expect(warning).toContain("512 KiB");
+    }
+  });
+});
 
 const WOFF2_BYTES = Buffer.from("d09GMgABAAAAAAAgAA0AAAAA", "base64");
 const OFL_TEXT = [

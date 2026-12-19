@@ -140,6 +140,56 @@ export function useStudio() {
   return useState("bc-studio", () => ({ label: "composable-label" }));
 }
 `,
+  // The interactive half of the UI package, mounted the way an app mounts it: one island, the real components, no
+  // shims. Everything here is a behaviour that only exists once Vue is running in a browser - a trigger that opens on
+  // Enter, a tooltip that follows the pointer, a field that takes a paste - so the checks in
+  // scripts/test-browser-components.mjs can drive it the way a visitor does.
+  "islands/vue/BcUi.vue": `<script setup lang="ts">
+import { ref } from "vue";
+import { RxAccordion, RxButton, RxModal, RxPopover, RxTooltip, RxVerificationCode } from "resuxjs/ui";
+
+const popoverOpen = ref(false);
+const modalOpen = ref(false);
+const code = ref("");
+const completed = ref("none");
+</script>
+<template>
+  <div id="ui-island">
+    <RxPopover id="ui-pop" :open="popoverOpen" @update:open="popoverOpen = $event">
+      <template #trigger>Details</template>
+      <p id="ui-pop-body">Popover body</p>
+    </RxPopover>
+
+    <RxTooltip id="ui-tip" text="Copy link" placement="bottom">
+      <button id="ui-tip-target" type="button">Copy</button>
+    </RxTooltip>
+
+    <RxAccordion id="ui-acc" title="Shipping">
+      <p id="ui-acc-body">Arrives in 3 days</p>
+    </RxAccordion>
+
+    <RxButton id="ui-open-modal" @click="modalOpen = true">Open modal</RxButton>
+    <RxModal id="ui-modal" :open="modalOpen" title="Confirm" @update:open="modalOpen = $event">
+      <p>Are you sure?</p>
+    </RxModal>
+
+    <RxVerificationCode id="ui-otp" v-model="code" :length="4" @complete="completed = $event" />
+    <p id="ui-otp-model">{{ code }}</p>
+    <p id="ui-otp-complete">{{ completed }}</p>
+  </div>
+</template>
+`,
+  "pages/bc-ui.vue": `<script setup lang="ts">
+const warm = ref(0);
+</script>
+<template>
+  <main>
+    <h1 id="ui-title">ui</h1>
+    <button id="warm" @click="warm++">{{ warm }}</button>
+    <VueIsland name="BcUi" trigger="visible" />
+  </main>
+</template>
+`,
   "pages/bc-composable-ref.vue": `<script setup lang="ts">
 import { useStudio } from "../composables/useStudio";
 const studio = useStudio();

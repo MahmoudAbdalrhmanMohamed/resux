@@ -277,5 +277,65 @@
         "replace": "const loadingShowDelay=120,loadingMinVisible=0;"
       }
     ]
+  },
+  {
+    "check": "ui: the modal closes from its own button",
+    "guard": "the modal's close button dismisses it; the backdrop closing it would not satisfy the check",
+    "removes": "the close button's click handler, leaving the backdrop's handler in place",
+    "edits": [
+      {
+        "file": "dist/ui/index.js",
+        "find": "onClick: close",
+        "replace": "onClick: () => {}"
+      }
+    ]
+  },
+  {
+    "check": "ui: the popover opens from the keyboard, and closes the same way",
+    "guard": "the popover's trigger toggles it on a real click, which is what Enter produces on a button",
+    "removes": "the popover trigger's click handler, so Enter on the button opens nothing",
+    "edits": [
+      {
+        "file": "dist/ui/index.js",
+        "find": "class: props.unstyled ? void 0 : \"rx-popover-trigger\",\n\t\t\t\tonClick: toggle",
+        "replace": "class: props.unstyled ? void 0 : \"rx-popover-trigger\",\n\t\t\t\tonClick: () => {}"
+      }
+    ]
+  },
+  {
+    "check": "ui: the tooltip shows its text on hover and takes it away on leave",
+    "guard": "the tooltip opens on a real pointer entering it and closes when the pointer leaves",
+    "removes": "the wrapper's mouseenter and mouseleave handlers, so hover shows nothing",
+    "edits": [
+      {
+        "file": "dist/ui/index.js",
+        "find": "onMouseenter: () => visible.value = true,\n\t\t\t\tonMouseleave: () => visible.value = false",
+        "replace": "onMouseenter: () => {},\n\t\t\t\tonMouseleave: () => {}"
+      }
+    ]
+  },
+  {
+    "check": "ui: the accordion discloses its content on click, and hides it again",
+    "guard": "the accordion's header button toggles its body",
+    "removes": "the header button's click handler, so the body never appears",
+    "edits": [
+      {
+        "file": "dist/ui/index.js",
+        "find": "class: props.unstyled ? \"\" : \"rx-accordion-header\",\n\t\t\t\tonClick: toggle",
+        "replace": "class: props.unstyled ? \"\" : \"rx-accordion-header\",\n\t\t\t\tonClick: () => {}"
+      }
+    ]
+  },
+  {
+    "check": "ui: the verification code takes typing and a real paste",
+    "guard": "typed and pasted digits reach the model through the field's input handler",
+    "removes": "the input element's onInput handler, so nothing the user types reaches the model",
+    "edits": [
+      {
+        "file": "dist/ui/verification-code.js",
+        "find": "onInput: handleInput,",
+        "replace": "onInput: () => {},"
+      }
+    ]
   }
 ]

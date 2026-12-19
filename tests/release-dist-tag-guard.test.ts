@@ -50,25 +50,25 @@ describe("version precedence", () => {
 
 describe("the release tag is never lowered", () => {
   it("lets the tag move forward", () => {
-    const result = checkTagMove({ tag: "latest", version: "1.15.1", entries: [{ name: "resuxjs", current: "1.15.0" }] });
+    const result = checkTagMove({ tag: "latest", version: "1.15.1", entries: [{ name: "resuxjs", current: "1.15.0", tarballStatus: 200 }] });
     expect(result.ok).toBe(true);
     expect(result.lines.join("\n")).toContain("1.15.0");
     expect(result.lines.join("\n")).toContain("may take it");
   });
 
   it("lets the tag move when it points at the version already", () => {
-    const result = checkTagMove({ tag: "latest", version: "1.15.1", entries: [{ name: "resuxjs", current: "1.15.1" }] });
+    const result = checkTagMove({ tag: "latest", version: "1.15.1", entries: [{ name: "resuxjs", current: "1.15.1", tarballStatus: 200 }] });
     expect(result.ok).toBe(true);
     expect(result.lines.join("\n")).toContain("already points at 1.15.1");
   });
 
   it("lets the tag move when it points at nothing yet", () => {
-    const result = checkTagMove({ tag: "latest", version: "1.15.1", entries: [{ name: "resuxjs", current: "" }] });
+    const result = checkTagMove({ tag: "latest", version: "1.15.1", entries: [{ name: "resuxjs", current: "", tarballStatus: 200 }] });
     expect(result.ok).toBe(true);
   });
 
   it("refuses to move the tag backwards, and names both versions", () => {
-    const result = checkTagMove({ tag: "latest", version: "1.15.1", entries: [{ name: "resuxjs", current: "1.16.0" }] });
+    const result = checkTagMove({ tag: "latest", version: "1.15.1", entries: [{ name: "resuxjs", current: "1.16.0", tarballStatus: 200 }] });
     expect(result.ok).toBe(false);
     expect(result.refusals.join("\n")).toContain("1.16.0");
     expect(result.refusals.join("\n")).toContain("1.15.1");
@@ -79,7 +79,7 @@ describe("the release tag is never lowered", () => {
       tag: "latest",
       version: "1.15.1",
       entries: [
-        { name: "resuxjs", current: "1.15.0" },
+        { name: "resuxjs", current: "1.15.0", tarballStatus: 200 },
         { name: "create-resuxjs", current: "1.16.0" },
       ],
     });
@@ -91,10 +91,50 @@ describe("the release tag is never lowered", () => {
     expect(result.lines.join("\n")).toContain("resuxjs: latest points at 1.15.0");
   });
 
+  it("refuses to move while a tarball for this version does not serve", () => {
+    // The registry serves a version's metadata before its bytes: 1.15.2 was on the registry with staging-1.15.2
+    // pointing at it while its tarball answered 404. A move here would put latest on something nobody can install.
+    const result = checkTagMove({
+      tag: "latest",
+      version: "1.15.2",
+      entries: [{ name: "resuxjs", current: "1.15.1", tarballStatus: 404 }],
+    });
+    expect(result.ok).toBe(false);
+    expect(result.refusals.join("\n")).toContain("HTTP 404");
+  });
+
+  it("refuses when only one of the two packages serves, which is a partial publish", () => {
+    // The 1.15.2 shape: the framework published under staging and the run failed before the create package did.
+    const result = checkTagMove({
+      tag: "latest",
+      version: "1.15.2",
+      entries: [
+        { name: "resuxjs", current: "1.15.1", tarballStatus: 200 },
+        { name: "create-resuxjs", current: "1.15.1", tarballStatus: 404 },
+      ],
+    });
+    expect(result.ok).toBe(false);
+    expect(result.refusals).toHaveLength(1);
+    expect(result.refusals[0].startsWith("create-resuxjs:")).toBe(true);
+  });
+
+  it("allows the move when both tarballs serve and the move is forward, which is an interrupted run's retry", () => {
+    // Both packages published under staging, the run died before the tag moved, and the retry finishes the release.
+    const result = checkTagMove({
+      tag: "latest",
+      version: "1.15.2",
+      entries: [
+        { name: "resuxjs", current: "1.15.1", tarballStatus: 200 },
+        { name: "create-resuxjs", current: "1.15.1", tarballStatus: 200 },
+      ],
+    });
+    expect(result.ok).toBe(true);
+  });
+
   it("treats an unread tag as a failure, not as an empty one", () => {
     // `npm view` failing must not read as "nothing there yet" - that is the shape that waves through the case this
     // guard exists for.
-    expect(() => checkTagMove({ tag: "latest", version: "1.15.1", entries: [{ name: "resuxjs", current: undefined }] })).toThrow(
+    expect(() => checkTagMove({ tag: "latest", version: "1.15.1", entries: [{ name: "resuxjs", current: undefined, tarballStatus: 200 }] })).toThrow(
       /was not read/,
     );
   });
@@ -109,6 +149,8 @@ describe("the command the workflow runs", () => {
       "--current", "1.16.0",
       "--create-name", "create-resuxjs",
       "--create-current", "1.16.0",
+      "--tarball-status", "200",
+      "--create-tarball-status", "200",
     ]);
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("refusing to move latest");
@@ -123,9 +165,27 @@ describe("the command the workflow runs", () => {
       "--current", "1.15.0",
       "--create-name", "create-resuxjs",
       "--create-current", "1.15.0",
+      "--tarball-status", "200",
+      "--create-tarball-status", "200",
     ]);
     expect(result.status).toBe(0);
     expect(result.stdout).toContain("latest may move to 1.15.1");
+  });
+
+  it("exits 1 when the create tarball does not serve, and names it", () => {
+    const result = runGuard([
+      "--tag", "latest",
+      "--version", "1.15.2",
+      "--name", "resuxjs",
+      "--current", "1.15.1",
+      "--create-name", "create-resuxjs",
+      "--create-current", "1.15.1",
+      "--tarball-status", "200",
+      "--create-tarball-status", "404",
+    ]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("create-resuxjs");
+    expect(result.stderr).toContain("HTTP 404");
   });
 
   it("exits 2 rather than 0 when it was not given the current tag", () => {

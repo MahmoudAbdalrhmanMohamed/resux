@@ -340,21 +340,36 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # When a fix to this job reaches a release. A re-run of an existing run reuses the workflow file from that run's
+  # commit, so a fix merged afterwards never reaches it; and a dispatch cannot be aimed at an already-published version
+  # either, because `validate` requires a tag ref and refuses anything else ("Published release workflow must run from a
+  # tag ref"), while a dispatch from the release tag itself still runs the workflow file that tag carries. The fix
+  # therefore applies to the next release: the `release: published` event checks out the tag and runs this file as it
+  # stands at that commit. An already-published version whose release stopped part-way is finished by hand - publishing
+  # the missing package under its staging tag and moving the release tag once both tarballs serve - or left as it is;
+  # nothing here can be pointed at it.
+  #
+  # Nothing in this job rebuilds a tarball for a tag, which is what makes a re-run safe to consider at all: `validate`
+  # checks out the release tag and packs the immutable tarballs from it, and this job downloads those tarballs rather
+  # than building again. What a retry does at a half-published release, in order: the framework package already
+  # exists, so its publish step is skipped and the framework verify looks up whichever tag points at the version; the
+  # create package does not exist, so it publishes under staging-<version> and is verified the same way; the move step
+  # then reads the release tag, checks that both tarballs serve, and moves it only if the move is forward. If the
+  # create package cannot be published, the guard refuses the move and latest stays where it is.
   publish:
     if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.event.inputs.target != 'dist-tag-only')
     name: Publish validated npm artifacts
     needs: validate
     runs-on: ubuntu-latest
-    # Two installability checks share this budget, and each one waits up to forty attempts thirty seconds apart, so the
-    # worst case is about forty minutes of waiting plus the publish itself. The old twenty-attempt budget was ten
-    # minutes, and on 1.12.0 it failed a publish that had already succeeded: the framework tarball answered 404 for
-    # every one of the twenty attempts while the registry document carried the version at 14:30:41Z and the dist-tag
-    # went ok at attempt 16, and the tarball only started serving at about 14:38, roughly fifteen minutes after the
-    # publish step reported success. The 1.10.2 tarball had answered 404 for about nine minutes. Twenty minutes per
-    # check is more than twice the worst lag seen so far. Fifty rather than forty-five: forty-five was exactly the
-    # worst-case waiting plus five minutes for checkout and install, so a slow install would have killed the job on its
-    # own timeout and lost the script's message, which is the complaint the old budget already made.
-    timeout-minutes: 50
+    # Three installability checks run one after another: the framework tarball, the create tarball, then the read-back
+    # against the release tag. Each gets about eighteen minutes of waiting (a two-minute tag lookup plus thirty-two
+    # attempts thirty seconds apart), so the worst case is fifty-four minutes of waiting before the publish, the
+    # downloads and the checkout are counted. The budget is set from the worst lag measured, not from the average:
+    # 1.10.2 answered 404 for about nine minutes, 1.12.0 for about fifteen, and on 1.15.2 the framework tarball took
+    # seven minutes to serve while a five-minute staging budget ran out and failed a publish that had already landed.
+    # Sixty-five minutes leaves the fifty-four plus eleven for everything else; a budget that does not cover its own
+    # three waits kills the job on its timeout and loses the script's message, which is what the old fifty did.
+    timeout-minutes: 65
     # contents: read is what the checkout above needs. This job's permissions replace the workflow's `permissions: {}`
     # entirely, so without it the checkout fails with "Resource not accessible by integration" and the job is back to
     # having no script to run.
@@ -479,32 +494,28 @@ jobs:
       # while its tarball answered 404 for about nine minutes, and a re-run would have skipped itself because the
       # metadata document already carried the version. This checks the two things an installer needs, the tarball and
       # the dist-tag, and retries while the registry catches up.
-      - name: Verify the framework tarball serves under the staging tag
+      - name: Verify the framework tarball serves under the tag that exists for it
         shell: bash
         env:
           PACKAGE_NAME: ${{ needs.validate.outputs.package_name }}
           PACKAGE_VERSION: ${{ needs.validate.outputs.package_version }}
           DIST_TAG: ${{ needs.validate.outputs.dist_tag }}
-          PUBLISHED_THIS_RUN: ${{ steps.framework_published.outputs.exists == 'false' }}
         run: |
           set -euo pipefail
-          # A version published before this workflow used staging tags has no staging-<version> tag at all, so a re-run
-          # for it would wait out the retry budget on a tag that was never created and then fail a package that is
-          # fine. The tarball is checked where that version actually sits: under staging-<version> when this run
-          # published it, under the release tag when it was already on the registry. The budget stays the staging
-          # one's, because the release-tag case is a version that has been serving since an earlier run.
-          if [ "${PUBLISHED_THIS_RUN}" = "true" ]; then
-            VERIFY_TAG="staging-${PACKAGE_VERSION}"
-          else
-            VERIFY_TAG="${DIST_TAG}"
-          fi
-          echo "verifying ${PACKAGE_NAME}@${PACKAGE_VERSION} under the ${VERIFY_TAG} tag (published by this run: ${PUBLISHED_THIS_RUN})"
+          # Which tag this version sits on depends on how far an earlier run got: staging-<version> when it published
+          # the package, the release tag when the move already happened, and only the release tag for a version
+          # published before staging tags existed. Asking the registry which tag points at the version is the same
+          # question the step needs answered, and it is right for a retry, which the step's own conditions got wrong:
+          # a retry after a partial publish found the framework already on the registry, verified the release tag, and
+          # failed because the failed run had never moved it.
+          VERIFY_TAG="$(node scripts/pick-published-tag.mjs --name "$PACKAGE_NAME" --version "$PACKAGE_VERSION" --tag "$DIST_TAG" --attempts 12 --delay-ms 10000)"
+          echo "verifying ${PACKAGE_NAME}@${PACKAGE_VERSION} under the ${VERIFY_TAG} tag"
           node scripts/verify-published-package.mjs \
             --name "$PACKAGE_NAME" \
             --version "$PACKAGE_VERSION" \
             --dist-tag "$VERIFY_TAG" \
-            --attempts 20 \
-            --delay-ms 15000
+            --attempts 32 \
+            --delay-ms 30000
 
       - name: Publish create package with provenance
         if: steps.create_published.outputs.exists == 'false' && steps.create_package.outputs.exists == 'true'
@@ -519,41 +530,38 @@ jobs:
       # create-resuxjs@<next version> before it existed: exit 1, a tarball 404, nineteen retries, and a red job minutes
       # after the framework package had already published. The re-run case is the one this has to cover: on a re-run the
       # version is already there, `create_package` never runs, and the create package still has to be installable.
-      - name: Verify the create tarball serves under the staging tag
+      - name: Verify the create tarball serves under the tag that exists for it
         if: steps.create_published.outputs.exists == 'true' || steps.create_package.outputs.exists == 'true'
         shell: bash
         env:
           PACKAGE_NAME: ${{ needs.validate.outputs.create_package_name }}
           PACKAGE_VERSION: ${{ needs.validate.outputs.create_package_version }}
           DIST_TAG: ${{ needs.validate.outputs.dist_tag }}
-          PUBLISHED_THIS_RUN: ${{ steps.create_published.outputs.exists == 'false' && steps.create_package.outputs.exists == 'true' }}
         run: |
           set -euo pipefail
-          # Same fallback as the framework check above, for the same reason: a create package published before the
-          # staging tags existed sits on the release tag, not on a staging-<version> tag that was never created.
-          if [ "${PUBLISHED_THIS_RUN}" = "true" ]; then
-            VERIFY_TAG="staging-${PACKAGE_VERSION}"
-          else
-            VERIFY_TAG="${DIST_TAG}"
-          fi
-          echo "verifying ${PACKAGE_NAME}@${PACKAGE_VERSION} under the ${VERIFY_TAG} tag (published by this run: ${PUBLISHED_THIS_RUN})"
+          # Same lookup as the framework check above, per package: a retry may find the create package on the staging
+          # tag, on the release tag, or - for a version published before staging tags existed - only on the release tag.
+          VERIFY_TAG="$(node scripts/pick-published-tag.mjs --name "$PACKAGE_NAME" --version "$PACKAGE_VERSION" --tag "$DIST_TAG" --attempts 12 --delay-ms 10000)"
+          echo "verifying ${PACKAGE_NAME}@${PACKAGE_VERSION} under the ${VERIFY_TAG} tag"
           node scripts/verify-published-package.mjs \
             --name "$PACKAGE_NAME" \
             --version "$PACKAGE_VERSION" \
             --dist-tag "$VERIFY_TAG" \
-            --attempts 20 \
-            --delay-ms 15000
+            --attempts 32 \
+            --delay-ms 30000
 
       # Only now does the real tag move, and only for a version whose tarball has been fetched and read back above.
       # Both packages move here together: a reader who installs resuxjs@latest and create-resuxjs@latest in the same
       # minute gets a pair that were both serving when the tag moved, rather than one of each side of a replication gap.
       - name: Point the release dist-tag at this version
-        # Only the run that published the version moves the tag. A re-run, or a dispatch from a ref whose package.json
-        # is an older version, published nothing, and pointing the tag at that version would move latest backwards
-        # past whatever shipped since - silently, in a green run, and every install after it would get the older
-        # version. The guard below is the half this condition cannot cover: a release that landed while this run was
-        # waiting on the registry.
-        if: steps.framework_published.outputs.exists == 'false'
+        # This step runs on every pass, and the guard decides whether the tag may move. A condition on the publish step
+        # is not enough: a release that fails after the framework publishes leaves the framework version on the
+        # registry, so a retry publishes nothing there and a condition keyed to "this run published it" would skip the
+        # move for ever, leaving a green run with latest on the previous version. The guard answers the question the
+        # condition was approximating, per package: the tarball for this exact version must serve for both packages,
+        # and the move must not lower the tag. An interrupted run that published both under staging and died before
+        # the move is finished by a retry; a run that published one of the two is refused until the other lands; and a
+        # re-run of an older version is refused because its move is backwards.
         shell: bash
         env:
           PACKAGE_NAME: ${{ needs.validate.outputs.package_name }}

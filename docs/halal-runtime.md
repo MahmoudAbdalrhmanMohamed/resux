@@ -186,7 +186,7 @@ A model can be wrong, and it can be talked at by the text it reads. That is why 
 
 ## What the build scanner reads
 
-The build scanner reads project text files, including `public/` and `assets/`. It skips `node_modules`, `.git`, `.github`, `.output`, `.nitro`, `.resux`, `dist` and `build`, anything in `.gitignore`, and `package-lock.json`.
+The build scanner reads project text files, including `public/` and `assets/`. It skips `node_modules`, `.git`, `.github`, `.output`, `.nitro`, `.resux` and `package-lock.json` everywhere. Outside the folders the build bundles, it also skips folders named `dist` or `build`, the build directory the project declares (`buildDir` in `resux.config.ts` or `nitro.config.ts`), and anything in `.gitignore`. Inside `pages`, `components`, `layouts`, `server`, `plugins`, `middleware`, `islands`, `composables`, `utils` and `shared` it applies neither `.gitignore` nor those two folder names, because the build bundles those files; the output folders and `node_modules` stay skipped there.
 
 - File types: every text file is read, whatever its extension, including extensionless files. Binary is decided by content (magic numbers and NUL bytes), not by name, so images, fonts, archives and videos are not read, while a text file behind an unusual extension still is. `package-lock.json` stays skipped.
 - Large files are read in full, in 100 KB chunks that overlap a little. Every byte of a file is scanned. A file over 100 MB stops the scan with an error and the build fails, so nothing is skipped silently.

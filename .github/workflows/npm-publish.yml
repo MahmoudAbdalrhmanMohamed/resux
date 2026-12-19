@@ -529,8 +529,10 @@ jobs:
           PACKAGE_VERSION: ${{ needs.validate.outputs.package_version }}
         run: |
           set -euo pipefail
-          npm dist-tag add "${PACKAGE_NAME}@${PACKAGE_VERSION}" latest
-          npm dist-tag ls "${PACKAGE_NAME}"
+          # --ignore-scripts because nothing here installs anything: a dist-tag move must never run a lifecycle script,
+          # and the flag says that to a reader and to the analyzer that flags npm commands without it.
+          npm dist-tag add "${PACKAGE_NAME}@${PACKAGE_VERSION}" latest --ignore-scripts
+          npm dist-tag ls "${PACKAGE_NAME}" --ignore-scripts
 
       # The publish step's exit code is not evidence that anyone can install the package: 1.10.2 reported success
       # while its tarball answered 404 for about nine minutes, and a re-run would have skipped itself because the
@@ -584,8 +586,9 @@ jobs:
           CREATE_PACKAGE_VERSION: ${{ needs.validate.outputs.create_package_version }}
         run: |
           set -euo pipefail
-          npm dist-tag add "${CREATE_PACKAGE_NAME}@${CREATE_PACKAGE_VERSION}" latest
-          npm dist-tag ls "${CREATE_PACKAGE_NAME}"
+          # --ignore-scripts, for the same reason as the framework move above: nothing here installs anything.
+          npm dist-tag add "${CREATE_PACKAGE_NAME}@${CREATE_PACKAGE_VERSION}" latest --ignore-scripts
+          npm dist-tag ls "${CREATE_PACKAGE_NAME}" --ignore-scripts
 
       # After the create package is published, not before. `create_package.outputs.exists` answers whether the package
       # NAME is on npm at all, which is true on every release after the first, so verifying on that answer checked

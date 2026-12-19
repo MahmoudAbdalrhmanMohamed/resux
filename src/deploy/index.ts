@@ -1,7 +1,7 @@
 import {
   detectDeployProviderFromEnv,
-  loadResuxDeployConfig,
   normalizeProviderPreset,
+  resolveResuxDeployConfig,
 } from "./common.js";
 import { cloudflareDeployModule } from "./cloudflare.js";
 import { netlifyDeployModule } from "./netlify.js";
@@ -123,7 +123,8 @@ export async function resolveDeployment(
   outDir: string,
   env: NodeJS.ProcessEnv,
 ): Promise<DeploymentResolution> {
-  const deployConfig = await loadResuxDeployConfig(appRoot, outDir);
+  const deployResolution = await resolveResuxDeployConfig(appRoot, outDir);
+  const deployConfig = deployResolution.config;
   const explicitNitroPreset = readExplicitNitroPreset(env, deployConfig.nitroPreset);
   const productionDeployment = isProductionDeployment(env, deployConfig.target, explicitNitroPreset);
   const detectionContext = buildDetectionContext(
@@ -155,7 +156,11 @@ export async function resolveDeployment(
     return createResolution(
       configuredTargetModule,
       configuredPreset,
-      "resux.config deploy.target",
+      // Name where the value really came from: a target read out of the previous build's compiled config is not
+      // something resux.config says, and the diagnostic used to claim it was.
+      deployResolution.from === "compiled"
+        ? "the previous build's compiled config deploy.target"
+        : "resux.config deploy.target",
       productionDeployment,
     );
   }

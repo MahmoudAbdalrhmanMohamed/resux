@@ -82,113 +82,29 @@ function parseDeployConfig(value: unknown): ResuxDeployConfig {
   };
 }
 
-interface MaskedConfigSource {
-  /** The source with every comment replaced by spaces. String contents are intact, so option values can be read. */
-  withoutComments: string;
-  /** The same text with string contents blanked as well, so a brace or a key inside a value is not structure. */
-  code: string;
-}
-
-/**
- * Returns the config source twice: once with comments blanked, once with comments and string contents blanked.
- *
- * Both are the same length as the source and keep every character where it was, so a position found in one is the
- * same position in the other. That is what lets a `//` inside `"https://..."` stay part of a value instead of starting
- * a comment, and a commented-out `target: "auto"` stay out of the answer that decides whether a build is a deployment.
- *
- * A `/` opens a comment only when `//` or `/*` follows it, so division and regex literals are left alone. A regex
- * literal is not tracked to its end, which is why this is pointed at the deploy block rather than used as a parser:
- * a regex whose body holds a brace would still be miscounted, and a real parser is the answer if that ever matters.
- */
-function maskConfigSource(source: string): MaskedConfigSource {
-  const blank = (text: string): string => text.replace(/[^\n]/g, " ");
-  let withoutComments = "";
-  let code = "";
-  let index = 0;
-
-  while (index < source.length) {
-    const char = source[index]!;
-    const next = source[index + 1];
-
-    if (char === "/" && next === "/") {
-      const lineBreak = source.indexOf("\n", index);
-      const end = lineBreak === -1 ? source.length : lineBreak;
-      const masked = blank(source.slice(index, end));
-      withoutComments += masked;
-      code += masked;
-      index = end;
-      continue;
-    }
-
-    if (char === "/" && next === "*") {
-      const close = source.indexOf("*/", index + 2);
-      const end = close === -1 ? source.length : close + 2;
-      const masked = blank(source.slice(index, end));
-      withoutComments += masked;
-      code += masked;
-      index = end;
-      continue;
-    }
-
-    if (char === '"' || char === "'" || char === "`") {
-      let end = index + 1;
-      while (end < source.length) {
-        if (source[end] === "\\") {
-          end += 2;
-          continue;
-        }
-        if (source[end] === char) {
-          end += 1;
-          break;
-        }
-        end += 1;
-      }
-      const terminated = end <= source.length && end - 1 > index && source[end - 1] === char;
-      const interiorEnd = terminated ? end - 1 : Math.min(end, source.length);
-      withoutComments += source.slice(index, end);
-      code += char + blank(source.slice(index + 1, interiorEnd)) + (terminated ? char : "");
-      index = end;
-      continue;
-    }
-
-    withoutComments += char;
-    code += char;
-    index += 1;
-  }
-
-  return { withoutComments, code };
-}
-
 // Returns the text inside the `deploy: { ... }` braces so option lookups cannot
 // leak into unrelated blocks that also define `target` or `preset` keys.
-//
-// Comments are blanked before the braces are counted and before the options are read. A commented-out
-// `target: "auto"` left above a live `target: "vercel"` used to answer first, so the build was judged a
-// non-deployment and the Halal guard did not ask for the signing secret a production artifact needs - the failure
-// the source reader exists to prevent, reopened by a comment. A `}` inside a comment used to end the block early,
-// and a brace inside a value counted as structure, so string contents are blanked for the count as well.
 function extractDeployBlock(source: string): string | null {
-  const masked = maskConfigSource(source);
-  const open = masked.code.match(/\bdeploy\s*:\s*\{/);
+  const open = source.match(/\bdeploy\s*:\s*\{/);
   if (!open || open.index === undefined) {
     return null;
   }
 
   const start = open.index + open[0].length;
   let depth = 1;
-  for (let index = start; index < masked.code.length; index += 1) {
-    const char = masked.code[index];
+  for (let index = start; index < source.length; index += 1) {
+    const char = source[index];
     if (char === "{") {
       depth += 1;
     } else if (char === "}") {
       depth -= 1;
       if (depth === 0) {
-        return masked.withoutComments.slice(start, index);
+        return source.slice(start, index);
       }
     }
   }
 
-  return masked.withoutComments.slice(start);
+  return source.slice(start);
 }
 
 /**
@@ -204,17 +120,47 @@ function extractDeployBlock(source: string): string | null {
  * answer: a target computed at runtime rather than written as a literal, and an output directory whose source config
  * is not there at all.
  */
+export type DeployConfigSource = "source" | "compiled" | "none";
+
+export interface ResuxDeployConfigResolution {
+  config: ResuxDeployConfig;
+  /** Where the values came from, so a diagnostic can name the real source instead of guessing. */
+  from: DeployConfigSource;
+}
+
+/**
+ * The deploy config for the build being made, and where it came from.
+ *
+ * The compiled copy under the output directory belongs to the previous build, so it answers only what the source
+ * cannot: a target written as an expression rather than a literal. A project whose config has no `deploy` block is
+ * saying it has no target, and that is a different statement from "I could not read the value" - measured before this
+ * rule, a project built once as static and then changed to configure nothing kept building as static, and the
+ * diagnostic named resux.config for a value the config did not contain.
+ */
+export async function resolveResuxDeployConfig(
+  appRoot: string,
+  outDir: string,
+): Promise<ResuxDeployConfigResolution> {
+  const source = await readDeployConfigFromSource(appRoot);
+  if (source.kind === "names") {
+    const fromCompiled = await readDeployConfigFromCompiled(outDir);
+    // The source wins on what it names; anything it does not name keeps the compiled value.
+    return { config: { ...fromCompiled, ...source.config }, from: "source" };
+  }
+  if (source.kind === "silent") {
+    // The project configures no deploy block at all. The previous build does not get to give it one.
+    return { config: {}, from: "none" };
+  }
+  const fromCompiled = await readDeployConfigFromCompiled(outDir);
+  const hasCompiled = Boolean(fromCompiled.target || fromCompiled.nitroPreset);
+  return { config: fromCompiled, from: hasCompiled ? "compiled" : "none" };
+}
+
 export async function loadResuxDeployConfig(
   appRoot: string,
   outDir: string,
 ): Promise<ResuxDeployConfig> {
-  const fromSource = await readDeployConfigFromSource(appRoot);
-  const fromCompiled = await readDeployConfigFromCompiled(outDir);
-  if (!fromSource.target && !fromSource.nitroPreset) {
-    return fromCompiled;
-  }
-  // The source wins on what it names; anything it does not name keeps the compiled value.
-  return { ...fromCompiled, ...fromSource };
+  return (await resolveResuxDeployConfig(appRoot, outDir)).config;
 }
 
 async function readDeployConfigFromCompiled(outDir: string): Promise<ResuxDeployConfig> {
@@ -228,22 +174,35 @@ async function readDeployConfigFromCompiled(outDir: string): Promise<ResuxDeploy
   return parseDeployConfig((configModule as { default?: unknown } | null)?.default);
 }
 
-async function readDeployConfigFromSource(appRoot: string): Promise<ResuxDeployConfig> {
+interface SourceDeployConfig {
+  /**
+   * names: a literal target or preset was read. unreadable: a deploy block exists but its values are expressions.
+   * silent: a config file exists and has no deploy block, so the project configures no target. absent: no config file.
+   */
+  kind: "names" | "unreadable" | "silent" | "absent";
+  config: ResuxDeployConfig;
+}
+
+async function readDeployConfigFromSource(appRoot: string): Promise<SourceDeployConfig> {
   const sourceConfigFiles = [
     path.join(appRoot, "resux.config.ts"),
     path.join(appRoot, "resux.config.mjs"),
     path.join(appRoot, "resux.config.js"),
   ];
+  let sawConfigFile = false;
+  let sawDeployBlock = false;
   for (const configFile of sourceConfigFiles) {
     if (!(await pathExists(configFile))) {
       continue;
     }
+    sawConfigFile = true;
 
     const source = await readFile(configFile, "utf8").catch(() => "");
     const deployBlock = extractDeployBlock(source);
     if (deployBlock === null) {
       continue;
     }
+    sawDeployBlock = true;
     const targetMatch = deployBlock.match(
       /\btarget\s*:\s*["'](auto|node|vercel|netlify|cloudflare|static)["']/i,
     );
@@ -257,12 +216,18 @@ async function readDeployConfigFromSource(appRoot: string): Promise<ResuxDeployC
     const target = normalizeDeployTarget(targetMatch?.[1]);
     const nitroPreset = presetMatch?.[1]?.trim();
     return {
-      ...(target ? { target } : {}),
-      ...(nitroPreset ? { nitroPreset } : {}),
+      kind: "names",
+      config: {
+        ...(target ? { target } : {}),
+        ...(nitroPreset ? { nitroPreset } : {}),
+      },
     };
   }
 
-  return {};
+  if (!sawConfigFile) {
+    return { kind: "absent", config: {} };
+  }
+  return { kind: sawDeployBlock ? "unreadable" : "silent", config: {} };
 }
 
 export function normalizeProviderPreset(provider: string): string {

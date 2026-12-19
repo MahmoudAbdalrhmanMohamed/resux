@@ -380,10 +380,11 @@ jobs:
     # One group for every stable release, not one per version. The tag this job moves is a single tag shared by every
     # version, so two releases running at once can each read a forward move and then write in the wrong order, and the
     # later write is the older version. Serializing per version could not see that. Nothing is cancelled: a queued run
-    # waits for the running one, and because every run re-reads the registry and the guard refuses a backwards move, a
-    # queued run that GitHub replaces with a newer pending one loses nothing - the newer run asks the same questions
-    # again. GitHub keeps one pending run per group and cancels the older pending one, which is why the work has to be
-    # safe to repeat rather than ordered by arrival.
+    # waits for the running one. GitHub keeps one pending run per group and cancels the older pending one, so a run for
+    # another version can be replaced before it starts: that version did not ship, and it needs its own re-run - the
+    # newer run asks the same questions about a different version and cannot publish the replaced one. What makes the
+    # replacement safe is that nothing here is ordered by arrival: every run re-reads the registry and the guard
+    # refuses a backwards move, so a run that does execute can never lower the tag.
     concurrency:
       group: npm-release-publish
       cancel-in-progress: false
@@ -584,11 +585,13 @@ jobs:
           # The two are told apart by the exit status, because reading a failure as "nothing there" is exactly how a
           # guard waves through the case it exists for.
           read_current_tags() {
-            CURRENT_FRAMEWORK="$(npm view "${PACKAGE_NAME}" "dist-tags.${DIST_TAG}" 2>/dev/null)" || {
+            # --fetch-timeout and --fetch-retries bound the read: npm's own default is long enough to outlast the step,
+            # and a read that hangs is a step that hangs.
+            CURRENT_FRAMEWORK="$(npm view "${PACKAGE_NAME}" "dist-tags.${DIST_TAG}" --fetch-timeout=20000 --fetch-retries=1 2>/dev/null)" || {
               echo "could not read the ${DIST_TAG} tag for ${PACKAGE_NAME}; refusing to move anything" >&2
               exit 1
             }
-            CURRENT_CREATE="$(npm view "${CREATE_PACKAGE_NAME}" "dist-tags.${DIST_TAG}" 2>/dev/null)" || {
+            CURRENT_CREATE="$(npm view "${CREATE_PACKAGE_NAME}" "dist-tags.${DIST_TAG}" --fetch-timeout=20000 --fetch-retries=1 2>/dev/null)" || {
               echo "could not read the ${DIST_TAG} tag for ${CREATE_PACKAGE_NAME}; refusing to move anything" >&2
               exit 1
             }

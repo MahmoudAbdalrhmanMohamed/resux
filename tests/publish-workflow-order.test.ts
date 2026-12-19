@@ -206,6 +206,9 @@ describe("the publish job verifies a package after it publishes it", () => {
     // as the first is how the guard would allow a backwards move during a registry blip.
     expect(move.text).toContain("could not read the ${DIST_TAG} tag");
     expect(move.text).toMatch(/exit 1/);
+    // The read itself is bounded: npm's default fetch timeout is long enough to outlast the step.
+    expect(move.text).toContain("--fetch-timeout=");
+    expect(move.text).toContain("--fetch-retries=");
     expect(move.text).not.toContain('"dist-tags.${DIST_TAG}" 2>/dev/null || true');
   });
 

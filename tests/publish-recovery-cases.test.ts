@@ -92,6 +92,32 @@ function startRegistry(overrides: Partial<RegistryState> = {}) {
 
 // The mock registry runs in this process, so the child has to run asynchronously: a synchronous spawn would block the
 // event loop the server needs to answer on, and every case would deadlock rather than pass or fail.
+// A registry that accepts the connection and never answers. This is the shape that hung the verify steps: the attempt
+// budget bounded the sleeps but not the requests, so a stalled registry held the job open until its timeout.
+function startHungRegistry() {
+  const sockets = new Set<import("node:net").Socket>();
+  const server = createServer(() => {
+    // Deliberately never responds.
+  });
+  server.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
+  return new Promise<{ registry: string }>((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address() as AddressInfo;
+      servers.push({
+        close: () =>
+          new Promise((done) => {
+            for (const socket of sockets) socket.destroy();
+            server.close(() => done());
+          }),
+      });
+      resolve({ registry: `http://127.0.0.1:${address.port}` });
+    });
+  });
+}
+
 function run(script: string, args: string[]): Promise<{ status: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [script, ...args], { stdio: ["ignore", "pipe", "pipe"] });
@@ -108,8 +134,9 @@ function run(script: string, args: string[]): Promise<{ status: number | null; s
   });
 }
 
-function runGuard(registry: string, current: string, createCurrent: string) {
+function runGuard(registry: string, current: string, createCurrent: string, requestTimeoutMs = 500) {
   return run(guardPath, [
+    "--request-timeout-ms", String(requestTimeoutMs),
     "--tag", "latest",
     "--version", VERSION,
     "--name", FRAMEWORK,
@@ -120,8 +147,9 @@ function runGuard(registry: string, current: string, createCurrent: string) {
   ]);
 }
 
-function runPick(registry: string, name: string, attempts = 3, delayMs = 50) {
+function runPick(registry: string, name: string, attempts = 3, delayMs = 50, requestTimeoutMs = 500) {
   return run(pickPath, [
+    "--request-timeout-ms", String(requestTimeoutMs),
     "--name", name,
     "--version", VERSION,
     "--tag", "latest",
@@ -215,6 +243,25 @@ describe("the tag a verify step looks at", () => {
     expect(result.status).toBe(0);
     expect(result.stdout.trim()).toBe(`staging-${VERSION}`);
     expect(state.reads[FRAMEWORK]).toBeGreaterThan(2);
+  });
+
+  it("gives up on a registry that accepts and never answers, instead of hanging", async () => {
+    const { registry } = await startHungRegistry();
+    const started = Date.now();
+    const result = await runPick(registry, FRAMEWORK, 2, 100, 400);
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(result.status).toBe(1);
+    expect(result.stdout.trim()).toBe("");
+    expect(result.stderr).toContain("pick-published-tag");
+  });
+
+  it("refuses a tarball check that never answers, rather than waiting on it", async () => {
+    const { registry } = await startHungRegistry();
+    const started = Date.now();
+    const result = await runGuard(registry, "1.15.2", "1.15.2", 400);
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("unreachable");
   });
 
   it("exits 1 rather than naming a tag when no tag points at the version", async () => {

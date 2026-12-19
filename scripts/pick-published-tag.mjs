@@ -55,9 +55,11 @@ function parseArgs(argv) {
   return options;
 }
 
-async function readTags(registry, name, fetchImpl = globalThis.fetch) {
+async function readTags(registry, name, fetchImpl = globalThis.fetch, requestTimeoutMs = 15_000) {
   const url = `${registry.replace(/\/+$/, "")}/-/package/${name}/dist-tags`;
-  const response = await fetchImpl(url, { redirect: "follow" });
+  // Bounded: a registry that accepts the connection and never answers must not hold the step open. The signal covers
+  // the body read too, so a server that stalls mid-body is bounded the same way.
+  const response = await fetchImpl(url, { redirect: "follow", signal: AbortSignal.timeout(requestTimeoutMs) });
   if (response.status !== 200) {
     throw new Error(`${url} answered HTTP ${response.status}`);
   }
@@ -92,10 +94,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   }
   const attempts = Number(args.attempts ?? 12);
   const delayMs = Number(args["delay-ms"] ?? 10_000);
+  const requestTimeoutMs = Number(args["request-timeout-ms"] ?? 15_000);
   let lastReason = "the registry was never read";
-  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+  // One elapsed deadline: the attempts x delay budget has to cover the requests, not just the sleeps.
+  const deadline = Date.now() + attempts * delayMs;
+  for (let attempt = 1; attempt <= attempts && Date.now() < deadline; attempt += 1) {
     try {
-      const tags = await readTags(registry, name);
+      const tags = await readTags(registry, name, globalThis.fetch, requestTimeoutMs);
       const picked = pickPublishedTag({ version, releaseTag, tags });
       if (picked) {
         console.log(picked);
@@ -107,7 +112,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }
     console.error(`[pick-published-tag] attempt ${attempt}/${attempts}: ${lastReason}`);
     if (attempt < attempts) {
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      await new Promise((resolve) => setTimeout(resolve, Math.max(0, Math.min(delayMs, deadline - Date.now()))));
     }
   }
   console.error(`[pick-published-tag] ${name}@${version}: ${lastReason}`);

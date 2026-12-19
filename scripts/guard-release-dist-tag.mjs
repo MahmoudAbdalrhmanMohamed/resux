@@ -128,14 +128,21 @@ export function checkTagMove({ tag, version, entries }) {
   return { ok: refusals.length === 0, lines, refusals };
 }
 
-async function tarballStatus(url, fetchImpl = globalThis.fetch) {
+async function tarballStatus(url, fetchImpl = globalThis.fetch, requestTimeoutMs = 15_000) {
+  // Every request is bounded. A registry that accepts the connection and never answers is the shape that hung the
+  // verify steps; "unreachable" is the fail-closed answer, because a tarball that did not answer is not one the guard
+  // can prove is installable, so the tag does not move.
   try {
-    const response = await fetchImpl(url, { method: "HEAD", redirect: "follow" });
+    const response = await fetchImpl(url, {
+      method: "HEAD",
+      redirect: "follow",
+      signal: AbortSignal.timeout(requestTimeoutMs),
+    });
     if (response.status !== 405) {
       return response.status;
     }
     // A registry that refuses HEAD is not a registry without the tarball: ask again the way an installer would.
-    const fallback = await fetchImpl(url, { redirect: "follow" });
+    const fallback = await fetchImpl(url, { redirect: "follow", signal: AbortSignal.timeout(requestTimeoutMs) });
     return fallback.status;
   } catch {
     return "unreachable";
@@ -178,10 +185,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const parsed = Number(value);
     return Number.isNaN(parsed) ? String(value) : parsed;
   };
-  const frameworkStatus = args["tarball-status"] ?? (await tarballStatus(tarballUrl(registry, name, version)));
+  const requestTimeoutMs = Number(args["request-timeout-ms"] ?? 15_000);
+  const frameworkStatus =
+    args["tarball-status"] ?? (await tarballStatus(tarballUrl(registry, name, version), globalThis.fetch, requestTimeoutMs));
   const entries = [{ name, current, tarballStatus: asStatus(frameworkStatus) }];
   if (createName) {
-    const createStatus = args["create-tarball-status"] ?? (await tarballStatus(tarballUrl(registry, createName, version)));
+    const createStatus =
+      args["create-tarball-status"] ??
+      (await tarballStatus(tarballUrl(registry, createName, version), globalThis.fetch, requestTimeoutMs));
     entries.push({ name: createName, current: createCurrent, tarballStatus: asStatus(createStatus) });
   }
   let result;

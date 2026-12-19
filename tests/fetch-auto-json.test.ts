@@ -29,6 +29,31 @@ const okJson = () =>
   new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
 
 describe("$fetch plain-object bodies (server)", () => {
+  it("merges query values into the URL and leaves the request body and method intact", async () => {
+    const fetchMock = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => okJson());
+    const context = createContext(fetchMock);
+    await context.$fetch("/api/orders?keep=1&tag=old#filter", {
+      method: "POST",
+      body: { id: 1 },
+      query: { tag: ["a & b", "c"], active: false, zero: 0, missing: undefined },
+    });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("https://example.com/api/orders?keep=1&tag=a+%26+b&tag=c&active=false&zero=0#filter");
+    expect(init).not.toHaveProperty("query");
+    expect(init).toMatchObject({ method: "POST", body: '{"id":1}' });
+  });
+
+  it("gives different query values different useFetch resources", async () => {
+    const fetchMock = vi.fn(async (url: string | URL | Request) => Response.json({ page: new URL(String(url)).searchParams.get("page") }));
+    const context = createContext(fetchMock);
+    const first = context.useFetch<{ page: string }>("/api/items", { query: { page: 1 } });
+    const second = context.useFetch<{ page: string }>("/api/items", { query: { page: 2 } });
+    expect(first).not.toBe(second);
+    await Promise.all([first, second]);
+    expect(first.data.value).toEqual({ page: "1" });
+    expect(second.data.value).toEqual({ page: "2" });
+  });
+
   it("stringifies a plain object body and sets the JSON content type", async () => {
     const fetchMock = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => okJson());
     const context = createContext(fetchMock);

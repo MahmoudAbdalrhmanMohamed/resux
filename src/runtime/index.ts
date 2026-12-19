@@ -122,7 +122,11 @@ export interface AsyncDataError {
   message: string;
 }
 
-export type ResuxFetchInit = Omit<RequestInit, "body"> & { body?: BodyInit | null | Record<string, unknown> | unknown[] };
+type FetchQueryValue = string | number | boolean | null | undefined;
+export type ResuxFetchInit = Omit<RequestInit, "body"> & {
+  body?: BodyInit | null | Record<string, unknown> | unknown[];
+  query?: Record<string, FetchQueryValue | readonly FetchQueryValue[]>;
+};
 
 export interface ResuxError extends Error {
   statusCode?: number;
@@ -3256,8 +3260,34 @@ function isPlainJsonBody(body: unknown): boolean {
   return proto === Object.prototype || proto === null;
 }
 
+// Keep relative URLs relative for browser routing and Nitro's in-process API handler.
+function withFetchQuery(url: string, query: ResuxFetchInit["query"]): string {
+  if (!query) return url;
+  const entries = Object.entries(query).filter(([, value]) => value != null);
+  if (!entries.length) return url;
+  const hashAt = url.indexOf("#");
+  const base = hashAt < 0 ? url : url.slice(0, hashAt);
+  const hash = hashAt < 0 ? "" : url.slice(hashAt);
+  const queryAt = base.indexOf("?");
+  const pathname = queryAt < 0 ? base : base.slice(0, queryAt);
+  const params = new URLSearchParams(queryAt < 0 ? "" : base.slice(queryAt + 1));
+  for (const [key, value] of entries) {
+    params.delete(key);
+    for (const item of Array.isArray(value) ? value : [value]) {
+      if (item != null) params.append(key, String(item));
+    }
+  }
+  const search = params.toString();
+  return pathname + (search ? "?" + search : "") + hash;
+}
+
 function prepareFetchInit(init?: ResuxFetchInit): RequestInit | undefined {
-  if (!init || !isPlainJsonBody(init.body)) return init as RequestInit | undefined;
+  if (!init) return undefined;
+  if ("query" in init) {
+    const { query: _query, ...requestInit } = init;
+    init = requestInit;
+  }
+  if (!isPlainJsonBody(init.body)) return init as RequestInit;
   const headers = new Headers(init.headers);
   if (!headers.has("content-type")) headers.set("content-type", "application/json");
   return { ...init, headers, body: JSON.stringify(init.body) };
@@ -3470,6 +3500,7 @@ export function createServerSetupContext(
   // absolute URL, and that URL is the same-origin one whenever its origin is this one.
   const pageOrigin = resolveServerOrigin(route, runtimeConfig);
   const fetchJson = async <T>(url: string, init?: ResuxFetchInit): Promise<T> => {
+    url = withFetchQuery(url, init?.query);
     const requestUrl = apiURL(url);
     const response = await serverApiFetch(
       url,
@@ -3597,8 +3628,8 @@ export function createServerSetupContext(
       return createResuxImageBuilder(route, runtimeConfig, false);
     },
 
-    useFetch<T>(url: string, init?: RequestInit): AsyncDataResource<T> {
-      const key = createFetchAsyncDataKey(url, init);
+    useFetch<T>(url: string, init?: ResuxFetchInit): AsyncDataResource<T> {
+      const key = createFetchAsyncDataKey(withFetchQuery(url, init?.query), init);
       // A URL another component in this render already asked for is one document, so the resource is shared rather
       // than fetched again. The per-component map still records it, because that is what the payload serializes.
       const shared = fetchResources.get(key) as AsyncDataResource<T> | undefined;
@@ -3617,7 +3648,7 @@ export function createServerSetupContext(
       return pending.resource;
     },
 
-    $fetch<T>(url: string, init?: RequestInit): Promise<T> {
+    $fetch<T>(url: string, init?: ResuxFetchInit): Promise<T> {
       return fetchJson<T>(url, init);
     },
 
@@ -3897,7 +3928,7 @@ function resolveServerApiURL(url: string, route: RouteContext, runtimeConfig: Ru
 }
 
 function isInternalApiURL(url: string): boolean {
-  return url === "/api" || url.startsWith("/api/");
+  return url === "/api" || url.startsWith("/api/") || url.startsWith("/api?") || url.startsWith("/api#");
 }
 
 /**
@@ -10578,7 +10609,8 @@ function registerResuxGlobals() {
     defineProp("router", () => (globalThis as any).$router);
 
     defineProp("$fetch", () => {
-      return (url: string, init?: RequestInit) => {
+      return (url: string, init?: ResuxFetchInit) => {
+        url = withFetchQuery(url, init?.query);
         try {
           const app = useResuxApp();
           const apiURL = resolveServerApiURL(url, app.route, app.$config);

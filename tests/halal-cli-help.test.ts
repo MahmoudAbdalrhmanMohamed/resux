@@ -39,4 +39,13 @@ describe("resux halal --help", () => {
     expect(text).toContain("resux halal <command>");
     expect(text).toMatch(/^ {2}halal\s+Check a project against Halal Core/m);
   });
+
+  it("scopes --no-security-headers to the framework's own defaults", async () => {
+    // The flag reads as absolute, but it only stops the framework's defaults: the default template's resux:security
+    // module sets the same five headers, so a project that follows the flag alone still ships them. The help has to say
+    // so, or the flag is trusted for something it does not do.
+    const text = await helpText(["--help"]);
+    expect(text).toContain("Stop serving the framework's default security headers");
+    expect(text).toContain("headers an app module or the");
+  });
 });

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 import { scanContentFiles, type ScanResult, type ScanSkip } from "./scanContent.js";
@@ -87,7 +87,18 @@ export function withoutGeneratedNames(text: string): string {
 // large to read - is left alone and scanned as before, which is the fail-closed side of the same rule.
 const MAX_INPUT_FILES = 400;
 const MAX_INPUT_CHARACTERS = 32 * 1024 * 1024;
-const IDENTIFIER = /[_$A-Za-z][A-Za-z0-9_$]{3,}/g;
+// The floor of four characters is tied to the rule set, not to stems or to the bundler: the shortest term any rule in
+// the set matches is three characters (`sex`, `bet`, `win`, `xxx`, `pay`, `hot`, `cam`, `cvv`, `ssn`, `atm`, `oud`), so
+// four is the smallest floor that keeps every three-letter name inside the scan. A name shorter than the floor is never
+// blanked - the regex cannot match it, so it stays in the text and the rules still see it. Lowering the floor to three
+// would start blanking three-letter names, which is the one direction this rule must not move on its own; if a term of
+// two characters is ever added to the rule set, this number and the guarantee above have to be re-derived.
+const IDENTIFIER_FLOOR = 3;
+const IDENTIFIER = new RegExp(`[_$A-Za-z][A-Za-z0-9_$]{${IDENTIFIER_FLOOR},}`, "g");
+// The same floor, anchored, for the one question the record cannot answer on its own: is this name one the record would
+// have held at all? A name below the floor is never blanked, because a name the rule set could match has to stay in the
+// text whether or not anybody wrote it.
+const IDENTIFIER_NAME = new RegExp(`^[_$A-Za-z][A-Za-z0-9_$]{${IDENTIFIER_FLOOR},}$`);
 
 /** The identifier names a bundle was built from, or null when its inputs cannot be read. */
 function readBundleInputNames(mapFile: string): Set<string> | null {
@@ -126,19 +137,184 @@ function readBundleInputNames(mapFile: string): Set<string> | null {
 }
 
 /**
+ * Directories the identifier walk does not enter, each with the reason it is not the record of what someone wrote. The
+ * list is printed with every build scan, so a reader can see which directories were not read instead of trusting that
+ * leaving them out did not matter. A directory whose only copy of a name is one of these is not a name the project
+ * wrote: the bundle's own map covers the modules a bundle was actually built from, which is where a dependency's code
+ * is accounted for.
+ */
+const IDENTIFIER_WALK_SKIPS = new Map<string, string>([
+  ["node_modules", "installed packages, not project sources"],
+  [".output", "the build output being scanned"],
+  [".git", "version control history"],
+  [".resux", "framework cache"],
+  [".nitro", "build cache"],
+  ["dist", "build output"],
+  ["build", "build output"],
+  ["coverage", "test coverage output"],
+  [".vercel", "deployment output"],
+  [".netlify", "deployment output"],
+]);
+
+// Files that hold code someone wrote. JSON is deliberately absent: a JSON file carries strings, never an identifier, so
+// reading one adds nothing to the record while making a project whose only files are JSON look like a project that was
+// read - which would let the tree leg blank names on the strength of a package.json.
+const APP_SOURCE_EXTENSIONS = new Set([
+  ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".vue",
+]);
+const MAX_APP_SOURCE_FILES = 5000;
+const MAX_APP_SOURCE_CHARACTERS = 64 * 1024 * 1024;
+
+/** One directory the identifier walk did not enter, and why it is not a record of what someone wrote. */
+export interface IdentifierWalkSkip {
+  /** Path relative to the project root, with forward slashes. */
+  path: string;
+  reason: string;
+}
+
+/**
+ * What the identifier walk did, so the scan can say it instead of leaving it to be assumed: how many project sources it
+ * read, which directories it did not enter and why, and what stopped it short when something did.
+ */
+export interface IdentifierWalk {
+  /** Project sources read. */
+  files: number;
+  /** Directories not entered, each with its reason. */
+  skipped: IdentifierWalkSkip[];
+  /** Project sources the walk found and could not read. Each one is a finding, never a clean assumption. */
+  unread: string[];
+  /** The cap that stopped the walk before it read the whole project, or null when it read all of it. */
+  stoppedBy: string | null;
+  /** False when the walk could not run at all, so the map alone decides, exactly as it did before this leg existed. */
+  ran: boolean;
+}
+
+export interface AppSourceIdentifiers {
+  /**
+   * Every identifier any project source contains, or null when the walk could not read the whole project. A partial
+   * record is not used at all: a name missing from it would be blanked, which would excuse a hit rather than flag one.
+   */
+  names: Set<string> | null;
+  walk: IdentifierWalk;
+}
+
+const emptyWalk = (): IdentifierWalk => ({ files: 0, skipped: [], unread: [], stoppedBy: null, ran: false });
+
+/**
+ * Reads the identifiers out of the project itself - pages, components, server, plugins, utils, config files - because
+ * the map beside a bundle is not the record of what a person wrote. Nitro fills `sources` for index.mjs and leaves it
+ * empty for the chunks/raw/*.mjs stubs, and the app's own compiled code lives in those stubs. So the tree is the record
+ * and the map becomes a second opinion. Anything the walk cannot read makes the whole record unusable and is named,
+ * which leaves the map leg deciding on its own rather than a partial tree silently blanking names it never saw.
+ */
+export function readAppSourceIdentifiers(appRoot: string): AppSourceIdentifiers {
+  const names = new Set<string>();
+  const walk = emptyWalk();
+  walk.ran = true;
+  let characters = 0;
+  const walkDirectory = (directory: string): void => {
+    if (walk.stoppedBy !== null) {
+      return;
+    }
+    let entries;
+    try {
+      entries = readdirSync(directory, { withFileTypes: true });
+    } catch {
+      walk.unread.push(path.relative(appRoot, directory).split(path.sep).join("/") || ".");
+      return;
+    }
+    for (const entry of entries) {
+      if (walk.stoppedBy !== null) {
+        return;
+      }
+      const entryPath = path.join(directory, entry.name);
+      const relative = path.relative(appRoot, entryPath).split(path.sep).join("/");
+      if (entry.isDirectory()) {
+        const reason = IDENTIFIER_WALK_SKIPS.get(entry.name);
+        if (reason) {
+          walk.skipped.push({ path: relative, reason });
+          continue;
+        }
+        walkDirectory(entryPath);
+        continue;
+      }
+      if (!entry.isFile() || !APP_SOURCE_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
+        continue;
+      }
+      if (walk.files + 1 > MAX_APP_SOURCE_FILES) {
+        walk.stoppedBy = `${MAX_APP_SOURCE_FILES}-file cap`;
+        return;
+      }
+      let text: string;
+      try {
+        text = readFileSync(entryPath, "utf8");
+      } catch {
+        walk.unread.push(relative);
+        continue;
+      }
+      walk.files += 1;
+      characters += text.length;
+      if (characters > MAX_APP_SOURCE_CHARACTERS) {
+        walk.stoppedBy = `${MAX_APP_SOURCE_CHARACTERS}-character cap`;
+        return;
+      }
+      for (const match of text.matchAll(IDENTIFIER)) {
+        names.add(match[0]);
+      }
+    }
+  };
+  try {
+    walkDirectory(appRoot);
+  } catch {
+    walk.ran = false;
+    return { names: null, walk };
+  }
+  // A record that read nothing is not evidence that nobody wrote anything: a project whose sources all sit in a skipped
+  // directory, or one with no sources at all, leaves the map leg deciding on its own, exactly as it did before this leg
+  // existed. That keeps a build quieter only where there is a real project to read, which is the only place the fix
+  // claims anything.
+  const complete = walk.unread.length === 0 && walk.stoppedBy === null && walk.files > 0;
+  return { names: complete ? names : null, walk };
+}
+
+/** The identifier walk, in the one line the build prints, so what it did not read is named rather than assumed. */
+export function formatIdentifierWalk(walk: IdentifierWalk): string {
+  const sources = `${walk.files} project source${walk.files === 1 ? "" : "s"}`;
+  const parts = [walk.ran ? `read ${sources}` : "did not run"];
+  if (walk.skipped.length > 0) {
+    parts.push(`not walked: ${walk.skipped.map((entry) => `${entry.path} (${entry.reason})`).join(", ")}`);
+  }
+  if (walk.stoppedBy !== null) {
+    parts.push(`stopped at the ${walk.stoppedBy}`);
+  }
+  if (walk.unread.length > 0) {
+    parts.push(`could not read: ${walk.unread.join(", ")}`);
+  }
+  return `[resux-halal-core] Built-output identifier record: ${parts.join("; ")}.`;
+}
+
+/**
  * Blanks the identifiers a bundle's own inputs never name: those are the minifier's, not text anyone wrote. Reads the
  * text with the TypeScript parser, so only names are considered - a string literal is never a name, however much it
  * looks like one, and the word inside it stays in the scan.
  */
-export function withoutMangledIdentifiers(text: string, inputNames: Set<string> | null): string {
-  if (inputNames === null) {
+export function withoutMangledIdentifiers(
+  text: string,
+  appNames: Set<string> | null,
+  inputNames: Set<string> | null,
+): string {
+  // Both legs, and a name either one knows is kept: the tree says what the project wrote, the map says what the bundle
+  // was built from, and a name only one of them records was still written by somebody. Blanking needs both to be silent,
+  // which is what keeps this rule quiet rather than loud.
+  if (appNames === null && inputNames === null) {
     return text;
   }
+  const written = (name: string): boolean => appNames?.has(name) === true || inputNames?.has(name) === true;
   const source = ts.createSourceFile("bundle.js", text, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
   const spans: Array<[number, number]> = [];
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) || ts.isPrivateIdentifier(node)) {
-      if (!inputNames.has(node.text)) {
+      if (!written(node.text) && IDENTIFIER_NAME.test(node.text)) {
         spans.push([node.getStart(source), node.end]);
       }
       return;
@@ -175,6 +351,8 @@ export interface BuiltOutputScan {
   analyzerFindings: DynamicConstructFinding[];
   /** Paths or spans excluded by policy, not examined and found clean. */
   scanSkips: ScanSkip[];
+  /** What the identifier walk read, skipped and could not read, so the build can print it. */
+  identifierWalk: IdentifierWalk;
 }
 
 const DEPENDENCY_CHUNKS_MANIFEST = path.join("manifest", "dependency-chunks.json");
@@ -228,13 +406,30 @@ function readDependencyChunks(outDir: string | undefined): Map<string, string> {
 export function scanBuiltOutputParts(appRoot: string, outDir?: string): BuiltOutputScan {
   // A project that has not been built has no output to scan, which is not a failure: the source scan already ran.
   if (!existsSync(path.join(appRoot, ".output"))) {
-    return { appTexts: [], dependencyTexts: [], analyzerFindings: [], scanSkips: [] };
+    return { appTexts: [], dependencyTexts: [], analyzerFindings: [], scanSkips: [], identifierWalk: emptyWalk() };
   }
   const dependencyChunks = readDependencyChunks(outDir);
   const dependencyTexts: ScanResult[] = [];
   const scanSkips: ScanSkip[] = [];
   // The construct check stays off in this pass: only the analyzer failures are collected.
   const analyzerFindings: DynamicConstructFinding[] = [];
+  const appSources = readAppSourceIdentifiers(appRoot);
+  // A project source the walk could not read leaves names unknown, and an unknown name is one that would be blanked.
+  // Naming the file is what keeps that from being a silent clean verdict; the record is unusable, so the map leg decides.
+  for (const unread of appSources.walk.unread) {
+    analyzerFindings.push({
+      file: unread,
+      construct: "a project source the identifier walk could not read, so the names written in it are not known here",
+      snippet: "",
+    });
+  }
+  if (appSources.walk.stoppedBy !== null) {
+    analyzerFindings.push({
+      file: ".",
+      construct: `the identifier walk stopped at its ${appSources.walk.stoppedBy}, so names written in the files it did not reach are not known here`,
+      snippet: "",
+    });
+  }
   const inputNamesByFile = new Map<string, Set<string> | null>();
   const bundleInputNames = (file: string): Set<string> | null => {
     const mapFile = `${file}.map`;
@@ -268,7 +463,7 @@ export function scanBuiltOutputParts(appRoot: string, outDir?: string): BuiltOut
       if (identifiers !== text) scanSkips.push({ path: relativePath, reason: "generated hash or build ID" });
       const projectText = withoutFrameworkOwnLiterals(identifiers);
       if (projectText !== identifiers) scanSkips.push({ path: relativePath, reason: "framework-owned literals" });
-      const scannedText = withoutMangledIdentifiers(projectText, bundleInputNames(file));
+      const scannedText = withoutMangledIdentifiers(projectText, appSources.names, bundleInputNames(file));
       if (scannedText !== projectText) scanSkips.push({ path: relativePath, reason: "minifier-generated identifiers" });
       return scannedText;
     },
@@ -280,7 +475,7 @@ export function scanBuiltOutputParts(appRoot: string, outDir?: string): BuiltOut
   // out the framework's own literals; the construct analyzer has to leave out its files, or every app ships a review
   // requirement nobody can satisfy.
   const appFindings = withoutFrameworkGeneratedFindings(analyzerFindings);
-  return { appTexts: all, dependencyTexts, analyzerFindings: appFindings, scanSkips };
+  return { appTexts: all, dependencyTexts, analyzerFindings: appFindings, scanSkips, identifierWalk: appSources.walk };
 }
 
 export function scanBuiltOutput(appRoot: string, outDir?: string): ScanResult[] {

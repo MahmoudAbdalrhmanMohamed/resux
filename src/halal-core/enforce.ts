@@ -1,6 +1,6 @@
 import { resuxDocsUrl } from "../docs-links.js";
 import { scanProject } from "./scanner/scanProject.js";
-import { scanBuiltOutputParts, withBuiltOutputReviewPolicy } from "./scanner/scanBuiltOutput.js";
+import { formatIdentifierWalk, scanBuiltOutputParts, withBuiltOutputReviewPolicy } from "./scanner/scanBuiltOutput.js";
 import { scanDomains } from "./scanner/scanDomains.js";
 import { evaluateRules } from "./rules/defaultBlockedRules.js";
 import { scanNamedVariants } from "./rules/scanVariants.js";
@@ -282,7 +282,12 @@ export async function enforceBuiltOutputGuard(appRoot: string, outDir?: string):
     return;
   }
 
-  const { appTexts: outputTexts, dependencyTexts, analyzerFindings, scanSkips } = scanBuiltOutputParts(appRoot, outDir);
+  const { appTexts: outputTexts, dependencyTexts, analyzerFindings, scanSkips, identifierWalk } = scanBuiltOutputParts(appRoot, outDir);
+  // The record behind the identifier blanking, printed with the build: which directories were not read and why, so a
+  // reader sees what the record leaves out instead of trusting that leaving it out did not matter.
+  if (identifierWalk.ran) {
+    console.log(formatIdentifierWalk(identifierWalk));
+  }
   if (scanSkips.length) {
     const counts = new Map<string, number>();
     for (const { reason } of scanSkips) counts.set(reason, (counts.get(reason) ?? 0) + 1);

@@ -51,6 +51,13 @@ describe("a project with no build output", () => {
   it("has nothing to scan in its output, and that is not a failure", async () => {
     const root = await project();
 
-    expect(scanBuiltOutputParts(root)).toEqual({ appTexts: [], dependencyTexts: [], analyzerFindings: [], scanSkips: [] });
+    expect(scanBuiltOutputParts(root)).toEqual({
+      appTexts: [],
+      dependencyTexts: [],
+      analyzerFindings: [],
+      scanSkips: [],
+      // Nothing was built, so the identifier walk did not run and the map leg decides on its own, as it always did.
+      identifierWalk: { files: 0, skipped: [], unread: [], stoppedBy: null, ran: false },
+    });
   }, 30_000);
 });

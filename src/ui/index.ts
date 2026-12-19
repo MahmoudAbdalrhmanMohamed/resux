@@ -466,15 +466,23 @@ export const RxPopover = defineComponent({
   setup(props, { slots, emit, attrs }) {
     const toggle = () => emit("update:open", !props.open);
     return () => {
-      // The trigger is the only way into the content, so it is a native button: a div with a click handler cannot be
-      // reached with the keyboard and has no role for a screen reader to announce, which left the content behind it
-      // unreachable without a mouse. The class is the one the docs already name.
+      // The default trigger is a native button: it is the only way into the content, and a div with a click handler
+      // cannot be reached with the keyboard. A caller's own trigger is rendered as given, inside a div that carries
+      // the click - wrapping it in our button produced <button><button> whenever the slot held one, and browsers split
+      // nested buttons into two focusable controls with a hydration mismatch between them. The slot element is then
+      // the thing the keyboard reaches, which is why the docs ask for an interactive element there.
+      const trigger = slots.trigger
+        ? h("div", {
+            class: props.unstyled ? undefined : "rx-popover-trigger",
+            onClick: toggle
+          }, slots.trigger())
+        : h("button", {
+            type: "button",
+            class: props.unstyled ? undefined : "rx-popover-trigger",
+            onClick: toggle
+          }, "Toggle");
       return h("div", mergeProps(attrs, { class: props.unstyled ? undefined : "rx-popover" }), [
-        h("button", {
-          type: "button",
-          class: props.unstyled ? undefined : "rx-popover-trigger",
-          onClick: toggle
-        }, slots.trigger ? slots.trigger() : ["Toggle"]),
+        trigger,
         props.open
           ? h("div", { class: props.unstyled ? undefined : "rx-popover-content" }, slots.default ? slots.default() : [])
           : null

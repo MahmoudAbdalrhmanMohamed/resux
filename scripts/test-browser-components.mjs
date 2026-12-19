@@ -917,11 +917,23 @@ function checks() {
       name: "ui: the popover opens from the keyboard, and closes the same way",
       run: async (page) => {
         await openIsland(page, "/bc-ui", "BcUi");
-        await step("the popover renders a button as its trigger", () =>
+        await step("the caller's button is the trigger", () =>
           page.waitForSelector("#ui-pop button", { timeout: 5000 }));
+        // A slot trigger holding a button must not be wrapped in another button: a browser splits nested buttons into
+        // two focusable controls, which is the bug this check exists for.
+        const nesting = await page.evaluate(() => {
+          const popover = document.querySelector("#ui-pop");
+          const buttons = [...(popover?.querySelectorAll("button") ?? [])];
+          return {
+            nested: buttons.filter((button) => button.parentElement?.closest("button")).length,
+            count: buttons.length,
+          };
+        });
+        assert(nesting.nested === 0, `${nesting.nested} button(s) are inside another button`);
+        assert(nesting.count === 1, `the popover renders ${nesting.count} buttons, expected the caller's one`);
         await page.focus("#ui-pop button");
         const focused = await page.evaluate(() => document.activeElement?.tagName ?? "nothing");
-        assert(focused === "BUTTON", `focusing the popover trigger landed on ${focused}, so the trigger is not a button`);
+        assert(focused === "BUTTON", `focusing the popover trigger landed on ${focused}`);
         await page.keyboard.press("Enter");
         await step("the popover body appears after Enter", () =>
           page.waitForSelector("#ui-pop-body", { state: "visible", timeout: 5000 }));

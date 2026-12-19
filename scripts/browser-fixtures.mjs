@@ -156,7 +156,7 @@ const completed = ref("none");
 <template>
   <div id="ui-island">
     <RxPopover id="ui-pop" :open="popoverOpen" @update:open="popoverOpen = $event">
-      <template #trigger>Details</template>
+      <template #trigger><RxButton>Details</RxButton></template>
       <p id="ui-pop-body">Popover body</p>
     </RxPopover>
 

@@ -41,6 +41,14 @@ jobs:
       - name: Checkout again, with backoff, when the first clone did not connect
         if: steps.checkout.outcome == 'failure'
         run: |
+          # node runs the retry below, and this step comes before actions/setup-node because a repository that could not
+          # be cloned cannot provide the node version to set up. So node is whatever the runner image happens to ship,
+          # and it is checked here rather than assumed: an image that stops shipping it must fail saying that, not as a
+          # git or curl error that reads like the clone failure this retry exists to clear.
+          if ! command -v node >/dev/null 2>&1; then
+            echo "::error::The checkout retry could not run: this runner image has no node on PATH. Use an image that ships node, or set node up before this step."
+            exit 1
+          fi
           curl -fsSL --proto "=https" --proto-redir "=https" --tlsv1.2 --retry 5 --retry-delay 2 \
             "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/scripts/ci-checkout-retry.mjs" \
             -o "$RUNNER_TEMP/ci-checkout-retry.mjs"
@@ -80,6 +88,14 @@ jobs:
       - name: Checkout again, with backoff, when the first clone did not connect
         if: steps.checkout.outcome == 'failure'
         run: |
+          # node runs the retry below, and this step comes before actions/setup-node because a repository that could not
+          # be cloned cannot provide the node version to set up. So node is whatever the runner image happens to ship,
+          # and it is checked here rather than assumed: an image that stops shipping it must fail saying that, not as a
+          # git or curl error that reads like the clone failure this retry exists to clear.
+          if ! command -v node >/dev/null 2>&1; then
+            echo "::error::The checkout retry could not run: this runner image has no node on PATH. Use an image that ships node, or set node up before this step."
+            exit 1
+          fi
           curl -fsSL --proto "=https" --proto-redir "=https" --tlsv1.2 --retry 5 --retry-delay 2 \
             "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/scripts/ci-checkout-retry.mjs" \
             -o "$RUNNER_TEMP/ci-checkout-retry.mjs"
@@ -199,6 +215,14 @@ jobs:
       - name: Checkout again, with backoff, when the first clone did not connect
         if: steps.checkout.outcome == 'failure'
         run: |
+          # node runs the retry below, and this step comes before actions/setup-node because a repository that could not
+          # be cloned cannot provide the node version to set up. So node is whatever the runner image happens to ship,
+          # and it is checked here rather than assumed: an image that stops shipping it must fail saying that, not as a
+          # git or curl error that reads like the clone failure this retry exists to clear.
+          if ! command -v node >/dev/null 2>&1; then
+            echo "::error::The checkout retry could not run: this runner image has no node on PATH. Use an image that ships node, or set node up before this step."
+            exit 1
+          fi
           curl -fsSL --proto "=https" --proto-redir "=https" --tlsv1.2 --retry 5 --retry-delay 2 \
             "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/scripts/ci-checkout-retry.mjs" \
             -o "$RUNNER_TEMP/ci-checkout-retry.mjs"
@@ -250,6 +274,14 @@ jobs:
       - name: Checkout again, with backoff, when the first clone did not connect
         if: steps.checkout.outcome == 'failure'
         run: |
+          # node runs the retry below, and this step comes before actions/setup-node because a repository that could not
+          # be cloned cannot provide the node version to set up. So node is whatever the runner image happens to ship,
+          # and it is checked here rather than assumed: an image that stops shipping it must fail saying that, not as a
+          # git or curl error that reads like the clone failure this retry exists to clear.
+          if ! command -v node >/dev/null 2>&1; then
+            echo "::error::The checkout retry could not run: this runner image has no node on PATH. Use an image that ships node, or set node up before this step."
+            exit 1
+          fi
           curl -fsSL --proto "=https" --proto-redir "=https" --tlsv1.2 --retry 5 --retry-delay 2 \
             "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/scripts/ci-checkout-retry.mjs" \
             -o "$RUNNER_TEMP/ci-checkout-retry.mjs"
@@ -295,6 +327,14 @@ jobs:
       - name: Checkout again, with backoff, when the first clone did not connect
         if: steps.checkout.outcome == 'failure'
         run: |
+          # node runs the retry below, and this step comes before actions/setup-node because a repository that could not
+          # be cloned cannot provide the node version to set up. So node is whatever the runner image happens to ship,
+          # and it is checked here rather than assumed: an image that stops shipping it must fail saying that, not as a
+          # git or curl error that reads like the clone failure this retry exists to clear.
+          if ! command -v node >/dev/null 2>&1; then
+            echo "::error::The checkout retry could not run: this runner image has no node on PATH. Use an image that ships node, or set node up before this step."
+            exit 1
+          fi
           curl -fsSL --proto "=https" --proto-redir "=https" --tlsv1.2 --retry 5 --retry-delay 2 \
             "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/scripts/ci-checkout-retry.mjs" \
             -o "$RUNNER_TEMP/ci-checkout-retry.mjs"
@@ -353,6 +393,14 @@ jobs:
       - name: Checkout again, with backoff, when the first clone did not connect
         if: steps.checkout.outcome == 'failure'
         run: |
+          # node runs the retry below, and this step comes before actions/setup-node because a repository that could not
+          # be cloned cannot provide the node version to set up. So node is whatever the runner image happens to ship,
+          # and it is checked here rather than assumed: an image that stops shipping it must fail saying that, not as a
+          # git or curl error that reads like the clone failure this retry exists to clear.
+          if ! command -v node >/dev/null 2>&1; then
+            echo "::error::The checkout retry could not run: this runner image has no node on PATH. Use an image that ships node, or set node up before this step."
+            exit 1
+          fi
           curl -fsSL --proto "=https" --proto-redir "=https" --tlsv1.2 --retry 5 --retry-delay 2 \
             "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/scripts/ci-checkout-retry.mjs" \
             -o "$RUNNER_TEMP/ci-checkout-retry.mjs"
@@ -397,6 +445,14 @@ jobs:
       - name: Checkout again, with backoff, when the first clone did not connect
         if: steps.checkout.outcome == 'failure'
         run: |
+          # node runs the retry below, and this step comes before actions/setup-node because a repository that could not
+          # be cloned cannot provide the node version to set up. So node is whatever the runner image happens to ship,
+          # and it is checked here rather than assumed: an image that stops shipping it must fail saying that, not as a
+          # git or curl error that reads like the clone failure this retry exists to clear.
+          if ! command -v node >/dev/null 2>&1; then
+            echo "::error::The checkout retry could not run: this runner image has no node on PATH. Use an image that ships node, or set node up before this step."
+            exit 1
+          fi
           curl -fsSL --proto "=https" --proto-redir "=https" --tlsv1.2 --retry 5 --retry-delay 2 \
             "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/scripts/ci-checkout-retry.mjs" \
             -o "$RUNNER_TEMP/ci-checkout-retry.mjs"
@@ -485,6 +541,14 @@ jobs:
       - name: Checkout again, with backoff, when the first clone did not connect
         if: steps.checkout.outcome == 'failure'
         run: |
+          # node runs the retry below, and this step comes before actions/setup-node because a repository that could not
+          # be cloned cannot provide the node version to set up. So node is whatever the runner image happens to ship,
+          # and it is checked here rather than assumed: an image that stops shipping it must fail saying that, not as a
+          # git or curl error that reads like the clone failure this retry exists to clear.
+          if ! command -v node >/dev/null 2>&1; then
+            echo "::error::The checkout retry could not run: this runner image has no node on PATH. Use an image that ships node, or set node up before this step."
+            exit 1
+          fi
           curl -fsSL --proto "=https" --proto-redir "=https" --tlsv1.2 --retry 5 --retry-delay 2 \
             "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/scripts/ci-checkout-retry.mjs" \
             -o "$RUNNER_TEMP/ci-checkout-retry.mjs"
@@ -562,6 +626,14 @@ jobs:
       - name: Checkout again, with backoff, when the first clone did not connect
         if: steps.checkout-framework.outcome == 'failure'
         run: |
+          # node runs the retry below, and this step comes before actions/setup-node because a repository that could not
+          # be cloned cannot provide the node version to set up. So node is whatever the runner image happens to ship,
+          # and it is checked here rather than assumed: an image that stops shipping it must fail saying that, not as a
+          # git or curl error that reads like the clone failure this retry exists to clear.
+          if ! command -v node >/dev/null 2>&1; then
+            echo "::error::The checkout retry could not run: this runner image has no node on PATH. Use an image that ships node, or set node up before this step."
+            exit 1
+          fi
           curl -fsSL --proto "=https" --proto-redir "=https" --tlsv1.2 --retry 5 --retry-delay 2 \
             "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/scripts/ci-checkout-retry.mjs" \
             -o "$RUNNER_TEMP/ci-checkout-retry.mjs"
@@ -581,6 +653,14 @@ jobs:
       - name: Checkout again, with backoff, when the first clone did not connect
         if: steps.checkout-docs.outcome == 'failure'
         run: |
+          # node runs the retry below, and this step comes before actions/setup-node because a repository that could not
+          # be cloned cannot provide the node version to set up. So node is whatever the runner image happens to ship,
+          # and it is checked here rather than assumed: an image that stops shipping it must fail saying that, not as a
+          # git or curl error that reads like the clone failure this retry exists to clear.
+          if ! command -v node >/dev/null 2>&1; then
+            echo "::error::The checkout retry could not run: this runner image has no node on PATH. Use an image that ships node, or set node up before this step."
+            exit 1
+          fi
           curl -fsSL --proto "=https" --proto-redir "=https" --tlsv1.2 --retry 5 --retry-delay 2 \
             "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/scripts/ci-checkout-retry.mjs" \
             -o "$RUNNER_TEMP/ci-checkout-retry.mjs"
@@ -677,6 +757,14 @@ jobs:
       - name: Checkout again, with backoff, when the first clone did not connect
         if: steps.checkout.outcome == 'failure'
         run: |
+          # node runs the retry below, and this step comes before actions/setup-node because a repository that could not
+          # be cloned cannot provide the node version to set up. So node is whatever the runner image happens to ship,
+          # and it is checked here rather than assumed: an image that stops shipping it must fail saying that, not as a
+          # git or curl error that reads like the clone failure this retry exists to clear.
+          if ! command -v node >/dev/null 2>&1; then
+            echo "::error::The checkout retry could not run: this runner image has no node on PATH. Use an image that ships node, or set node up before this step."
+            exit 1
+          fi
           curl -fsSL --proto "=https" --proto-redir "=https" --tlsv1.2 --retry 5 --retry-delay 2 \
             "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/scripts/ci-checkout-retry.mjs" \
             -o "$RUNNER_TEMP/ci-checkout-retry.mjs"

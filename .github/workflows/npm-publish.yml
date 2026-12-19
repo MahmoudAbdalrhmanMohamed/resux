@@ -462,33 +462,36 @@ jobs:
           echo "${CREATE_PACKAGE_NAME} must be published once by an npm maintainer before Trusted Publishing can be configured."
           exit 1
 
+      # Published under a staging tag, never straight to latest. The registry can serve a version's metadata before it
+      # serves its tarball: on 1.15.1 create-resuxjs@1.15.1 was the latest tag for about four minutes while its tarball
+      # answered 404, so `npm i create-resuxjs` failed for everyone who tried in that window. A staging tag makes the
+      # publish reversible and keeps latest pointing at a version that was installable a moment ago, until the tarball
+      # below is proven to serve.
       - name: Publish framework package with provenance
         if: steps.framework_published.outputs.exists == 'false'
         shell: bash
         env:
           PACKAGE_NAME: ${{ needs.validate.outputs.package_name }}
           PACKAGE_VERSION: ${{ needs.validate.outputs.package_version }}
-          DIST_TAG: ${{ needs.validate.outputs.dist_tag }}
-        run: npm publish "./release-artifacts/${PACKAGE_NAME}-${PACKAGE_VERSION}.tgz" --access public --tag "${DIST_TAG}" --provenance
+        run: npm publish "./release-artifacts/${PACKAGE_NAME}-${PACKAGE_VERSION}.tgz" --access public --tag "staging-${PACKAGE_VERSION}" --provenance
 
       # The publish step's exit code is not evidence that anyone can install the package: 1.10.2 reported success
       # while its tarball answered 404 for about nine minutes, and a re-run would have skipped itself because the
       # metadata document already carried the version. This checks the two things an installer needs, the tarball and
       # the dist-tag, and retries while the registry catches up.
-      - name: Verify the framework package is installable
+      - name: Verify the framework tarball serves under the staging tag
         shell: bash
         env:
           PACKAGE_NAME: ${{ needs.validate.outputs.package_name }}
           PACKAGE_VERSION: ${{ needs.validate.outputs.package_version }}
-          DIST_TAG: ${{ needs.validate.outputs.dist_tag }}
         run: |
           set -euo pipefail
           node scripts/verify-published-package.mjs \
             --name "$PACKAGE_NAME" \
             --version "$PACKAGE_VERSION" \
-            --dist-tag "$DIST_TAG" \
-            --attempts 40 \
-            --delay-ms 30000
+            --dist-tag "staging-${PACKAGE_VERSION}" \
+            --attempts 20 \
+            --delay-ms 15000
 
       - name: Publish create package with provenance
         if: steps.create_published.outputs.exists == 'false' && steps.create_package.outputs.exists == 'true'
@@ -496,29 +499,56 @@ jobs:
         env:
           CREATE_PACKAGE_NAME: ${{ needs.validate.outputs.create_package_name }}
           CREATE_PACKAGE_VERSION: ${{ needs.validate.outputs.create_package_version }}
-          DIST_TAG: ${{ needs.validate.outputs.dist_tag }}
-        run: npm publish "./release-artifacts/${CREATE_PACKAGE_NAME}-${CREATE_PACKAGE_VERSION}.tgz" --access public --tag "${DIST_TAG}" --provenance
+        run: npm publish "./release-artifacts/${CREATE_PACKAGE_NAME}-${CREATE_PACKAGE_VERSION}.tgz" --access public --tag "staging-${CREATE_PACKAGE_VERSION}" --provenance
 
       # After the create package is published, not before. `create_package.outputs.exists` answers whether the package
       # NAME is on npm at all, which is true on every release after the first, so verifying on that answer checked
       # create-resuxjs@<next version> before it existed: exit 1, a tarball 404, nineteen retries, and a red job minutes
       # after the framework package had already published. The re-run case is the one this has to cover: on a re-run the
       # version is already there, `create_package` never runs, and the create package still has to be installable.
-      - name: Verify the create package is installable
+      - name: Verify the create tarball serves under the staging tag
         if: steps.create_published.outputs.exists == 'true' || steps.create_package.outputs.exists == 'true'
         shell: bash
         env:
           PACKAGE_NAME: ${{ needs.validate.outputs.create_package_name }}
           PACKAGE_VERSION: ${{ needs.validate.outputs.create_package_version }}
-          DIST_TAG: ${{ needs.validate.outputs.dist_tag }}
         run: |
           set -euo pipefail
           node scripts/verify-published-package.mjs \
             --name "$PACKAGE_NAME" \
             --version "$PACKAGE_VERSION" \
-            --dist-tag "$DIST_TAG" \
-            --attempts 40 \
-            --delay-ms 30000
+            --dist-tag "staging-${PACKAGE_VERSION}" \
+            --attempts 20 \
+            --delay-ms 15000
+
+      # Only now does the real tag move, and only for a version whose tarball has been fetched and read back above.
+      # Both packages move here together: a reader who installs resuxjs@latest and create-resuxjs@latest in the same
+      # minute gets a pair that were both serving when the tag moved, rather than one of each side of a replication gap.
+      - name: Point the release dist-tag at this version
+        shell: bash
+        env:
+          PACKAGE_NAME: ${{ needs.validate.outputs.package_name }}
+          PACKAGE_VERSION: ${{ needs.validate.outputs.package_version }}
+          CREATE_PACKAGE_NAME: ${{ needs.validate.outputs.create_package_name }}
+          CREATE_PACKAGE_VERSION: ${{ needs.validate.outputs.create_package_version }}
+          DIST_TAG: ${{ needs.validate.outputs.dist_tag }}
+        run: |
+          set -euo pipefail
+          npm dist-tag add "${PACKAGE_NAME}@${PACKAGE_VERSION}" "${DIST_TAG}"
+          npm dist-tag add "${CREATE_PACKAGE_NAME}@${CREATE_PACKAGE_VERSION}" "${DIST_TAG}"
+
+      - name: Verify both packages are installable from the release tag
+        shell: bash
+        env:
+          PACKAGE_NAME: ${{ needs.validate.outputs.package_name }}
+          PACKAGE_VERSION: ${{ needs.validate.outputs.package_version }}
+          CREATE_PACKAGE_NAME: ${{ needs.validate.outputs.create_package_name }}
+          CREATE_PACKAGE_VERSION: ${{ needs.validate.outputs.create_package_version }}
+          DIST_TAG: ${{ needs.validate.outputs.dist_tag }}
+        run: |
+          set -euo pipefail
+          node scripts/verify-published-package.mjs --name "$PACKAGE_NAME" --version "$PACKAGE_VERSION" --dist-tag "$DIST_TAG" --attempts 40 --delay-ms 30000
+          node scripts/verify-published-package.mjs --name "$CREATE_PACKAGE_NAME" --version "$CREATE_PACKAGE_VERSION" --dist-tag "$DIST_TAG" --attempts 40 --delay-ms 30000
 
   # The `next` dist-tag never moves on its own: the publish job picks its tag from the version string (`next` only for a
   # prerelease), so a stable release leaves `next` where it was. npm manages dist-tags over the same OIDC trusted

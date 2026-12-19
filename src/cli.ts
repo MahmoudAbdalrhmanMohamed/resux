@@ -3632,16 +3632,21 @@ const NITRO_PUBLIC_RANGE_PLUGIN_FILE = ".resux-nitro/plugins/resux-public-range.
 
 function createNitroPublicRangePlugin(): string {
   return `import { defineNitroPlugin } from "nitropack/runtime/plugin";
-import { servePublicAssetRange } from "resuxjs/node";
+import { defineEventHandler } from "h3";
+import { publicAssetRangeResponse } from "resuxjs/node";
 
 // Nitro serves public files whole and ignores Range, so a media element cannot seek in anything a Resux app serves
-// from public/. This hook answers the requests that ask for a range, before the static middleware, and returns for
-// everything else: no Range header, a range this server cannot honour precisely, or a path that is not a public file
-// all fall through to nitro exactly as before, with its mime handling, caching, route rules and .gz variants.
+// from public/. This layer answers the requests that ask for a range and returns for everything else: no Range
+// header, a range this server cannot honour precisely, or a path that is not a public file all fall through to nitro
+// exactly as before, with its mime handling, caching, route rules and .gz variants.
+//
+// It is a layer in front of nitro's public asset middleware, not a request hook. A hook cannot stop the chain - nitro
+// runs its handlers after the hook regardless - so a hook that answered the request left nitro to set headers on a
+// response that was already sent, and every ranged request logged ERR_HTTP_HEADERS_SENT. Returning a value from a
+// layer does stop the chain, and h3 does not write a body for an event it has already answered.
 export default defineNitroPlugin((nitroApp) => {
-  nitroApp.hooks.hook("request", (event) => {
-    servePublicAssetRange(event);
-  });
+  const handler = defineEventHandler((event) => publicAssetRangeResponse(event));
+  nitroApp.h3App.stack.unshift({ route: "/", handler });
 });
 `;
 }

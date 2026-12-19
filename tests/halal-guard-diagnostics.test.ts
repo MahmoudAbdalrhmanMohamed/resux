@@ -106,9 +106,14 @@ describe("project name used for review approvals", () => {
       "pages/index.vue": "<template><p>hi</p></template>",
       ".output/server/index.mjs": "export default {}",
     });
-    const requestPath = createReviewRequest(root, {}, path.join(root, ".output"));    const request = JSON.parse(await readFile(requestPath, "utf8")) as { projectName?: string };
+    const requestPath = createReviewRequest(root, {}, path.join(root, ".output"));
+    const request = JSON.parse(await readFile(requestPath, "utf8")) as { projectName?: string; projectSummary?: unknown };
     expect(request.projectName).toBe("acme-app");
     expect(resolveProjectName(root, {})).toBe(request.projectName);
+    expect(request.projectSummary).toMatchObject({
+      evidenceCoverage: { authoritative: false, kind: "sample", fileExcerptLimit: 100, translationLimit: 50 },
+    });
+    expect(request.projectSummary).not.toHaveProperty("status");
   });
 
   it("accepts an approval signed under the resolved name when no projectName is configured", async () => {

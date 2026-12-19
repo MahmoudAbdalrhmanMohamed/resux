@@ -1,20 +1,17 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { existsSync } from "node:fs";
+import { describe, expect, it } from "vitest";
 import {
-  classifyProject,
   resolveAiTimeoutMs,
   validateAiEndpoint,
-} from "../src/halal-core/ai/classifyProject.js";
+} from "../src/halal-core/ai/aiRequestConfig.js";
 import { redactSensitiveData } from "../src/halal-core/ai/redactSensitiveData.js";
 import { validateAiResponse } from "../src/halal-core/ai/validateAiResponse.js";
 
-const originalFetch = globalThis.fetch;
-
-afterEach(() => {
-  globalThis.fetch = originalFetch;
-  vi.restoreAllMocks();
-});
-
 describe("halal AI regressions", () => {
+  it("ships no classifier that can generate a verdict from a project sample", () => {
+    expect(existsSync(new URL("../src/halal-core/ai/classifyProject.ts", import.meta.url))).toBe(false);
+    expect(existsSync(new URL("../src/halal-core/ai/halalClassifierPrompt.ts", import.meta.url))).toBe(false);
+  });
   it("fails closed for malformed or invalid classifier output", () => {
     expect(validateAiResponse("not json").status).toBe("review_required");
     expect(validateAiResponse(JSON.stringify({ status: "maybe", riskLevel: "unknown" })).status)
@@ -33,19 +30,12 @@ describe("halal AI regressions", () => {
     });
   });
 
-  it("rejects insecure remote endpoints before sending credentials", async () => {
-    const fetchMock = vi.fn();
-    globalThis.fetch = fetchMock as typeof fetch;
-
+  it("rejects insecure remote endpoint configuration", () => {
     expect(() => validateAiEndpoint("http://example.com/classify")).toThrow(/HTTPS/);
     expect(() => validateAiEndpoint("https://user:pass@example.com/classify")).toThrow(/credentials/);
     expect(validateAiEndpoint("http://localhost:8080/classify").hostname).toBe("localhost");
     expect(validateAiEndpoint("http://[::1]:8080/classify").hostname).toBe("[::1]");
 
-    const result = await classifyProject(createScannedData(), "private-key", "http://example.com/classify");
-    expect(result.status).toBe("review_required");
-    expect(result.categories).toContain("ai_configuration_error");
-    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("bounds configured request timeouts", () => {
@@ -96,17 +86,3 @@ describe("halal AI regressions", () => {
     expect(redacted).toContain("[PRIVATE_KEY_REDACTED]");
   });
 });
-
-function createScannedData() {
-  return {
-    routes: [],
-    pages: [],
-    components: [],
-    metadata: {},
-    envNames: [],
-    dependencies: {},
-    i18nWords: [],
-    contentTexts: [],
-    endpoints: [],
-  };
-}

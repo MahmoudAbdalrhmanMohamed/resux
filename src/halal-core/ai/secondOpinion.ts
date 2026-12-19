@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { redactSensitiveData } from "./redactSensitiveData.js";
-import { resolveAiTimeoutMs, validateAiEndpoint } from "./classifyProject.js";
+import { resolveAiTimeoutMs, validateAiEndpoint } from "./aiRequestConfig.js";
 import type { HalalCheckResult } from "../status.js";
 import type { ResuxHalalPolicy } from "../config.js";
 

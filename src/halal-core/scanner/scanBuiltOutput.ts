@@ -85,6 +85,13 @@ export function withoutGeneratedNames(text: string): string {
 // identifiers that occur in no input are blanked, in place and at the same length so every reported offset stays where
 // it was. Anything the inputs cannot settle - no map, an unreadable map, a source that does not resolve, a list too
 // large to read - is left alone and scanned as before, which is the fail-closed side of the same rule.
+//
+// "No map" and "a map that cannot be used" are not the same answer, and the difference is load-bearing. With no map the
+// project's own sources decide, which is the documented narrowing: the tree never reads node_modules, so a name only a
+// dependency wrote is blanked. That is a decision somebody made and wrote down. A map that exists and is over a cap is
+// not a decision - and falling back to the tree leg for it made the scan see LESS than a map inside the cap would have:
+// the larger the map, the more dependency-written names were blanked, and a term inside one of them never reached the
+// rules. A discarded record therefore leaves the bundle's identifiers alone and the text is scanned as it stands.
 const MAX_INPUT_FILES = 400;
 const MAX_INPUT_CHARACTERS = 32 * 1024 * 1024;
 // The floor of four characters is tied to the rule set, not to stems or to the bundler: the shortest term any rule in
@@ -100,40 +107,67 @@ const IDENTIFIER = new RegExp(`[_$A-Za-z][A-Za-z0-9_$]{${IDENTIFIER_FLOOR},}`, "
 // text whether or not anybody wrote it.
 const IDENTIFIER_NAME = new RegExp(`^[_$A-Za-z][A-Za-z0-9_$]{${IDENTIFIER_FLOOR},}$`);
 
-/** The identifier names a bundle was built from, or null when its inputs cannot be read. */
-function readBundleInputNames(mapFile: string): Set<string> | null {
+/**
+ * What the source map beside a bundle says about the names its inputs carry.
+ *
+ * `absent` is the documented case - there is no map, so the project's own sources decide. `unusable` is a record that
+ * exists and cannot be read to the end: a cap, a map that is not JSON, an input it names that cannot be read. Those two
+ * used to be one value, which is what let a discarded map narrow the scan.
+ */
+type BundleInputRecord =
+  | { kind: "names"; names: Set<string> }
+  | { kind: "absent" }
+  | { kind: "unusable"; reason: string };
+
+function readBundleInputNames(mapFile: string): BundleInputRecord {
+  let raw: string;
+  try {
+    raw = readFileSync(mapFile, "utf8");
+  } catch (error) {
+    // A map that is not there is the documented case. A map that is there and cannot be read is a record somebody
+    // wrote and this pass could not use, which is not the same answer.
+    return (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT"
+      ? { kind: "absent" }
+      : { kind: "unusable", reason: "the map could not be read" };
+  }
   let parsed: { sources?: unknown };
   try {
-    parsed = JSON.parse(readFileSync(mapFile, "utf8")) as { sources?: unknown };
+    parsed = JSON.parse(raw) as { sources?: unknown };
   } catch {
-    return null;
+    return { kind: "unusable", reason: "the map is not valid JSON" };
   }
   const sources = Array.isArray(parsed.sources) ? parsed.sources : null;
-  if (!sources || sources.length === 0 || sources.length > MAX_INPUT_FILES) {
-    return null;
+  // A map with no sources says nothing about what the bundle was built from. Nitro writes exactly this stub beside the
+  // chunks/raw/*.mjs stubs, which is where the app's own compiled code lives, so this is the ordinary shape rather than
+  // a broken record: it is the "no map" answer, and the project's own sources decide, as they always have here.
+  if (!sources || sources.length === 0) {
+    return { kind: "absent" };
+  }
+  if (sources.length > MAX_INPUT_FILES) {
+    return { kind: "unusable", reason: `the map names ${sources.length} inputs, over the ${MAX_INPUT_FILES}-input cap` };
   }
   const names = new Set<string>();
   let characters = 0;
   for (const source of sources) {
     if (typeof source !== "string" || source.length === 0) {
-      return null;
+      return { kind: "unusable", reason: "the map names an input that is not a path" };
     }
     const file = path.isAbsolute(source) ? source : path.resolve(path.dirname(mapFile), source);
     let text: string;
     try {
       text = readFileSync(file, "utf8");
     } catch {
-      return null;
+      return { kind: "unusable", reason: "an input the map names could not be read" };
     }
     characters += text.length;
     if (characters > MAX_INPUT_CHARACTERS) {
-      return null;
+      return { kind: "unusable", reason: `the map's inputs carry more than ${MAX_INPUT_CHARACTERS} characters` };
     }
     for (const match of text.matchAll(IDENTIFIER)) {
       names.add(match[0]);
     }
   }
-  return names;
+  return { kind: "names", names };
 }
 
 /**
@@ -450,14 +484,24 @@ export function scanBuiltOutputParts(
   // A walk stopped at its cap is incomplete in exactly the way an unread file is, and the same answer applies: the record
   // is discarded and the map decides alone. It is not a finding, because nothing was excused - a discarded record blanks
   // nothing the map would not have blanked anyway - and because a file count on its own must never gate a build. The
-  // report still names the cap, so a reader can see the record was short rather than assume it was whole.
-  const inputNamesByFile = new Map<string, Set<string> | null>();
-  const bundleInputNames = (file: string): Set<string> | null => {
+  // signed report names the cap in its exclusions, so a reader can see the record was short rather than assume it was
+  // whole; the console line printed with the build says the same thing.
+  if (appSources.walk.stoppedBy !== null) {
+    scanSkips.push({ path: ".", reason: `identifier record not used: stopped at the ${appSources.walk.stoppedBy}` });
+  }
+  if (!appSources.walk.ran) {
+    scanSkips.push({ path: ".", reason: "identifier record not used: the project walk could not run" });
+  }
+  const inputNamesByFile = new Map<string, BundleInputRecord>();
+  const bundleInputNames = (file: string): BundleInputRecord => {
     const mapFile = `${file}.map`;
-    if (!inputNamesByFile.has(mapFile)) {
-      inputNamesByFile.set(mapFile, readBundleInputNames(mapFile));
+    const known = inputNamesByFile.get(mapFile);
+    if (known) {
+      return known;
     }
-    return inputNamesByFile.get(mapFile) ?? null;
+    const record = readBundleInputNames(mapFile);
+    inputNamesByFile.set(mapFile, record);
+    return record;
   };
   const all = scanContentFiles(
     path.join(appRoot, ".output"),
@@ -484,7 +528,15 @@ export function scanBuiltOutputParts(
       if (identifiers !== text) scanSkips.push({ path: relativePath, reason: "generated hash or build ID" });
       const projectText = withoutFrameworkOwnLiterals(identifiers);
       if (projectText !== identifiers) scanSkips.push({ path: relativePath, reason: "framework-owned literals" });
-      const scannedText = withoutMangledIdentifiers(projectText, appSources.names, bundleInputNames(file));
+      const inputs = bundleInputNames(file);
+      if (inputs.kind === "unusable") {
+        // The map leg is what keeps a name a dependency wrote inside the scan, so a map this pass could not use leaves
+        // the bundle's identifiers alone instead of handing the decision to the tree leg alone. Blanking nothing is the
+        // strict side: the text is scanned as it stands, and the exclusion that did not happen is named.
+        scanSkips.push({ path: relativePath, reason: `source map not used: ${inputs.reason}` });
+        return projectText;
+      }
+      const scannedText = withoutMangledIdentifiers(projectText, appSources.names, inputs.kind === "names" ? inputs.names : null);
       if (scannedText !== projectText) scanSkips.push({ path: relativePath, reason: "minifier-generated identifiers" });
       return scannedText;
     },

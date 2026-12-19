@@ -8,6 +8,8 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ### Fixed
 
+- deploy: a Vercel build no longer ships a function its own routing makes unreachable. `config.json` routed `/(?:.*)` to `[...]` before `/__fallback`, so every build carried two identical 73 MB functions and the second could never be reached. The unreachable function and its route are pruned; a project where each function has its own reachable route keeps both.
+
 - halal: a source map the built-output pass cannot use no longer weakens the scan. The reader answered "no names" both for "there is no map" and for "this map is over the 400-input or 32 MiB cap", and the identifier blanking treats that answer as "let the project's own sources decide" - a leg that never reads `node_modules`, so every name only a dependency wrote was blanked. The larger the map, the less the scan saw, and a term inside one of those names never reached the rules; nothing in the report or the console said the map had been dropped. A map that exists and cannot be used now leaves the bundle's identifiers alone and the bundle is scanned as it stands, the report names the map and what stopped it under `scanSkips`, and both caps are covered by tests that assert a dependency-written name matching a rule is still seen. A map that is absent, or one whose `sources` is empty - the stub Nitro writes beside `chunks/raw/*.mjs`, where the app's own compiled code lives - is unchanged: the project's own sources decide, as documented. An identifier walk that stopped at its file or character cap, or could not run at all, is named in `scanSkips` too, where before it was only a console line.
 
 ## [1.15.1] - 2026-12-19

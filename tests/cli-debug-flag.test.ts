@@ -42,12 +42,6 @@ function runCheck(root: string, args: string[]): string {
 describe("resux check --debug", () => {
   it("prints the run's resolved command, root, output directory, port and host", async () => {
     const root = await createApp();
-    // The line prints the directory the process actually runs in, and the OS canonicalizes it: on macOS the system temp
-    // directory is reached through /var, a link to /private/var. Compare against the resolved form, not the spelling
-    // this test handed to spawn. The platform's own resolver, because on Windows the JavaScript one answers with the
-    // 8.3 short name while the CLI prints the long one.
-    const resolvedRoot = realpathSync.native ? realpathSync.native(root) : realpathSync(root);
-
     const withoutFlag = runCheck(root, []);
     expect(withoutFlag, "no debug line without the flag").not.toContain("[resux:debug]");
 
@@ -55,8 +49,19 @@ describe("resux check --debug", () => {
     const debugLine = withFlag.split("\n").find((line) => line.includes("[resux:debug]"));
     expect(debugLine, "the debug line the flag adds").toBeTruthy();
     expect(debugLine).toContain("command=check");
-    expect(debugLine).toContain(`root=${resolvedRoot}`);
-    expect(debugLine).toContain(`outDir=${path.join(resolvedRoot, ".resux")}`);
+    // Compare the directories, not the spellings: the child prints the working directory it was given, and a platform
+    // may hand it a different spelling of the same directory than this test handed to spawn (macOS resolves /var into
+    // /private/var, Windows can answer with the 8.3 short name). Resolving both sides asserts the same directory, which
+    // is what the line is about.
+    const printedRoot = /root=(.+?) outDir=/.exec(debugLine ?? "")?.[1] ?? "";
+    expect(realpathSync.native(printedRoot), "the root the run resolved").toBe(realpathSync.native(root));
+    const printedOutDir = /outDir=(.+?) port=/.exec(debugLine ?? "")?.[1] ?? "";
+    // The output directory does not exist yet, so the parent is the part that can be resolved; the name under it is the
+    // rest of the assertion.
+    expect(realpathSync.native(path.dirname(printedOutDir)), "the output directory's parent").toBe(
+      realpathSync.native(root),
+    );
+    expect(path.basename(printedOutDir), "the output directory's name").toBe(".resux");
     expect(debugLine).toContain("port=3000");
     expect(debugLine).toContain("host=localhost");
   }, 120_000);

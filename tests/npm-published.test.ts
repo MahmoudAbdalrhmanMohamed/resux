@@ -63,13 +63,22 @@ describe("the registry document answers the question", () => {
     expect(classify({ status: 200, body: JSON.stringify({ version: "1.15.3" }), version: "1.15.3" }).state).toBe("published");
   });
 
-  it("reads the registry's own not-found document as absent", () => {
-    expect(classify({ status: 404, body: JSON.stringify({ error: "Not found" }), version: "1.15.3" }).state).toBe("absent");
+  it("reads the registry's version-not-found string as absent when it names the version asked for", () => {
+    // Observed: GET https://registry.npmjs.org/resuxjs/999.999.999 answers 404 with the JSON string
+    // "version not found: 999.999.999".
+    expect(classify({ status: 404, body: JSON.stringify("version not found: 1.15.3"), version: "1.15.3" }).state).toBe("absent");
   });
 
-  it("refuses to read a 404 that is not the registry's own document as absent", () => {
+  it("reads the registry's missing-package object as absent", () => {
+    // Observed: GET https://registry.npmjs.org/<a package that is not there> answers 404 {"error":"Not found"}.
+    expect(classify({ status: 404, body: JSON.stringify({ error: "Not found" }) }).state).toBe("absent");
+  });
+
+  it("refuses a 404 that names a different version, and any 404 that is not the registry's own document", () => {
+    expect(classify({ status: 404, body: JSON.stringify("version not found: 1.15.2"), version: "1.15.3" }).state).toBe("unknown");
     expect(classify({ status: 404, body: "<html>Not Found</html>", version: "1.15.3" }).state).toBe("unknown");
     expect(classify({ status: 404, body: JSON.stringify({ error: "blocked" }), version: "1.15.3" }).state).toBe("unknown");
+    expect(classify({ status: 404, body: JSON.stringify("version not found: 1.15.3") }).state).toBe("unknown");
   });
 
   it("treats an auth error as unknown, never as absent", () => {
@@ -92,11 +101,25 @@ describe("the command the publish job runs", () => {
     expect(result.stdout).toContain("published");
   });
 
-  it("exits 1 only for the registry's own not-found document", async () => {
-    const registry = await startRegistry(404, JSON.stringify({ error: "Not found" }));
+  it("exits 1 for a version the package does not have, in the shape the registry actually answers", async () => {
+    const registry = await startRegistry(404, JSON.stringify("version not found: 1.15.3"));
     const result = await runProbe(registry, ["--name", "resuxjs", "--version", "1.15.3"]);
     expect(result.status).toBe(1);
     expect(result.stdout).toContain("absent");
+  });
+
+  it("exits 1 for a package that is not there, in the shape the registry actually answers", async () => {
+    const registry = await startRegistry(404, JSON.stringify({ error: "Not found" }));
+    const result = await runProbe(registry, ["--name", "create-resuxjs"]);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("absent");
+  });
+
+  it("exits 2 when the 404 names a different version than the one asked for", async () => {
+    const registry = await startRegistry(404, JSON.stringify("version not found: 1.15.2"));
+    const result = await runProbe(registry, ["--name", "resuxjs", "--version", "1.15.3"]);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("Not treated as absent");
   });
 
   it("exits 2, not 1, when the registry refuses the question with 401", async () => {

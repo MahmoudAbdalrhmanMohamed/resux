@@ -41,16 +41,30 @@ export function classify({ status, body, version }) {
     return { state: "published", reason: `the registry answered 200 for ${version}` };
   }
   if (status === 404) {
-    // The registry's own absence answer is a JSON body with an error field. A 404 from a proxy, a misrouted host or a
-    // gateway is not the registry saying the version is absent, and treating it as absence is how a publish lands on
-    // top of a version that exists.
+    // The registry has two absence documents, and they are shaped differently:
+    //   - an existing package asked for a version it does not have answers a JSON *string*:
+    //     "version not found: 999.999.999"
+    //   - a package that is not there at all answers a JSON object: {"error":"Not found"}
+    // A 404 from a proxy, a misrouted host or a gateway is neither, and treating one as absence is how a publish lands
+    // on top of a version that exists. The string form only counts when it names the version that was asked for.
+    let parsed;
     try {
-      const parsed = JSON.parse(body);
-      if (typeof parsed?.error === "string" && /not found/i.test(parsed.error)) {
-        return { state: "absent", reason: `the registry answered 404 "${parsed.error}"` };
-      }
+      parsed = JSON.parse(body);
     } catch {
-      // Falls through to unknown.
+      return { state: "unknown", reason: "a 404 whose body is not JSON, so not the registry's own absence document" };
+    }
+    if (typeof parsed === "string") {
+      const named = /^version not found:\s*(\S+)\s*$/i.exec(parsed.trim());
+      if (!version) {
+        return { state: "unknown", reason: `the registry named a missing version (${parsed}) when no version was asked for` };
+      }
+      if (named && named[1] === version) {
+        return { state: "absent", reason: `the registry answered 404 "${parsed}" for ${version}` };
+      }
+      return { state: "unknown", reason: `the registry answered 404 "${parsed}", which does not name ${version}` };
+    }
+    if (typeof parsed?.error === "string" && /not found/i.test(parsed.error)) {
+      return { state: "absent", reason: `the registry answered 404 "${parsed.error}"` };
     }
     return { state: "unknown", reason: "a 404 that is not the registry's own not-found document" };
   }

@@ -345,16 +345,17 @@ jobs:
     name: Publish validated npm artifacts
     needs: validate
     runs-on: ubuntu-latest
-    # Two installability checks share this budget, and each one waits up to forty attempts thirty seconds apart, so the
-    # worst case is about forty minutes of waiting plus the publish itself. The old twenty-attempt budget was ten
+    # Two staging waits and two installability checks share this budget, and each one waits up to forty attempts thirty
+    # seconds apart, so the worst case is about eighty minutes of waiting plus the publish itself. In practice the
+    # staging wait absorbs the registry lag and the installability check after it passes on its first attempt. The old twenty-attempt budget was ten
     # minutes, and on 1.12.0 it failed a publish that had already succeeded: the framework tarball answered 404 for
     # every one of the twenty attempts while the registry document carried the version at 14:30:41Z and the dist-tag
     # went ok at attempt 16, and the tarball only started serving at about 14:38, roughly fifteen minutes after the
     # publish step reported success. The 1.10.2 tarball had answered 404 for about nine minutes. Twenty minutes per
-    # check is more than twice the worst lag seen so far. Fifty rather than forty-five: forty-five was exactly the
+    # check is more than twice the worst lag seen so far. Ninety rather than eighty-five: eighty-five was exactly the
     # worst-case waiting plus five minutes for checkout and install, so a slow install would have killed the job on its
     # own timeout and lost the script's message, which is the complaint the old budget already made.
-    timeout-minutes: 50
+    timeout-minutes: 90
     # contents: read is what the checkout above needs. This job's permissions replace the workflow's `permissions: {}`
     # entirely, so without it the checkout fails with "Resource not accessible by integration" and the job is back to
     # having no script to run.
@@ -462,14 +463,74 @@ jobs:
           echo "${CREATE_PACKAGE_NAME} must be published once by an npm maintainer before Trusted Publishing can be configured."
           exit 1
 
+      # A publish under `latest` makes the new version the default install before the registry serves its tarball. On
+      # 19 Dec 2026 create-resuxjs's latest flipped to 1.15.0 at 07:02:31Z while its tarball still answered 404, and it
+      # answered 200 at 07:06:27Z: for 3m56s `npm create resuxjs@latest` could not download the package. 1.14.1 had
+      # 2m51s of the same. The version therefore goes out under the staging tag, and latest moves only once the tarball
+      # for that exact version serves - so a version whose tarball never appears can never become the default install,
+      # because the job fails with latest still where it was.
       - name: Publish framework package with provenance
         if: steps.framework_published.outputs.exists == 'false'
         shell: bash
         env:
           PACKAGE_NAME: ${{ needs.validate.outputs.package_name }}
           PACKAGE_VERSION: ${{ needs.validate.outputs.package_version }}
-          DIST_TAG: ${{ needs.validate.outputs.dist_tag }}
-        run: npm publish "./release-artifacts/${PACKAGE_NAME}-${PACKAGE_VERSION}.tgz" --access public --tag "${DIST_TAG}" --provenance
+        run: npm publish "./release-artifacts/${PACKAGE_NAME}-${PACKAGE_VERSION}.tgz" --access public --tag next --provenance
+
+      # The tarball, not the publish step's exit code. This is the same check the installability gate below runs, asked
+      # of the staging tag: it waits until the registry serves the tarball for this exact version and until the tag
+      # points at it. latest is not touched until this passes.
+      - name: Verify the framework package serves under the staging tag
+        shell: bash
+        env:
+          PACKAGE_NAME: ${{ needs.validate.outputs.package_name }}
+          PACKAGE_VERSION: ${{ needs.validate.outputs.package_version }}
+        run: |
+          set -euo pipefail
+          node scripts/verify-published-package.mjs \
+            --name "$PACKAGE_NAME" \
+            --version "$PACKAGE_VERSION" \
+            --dist-tag next \
+            --attempts 40 \
+            --delay-ms 30000
+
+      # npm manages dist-tags over OIDC from 11.21.0, and 12.2.0 on the 12.x line. Checked rather than assumed, because
+      # an older npm fails with an authentication error that reads like a missing permission. Only a stable release moves
+      # latest, so a prerelease never runs this.
+      - name: Require npm with dist-tag support over OIDC
+        if: needs.validate.outputs.dist_tag == 'latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm --version
+          node <<'NODE'
+          const { execFileSync } = require('node:child_process');
+          const npmVersion = execFileSync('npm', ['--version'], { encoding: 'utf8' }).trim();
+          const parts = npmVersion.split('.');
+          const [major, minor, patch] = parts.map(Number);
+          if (parts.length !== 3 || ![major, minor, patch].every(Number.isInteger)) {
+            throw new Error(`npm ${npmVersion} is not a three-part version this gate can read`);
+          }
+          const supported = major >= 13
+            || (major === 12 && minor >= 2)
+            || (major === 11 && minor >= 21);
+          if (!supported) {
+            throw new Error(`npm ${npmVersion} is too old to manage dist-tags over OIDC; require >=11.21.0, or >=12.2.0 on the 12.x line`);
+          }
+          NODE
+
+      # Now that the tarball serves, latest can point at it. Idempotent, so a re-run after a failure later in the job
+      # repairs itself by running this again.
+      - name: Move latest to the framework version
+        if: needs.validate.outputs.dist_tag == 'latest'
+        shell: bash
+        env:
+          PACKAGE_NAME: ${{ needs.validate.outputs.package_name }}
+          PACKAGE_VERSION: ${{ needs.validate.outputs.package_version }}
+        run: |
+          set -euo pipefail
+          npm dist-tag add "${PACKAGE_NAME}@${PACKAGE_VERSION}" latest
+          npm dist-tag ls "${PACKAGE_NAME}"
 
       # The publish step's exit code is not evidence that anyone can install the package: 1.10.2 reported success
       # while its tarball answered 404 for about nine minutes, and a re-run would have skipped itself because the
@@ -490,14 +551,41 @@ jobs:
             --attempts 40 \
             --delay-ms 30000
 
+      # The same staging rule as the framework package, for the same reason: create-resuxjs@latest was the one that
+      # flipped four minutes before its tarball served, and it is the package `npm create` resolves.
       - name: Publish create package with provenance
         if: steps.create_published.outputs.exists == 'false' && steps.create_package.outputs.exists == 'true'
         shell: bash
         env:
           CREATE_PACKAGE_NAME: ${{ needs.validate.outputs.create_package_name }}
           CREATE_PACKAGE_VERSION: ${{ needs.validate.outputs.create_package_version }}
-          DIST_TAG: ${{ needs.validate.outputs.dist_tag }}
-        run: npm publish "./release-artifacts/${CREATE_PACKAGE_NAME}-${CREATE_PACKAGE_VERSION}.tgz" --access public --tag "${DIST_TAG}" --provenance
+        run: npm publish "./release-artifacts/${CREATE_PACKAGE_NAME}-${CREATE_PACKAGE_VERSION}.tgz" --access public --tag next --provenance
+
+      - name: Verify the create package serves under the staging tag
+        if: steps.create_published.outputs.exists == 'true' || steps.create_package.outputs.exists == 'true'
+        shell: bash
+        env:
+          CREATE_PACKAGE_NAME: ${{ needs.validate.outputs.create_package_name }}
+          CREATE_PACKAGE_VERSION: ${{ needs.validate.outputs.create_package_version }}
+        run: |
+          set -euo pipefail
+          node scripts/verify-published-package.mjs \
+            --name "$CREATE_PACKAGE_NAME" \
+            --version "$CREATE_PACKAGE_VERSION" \
+            --dist-tag next \
+            --attempts 40 \
+            --delay-ms 30000
+
+      - name: Move latest to the create version
+        if: needs.validate.outputs.dist_tag == 'latest' && (steps.create_published.outputs.exists == 'true' || steps.create_package.outputs.exists == 'true')
+        shell: bash
+        env:
+          CREATE_PACKAGE_NAME: ${{ needs.validate.outputs.create_package_name }}
+          CREATE_PACKAGE_VERSION: ${{ needs.validate.outputs.create_package_version }}
+        run: |
+          set -euo pipefail
+          npm dist-tag add "${CREATE_PACKAGE_NAME}@${CREATE_PACKAGE_VERSION}" latest
+          npm dist-tag ls "${CREATE_PACKAGE_NAME}"
 
       # After the create package is published, not before. `create_package.outputs.exists` answers whether the package
       # NAME is on npm at all, which is true on every release after the first, so verifying on that answer checked

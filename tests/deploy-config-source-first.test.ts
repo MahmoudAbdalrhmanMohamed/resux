@@ -100,3 +100,129 @@ describe("the source config decides the build being made", () => {
     expect(await loadResuxDeployConfig(appRoot, outDir)).toEqual({ target: "auto", nitroPreset: "vercel" });
   });
 });
+
+describe("a comment cannot decide the build being made", () => {
+  // Switching a project from one provider to another is done by commenting out the old line, not by deleting it, and
+  // the source reader is a text match. Everything below is about a comment that must not answer, and about the values
+  // that look like comments and must still be read.
+
+  it("a commented-out auto above a live vercel still arms the guard", async () => {
+    const { appRoot, outDir } = await project({
+      sourceBody: [
+        "export default defineResuxConfig({",
+        "  deploy: {",
+        '    // target: "auto",',
+        '    target: "vercel",',
+        "  },",
+        "})",
+        "",
+      ].join("\n"),
+      compiledTarget: "auto",
+    });
+    // Read as auto, this build is judged a non-deployment and ships a production artifact with no signing secret.
+    expect(await loadResuxDeployConfig(appRoot, outDir)).toEqual({ target: "vercel" });
+  });
+
+  it("a commented-out vercel above a live auto does not arm the guard", async () => {
+    const { appRoot, outDir } = await project({
+      sourceBody: [
+        "export default defineResuxConfig({",
+        "  deploy: {",
+        '    // target: "vercel",',
+        '    target: "auto",',
+        "  },",
+        "})",
+        "",
+      ].join("\n"),
+      compiledTarget: "vercel",
+    });
+    // Read as vercel, this build fails for a signing secret it never needed.
+    expect(await loadResuxDeployConfig(appRoot, outDir)).toEqual({ target: "auto" });
+  });
+
+  it("a block comment cannot answer either", async () => {
+    const { appRoot, outDir } = await project({
+      sourceBody: [
+        "export default defineResuxConfig({",
+        "  deploy: {",
+        '    /* target: "auto",',
+        '       kept for the day we go back */',
+        '    target: "netlify",',
+        "  },",
+        "})",
+        "",
+      ].join("\n"),
+      compiledTarget: "auto",
+    });
+    expect(await loadResuxDeployConfig(appRoot, outDir)).toEqual({ target: "netlify" });
+  });
+
+  it("a commented-out preset does not name the deployment", async () => {
+    const { appRoot, outDir } = await project({
+      sourceBody: [
+        "export default defineResuxConfig({",
+        "  deploy: {",
+        '    // nitroPreset: "vercel",',
+        '    target: "auto",',
+        "  },",
+        "})",
+        "",
+      ].join("\n"),
+      compiledTarget: "vercel",
+    });
+    expect(await loadResuxDeployConfig(appRoot, outDir)).toEqual({ target: "auto" });
+  });
+
+  it("a closing brace inside a comment does not end the block early", async () => {
+    // A commented-out line that closes something is ordinary in a config being edited, and reading it as structure
+    // ends the deploy block before the live target and hands the answer back to the previous build.
+    const { appRoot, outDir } = await project({
+      sourceBody: [
+        "export default defineResuxConfig({",
+        "  deploy: {",
+        "    // the shape this replaced closed the block here: }",
+        '    target: "cloudflare",',
+        "  },",
+        "})",
+        "",
+      ].join("\n"),
+      compiledTarget: "auto",
+    });
+    expect(await loadResuxDeployConfig(appRoot, outDir)).toEqual({ target: "cloudflare" });
+  });
+
+  it("a comment-looking sequence inside a string value is still a value", async () => {
+    // The fix strips comments, so it has to know where a string ends. A value holding `//` or `/*` is not a comment,
+    // and the option after it on the same line still counts.
+    const { appRoot, outDir } = await project({
+      sourceBody: [
+        "export default defineResuxConfig({",
+        "  deploy: {",
+        '    publicUrl: "https://shop.example.test/app", target: "vercel",',
+        '    note: "not /* a comment */ either",',
+        "  },",
+        "})",
+        "",
+      ].join("\n"),
+      compiledTarget: "auto",
+    });
+    expect(await loadResuxDeployConfig(appRoot, outDir)).toEqual({ target: "vercel" });
+  });
+
+  it("a brace inside a string value does not end the block early", async () => {
+    const { appRoot, outDir } = await project({
+      sourceBody: [
+        "export default defineResuxConfig({",
+        "  deploy: {",
+        '    note: "a } in a value",',
+        '    target: "static",',
+        "  },",
+        "})",
+        "",
+      ].join("\n"),
+      compiledTarget: "auto",
+    });
+    expect(await loadResuxDeployConfig(appRoot, outDir)).toEqual({ target: "static" });
+  });
+
+});

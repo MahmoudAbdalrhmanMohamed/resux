@@ -8177,7 +8177,9 @@ async function serveViteMiddleware(
   });
 }
 
-async function serveResuxAsset(
+// Exported so the trace line --trace-build promises can be held by a test without starting a listener: the flag is a
+// diagnostic, and the only thing it does is print, so what it prints is what has to be pinned.
+export async function serveResuxAsset(
   request: IncomingMessage,
   response: ServerResponse,
   outDir: string,

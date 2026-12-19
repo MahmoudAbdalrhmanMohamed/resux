@@ -338,7 +338,7 @@ async function warnAboutGoogleHostedFamilies(
   const label = names.length === 1 ? "family" : "families";
   const pronoun = names.length === 1 ? "it" : "them";
   console.warn(
-    `[resux] Warning: font ${label} ${names.map((name) => `"${name}"`).join(", ")} ${names.length === 1 ? "is" : "are"} Google-hosted and this build self-hosted no font files, so the page will request ${pronoun} from fonts.googleapis.com at runtime. This build self-hosted no font files, so the page falls back to the fonts.googleapis.com link; to serve the fonts from your own origin, declare the family in the CSS the scan reads, or self-host the files and configure the family with provider: 'local' and src.`,
+    `[resux] Warning: font ${label} ${names.map((name) => `"${name}"`).join(", ")} ${names.length === 1 ? "is" : "are"} Google-hosted and this build self-hosted no font files, so the page will request ${pronoun} from fonts.googleapis.com at runtime. To serve the fonts from your own origin, declare the family in the CSS the scan reads, or self-host the files and configure the family with provider: 'local' and src.`,
   );
 }
 

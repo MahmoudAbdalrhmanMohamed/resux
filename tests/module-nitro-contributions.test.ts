@@ -239,8 +239,13 @@ describe("what a module contributes to the Nitro build", () => {
     const options = recorded.options!;
     const ourPlugin = path.join(root, "server", "module-plugin.ts");
 
-    // Ours first, then the project's own plugin, which the stub returned as if nitro.config.ts had contributed it.
-    expect(options.plugins).toEqual([ourPlugin, PROJECT_PLUGIN]);
+    // Ours first, then the project's own plugin, which the stub returned as if nitro.config.ts had contributed it. The
+    // ours entry is resolved before it is compared, for the same reason as above: the build reaches the app through the
+    // path the OS canonicalises, and this test holds the spelling it handed over.
+    expect(options.plugins.map((plugin) => (plugin === PROJECT_PLUGIN ? plugin : realpathSync.native(plugin)))).toEqual([
+      realpathSync.native(ourPlugin),
+      PROJECT_PLUGIN,
+    ]);
     // The module also asks for /about, which the project's own config already prerenders: it appears once, first.
     expect(options.prerender.routes).toEqual(["/about", "/pricing", "/project-route"]);
     // A prerender field the build does not own survives the merge.
@@ -255,7 +260,9 @@ describe("what a module contributes to the Nitro build", () => {
     const { code, output } = await runBuild(root, marker, { cwd: parent, args: [path.basename(root)] });
     expect(code, output).toBe(0);
     const recorded = JSON.parse(await readFile(marker, "utf8")) as Recorded;
-    expect(recorded.cwd, "the in-process build runs in the app root").toBe(root);
+    // Resolved on both sides: the build chdirs to the app root it resolved, which is the same directory as `root` even
+    // where the platform spells the path differently.
+    expect(realpathSync.native(recorded.cwd ?? ""), "the in-process build runs in the app root").toBe(realpathSync.native(root));
 
     // The control: the same app without the module takes the spawned path, and the child runs in the app root too.
     const plain = await createFixture("export default { name: \"nothing\", setup() {} };\n");
@@ -263,6 +270,8 @@ describe("what a module contributes to the Nitro build", () => {
     expect(plainRun.code, plainRun.output).toBe(0);
     const plainRecorded = JSON.parse(await readFile(plain.marker, "utf8")) as Recorded;
     expect(plainRecorded.spawned, "a build with no contributions still spawns").toBe(true);
-    expect(plainRecorded.cwd, "the spawned child runs in the app root").toBe(plain.root);
+    expect(realpathSync.native(plainRecorded.cwd ?? ""), "the spawned child runs in the app root").toBe(
+      realpathSync.native(plain.root),
+    );
   }, 180_000);
 });

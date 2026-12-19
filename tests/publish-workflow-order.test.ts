@@ -90,6 +90,11 @@ function retryBudgetMs(step: Step): number {
   for (const match of step.text.matchAll(/npm-bounded\.mjs --seconds (\d+)/g)) {
     budgets.push(Number(match[1]) * 1000);
   }
+  // A timed-out write is followed by a 45-second re-read and up to 10 seconds of kill grace inside the same script, so
+  // the bound on the command is not the whole wait.
+  for (const _match of step.text.matchAll(/--verify-tag /g)) {
+    budgets.push((45 + 10) * 1000);
+  }
   return budgets.reduce((total, value) => total + value, 0);
 }
 

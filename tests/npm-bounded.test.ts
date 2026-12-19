@@ -5,7 +5,7 @@
 // the workflow goes through scripts/npm-bounded.mjs, so this covers the bound itself and the two answers it can give
 // after a write times out - it landed, or it did not - using a stand-in npm rather than the real one.
 
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -82,6 +82,56 @@ describe("bounded npm invocations", () => {
     );
     expect(result.status).toBe(0);
     expect(result.stderr).toContain("the timed-out write did land");
+  });
+
+  it("calls an unreadable re-read unknown, not a write that did not land", async () => {
+    // The write hangs and the re-read answers nothing: that is not evidence the write failed.
+    const dir = fakeNpm('case "$1" in view) exit 1;; *) sleep 30;; esac');
+    const result = await run(
+      [
+        "--seconds", "1",
+        "--verify-tag", "latest",
+        "--verify-name", "resuxjs",
+        "--verify-version", "1.15.3",
+        "--", "npm", "dist-tag", "add", "resuxjs@1.15.3", "latest",
+      ],
+      dir,
+    );
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("outcome is unknown, not a failure");
+  });
+
+  it("kills a child that ignores SIGTERM, and waits until the group is gone", async () => {
+    // The direct child traps SIGTERM and exits; its own child traps SIGTERM too and keeps running. The bound has to
+    // reach the group, not just the direct child, or the step is left holding a live process.
+    const dir = fakeNpm(
+      [
+        "trap '' TERM",
+        "sh -c 'trap \"\" TERM; echo $$ > /tmp/npm-bounded-resist.pid; sleep 60' &",
+        "sleep 60",
+      ].join("\n"),
+    );
+    const result = await run(["--seconds", "1", "--", "npm", "view", "resuxjs", "version"], dir);
+    expect(result.status).toBe(124);
+    // The resistant grandchild is gone: its pid no longer answers.
+    let pid = 0;
+    try {
+      pid = Number(readFileSync("/tmp/npm-bounded-resist.pid", "utf8").trim());
+    } catch {
+      pid = 0;
+    }
+    if (pid > 0) {
+      // A zombie is not a live process: the point is that nothing is still running, not that the slot is freed.
+      let state = "gone";
+      try {
+        const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+        const close = stat.lastIndexOf(")");
+        state = stat.slice(close + 2).split(" ")[0] ?? "unknown";
+      } catch {
+        state = "gone";
+      }
+      expect(state === "gone" || state === "Z").toBe(true);
+    }
   });
 
   it("re-reads after a timed-out write and reports that it did not land", async () => {

@@ -363,15 +363,18 @@ jobs:
     runs-on: ubuntu-latest
     # Every wait is sequential and every one is bounded, so the job timeout is their sum plus overhead. The JS checks:
     # eight tag lookups and thirty-two tarball attempts thirty seconds apart is twenty minutes per staging check, and
-    # the read-back runs that check twice, so 20 + 20 + 40 = 80. The npm invocations, each bounded by
-    # scripts/npm-bounded.mjs: three existence checks and four tag reads at 45s, two publishes at 300s, two dist-tag
-    # writes at 60s - 17 minutes. That is 97 minutes of bounded waiting, so the timeout is 110 and leaves thirteen for
-    # the downloads, the checkout and the install. The waits come from the worst lags measured, not the average:
+    # the read-back runs that check twice, so 20 + 20 + 40 = 80. The registry questions, bounded by
+    # scripts/npm-published.mjs at three attempts two seconds apart: three of them. The npm commands, bounded by
+    # scripts/npm-bounded.mjs: four tag reads at 45s, two publishes at 300s, and two dist-tag writes at 60s plus a 45s
+    # re-read and the 10s kill grace after a timeout. That is about 97 minutes of bounded waiting, so the timeout is
+    # 115 and leaves eighteen for the downloads, the checkout and the install. A JS stage can overrun its deadline by
+    # at most one second, because each request is clamped to the time left with a one-second floor so the abort is not
+    # instant; that second is inside the eighteen. The waits come from the worst lags measured, not the average:
     # 1.10.2 answered 404 for about nine minutes, 1.12.0 for about fifteen, and on 1.15.2 the framework tarball took
     # seven while a five-minute budget failed a publish that had already landed. The tag lag belongs in the same
     # budget - on 1.15.2 the staging tag took about three minutes to appear - rather than in a shorter loop that could
     # fail first.
-    timeout-minutes: 110
+    timeout-minutes: 115
     # contents: read is what the checkout above needs. This job's permissions replace the workflow's `permissions: {}`
     # entirely, so without it the checkout fails with "Resource not accessible by integration" and the job is back to
     # having no script to run.
@@ -458,16 +461,18 @@ jobs:
           PACKAGE_NAME: ${{ needs.validate.outputs.package_name }}
           PACKAGE_VERSION: ${{ needs.validate.outputs.package_version }}
         run: |
-          # Bounded, and a timeout is not an answer: "not published" would publish over a version that is already there.
+          # The registry document answers this, not `npm view`: npm exits non-zero for a version that is not there and
+          # for a token that is not allowed, and reading the second as "not published" would publish over a version
+          # that exists. Only the registry's own not-found document counts as absent; anything else fails the step.
           set +e
-          node scripts/npm-bounded.mjs --seconds 45 -- npm view "${PACKAGE_NAME}@${PACKAGE_VERSION}" version >/dev/null 2>&1
+          node scripts/npm-published.mjs --name "${PACKAGE_NAME}" --version "${PACKAGE_VERSION}" --attempts 3 --delay-ms 2000
           status=$?
           set -e
-          if [ "${status}" = "124" ]; then
-            echo "the existence check for ${PACKAGE_NAME}@${PACKAGE_VERSION} timed out; refusing to guess whether it is published" >&2
-            exit 1
-          fi
-          if [ "${status}" = "0" ]; then echo "exists=true" >> "$GITHUB_OUTPUT"; else echo "exists=false" >> "$GITHUB_OUTPUT"; fi
+          case "${status}" in
+            0) echo "exists=true" >> "$GITHUB_OUTPUT" ;;
+            1) echo "exists=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "could not tell whether ${PACKAGE_NAME}@${PACKAGE_VERSION} is published; refusing to guess" >&2; exit 1 ;;
+          esac
 
       - name: Check whether create package version already exists
         id: create_published
@@ -478,14 +483,14 @@ jobs:
         run: |
           # Bounded, and a timeout is not an answer: "not published" would publish over a version that is already there.
           set +e
-          node scripts/npm-bounded.mjs --seconds 45 -- npm view "${CREATE_PACKAGE_NAME}@${CREATE_PACKAGE_VERSION}" version >/dev/null 2>&1
+          node scripts/npm-published.mjs --name "${CREATE_PACKAGE_NAME}" --version "${CREATE_PACKAGE_VERSION}" --attempts 3 --delay-ms 2000
           status=$?
           set -e
-          if [ "${status}" = "124" ]; then
-            echo "the existence check for ${CREATE_PACKAGE_NAME}@${CREATE_PACKAGE_VERSION} timed out; refusing to guess whether it is published" >&2
-            exit 1
-          fi
-          if [ "${status}" = "0" ]; then echo "exists=true" >> "$GITHUB_OUTPUT"; else echo "exists=false" >> "$GITHUB_OUTPUT"; fi
+          case "${status}" in
+            0) echo "exists=true" >> "$GITHUB_OUTPUT" ;;
+            1) echo "exists=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "could not tell whether ${CREATE_PACKAGE_NAME}@${CREATE_PACKAGE_VERSION} is published; refusing to guess" >&2; exit 1 ;;
+          esac
 
       - name: Check whether create package exists on npm
         id: create_package
@@ -495,14 +500,14 @@ jobs:
           CREATE_PACKAGE_NAME: ${{ needs.validate.outputs.create_package_name }}
         run: |
           set +e
-          node scripts/npm-bounded.mjs --seconds 45 -- npm view "${CREATE_PACKAGE_NAME}" name >/dev/null 2>&1
+          node scripts/npm-published.mjs --name "${CREATE_PACKAGE_NAME}" --attempts 3 --delay-ms 2000
           status=$?
           set -e
-          if [ "${status}" = "124" ]; then
-            echo "the existence check for ${CREATE_PACKAGE_NAME} timed out; refusing to guess whether the package exists" >&2
-            exit 1
-          fi
-          if [ "${status}" = "0" ]; then echo "exists=true" >> "$GITHUB_OUTPUT"; else echo "exists=false" >> "$GITHUB_OUTPUT"; fi
+          case "${status}" in
+            0) echo "exists=true" >> "$GITHUB_OUTPUT" ;;
+            1) echo "exists=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "could not tell whether ${CREATE_PACKAGE_NAME} exists; refusing to guess" >&2; exit 1 ;;
+          esac
 
       - name: Fail if create package is not bootstrapped
         if: steps.create_published.outputs.exists == 'false' && steps.create_package.outputs.exists == 'false'

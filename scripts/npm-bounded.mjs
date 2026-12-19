@@ -19,6 +19,7 @@
 // not landed; 0 when a timed-out write was re-read and had landed.
 
 import { spawn } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
 
 function parseArgs(argv) {
   const options = { command: [], seconds: undefined, verifyTag: undefined, verifyName: undefined, verifyVersion: undefined };
@@ -47,6 +48,63 @@ function parseArgs(argv) {
   return options;
 }
 
+function groupAlive(pid) {
+  // A zombie is not a live process: it holds a slot in the process group until its new parent reaps it, and on a
+  // container whose PID 1 does not reap promptly that can be never. Scanning /proc for the group's members and
+  // ignoring state Z is what tells "the command is gone" from "the command is still running".
+  if (process.platform === "linux") {
+    let members = [];
+    try {
+      members = readdirSync("/proc");
+    } catch {
+      members = [];
+    }
+    if (members.length > 0) {
+      for (const entry of members) {
+        if (!/^\d+$/.test(entry)) continue;
+        let stat;
+        try {
+          stat = readFileSync(`/proc/${entry}/stat`, "utf8");
+        } catch {
+          continue;
+        }
+        const close = stat.lastIndexOf(")");
+        if (close < 0) continue;
+        // After the command name: state, ppid, pgrp.
+        const fields = stat.slice(close + 2).split(" ");
+        const state = fields[0];
+        const pgrp = Number(fields[2]);
+        if (pgrp === pid && state !== "Z") {
+          return true;
+        }
+      }
+      return false;
+    }
+  }
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Waits for the command's whole process group to be gone, killing it again if it is still there after the grace. */
+async function waitForGroupGone(pid, graceMs = 12_000) {
+  const deadline = Date.now() + graceMs;
+  while (Date.now() < deadline) {
+    if (!groupAlive(pid)) return true;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    // Already gone between the check and the kill.
+  }
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  return !groupAlive(pid);
+}
+
 function run(command, seconds) {
   return new Promise((resolve) => {
     // detached puts the command in its own process group, so a timeout kills the whole group: a shell wrapper's child
@@ -69,8 +127,10 @@ function run(command, seconds) {
     const kill = setTimeout(() => {
       timedOut = true;
       signalGroup("SIGTERM");
-      // A process that ignores SIGTERM is killed outright rather than left to hold the step open.
-      setTimeout(() => signalGroup("SIGKILL"), 10_000).unref();
+      // A process that ignores SIGTERM is killed outright rather than left to hold the step open. The timer is not
+      // unref'd: it has to fire even when the direct child has already exited, which is exactly the case that leaked -
+      // npm's own child survives its parent and keeps the group alive.
+      setTimeout(() => signalGroup("SIGKILL"), 10_000);
     }, seconds * 1000);
     child.stdout.on("data", (chunk) => {
       stdout += chunk.toString();
@@ -85,9 +145,13 @@ function run(command, seconds) {
       resolve({ status: 1, stdout, stderr, timedOut: false, error });
     });
     // `exit`, not `close`: close waits for the stdio pipes, which a grandchild can hold open after the command itself
-    // is gone.
-    child.on("exit", (status) => {
+    // is gone. On a timeout the group is what has to be gone before this returns, so a resistant grandchild cannot
+    // outlive the step.
+    child.on("exit", async (status) => {
       clearTimeout(kill);
+      if (timedOut) {
+        await waitForGroupGone(child.pid);
+      }
       resolve({ status: status ?? 1, stdout, stderr, timedOut });
     });
   });
@@ -122,13 +186,22 @@ const verify = await run(
   ["npm", "view", options.verifyName, `dist-tags.${options.verifyTag}`, "--fetch-timeout=20000", "--fetch-retries=1"],
   45,
 );
-const landed = verify.stdout.trim() === options.verifyVersion;
-if (landed) {
+const readValue = verify.stdout.trim();
+if (readValue === options.verifyVersion) {
   console.error(`[npm-bounded] the timed-out write did land: ${options.verifyName} ${options.verifyTag} now points at ${options.verifyVersion}.`);
   process.exit(0);
 }
+// A re-read that did not answer is not evidence that the write did not land. Exit 2 for unknown, so the caller fails
+// without deciding, and the next run re-reads the registry before it writes anything.
+if (verify.timedOut || verify.status !== 0 || readValue === "") {
+  console.error(
+    `[npm-bounded] the re-read after the timed-out write could not be read (status ${verify.timedOut ? "timeout" : verify.status}, ` +
+      `value "${readValue}"). The write's outcome is unknown, not a failure: the tag is left alone and the next run re-reads.`,
+  );
+  process.exit(2);
+}
 console.error(
-  `[npm-bounded] the timed-out write did not land: ${options.verifyName} ${options.verifyTag} does not point at ${options.verifyVersion}. ` +
+  `[npm-bounded] the timed-out write did not land: ${options.verifyName} ${options.verifyTag} points at ${readValue}, not ${options.verifyVersion}. ` +
     `The tag is left where it is, and a retry re-reads the registry before writing again.`,
 );
 process.exit(1);

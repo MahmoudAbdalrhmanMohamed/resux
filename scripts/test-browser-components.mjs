@@ -131,7 +131,18 @@ async function openIsland(page, route, island) {
   );
   await page.goto(url(route));
   await arrival;
+  await waitForRuntime(page);
 }
+
+/**
+ * Waits until the client runtime has installed on this page. Nothing a page's own script does can happen before it,
+ * so it is the readiness signal for the first interaction on any page, island or not - and a page that ships no
+ * JavaScript installs it on the first pointer interaction.
+ */
+async function waitForRuntime(page) {
+  await page.waitForFunction(() => globalThis.__RESUX_INSTALLED__ === true, null, { timeout: 20_000 });
+}
+
 
 /**
  * Opens the player page and waits until its element has data, which is what every control check needs first: a

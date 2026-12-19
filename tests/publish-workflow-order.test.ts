@@ -140,4 +140,43 @@ describe("the publish job verifies a package after it publishes it", () => {
     const { steps } = publishJobSteps();
     expect(steps.length).toBeGreaterThan(8);
   });
+
+  it("moves the release tag only in the run that published the version", () => {
+    const { steps } = publishJobSteps();
+    const move = stepNamed(steps, "Point the release dist-tag at this version");
+    // A re-run, or a dispatch from a ref whose package.json is an older version, published nothing. Without this
+    // condition the step repoints the release tag at that older version, which moves latest backwards in a green run.
+    expect(move.text).toMatch(/if: steps\.framework_published\.outputs\.exists == 'false'/);
+  });
+
+  it("refuses to lower the release tag, reading it before it writes", () => {
+    const { steps } = publishJobSteps();
+    const move = stepNamed(steps, "Point the release dist-tag at this version");
+    // The `if:` cannot see a release that landed while this run was waiting on the registry, so the tag is read and
+    // compared before anything writes it.
+    expect(move.text).toContain("guard-release-dist-tag.mjs");
+    const read = move.text.indexOf("dist-tags.${DIST_TAG}");
+    const guard = move.text.indexOf("guard-release-dist-tag.mjs");
+    const write = move.text.indexOf("npm dist-tag add");
+    expect(read).toBeGreaterThan(-1);
+    expect(guard).toBeGreaterThan(read);
+    expect(write).toBeGreaterThan(guard);
+  });
+
+  it("verifies a version that predates the staging tag under the release tag", () => {
+    const { steps } = publishJobSteps();
+    for (const name of [
+      "Verify the framework tarball serves under the staging tag",
+      "Verify the create tarball serves under the staging tag",
+    ]) {
+      const verify = stepNamed(steps, name);
+      // A version published before this workflow used staging tags has no staging-<version> tag, so a re-run for it
+      // would wait out the budget on a tag that was never created and fail a package that is fine.
+      expect(verify.text).toContain("staging-${PACKAGE_VERSION}");
+      expect(verify.text).toContain('VERIFY_TAG="${DIST_TAG}"');
+      expect(verify.text).toContain('PUBLISHED_THIS_RUN:');
+      // The step says which tag it verified, so a red or green run is readable without guessing.
+      expect(verify.text).toMatch(/echo "verifying .*\$\{VERIFY_TAG\}/);
+    }
+  });
 });

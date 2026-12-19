@@ -1168,7 +1168,9 @@ function serverAssetQueryGuard(): Plugin {
  * a module an island imports) is still a failed build, because silently serving a page without server rendering is
  * better than not building, but silently dropping an API route is not.
  */
-function isIslandServerBuildFailure(error: unknown, islands: VueIslandRecord[], outDir: string): boolean {
+// Exported for its test: the decision this makes decides whether a failed server build is retried without islands or
+// stops the build, and nothing exercised it.
+export function isIslandServerBuildFailure(error: unknown, islands: VueIslandRecord[], outDir: string): boolean {
   const candidate = error as { id?: unknown; loc?: { file?: unknown }; message?: unknown } | null;
   const places = [candidate?.id, candidate?.loc?.file, candidate?.message]
     .filter((value): value is string => typeof value === "string")
@@ -7747,6 +7749,20 @@ async function analyzePackageUsage(
       continue;
     }
     declaredOnly.add(name);
+    // A declared package that is not installed has no chunk to emit: measured on 1.15.0, a declared but missing
+    // package left only a registry entry in the runtime client and no chunk at all. Saying "its client chunk is
+    // emitted" sent the reader looking for a file that was never written.
+    const declaredInstalled = (() => {
+      try {
+        require.resolve(name, { paths: [appRoot] });
+        return true;
+      } catch {
+        return false;
+      }
+    })();
+    const declaredWarning = declaredInstalled
+      ? `Package "${name}" is declared in packages config but no app file uses it. Its client chunk is emitted and no page loads it.`
+      : `Package "${name}" is declared in packages config but is not installed, so nothing is emitted for it and no page can load it.`;
     map.set(name, {
       files: new Set<string>(),
       modes: new Set<PackageUsageMode>(),
@@ -7754,14 +7770,12 @@ async function analyzePackageUsage(
       specifiers: new Set<string>(),
       cssImports: new Set<string>(configuredCssByPackage[name] ?? []),
       declaredMode: resolveConfiguredPackageMode(name, configuredPackages),
-      warnings: new Set<string>([
-        `Package "${name}" is declared in packages config but no app file uses it. Its client chunk is emitted and no page loads it.`,
-      ]),
+      warnings: new Set<string>([declaredWarning]),
     });
     if (typeof console !== "undefined" && typeof console.warn === "function") {
       console.warn(
-        `[resux] Warning: package "${name}" is declared in packages config but no app file uses it. `
-        + `Its client chunk is emitted and no page loads it. Remove it from packages config or use it.`,
+        `[resux] Warning: ${declaredWarning[0].toLowerCase()}${declaredWarning.slice(1)} `
+        + (declaredInstalled ? "Remove it from packages config or use it." : "Install it or remove it from packages config."),
       );
     }
   }

@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { collectRuntimeMetrics, readRuntimeBudgets } from "../scripts/report-runtime-metrics.mjs";
+import { checkRuntimeBudgets, collectRuntimeMetrics, readRuntimeBudgets } from "../scripts/report-runtime-metrics.mjs";
 
 // A size budget measured on the source string is measuring something nobody ships: on main at 0e70fb4 the client
 // runtime reads 433,895 bytes raw and 101,537 gzipped as source, and 189,277 raw and 60,414 gzipped once the build's
@@ -26,6 +26,16 @@ describe("the runtime budget measures what ships", () => {
     expect(budgets.generatedClientRuntimeGzipBytes).toBe(100000);
     expect(budgets.generatedResumeBootstrapBytes).toBe(14720);
     expect(budgets.generatedResumeBootstrapGzipBytes).toBe(5280);
+  });
+
+  it.each([NaN, Number.POSITIVE_INFINITY, 0, -1])("does not pass an invalid byte measurement (%s)", (actual) => {
+    expect(checkRuntimeBudgets({ generatedClientRuntimeBytes: actual }, { generatedClientRuntimeBytes: 100 }))
+      .toEqual(["generatedClientRuntimeBytes: metric must be a positive finite integer"]);
+  });
+
+  it("rejects an empty or partial production budget rather than silently measuring less", () => {
+    expect(checkRuntimeBudgets({}, {}, ["generatedClientRuntimeBytes"]))
+      .toEqual(["generatedClientRuntimeBytes: required budget is missing"]);
   });
 
   it("reads the budget file the script actually loads", async () => {

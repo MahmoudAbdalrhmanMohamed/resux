@@ -304,6 +304,7 @@
   "./node": {
    "public": [
     "createResuxNodeHandler",
+    "publicAssetRangeResponse",
     "publicAssetRoots",
     "servePublicAssetRange"
    ],

@@ -1,4 +1,5 @@
 import { createReadStream, statSync } from "node:fs";
+import { Readable } from "node:stream";
 import path from "node:path";
 import { contentRangeHeader, parseSingleByteRange } from "./range.js";
 
@@ -47,7 +48,12 @@ const RANGED_CONTENT_TYPES: Record<string, string> = {
 /** The parts of an h3 event this needs, named so the module does not depend on an h3 version to be useful. */
 export type RangedAssetEvent = {
   path?: string;
-  handled?: boolean;
+  /**
+   * h3's own handled flag. `event.handled` is a getter with no setter, so assigning to it throws a TypeError after the
+   * response has been written - the throw then sends the request into the error handler, which tries to set headers on
+   * a response that is already sent and logs ERR_HTTP_HEADERS_SENT. This is the field that getter reads.
+   */
+  _handled?: boolean;
   node?: {
     req?: { method?: string; url?: string; headers?: Record<string, string | string[] | undefined> };
     res?: {
@@ -84,51 +90,106 @@ function resolveAssetFile(roots: string[], requestPath: string): string | undefi
 }
 
 /**
- * Answers a ranged request for a public file. Returns true when the response was written, false when the request is
- * not this function's to answer and nitro should handle it as it always has.
+ * What a ranged request asks for, decided once so the node writer and the Response builder cannot disagree.
  */
-export function servePublicAssetRange(event: RangedAssetEvent, options: { roots?: string[] } = {}): boolean {
+type RangedAsset =
+  | { kind: "none" }
+  | { kind: "unsatisfiable"; file: string; size: number; contentType: string }
+  | { kind: "range"; file: string; size: number; start: number; end: number; contentType: string; head: boolean };
+
+function decideRangedAsset(event: RangedAssetEvent, options: { roots?: string[] } = {}): RangedAsset {
   const request = event.node?.req;
-  const response = event.node?.res;
-  if (!request || !response?.writeHead) return false;
+  if (!request || !event.node?.res?.writeHead) return { kind: "none" };
   const method = (request.method ?? "GET").toUpperCase();
-  if (method !== "GET" && method !== "HEAD") return false;
+  if (method !== "GET" && method !== "HEAD") return { kind: "none" };
   const rangeHeader = request.headers?.range;
-  if (typeof rangeHeader !== "string" || rangeHeader === "") return false;
+  if (typeof rangeHeader !== "string" || rangeHeader === "") return { kind: "none" };
   const requestPath = event.path ?? request.url ?? "/";
   const roots = options.roots ?? publicAssetRoots(process.cwd());
   const file = resolveAssetFile(roots, requestPath);
-  if (!file) return false;
+  if (!file) return { kind: "none" };
   const size = statSync(file).size;
   const decision = parseSingleByteRange(rangeHeader, size);
   // Not this server's to answer precisely: nitro sends the whole file, which is the honest answer for a request we
   // cannot honour exactly.
-  if (decision.kind === "ignore") return false;
+  if (decision.kind === "ignore") return { kind: "none" };
   const contentType = RANGED_CONTENT_TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream";
-  const contentRange = contentRangeHeader(decision, size);
-  if (decision.kind === "unsatisfiable") {
-    response.writeHead(416, {
-      "content-range": contentRange ?? `bytes */${size}`,
+  if (decision.kind === "unsatisfiable") return { kind: "unsatisfiable", file, size, contentType };
+  return { kind: "range", file, size, start: decision.start, end: decision.end, contentType, head: method === "HEAD" };
+}
+
+/**
+ * Answers a ranged request for a public file by writing to the node response. Returns true when the response was
+ * written, false when the request is not this function's to answer and nitro should handle it as it always has.
+ *
+ * A nitro request hook cannot stop the request: nitro runs its own handlers after the hook whatever the hook did, and
+ * the public asset handler then sets headers on a response that is already sent. Prefer `publicAssetRangeResponse`
+ * from a layer, which returns the response to h3 and lets the chain end.
+ */
+export function servePublicAssetRange(event: RangedAssetEvent, options: { roots?: string[] } = {}): boolean {
+  const ranged = decideRangedAsset(event, options);
+  if (ranged.kind === "none") return false;
+  const response = event.node!.res!;
+  if (ranged.kind === "unsatisfiable") {
+    response.writeHead?.(416, {
+      "content-range": `bytes */${ranged.size}`,
       "accept-ranges": "bytes",
       "content-length": "0",
-      "content-type": contentType,
+      "content-type": ranged.contentType,
     });
     response.end?.();
-    event.handled = true;
+    event._handled = true;
     return true;
   }
-  const length = decision.end - decision.start + 1;
-  response.writeHead(206, {
-    "content-range": contentRange ?? "",
+  const length = ranged.end - ranged.start + 1;
+  response.writeHead?.(206, {
+    "content-range": `bytes ${ranged.start}-${ranged.end}/${ranged.size}`,
     "accept-ranges": "bytes",
     "content-length": String(length),
-    "content-type": contentType,
+    "content-type": ranged.contentType,
   });
-  if (method === "HEAD") {
+  if (ranged.head) {
     response.end?.();
   } else {
-    createReadStream(file, { start: decision.start, end: decision.end }).pipe(response as never);
+    createReadStream(ranged.file, { start: ranged.start, end: ranged.end }).pipe(response as never);
   }
-  event.handled = true;
+  event._handled = true;
   return true;
+}
+
+/**
+ * The response for a ranged request, or undefined when the request is not this function's to answer.
+ *
+ * Returned from an h3 layer rather than written to the node response: a layer's return value ends the request, so
+ * nitro's public asset handler never runs, and h3 sends this response itself instead of being handed a response that
+ * is already on the wire.
+ */
+export function publicAssetRangeResponse(
+  event: RangedAssetEvent,
+  options: { roots?: string[] } = {}
+): Response | undefined {
+  const ranged = decideRangedAsset(event, options);
+  if (ranged.kind === "none") return undefined;
+  if (ranged.kind === "unsatisfiable") {
+    return new Response(null, {
+      status: 416,
+      headers: {
+        "content-range": `bytes */${ranged.size}`,
+        "accept-ranges": "bytes",
+        "content-length": "0",
+        "content-type": ranged.contentType,
+      },
+    });
+  }
+  const length = ranged.end - ranged.start + 1;
+  const headers = {
+    "content-range": `bytes ${ranged.start}-${ranged.end}/${ranged.size}`,
+    "accept-ranges": "bytes",
+    "content-length": String(length),
+    "content-type": ranged.contentType,
+  };
+  const body = ranged.head
+    ? null
+    : (Readable.toWeb(createReadStream(ranged.file, { start: ranged.start, end: ranged.end })) as ReadableStream);
+  return new Response(body, { status: 206, headers });
 }

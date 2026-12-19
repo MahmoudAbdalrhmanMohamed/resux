@@ -5,7 +5,7 @@ import {
 } from "./cli.js";
 
 export type { ResuxNodeHandlerOptions } from "./cli.js";
-export { servePublicAssetRange, publicAssetRoots } from "./public-assets/serve.js";
+export { publicAssetRangeResponse, servePublicAssetRange, publicAssetRoots } from "./public-assets/serve.js";
 export type { RangedAssetEvent } from "./public-assets/serve.js";
 
 const GENERATED_IMAGE_PREFIX = "/_resux/generated/images/";

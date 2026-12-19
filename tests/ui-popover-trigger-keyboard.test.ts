@@ -1,16 +1,17 @@
 // @vitest-environment happy-dom
 //
-// The popover's trigger has to be something the keyboard can reach. The docs say the component "always renders its
-// own <button type=\"button\"> around the trigger slot"; the source rendered a div with a click listener, so a
-// keyboard user could tab past the popover and never open it, and a screen reader had no control to announce.
+// The popover's trigger has to be something the keyboard can reach, and it has to be one control, not two.
 //
-// The test asserts the element, because the element is the whole difference: a div with a click handler and a button
-// with a click handler behave identically for a mouse and not at all alike for anything else. A programmatic
-// focus() call succeeds on a div too, which is why "it can be focused" is not the assertion.
+// The trigger became a native <button> so a keyboard user could open the popover at all. That was right for the
+// default trigger and wrong for a caller's: wrapping the slot in our button turned a slot holding a button into
+// <button><button>, which browsers split into two focusable controls. The rule now is that the slot element is
+// rendered as given and is itself the thing that takes focus, while the default trigger is still our button.
+//
+// The test asserts the element, because the element is the whole difference: a programmatic focus() succeeds on a div
+// too, which is why "it can be focused" alone is not the assertion.
 import { afterEach, describe, expect, it } from "vitest";
-import { RxPopover } from "../src/ui/index.js";
-
 import { createApp, defineComponent, h, nextTick, reactive, type Component } from "vue";
+import { RxPopover } from "../src/ui/index.js";
 
 // Self-contained mount, so this file applies to main on its own.
 const apps: Array<() => void> = [];
@@ -42,20 +43,20 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-describe("RxPopover's trigger is a native button", () => {
-  it("renders a button element carrying the documented trigger class, and it still toggles on a click", async () => {
+describe("RxPopover's trigger is reachable with the keyboard", () => {
+  it("renders the caller's element as given, and that element is what takes focus", async () => {
     const updates: unknown[] = [];
     const { root, flush } = mountUi(RxPopover, {
       open: false,
       "onUpdate:open": (value: unknown) => updates.push(value)
-    }, { trigger: () => "Details", default: () => "Body" });
+    }, { trigger: () => h("button", { type: "button", id: "cta" }, "Details"), default: () => "Body" });
     await flush();
-    const trigger = root()?.firstElementChild as HTMLElement;
-    expect(trigger.tagName).toBe("BUTTON");
-    expect(trigger.getAttribute("type")).toBe("button");
-    expect(trigger.classList.contains("rx-popover-trigger")).toBe(true);
-    expect(trigger.textContent).toBe("Details");
-    click(trigger);
+    const cta = root()?.querySelector("#cta") as HTMLButtonElement;
+    expect(cta.tagName).toBe("BUTTON");
+    expect(cta.closest("button")).toBe(cta);
+    cta.focus();
+    expect(document.activeElement).toBe(cta);
+    click(cta);
     await flush();
     expect(updates).toEqual([true]);
   });
@@ -68,11 +69,12 @@ describe("RxPopover's trigger is a native button", () => {
     expect(trigger.textContent).toBe("Toggle");
   });
 
-  it("an unstyled popover still has a button trigger", async () => {
-    const { root, flush } = mountUi(RxPopover, { unstyled: true }, { trigger: () => "Details" });
+  it("an unstyled popover still reaches its slot element", async () => {
+    const { root, flush } = mountUi(RxPopover, { unstyled: true }, { trigger: () => h("button", { id: "cta" }, "Details") });
     await flush();
-    const trigger = root()?.firstElementChild as HTMLElement;
-    expect(trigger.tagName).toBe("BUTTON");
-    expect(trigger.className).toBe("");
+    const cta = root()?.querySelector("#cta") as HTMLButtonElement;
+    expect(cta).not.toBeNull();
+    expect(cta.closest("button")).toBe(cta);
+    expect((root()?.firstElementChild as HTMLElement).className).toBe("");
   });
 });

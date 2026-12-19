@@ -41,6 +41,10 @@ export function formatTerminalReport(report: HalalCheckResult): string {
   lines.push(report.recommendedAction);
   if (report.status === "blocked" && report.matchedFiles.some(isProjectDataPath)) {
     lines.push(`For a false positive in a data-only .json or .csv file, the project owner can review ${DATA_ALLOWLIST_FILE} at the project root. Its "files" array takes entries with "path", "sha256", and "reason". The hash must match the exact file bytes; other findings still block the build.`);
+  } else if (report.status === "blocked") {
+    // "Block all official Resux commands" states the consequence and stops, which reads as though some command or
+    // flag lifts it. Nothing does, so the report says so instead of leaving a blocked reader to try them.
+    lines.push("Nothing clears a blocked finding: no flag, no configuration key, and no review approval overrides it. The review route (halal-review-approval.json) applies to review-required hits only. The way through is to change the content the finding names, then rebuild.");
   }
 
   return lines.join("\n");

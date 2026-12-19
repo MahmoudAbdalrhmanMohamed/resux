@@ -7,8 +7,13 @@ if(!globalThis.__RESUX__&&typeof document!=="undefined"){const __rxPayloadData=d
 
 function parseUserAgent(ua) {
   const userAgent = ua || "";
-  const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(userAgent);
-  const isTablet = /iPad|PlayBook|Silk/i.test(userAgent) || (isMobile && /Tablet/i.test(userAgent));
+  // The same rule as the server's parseUserAgent: a tablet is decided first, an Android tablet has no "Mobile" token,
+  // and a tablet is never also mobile. The two copies answer the same question for the same user agent.
+  const phoneLike = /Android|webOS|iPhone|iPod|BlackBerry|IEMobile|Opera Mini/i.test(userAgent);
+  const isTablet = /iPad|PlayBook|Silk/i.test(userAgent)
+    || (/Android/i.test(userAgent) && !/Mobile/i.test(userAgent))
+    || (phoneLike && /Tablet/i.test(userAgent));
+  const isMobile = !isTablet && phoneLike;
   const isIos = /iPhone|iPad|iPod/i.test(userAgent);
   const isAndroid = /Android/i.test(userAgent);
   const isDesktop = !isMobile && !isTablet;

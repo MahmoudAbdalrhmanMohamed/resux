@@ -3905,7 +3905,9 @@ function latestSourceMtime(root: string, outDir: string): number {
   return latest;
 }
 
-async function startServer(options: {
+// Exported and returning the listener so a test can start the real server, fetch from it and close it: the flag that
+// reaches the opener runs inside this function, and what it does to the process is only visible from outside it.
+export async function startServer(options: {
   appRoot: string;
   outDir: string;
   port: number;
@@ -3918,7 +3920,7 @@ async function startServer(options: {
   buildOptions: BuildOptions;
   vite?: ViteDevServer;
   securityHeaders: boolean;
-}): Promise<void> {
+}): Promise<ReturnType<typeof createHttpServer>> {
   const server = createHttpServer((request, response) => {
     void handleRequest(request, response, options);
   });
@@ -3947,6 +3949,7 @@ async function startServer(options: {
   if (options.open) {
     openInBrowser(url);
   }
+  return server;
 }
 
 /** Whether a `--host` value names this machine only. An absent host is not local: it listens on every interface. */
@@ -4008,16 +4011,40 @@ function isAddressInUse(error: unknown): boolean {
   );
 }
 
-function openInBrowser(url: string): void {
-  const command =
-    process.platform === "win32"
-      ? { file: "cmd", args: ["/c", "start", "", url] }
-      : process.platform === "darwin"
-        ? { file: "open", args: [url] }
-        : { file: "xdg-open", args: [url] };
+/**
+ * The command that opens a URL in the platform's default browser.
+ *
+ * Separate from the spawn so the platform choice and the failure below can each be read on their own; a test passes
+ * its own command instead of pretending to be another OS.
+ */
+function browserOpenerCommand(url: string): { file: string; args: string[] } {
+  return process.platform === "win32"
+    ? { file: "cmd", args: ["/c", "start", "", url] }
+    : process.platform === "darwin"
+      ? { file: "open", args: [url] }
+      : { file: "xdg-open", args: [url] };
+}
+
+/**
+ * `--open` is a convenience, so failing to open a browser must not fail the server.
+ *
+ * A container, a headless CI box and a minimal image have no `xdg-open`; the spawn then emits an `error` event, and an
+ * unhandled `error` on a child process is thrown by Node and ends the process. That happened after the banner had
+ * already printed the address: `resux dev --open` told the developer where the app was and then exited, leaving
+ * nothing to open. The address is already on screen, so the missing opener is a note.
+ */
+export function openInBrowser(
+  url: string,
+  command: { file: string; args: string[] } = browserOpenerCommand(url),
+): void {
   const child = spawn(command.file, command.args, {
     stdio: "ignore",
     detached: true,
+  });
+  child.on("error", (error: Error) => {
+    console.warn(
+      `[resux] Could not open ${url} in a browser (${error.message}). The server is still running; open the address yourself.`,
+    );
   });
   child.unref();
 }

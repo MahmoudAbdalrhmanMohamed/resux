@@ -310,9 +310,11 @@ Run `resux --help` and the CLI reference for the complete current options instea
 ## Halal Core report signing
 
 A production build is scanned by Halal Core, and the scan report is signed so `start` can prove the build it serves is
-the one that was scanned. Without a secret the build still completes, but it writes an unsigned report and both `build`
-and `start` print a warning that the served build was never authenticated; a build made with a secret refuses to boot
-under a `start` that does not have the same one.
+the one that was scanned. A local build with no secret still completes: it writes a report with an unauthenticated
+`sha256:` checksum and a warning, and `start` serves it with a warning that the report is not authenticated. A build
+that resolves a deployment target fails instead when the secret is missing, because a report served in production has
+to be signed; the failure names the target and the secret. A build made with a secret refuses to boot under a `start`
+that does not have the same one.
 
 Set one secret of at least 32 characters, and set the same value for the build and for the server:
 

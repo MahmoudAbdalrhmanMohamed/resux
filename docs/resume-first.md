@@ -18,6 +18,10 @@ Resux classifies each server-rendered document into one of three boot paths:
 
 Normal links are not a reason to boot the framework. Before Resux resumes, the browser's native navigation behavior is the baseline.
 
+### The payload block
+
+A page in `interaction` or `eager` mode carries its state in one JSON block, `<script type="application/json" id="__resux-payload">`: the route's scopes and their async data, page meta, the island CSS the page needs, the media player's CSS when the page renders video, and the error object on an error page. A static build marks the block with `data-static`, so whatever reads it back knows the state came from a build rather than a request. The bootstrap's own parameters travel separately, in `#__rxb`. Those two elements are the contract: a project that proxies the HTML, rewrites it, or writes its own Content-Security-Policy can rely on the ids and the flags rather than on the shape of the rest of the document.
+
 ## Zero-JS first
 
 A page that contains no resumable events, pending client work, client plugins/middleware, islands, enhancements, or managed media must remain a real zero-JavaScript Resux page.
@@ -207,9 +211,20 @@ Rules:
 
 - native navigation is the pre-resume fallback;
 - prefetch on clear intent rather than fetching every possible route;
+- a pointer over a link and keyboard focus on it are both intent: prefetch fires on `pointerover` and on `focusin`, so a keyboard user prefetches on Tab;
+- a speculative request that fails cools down before it is tried again, while a real navigation to the same route still recovers at once;
 - deduplicate route payload requests;
 - keep failure cooldowns/timeouts;
 - do not prefetch API/media/internal framework paths as page routes.
+
+## Error pages
+
+A request that matches no page, or a page that throws, is answered with an HTML error page rather than a line of text, whenever the client accepts HTML. A client that does not - curl, an SDK, a bare `*/*` - gets one plain line instead, `Not found` for a 404.
+
+- With no `error.vue` of its own, the framework's page answers: status code, reason phrase and a link back to `/`. It ships no `<script>` at all, because that page has no client work, so it never pays for the runtime.
+- A 4xx message is shown, because the project wrote it for the reader. A 5xx message is never shown and never reaches the client: the page renders the reason phrase instead, and the payload carries no message either, so an internal error's text cannot leak through the HTML.
+- A client navigation that fails falls back to a full load of the same URL, which renders the error page, and dispatches `resux:navigation-error` once. A second attempt does not re-enter the fallback.
+- `useError()` reads the error from a component or a plugin, on the server and in the browser, and is null on a normal page render. The error object also travels in the payload, so the browser reads the same status the server rendered.
 
 ## Performance guardrails
 

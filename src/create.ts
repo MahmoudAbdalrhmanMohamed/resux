@@ -1,6 +1,6 @@
 import { writeScaffoldDeploymentFiles } from "./deploy/files.js";
 import { spawn } from "node:child_process";
-import { existsSync, type Dirent } from "node:fs";
+import { existsSync, realpathSync, type Dirent } from "node:fs";
 import { lstat, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -54,7 +54,7 @@ export async function runCreateResux(args: string[] = process.argv.slice(2)): Pr
 
   try {
     const targetDir = await readTargetDir(options, prompts);
-    const root = path.resolve(process.cwd(), targetDir);
+    const root = await resolveCreateRoot(path.resolve(process.cwd(), targetDir), { force: options.force });
     const projectName = toPackageName(path.basename(root));
     const title = toTitle(projectName);
     const frameworkPackage = await readFrameworkPackage();
@@ -389,6 +389,67 @@ export function assertSafeCreateTarget(root: string, cwd: string, force: boolean
       `Refusing to use --force on protected directory "${target}". Choose a new child directory instead.`,
     );
   }
+}
+
+/**
+ * The directory a scaffold will really write to.
+ *
+ * macOS keeps `/var` and `/tmp` as links into `/private`, so every project created under the system temp directory - or
+ * anywhere else reached through one of the platform's own aliases - was refused by the symlink guard below, which read
+ * the spelling it was handed instead of the path it would write to. A guard that refuses a link it can resolve is
+ * refusing the wrong thing: the project lands where the link points, so that is the path to check and to create at.
+ *
+ * So the target is resolved first, and the guard runs on the resolved path. Two cases still keep a link in the spelling:
+ *
+ * - A link that cannot be resolved. Following it is not possible, so there is nothing to check, and the guard refuses
+ *   it by name.
+ * - A link below the filesystem root when `--force` is set. Writing a new project into a directory a link points at is
+ *   what the person who typed the path asked for, but emptying that directory is not: `--force` removes everything in
+ *   the target, and a link is how a directory the user never named gets emptied. A link in the first component under
+ *   the root is still followed, because those are the platform's own aliases and creating one needs root.
+ *
+ * `filesystemRoot` is a parameter so the rule can be exercised on a machine whose own root cannot be written to.
+ */
+export async function resolveCreateRoot(
+  target: string,
+  options: { force?: boolean; filesystemRoot?: string } = {},
+): Promise<string> {
+  const absolute = path.resolve(target);
+  const root = options.filesystemRoot ?? path.parse(absolute).root;
+  const segments = path.relative(root, absolute).split(path.sep).filter(Boolean);
+
+  for (let index = 0; index < segments.length; index += 1) {
+    const current = path.join(root, ...segments.slice(0, index + 1));
+    const info = await lstat(current).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") {
+        return null;
+      }
+      throw error;
+    });
+    // Nothing below this point exists yet, so there is no link left to resolve.
+    if (!info) {
+      break;
+    }
+    if (!info.isSymbolicLink()) {
+      continue;
+    }
+    if (options.force && index > 0) {
+      return absolute;
+    }
+
+    let resolved: string;
+    try {
+      // The platform's own resolver, not the JavaScript one: on Windows the JavaScript implementation answers with the
+      // 8.3 short name (C:\Users\RUNNER~1\...), and the project would be created at a spelling the CLI never prints.
+      resolved = realpathSync.native ? realpathSync.native(current) : realpathSync(current);
+    } catch {
+      // A link that cannot be resolved is one this function cannot vouch for; the guard below refuses it by name.
+      return absolute;
+    }
+    return path.join(resolved, ...segments.slice(index + 1));
+  }
+
+  return absolute;
 }
 
 async function assertCreatePathHasNoSymlinkComponents(target: string): Promise<void> {

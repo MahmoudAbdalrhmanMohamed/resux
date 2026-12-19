@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -155,7 +156,12 @@ describe("what a module contributes to the Nitro build", () => {
     const config = JSON.parse(await readFile(marker, "utf8")) as Record<string, any>;
     expect(config.spawned, "the build handed its config to Nitro in this process instead of spawning the CLI").toBeUndefined();
 
-    expect(config.plugins, "the module's server plugin").toEqual([path.join(root, "server", "module-plugin.ts")]);
+    // Compare the directory, not the spelling: the module builds this path from the root the CLI resolved, and a
+    // platform may spell that root differently than this test does (macOS resolves /var into /private/var, Windows can
+    // answer with the 8.3 short name). Resolving both sides asserts the same file.
+    expect(realpathSync.native(config.plugins?.[0]), "the module's server plugin").toBe(
+      realpathSync.native(path.join(root, "server", "module-plugin.ts")),
+    );
     expect(config.prerender?.routes, "the module's prerender routes").toEqual(["/about", "/pricing"]);
     expect(config.routeRules?.["/api/**"], "the config extension").toEqual({ cors: true });
   }, 180_000);

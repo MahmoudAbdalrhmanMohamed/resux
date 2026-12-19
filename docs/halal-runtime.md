@@ -160,7 +160,7 @@ The build scanner is keyword based, so some hits are ambiguous: a news story abo
 
 ```ts
 // resux.config.ts
-export default defineConfig({
+export default defineResuxConfig({
   halalAI: {
     secondOpinion: { enabled: true, model: "your-model" },
   },

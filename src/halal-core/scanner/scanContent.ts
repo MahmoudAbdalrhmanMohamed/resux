@@ -23,7 +23,12 @@ import { isMissingPathError } from "./readErrors.js";
  */
 export type ScanSkipReason = "gitignored" | "generated output" | "node_modules" | "version control" | "symlink"
   | "embedded non-text data URI" | "generated hash or build ID" | "source map" | "dependency-only chunk (domains checked)"
-  | "framework-owned literals" | "minifier-generated identifiers";
+  | "framework-owned literals" | "minifier-generated identifiers"
+  // A record the scan could not use, named with what stopped it: a source map over its input caps, or an identifier
+  // walk that stopped at one. The text was scanned, but not with the exclusion the record would have allowed - which is
+  // a different statement from "this path was skipped", and the report has to be able to say it.
+  | `source map not used: ${string}`
+  | `identifier record not used: ${string}`;
 
 export interface ScanSkip {
   /** Path relative to the project root, with forward slashes. */

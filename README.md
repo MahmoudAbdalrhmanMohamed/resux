@@ -351,6 +351,8 @@ npm run test:templates
 
 For the repository's complete verification matrix, use the scripts defined in `package.json` and the GitHub Actions workflows. Release/package verification intentionally runs more checks than this introductory README lists.
 
+Build-time dependencies are audited: `npm audit --omit=dev` on a fresh scaffold reads zero advisories, and the two nitro build chains that used to carry them are pinned in the scaffold's `overrides` block until upstream clears them (see `SECURITY.md`). None of that tooling is in the deployed `.output`.
+
 ## Documentation rule
 
 The **source code, package exports, and tests are the source of truth**. The README is intentionally an introduction rather than a duplicate of the complete documentation site.

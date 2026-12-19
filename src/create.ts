@@ -640,6 +640,14 @@ function createStarterPackageJson(
       nitropack: {
         "rollup-plugin-visualizer": "6.0.11",
       },
+      // Two build-time chains under nitro carry published advisories that no upstream release clears yet, and a fresh
+      // scaffold is the root of its own install, so it can pin them where the framework cannot: archiver 8 pins
+      // readdir-glob ^3, which pins minimatch 10, while readdir-glob 4 takes minimatch 11; and @mapbox/node-pre-gyp
+      // (through @vercel/nft) pins tar ^7, while every tar fix past the 7.5 line is in tar 8. Both are build tooling -
+      // nitro's Azure archive preset and nft's binary install - and neither ships in `.output`. Drop each pin when
+      // archiver moves to readdir-glob 4 and node-pre-gyp moves to tar 8.
+      "readdir-glob": "^4.0.0",
+      tar: "^8.1.10",
     },
   }, null, 2)}\n`;
 }

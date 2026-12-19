@@ -843,7 +843,9 @@ async function runResuxCliCommand(args: string[]): Promise<void> {
       });
     } else if (command === "preview" || command === "start") {
       warnOnSymlinkedFramework(appRoot);
-      enforcePreviewGuard(outDir);
+      // Only an explicit loopback --host serves nothing beyond this machine: with no --host the server listens on
+      // every interface, so the report really is reachable from elsewhere and the warning stays.
+      enforcePreviewGuard(outDir, { localOnly: bindsToLoopbackOnly(cliOptions.host) });
       if (await previewNeedsBuild(outDir, buildOptions)) {
         await runTailwindBuild(appRoot, tailwind, true);
         await runCompilerBuild(appRoot, outDir, { ...buildOptions, vite: "build" });
@@ -3945,6 +3947,13 @@ async function startServer(options: {
   if (options.open) {
     openInBrowser(url);
   }
+}
+
+/** Whether a `--host` value names this machine only. An absent host is not local: it listens on every interface. */
+export function bindsToLoopbackOnly(host?: string): boolean {
+  if (!host) return false;
+  const value = host.trim().toLowerCase();
+  return value === "localhost" || value === "127.0.0.1" || value === "::1" || value === "[::1]";
 }
 
 async function listenOnAvailablePort(

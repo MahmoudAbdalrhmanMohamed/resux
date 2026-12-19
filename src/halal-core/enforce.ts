@@ -132,8 +132,11 @@ export async function enforceBuildGuard(
     // A checksum can be verified by any later process, so start and preview still reject a report that
     // was modified after the build. An ephemeral HMAC secret cannot be verified by anything: it is gone
     // when the build ends, and a build signed that way was refused at start, which took a site down.
+    // One line, because this is the first thing a new project prints and a block that long reads like a failure.
+    // Everything the longer text said is still here in the sentence, the fix and the docs link, and the deployment
+    // case above still refuses the build rather than warning.
     console.warn(
-      "\x1b[33m[resux-halal-core] Warning: RESUX_HALAL_REPORT_SIGNING_SECRET is not configured, so the Halal report is signed with an unauthenticated checksum. resux start and resux preview will serve it and warn that the report is not authenticated. That checksum catches a report edited without recomputing it, but anyone who edits the report can recompute it, so it does not show that this report is the one this build wrote. To authenticate reports, set RESUX_HALAL_REPORT_SIGNING_SECRET (at least 32 characters, in your environment or .env file; copy .env.example to .env) for the build and for start, then rebuild.\x1b[0m"
+      `\x1b[33m[resux-halal-core] Warning: RESUX_HALAL_REPORT_SIGNING_SECRET is not configured, so the Halal report is signed with an unauthenticated checksum that anyone who edits the report can recompute. Copy .env.example to .env and set it (at least 32 characters) for the build and for start to authenticate reports: ${resuxDocsUrl("/guide/getting-started")}\x1b[0m`
     );
   }
 
@@ -631,7 +634,7 @@ function warnUnverifiableByChoice(reason: string): void {
 // fatal unless the artifact records that its build never scanned, and only while reports are not being
 // authenticated; an HMAC report this process has no secret for is fatal unless the operator set
 // RESUX_HALAL_ALLOW_UNVERIFIABLE_REPORT=true by name.
-function guardReportAtStart(outDir: string, rejection: string): void {
+function guardReportAtStart(outDir: string, rejection: string, options: { localOnly?: boolean } = {}): void {
   const secret = process.env.RESUX_HALAL_REPORT_SIGNING_SECRET;
   const report = readOnDiskReport(outDir);
   // A build that required an authenticated report records that requirement inside the signed payload, so the
@@ -687,7 +690,11 @@ function guardReportAtStart(outDir: string, rejection: string): void {
 
   const check = checkOnDiskReportSignature(outDir, { requireAuthenticated, secret });
   if (check.valid) {
-    if (!requireAuthenticated) {
+    // A server bound to a loopback address only serves this machine, and the build that wrote this artifact has
+    // already said the same thing: the line is a repeat, not a warning anyone can act on. Every other bind - the
+    // default one included, which listens on every interface - keeps it, because then the artifact really is being
+    // served to somebody else.
+    if (!requireAuthenticated && options.localOnly !== true) {
       warnUnauthenticatedReport("Serving");
     }
     return;
@@ -724,8 +731,8 @@ function guardReportAtStart(outDir: string, rejection: string): void {
   process.exit(1);
 }
 
-export function enforcePreviewGuard(outDir: string): void {
-  guardReportAtStart(outDir, "Preview rejected");
+export function enforcePreviewGuard(outDir: string, options: { localOnly?: boolean } = {}): void {
+  guardReportAtStart(outDir, "Preview rejected", options);
 }
 
 export function enforceProductionServerGuard(outDir: string): void {

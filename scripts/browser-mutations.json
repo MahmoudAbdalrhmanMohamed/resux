@@ -292,13 +292,13 @@
   },
   {
     "check": "ui: the popover opens from the keyboard, and closes the same way",
-    "guard": "the popover's trigger toggles it on a real click, which is what Enter produces on a button",
-    "removes": "the popover trigger's click handler, so Enter on the button opens nothing",
+    "guard": "the element that wraps the trigger slot toggles the popover on a real click, which is what Enter on the caller's own button produces",
+    "removes": "the click handler on the trigger slot's wrapper, so Enter on the caller's own button opens nothing",
     "edits": [
       {
         "file": "dist/ui/index.js",
-        "find": "class: props.unstyled ? void 0 : \"rx-popover-trigger\",\n\t\t\t\tonClick: toggle",
-        "replace": "class: props.unstyled ? void 0 : \"rx-popover-trigger\",\n\t\t\t\tonClick: () => {}"
+        "find": "const trigger = slots.trigger ? h(\"div\", {\n\t\t\t\tclass: props.unstyled ? void 0 : \"rx-popover-trigger\",\n\t\t\t\tonClick: toggle\n\t\t\t}, slots.trigger())",
+        "replace": "const trigger = slots.trigger ? h(\"div\", {\n\t\t\t\tclass: props.unstyled ? void 0 : \"rx-popover-trigger\",\n\t\t\t\tonClick: () => {}\n\t\t\t}, slots.trigger())"
       }
     ]
   },

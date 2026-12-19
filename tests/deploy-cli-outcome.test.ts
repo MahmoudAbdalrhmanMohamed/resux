@@ -86,7 +86,7 @@ describe("resux deploy writes the files its preset names", () => {
     const result = await deploy(root);
 
     expect(result.code).toBe(0);
-    expect(result.log).toContain("Generated Resux node deployment file(s):");
+    expect(result.log).toContain("Wrote Resux node deployment file(s):");
     expect(result.log).toContain("DEPLOYMENT.md");
     const guide = await readFile(path.join(root, "DEPLOYMENT.md"), "utf8");
     expect(guide).toContain("## Node Server");
@@ -138,6 +138,9 @@ describe("resux deploy writes the files its preset names", () => {
     expect(result.code).toBe(0);
     expect(result.error).not.toContain("already exists");
     expect(after.mtimeMs).toBe(before.mtimeMs);
+    // Nothing was written, so nothing may be reported as written, and the files it found correct are named.
+    expect(result.log).not.toContain("Wrote Resux");
+    expect(result.log).toContain("Already up to date, nothing written: DEPLOYMENT.md");
   }, 60_000);
 
   it("still refuses a file that differs, even by one line", async () => {

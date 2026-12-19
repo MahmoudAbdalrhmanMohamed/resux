@@ -82,29 +82,113 @@ function parseDeployConfig(value: unknown): ResuxDeployConfig {
   };
 }
 
+interface MaskedConfigSource {
+  /** The source with every comment replaced by spaces. String contents are intact, so option values can be read. */
+  withoutComments: string;
+  /** The same text with string contents blanked as well, so a brace or a key inside a value is not structure. */
+  code: string;
+}
+
+/**
+ * Returns the config source twice: once with comments blanked, once with comments and string contents blanked.
+ *
+ * Both are the same length as the source and keep every character where it was, so a position found in one is the
+ * same position in the other. That is what lets a `//` inside `"https://..."` stay part of a value instead of starting
+ * a comment, and a commented-out `target: "auto"` stay out of the answer that decides whether a build is a deployment.
+ *
+ * A `/` opens a comment only when `//` or `/*` follows it, so division and regex literals are left alone. A regex
+ * literal is not tracked to its end, which is why this is pointed at the deploy block rather than used as a parser:
+ * a regex whose body holds a brace would still be miscounted, and a real parser is the answer if that ever matters.
+ */
+function maskConfigSource(source: string): MaskedConfigSource {
+  const blank = (text: string): string => text.replace(/[^\n]/g, " ");
+  let withoutComments = "";
+  let code = "";
+  let index = 0;
+
+  while (index < source.length) {
+    const char = source[index]!;
+    const next = source[index + 1];
+
+    if (char === "/" && next === "/") {
+      const lineBreak = source.indexOf("\n", index);
+      const end = lineBreak === -1 ? source.length : lineBreak;
+      const masked = blank(source.slice(index, end));
+      withoutComments += masked;
+      code += masked;
+      index = end;
+      continue;
+    }
+
+    if (char === "/" && next === "*") {
+      const close = source.indexOf("*/", index + 2);
+      const end = close === -1 ? source.length : close + 2;
+      const masked = blank(source.slice(index, end));
+      withoutComments += masked;
+      code += masked;
+      index = end;
+      continue;
+    }
+
+    if (char === '"' || char === "'" || char === "`") {
+      let end = index + 1;
+      while (end < source.length) {
+        if (source[end] === "\\") {
+          end += 2;
+          continue;
+        }
+        if (source[end] === char) {
+          end += 1;
+          break;
+        }
+        end += 1;
+      }
+      const terminated = end <= source.length && end - 1 > index && source[end - 1] === char;
+      const interiorEnd = terminated ? end - 1 : Math.min(end, source.length);
+      withoutComments += source.slice(index, end);
+      code += char + blank(source.slice(index + 1, interiorEnd)) + (terminated ? char : "");
+      index = end;
+      continue;
+    }
+
+    withoutComments += char;
+    code += char;
+    index += 1;
+  }
+
+  return { withoutComments, code };
+}
+
 // Returns the text inside the `deploy: { ... }` braces so option lookups cannot
 // leak into unrelated blocks that also define `target` or `preset` keys.
+//
+// Comments are blanked before the braces are counted and before the options are read. A commented-out
+// `target: "auto"` left above a live `target: "vercel"` used to answer first, so the build was judged a
+// non-deployment and the Halal guard did not ask for the signing secret a production artifact needs - the failure
+// the source reader exists to prevent, reopened by a comment. A `}` inside a comment used to end the block early,
+// and a brace inside a value counted as structure, so string contents are blanked for the count as well.
 function extractDeployBlock(source: string): string | null {
-  const open = source.match(/\bdeploy\s*:\s*\{/);
+  const masked = maskConfigSource(source);
+  const open = masked.code.match(/\bdeploy\s*:\s*\{/);
   if (!open || open.index === undefined) {
     return null;
   }
 
   const start = open.index + open[0].length;
   let depth = 1;
-  for (let index = start; index < source.length; index += 1) {
-    const char = source[index];
+  for (let index = start; index < masked.code.length; index += 1) {
+    const char = masked.code[index];
     if (char === "{") {
       depth += 1;
     } else if (char === "}") {
       depth -= 1;
       if (depth === 0) {
-        return source.slice(start, index);
+        return masked.withoutComments.slice(start, index);
       }
     }
   }
 
-  return source.slice(start);
+  return masked.withoutComments.slice(start);
 }
 
 /**

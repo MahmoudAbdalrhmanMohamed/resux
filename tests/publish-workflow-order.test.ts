@@ -25,7 +25,7 @@ interface Step {
   text: string;
 }
 
-function publishJobSteps(): { steps: Step[]; timeoutMinutes: number } {
+function publishJobSteps(): { steps: Step[]; timeoutMinutes: number; concurrencyGroup: string; cancelInProgress: string } {
   // A Windows checkout writes CRLF, and every pattern here is anchored to a line, so the carriage return has to go.
   const lines = readFileSync(workflowPath, "utf8").split(/\r?\n/);
   const start = lines.findIndex((line) => /^ {2}publish:$/.test(line));
@@ -57,7 +57,14 @@ function publishJobSteps(): { steps: Step[]; timeoutMinutes: number } {
     }
     steps.push({ name: match[1].trim(), index: steps.length, text: job.slice(index, stop).join("\n") });
   }
-  return { steps, timeoutMinutes };
+  const concurrencyLine = job.find((line) => /^ {6}group: /.test(line)) ?? "";
+  const cancelLine = job.find((line) => /^ {6}cancel-in-progress: /.test(line)) ?? "";
+  return {
+    steps,
+    timeoutMinutes,
+    concurrencyGroup: concurrencyLine.split(":")[1]?.trim() ?? "",
+    cancelInProgress: cancelLine.split(":")[1]?.trim() ?? "",
+  };
 }
 
 function stepNamed(steps: Step[], name: string): Step {
@@ -69,15 +76,16 @@ function stepNamed(steps: Step[], name: string): Step {
 }
 
 function retryBudgetMs(step: Step): number {
-  // A step can carry two waits now - the tag lookup and then the tarball check - so the budget is the largest pair it
-  // asks for, not whichever one happens to come first. Reading only the first would score the two-minute tag lookup
-  // and call a step that waits sixteen minutes for the tarball under-budgeted.
+  // Every wait a step runs, added up. A staging check carries two that run one after the other - the tag lookup, then
+  // the tarball check - and the read-back step carries two full checks, one per package. Taking the largest pair
+  // scored the read-back at twenty minutes when it waits forty, and a staging check at sixteen when it waits twenty,
+  // which is how the timeout came out smaller than the waits it has to cover.
   const budgets: number[] = [];
   const pattern = /--attempts (\d+)[\s\S]*?--delay-ms (\d+)/g;
   for (const match of step.text.matchAll(pattern)) {
     budgets.push(Number(match[1]) * Number(match[2]));
   }
-  return budgets.length === 0 ? 0 : Math.max(...budgets);
+  return budgets.reduce((total, value) => total + value, 0);
 }
 
 const frameworkVerify = "Verify the framework tarball serves under the tag that exists for it";
@@ -107,10 +115,12 @@ describe("the publish job verifies a package after it publishes it", () => {
     expect(verifies).toHaveLength(3);
     const worstCaseMs = verifies.reduce((total, step) => total + retryBudgetMs(step), 0);
     expect(worstCaseMs).toBeGreaterThan(0);
-    // The three waits run one after another, so the timeout has to cover all three plus the publish, the downloads and
-    // the checkout. 1.15.2 failed on a budget that did not: five minutes of waiting inside a fifty-minute job that also
-    // had to publish.
-    expect(timeoutMinutes * 60_000).toBeGreaterThanOrEqual(worstCaseMs + 5 * 60_000);
+    // Every check runs one after another and the read-back runs two of them, so the timeout has to cover all of that
+    // plus the publish, the downloads and the checkout. 1.15.2 failed on a budget that did not: five minutes of waiting
+    // inside a fifty-minute job that also had to publish. Ten minutes of overhead, not five, because the job also
+    // downloads an artifact and runs two publishes before the first wait begins.
+    expect(worstCaseMs).toBeGreaterThanOrEqual(76 * 60_000);
+    expect(timeoutMinutes * 60_000).toBeGreaterThanOrEqual(worstCaseMs + 10 * 60_000);
   });
 
   it("keeps a retry budget per check that a slow tarball cannot outlast", () => {
@@ -177,5 +187,38 @@ describe("the publish job verifies a package after it publishes it", () => {
   it("finds the publish steps, so an empty read cannot pass for a correct one", () => {
     const { steps } = publishJobSteps();
     expect(steps.length).toBeGreaterThan(8);
+  });
+
+  it("serializes release tag writers across versions without cancelling a running publish", () => {
+    const { concurrencyGroup, cancelInProgress } = publishJobSteps();
+    // One tag is shared by every version, so the lock has to be shared too. A group keyed by version lets two releases
+    // run at once, each read a forward move, and the later write lands the older version. The read and both writes are
+    // inside this job, so the group covers them.
+    expect(concurrencyGroup.length).toBeGreaterThan(0);
+    expect(concurrencyGroup).not.toContain("package_version");
+    expect(cancelInProgress).toBe("false");
+  });
+
+  it("refuses to move the tag when the current tag cannot be read", () => {
+    const { steps } = publishJobSteps();
+    const move = stepNamed(steps, "Point the release dist-tag at this version");
+    // An empty value is a tag that points at nothing; a failed read is the registry not answering. Reading the second
+    // as the first is how the guard would allow a backwards move during a registry blip.
+    expect(move.text).toContain("could not read the ${DIST_TAG} tag");
+    expect(move.text).toMatch(/exit 1/);
+    expect(move.text).not.toContain('"dist-tags.${DIST_TAG}" 2>/dev/null || true');
+  });
+
+  it("reads the tag again immediately before writing it", () => {
+    const { steps } = publishJobSteps();
+    const move = stepNamed(steps, "Point the release dist-tag at this version");
+    // Two passes: read and guard, then read and guard again right before the writes, so a release that landed in
+    // between is refused rather than overwritten.
+    expect([...move.text.matchAll(/^\s+read_current_tags$/gm)]).toHaveLength(2);
+    expect([...move.text.matchAll(/^\s+guard_move$/gm)]).toHaveLength(2);
+    const lastGuard = move.text.lastIndexOf("\n          guard_move\n");
+    const write = move.text.indexOf("npm dist-tag add");
+    expect(lastGuard).toBeGreaterThan(-1);
+    expect(write).toBeGreaterThan(lastGuard);
   });
 });

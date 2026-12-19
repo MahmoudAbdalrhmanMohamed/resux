@@ -172,11 +172,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.error("[guard-release-dist-tag] --create-name was given without --create-current.");
     process.exit(2);
   }
+  // A status is a number when the registry answered and a word when it did not ("unreachable"). Number() would turn
+  // that word into NaN and the refusal would name "HTTP NaN", which tells the reader nothing about what happened.
+  const asStatus = (value) => {
+    const parsed = Number(value);
+    return Number.isNaN(parsed) ? String(value) : parsed;
+  };
   const frameworkStatus = args["tarball-status"] ?? (await tarballStatus(tarballUrl(registry, name, version)));
-  const entries = [{ name, current, tarballStatus: Number(frameworkStatus) }];
+  const entries = [{ name, current, tarballStatus: asStatus(frameworkStatus) }];
   if (createName) {
     const createStatus = args["create-tarball-status"] ?? (await tarballStatus(tarballUrl(registry, createName, version)));
-    entries.push({ name: createName, current: createCurrent, tarballStatus: Number(createStatus) });
+    entries.push({ name: createName, current: createCurrent, tarballStatus: asStatus(createStatus) });
   }
   let result;
   try {

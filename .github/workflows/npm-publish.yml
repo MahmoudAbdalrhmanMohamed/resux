@@ -361,23 +361,31 @@ jobs:
     name: Publish validated npm artifacts
     needs: validate
     runs-on: ubuntu-latest
-    # Three installability checks run one after another: the framework tarball, the create tarball, then the read-back
-    # against the release tag. Each gets about eighteen minutes of waiting (a two-minute tag lookup plus thirty-two
-    # attempts thirty seconds apart), so the worst case is fifty-four minutes of waiting before the publish, the
-    # downloads and the checkout are counted. The budget is set from the worst lag measured, not from the average:
-    # 1.10.2 answered 404 for about nine minutes, 1.12.0 for about fifteen, and on 1.15.2 the framework tarball took
-    # seven minutes to serve while a five-minute staging budget ran out and failed a publish that had already landed.
-    # Sixty-five minutes leaves the fifty-four plus eleven for everything else; a budget that does not cover its own
-    # three waits kills the job on its timeout and loses the script's message, which is what the old fifty did.
-    timeout-minutes: 65
+    # One bounded propagation budget per check, covering the tag and the tarball together: eight lookups thirty
+    # seconds apart for the tag (four minutes) plus thirty-two attempts thirty seconds apart for the tarball (sixteen
+    # minutes) is twenty minutes per staging check. The read-back against the release tag runs that same check twice,
+    # once per package, so it waits forty. Every wait is sequential: 20 + 20 + 40 = 80 minutes before the publish, the
+    # downloads and the checkout, so the timeout is ninety-five and leaves fifteen. The budget comes from the worst
+    # lags measured, not the average: 1.10.2 answered 404 for about nine minutes, 1.12.0 for about fifteen, and on
+    # 1.15.2 the framework tarball took seven while a five-minute budget failed a publish that had already landed. The
+    # tag lag belongs in the same budget - on 1.15.2 the staging tag took about three minutes to appear - rather than
+    # in a shorter loop of its own that could fail first.
+    timeout-minutes: 95
     # contents: read is what the checkout above needs. This job's permissions replace the workflow's `permissions: {}`
     # entirely, so without it the checkout fails with "Resource not accessible by integration" and the job is back to
     # having no script to run.
     permissions:
       contents: read
       id-token: write
+    # One group for every stable release, not one per version. The tag this job moves is a single tag shared by every
+    # version, so two releases running at once can each read a forward move and then write in the wrong order, and the
+    # later write is the older version. Serializing per version could not see that. Nothing is cancelled: a queued run
+    # waits for the running one, and because every run re-reads the registry and the guard refuses a backwards move, a
+    # queued run that GitHub replaces with a newer pending one loses nothing - the newer run asks the same questions
+    # again. GitHub keeps one pending run per group and cancels the older pending one, which is why the work has to be
+    # safe to repeat rather than ordered by arrival.
     concurrency:
-      group: npm-publish-${{ needs.validate.outputs.package_version }}
+      group: npm-release-publish
       cancel-in-progress: false
 
     steps:
@@ -508,7 +516,7 @@ jobs:
           # question the step needs answered, and it is right for a retry, which the step's own conditions got wrong:
           # a retry after a partial publish found the framework already on the registry, verified the release tag, and
           # failed because the failed run had never moved it.
-          VERIFY_TAG="$(node scripts/pick-published-tag.mjs --name "$PACKAGE_NAME" --version "$PACKAGE_VERSION" --tag "$DIST_TAG" --attempts 12 --delay-ms 10000)"
+          VERIFY_TAG="$(node scripts/pick-published-tag.mjs --name "$PACKAGE_NAME" --version "$PACKAGE_VERSION" --tag "$DIST_TAG" --attempts 8 --delay-ms 30000)"
           echo "verifying ${PACKAGE_NAME}@${PACKAGE_VERSION} under the ${VERIFY_TAG} tag"
           node scripts/verify-published-package.mjs \
             --name "$PACKAGE_NAME" \
@@ -541,7 +549,7 @@ jobs:
           set -euo pipefail
           # Same lookup as the framework check above, per package: a retry may find the create package on the staging
           # tag, on the release tag, or - for a version published before staging tags existed - only on the release tag.
-          VERIFY_TAG="$(node scripts/pick-published-tag.mjs --name "$PACKAGE_NAME" --version "$PACKAGE_VERSION" --tag "$DIST_TAG" --attempts 12 --delay-ms 10000)"
+          VERIFY_TAG="$(node scripts/pick-published-tag.mjs --name "$PACKAGE_NAME" --version "$PACKAGE_VERSION" --tag "$DIST_TAG" --attempts 8 --delay-ms 30000)"
           echo "verifying ${PACKAGE_NAME}@${PACKAGE_VERSION} under the ${VERIFY_TAG} tag"
           node scripts/verify-published-package.mjs \
             --name "$PACKAGE_NAME" \
@@ -571,17 +579,35 @@ jobs:
           DIST_TAG: ${{ needs.validate.outputs.dist_tag }}
         run: |
           set -euo pipefail
-          # Read the tag before touching it, and refuse to lower it. The read is what the guard compares against, so a
-          # failed read is passed on as a failure rather than read as "nothing there".
-          CURRENT_FRAMEWORK="$(npm view "${PACKAGE_NAME}" "dist-tags.${DIST_TAG}" 2>/dev/null || true)"
-          CURRENT_CREATE="$(npm view "${CREATE_PACKAGE_NAME}" "dist-tags.${DIST_TAG}" 2>/dev/null || true)"
-          node scripts/guard-release-dist-tag.mjs \
-            --tag "${DIST_TAG}" \
-            --version "${PACKAGE_VERSION}" \
-            --name "${PACKAGE_NAME}" \
-            --current "${CURRENT_FRAMEWORK}" \
-            --create-name "${CREATE_PACKAGE_NAME}" \
-            --create-current "${CURRENT_CREATE}"
+          # Read the tag before touching it, and refuse to lower it. A read that fails is not a tag that points at
+          # nothing: an empty value means the tag is absent, and a failed `npm view` means the registry did not answer.
+          # The two are told apart by the exit status, because reading a failure as "nothing there" is exactly how a
+          # guard waves through the case it exists for.
+          read_current_tags() {
+            CURRENT_FRAMEWORK="$(npm view "${PACKAGE_NAME}" "dist-tags.${DIST_TAG}" 2>/dev/null)" || {
+              echo "could not read the ${DIST_TAG} tag for ${PACKAGE_NAME}; refusing to move anything" >&2
+              exit 1
+            }
+            CURRENT_CREATE="$(npm view "${CREATE_PACKAGE_NAME}" "dist-tags.${DIST_TAG}" 2>/dev/null)" || {
+              echo "could not read the ${DIST_TAG} tag for ${CREATE_PACKAGE_NAME}; refusing to move anything" >&2
+              exit 1
+            }
+          }
+          guard_move() {
+            node scripts/guard-release-dist-tag.mjs \
+              --tag "${DIST_TAG}" \
+              --version "${PACKAGE_VERSION}" \
+              --name "${PACKAGE_NAME}" \
+              --current "${CURRENT_FRAMEWORK}" \
+              --create-name "${CREATE_PACKAGE_NAME}" \
+              --create-current "${CURRENT_CREATE}"
+          }
+          read_current_tags
+          guard_move
+          # Read again immediately before writing. The first pass proves the move is forward; this one narrows the
+          # window between that proof and the two writes, so a release that landed in between is still refused.
+          read_current_tags
+          guard_move
           # A false positive, and the flag is here only to answer it. githubactions:S6505 reads every npm invocation
           # without --ignore-scripts as an install that could run lifecycle scripts; `npm dist-tag add` installs
           # nothing and runs no script - it edits the registry's tag metadata - so there is no install for the flag to

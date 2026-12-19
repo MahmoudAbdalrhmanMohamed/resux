@@ -13,6 +13,13 @@ export async function runHalalVerifyReview(appRoot: string, outDir?: string): Pr
   const scanned = scanProject(appRoot, { buildDir: resolveScanBuildDir(appRoot, outDir) });
   const report = evaluateRules(scanned, policy);
 
+  // A project the scan allows needs no approval, and there is no approval file to verify for it. Saying "verified" here
+  // claimed a check that never happened: the person reading it believed a signed approval had been honoured.
+  if (report.status === "allowed" || report.status === "warning") {
+    console.log(`\x1b[32m[resux-halal-core] No review approval is needed: this project's status is ${report.status}.\x1b[0m`);
+    return true;
+  }
+
   // Bound the same way the build guard binds it, or this command can never verify an approval it should accept.
   const check = verifyReviewApproval(appRoot, report.status, {
     projectName: resolveProjectName(appRoot, policy),

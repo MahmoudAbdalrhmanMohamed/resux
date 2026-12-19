@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { generateDeploymentFiles } from "../dist/cli.js";
+import { generateDeploymentFiles, runResuxCli } from "../src/cli.ts";
 
 const roots: string[] = [];
 
@@ -81,28 +81,35 @@ describe("the docker preset runs the container as the node user", () => {
     expect(dockerfile).toContain("RUN npm ci --ignore-scripts\n");
   });
 
-  it("ships the same Dockerfile in the default template, so a scaffolded app is not behind the generator", async () => {
-    const generated = await generateDocker();
-    const template = await readNormalized(new URL("../templates/default/Dockerfile", import.meta.url));
-    expect(template).toBe(generated);
-  });
+  it("gives a scaffolded app the same three deployment files the deploy command writes", async () => {
+    const parent = await mkdtemp(path.join(os.tmpdir(), "resux-docker-scaffold-"));
+    roots.push(parent);
+    const scaffolded = path.join(parent, "app");
+    // A real scaffold, made the way a person makes one, without installing dependencies.
+    await runResuxCli(["init", scaffolded, "--no-install", "--yes"]);
 
-  it("keeps the template guide's docker commands the same as the generated guide's", async () => {
-    const root = await createApp();
-    await generateDeploymentFiles(root, "docker", true);
-    const generatedGuide = await readNormalized(path.join(root, "DEPLOYMENT.md"));
-    const templateGuide = await readNormalized(new URL("../templates/default/DEPLOYMENT.md", import.meta.url));
+    // The docker preset writes all three, so its output is what the scaffold's files are compared to.
+    const generated = await createApp();
+    await generateDeploymentFiles(generated, "docker", true);
+    for (const name of ["DEPLOYMENT.md", "Dockerfile", ".dockerignore"]) {
+      expect(await readNormalized(path.join(scaffolded, name)), `${name} is the generator's file`).toBe(
+        await readNormalized(path.join(generated, name)),
+      );
+    }
 
-    // The template guide is hand-written and names the project with a placeholder, so it is not pinned byte for byte
-    // the way the Dockerfile is. The commands are the part a reader copies, and those are what drifted.
-    const dockerCommands = (guide: string, projectName: string): string[] =>
-      guide
-        .split("\n")
-        .map((line) => line.replace(/%PROJECT_NAME%/g, projectName).trim())
-        .filter((line) => line.startsWith("docker "));
+    // One guide for every preset: a project should not have to know its host before it can read how to deploy.
+    const guides: string[] = [];
+    for (const preset of ["node", "docker", "nitro"] as const) {
+      const app = await createApp();
+      await generateDeploymentFiles(app, preset, true);
+      guides.push(await readNormalized(path.join(app, "DEPLOYMENT.md")));
+    }
+    expect(new Set(guides).size, "every preset writes the same guide").toBe(1);
+    expect(guides[0]).toBe(await readNormalized(path.join(scaffolded, "DEPLOYMENT.md")));
 
-    expect(dockerCommands(templateGuide, "resux-app")).toEqual(dockerCommands(generatedGuide, "resux-app"));
-    // A command list that matched because both sides were empty would prove nothing.
-    expect(dockerCommands(generatedGuide, "resux-app").length).toBeGreaterThan(1);
-  });
+    // And a fresh scaffold deploys with no flag under any preset: every file each one writes is already correct.
+    for (const preset of ["node", "docker", "nitro"] as const) {
+      await expect(generateDeploymentFiles(scaffolded, preset, false), `${preset} on a fresh scaffold`).resolves.toBeUndefined();
+    }
+  }, 120_000);
 });

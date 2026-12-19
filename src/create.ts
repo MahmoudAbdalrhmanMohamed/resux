@@ -1,3 +1,4 @@
+import { writeScaffoldDeploymentFiles } from "./deploy/files.js";
 import { spawn } from "node:child_process";
 import { existsSync, type Dirent } from "node:fs";
 import { lstat, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -585,6 +586,9 @@ async function applyStarterFeatureScaffold(
 ): Promise<void> {
   const selected = new Set(features);
   await writeFile(path.join(root, "resux.config.ts"), createStarterResuxConfig(title, selected, options), "utf8");
+  // The deployment files a project starts with are the ones `resux deploy` writes, from the same module: a fresh
+  // scaffold deploys without a flag, and the guide a developer reads is the guide the generator writes.
+  await writeScaffoldDeploymentFiles(root);
 
   if (!selected.has("seo")) {
     await removeSeoFromPage(path.join(root, "pages", "index.vue"));

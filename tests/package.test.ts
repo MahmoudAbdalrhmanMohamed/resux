@@ -106,7 +106,8 @@ describe("create app", () => {
         dev: "resux dev",
         build: "resux build",
         preview: "resux preview",
-        start: "resux start",
+        start: "resux start --host localhost",
+        "start:public": "resux start",
         inspect: "resux inspect",
         typecheck: "vue-tsc --noEmit"
       });

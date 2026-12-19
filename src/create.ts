@@ -618,7 +618,12 @@ function createStarterPackageJson(
       dev: "resux dev",
       build: "resux build",
       preview: "resux preview",
-      start: "resux start",
+      // `npm run start` runs the build on the machine that made it, so it binds loopback: the report is signed with
+      // an unauthenticated checksum by default, and that warning is noise when nothing but this machine can fetch
+      // the artifact. A container or a host serves it to somebody else and says so, with the all-interfaces bind and
+      // the warning that goes with it.
+      start: "resux start --host localhost",
+      "start:public": "resux start",
       inspect: "resux inspect",
       typecheck: "vue-tsc --noEmit",
       ...(includeTests ? { test: "vitest run" } : {}),

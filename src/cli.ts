@@ -498,7 +498,11 @@ export function resolveSecurityHeaders(command: string, flag: boolean | undefine
  */
 export function formatServerUrl(options: { https?: boolean; host?: string; port: number }): string {
   const protocol = options.https ? "https" : "http";
-  return `${protocol}://${options.host ?? "localhost"}:${options.port}`;
+  const host = options.host ?? "localhost";
+  // An IPv6 literal is not a hostname with a port after it: `http://:::3000` parses as neither, so the address the
+  // server actually bound has to be bracketed before it goes in a URL.
+  const authority = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+  return `${protocol}://${authority}:${options.port}`;
 }
 
 export async function runResuxCli(args: string[]): Promise<void> {
@@ -3927,7 +3931,12 @@ async function startServer(options: {
     console.log(`Port ${options.port} is busy, using ${boundPort} instead.`);
   }
 
-  const url = formatServerUrl({ https: options.https, host: options.host, port: boundPort });
+  // The address the socket actually took, not the one the flag asked for: with no host the server binds every
+  // interface, and a banner that says localhost then sends the person trying to reach it from another machine to an
+  // address that only answers on this one.
+  const bound = server.address();
+  const boundHost = bound && typeof bound === "object" ? bound.address : options.host;
+  const url = formatServerUrl({ https: options.https, host: boundHost, port: boundPort });
   // `start` and `preview` run the same production server, so the banner names the command that was run: a project
   // following the README's `npm run start` used to be told it had started a preview server.
   console.log(

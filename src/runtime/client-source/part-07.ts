@@ -1544,6 +1544,12 @@ async function refreshClientChildProps(parentScopeId, patch) {
     }
     const nextJson = stableChildJson(nextProps);
     if (stableChildJson(record.props) === nextJson) return;
+    // A prop refresh can be this child's first render in the browser. Like a resumed event, it must prepare the
+    // supplied slot before rendering its outlet, or the outlet patches the server HTML to its fallback.
+    if (scopeRecord.slots) {
+      await prepareSlotProviders(childId);
+      if (payload !== globalThis.__RESUX__ || payload.scopes[childId] !== scopeRecord) return;
+    }
     updateClientChildProps({ id: childId, meta: { component, tag: patch.tag, propsJson: stableChildJson(record.props) } }, nextProps, nextJson);
   } catch (error) {
     console.error("[resux] Failed to give <" + patch.tag + "> its new props.", error);

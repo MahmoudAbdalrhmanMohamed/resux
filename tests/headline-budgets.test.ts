@@ -8,9 +8,15 @@ import { buildProject } from "resuxjs/compiler";
 import { renderAppAsync, renderDocument } from "resuxjs/runtime";
 
 // The README and the announcement quote sizes: the client runtime chunk and the .gz and .br copies `resux build` writes
-// beside it, and what a page with an island loads. Nothing failed if those grew, so a size regression reached users
-// before it reached CI. The per-feature budgets (the snapshot program, the theme script) are pinned in their own tests
-// the same way; these are the headline totals.
+// beside it. Nothing failed if those grew, so a size regression reached users before it reached CI. The per-feature
+// budgets (the snapshot program, the theme script) are pinned in their own tests the same way; these are the headline
+// totals.
+//
+// What a page loads is pinned separately, on the packed artifact and in a real browser, by scripts/test-perf-budgets.mjs.
+// It used to be measured here by rendering the template in this process, but a temp project with only vue and @vue
+// symlinked cannot compile an island for the server: every run warned that CounterIsland was served client-only, and the
+// bytes it counted belonged to a page no build produces. The zero-script half of that claim stays here, because a page
+// with no client work renders without any island.
 //
 // The ruler is the one this repository can reproduce: templates/default built by this checkout, so the Vite the lockfile
 // pins. That is deliberately not the 185,878 B the README quoted before, which was measured on Vite 8.4.4 from an
@@ -24,6 +30,8 @@ import { renderAppAsync, renderDocument } from "resuxjs/runtime";
 // Sizes are measured on the files the build wrote, uncompressed on disk plus gzip and brotli at Node's default level.
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..");
+// One source of truth for the caps: perf-budgets.json, shared with scripts/test-perf-budgets.mjs.
+const PERF_BUDGETS = JSON.parse(await readFile(path.join(REPO_ROOT, "perf-budgets.json"), "utf8"));
 const roots: string[] = [];
 afterAll(async () => {
   for (const root of roots.splice(0, roots.length)) {
@@ -87,42 +95,37 @@ describe("the headline sizes the README quotes", () => {
     expect(files).toHaveLength(1);
     const bytes = await readFile(path.join(clientDir, "chunks", files[0]));
 
-    // Measured on this ruler: 187,282 raw, 58,865 gzip, 50,887 brotli. The caps sit about 1.5% above, so a feature
-    // that adds a few hundred bytes passes and a runtime that doubles does not.
-    expect(bytes.length, "client runtime chunk, raw").toBeLessThan(190_000);
-    expect(gzipSync(bytes).length, "client runtime chunk, gzip").toBeLessThan(60_000);
-    expect(brotliCompressSync(bytes).length, "client runtime chunk, brotli").toBeLessThan(52_000);
+    // Measured on this ruler at main 5388f38: 187,872 raw, 59,088 gzip, 51,050 brotli. The caps in perf-budgets.json
+    // sit about 1.5% above, so a feature that adds a few hundred bytes passes and a runtime that doubles does not.
+    // `resux build` writes the same chunk nine bytes smaller, which the perf script measures on the packed artifact.
+    expect(bytes.length, "client runtime chunk, raw").toBeLessThan(PERF_BUDGETS.shippedChunkRawBytes);
+    expect(gzipSync(bytes).length, "client runtime chunk, gzip").toBeLessThan(PERF_BUDGETS.shippedChunkGzipBytes);
+    expect(brotliCompressSync(bytes).length, "client runtime chunk, brotli").toBeLessThan(PERF_BUDGETS.shippedChunkBrotliBytes);
   }, 240_000);
 
-  it("keeps what a page loads inside its budget, island and plain", async () => {
+  it("keeps a page with no client work at zero script bytes", async () => {
     const { root, clientDir } = await buildDefaultTemplate();
     const manifest = await import(
       `${pathToFileURL(path.join(root, ".resux", "server", "manifest.mjs")).href}?t=${Date.now()}`
     );
-    const pageFor = async (routePath: string): Promise<string> => {
-      const matched = manifest.matchRoute(routePath);
-      expect(matched, `no route matched ${routePath}`).toBeTruthy();
-      const result = await renderAppAsync({
-        page: matched.route.component,
-        components: manifest.components,
-        layouts: manifest.layouts,
-        modules: manifest.modules,
-        vueIslands: manifest.vueIslands,
-        vueIslandRenderers: manifest.vueIslandRenderers,
-        runtimeConfig: manifest.runtimeConfig,
-        appHead: manifest.appHead,
-        route: { path: routePath, params: matched.params ?? {}, query: {}, fullPath: routePath },
-      } as never);
-      return renderDocument(result as never, "Page", { runtimeClientSrc: manifest.runtimeClientSrc ?? undefined } as never);
-    };
+    const matched = manifest.matchRoute("/about");
+    expect(matched, "no route matched /about").toBeTruthy();
+    const result = await renderAppAsync({
+      page: matched.route.component,
+      components: manifest.components,
+      layouts: manifest.layouts,
+      modules: manifest.modules,
+      vueIslands: manifest.vueIslands,
+      vueIslandRenderers: manifest.vueIslandRenderers,
+      runtimeConfig: manifest.runtimeConfig,
+      appHead: manifest.appHead,
+      route: { path: "/about", params: matched.params ?? {}, query: {}, fullPath: "/about" },
+    } as never);
+    const document = renderDocument(result as never, "Page", { runtimeClientSrc: manifest.runtimeClientSrc ?? undefined } as never);
 
-    // The template's island page. Measured on this ruler: 306,172 B in four files. It is the whole script cost of the
-    // page, so a budget here covers the island's own module, the runtime behind it and the handler modules.
-    const islandBytes = await loadedBytes(clientDir, await pageFor("/"));
-    expect(islandBytes, "every script byte the island page loads").toBeLessThan(315_000);
-
-    // A page with no client work at all still ships nothing, which is the other half of the same claim.
-    const plainBytes = await loadedBytes(clientDir, await pageFor("/about"));
-    expect(plainBytes, "every script byte a page with no client work loads").toBe(0);
+    // The template's about page has no client work at all, which is the half of the resume claim that can be checked
+    // without a browser: it names no module, and the document carries no <script src>.
+    expect(await loadedBytes(clientDir, document), "every script byte a page with no client work loads").toBe(0);
+    expect(document, "a page with no client work has no external script").not.toMatch(/<script[^>]+src=/);
   }, 240_000);
 });

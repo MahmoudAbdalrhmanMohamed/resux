@@ -1,0 +1,229 @@
+// Measures what a visitor actually gets from the packed framework - not from a fixture built inside the test runner -
+// and fails when the numbers the README and the docs quote regress.
+//
+// The ruler: `npm pack` of this checkout, installed into a scaffold the way a project installs it, built by the app's
+// own CLI, served by the production server, loaded in headless Chrome. Bytes are deterministic on a pinned lockfile;
+// the millisecond figures are printed for the record and never asserted, because they belong to the machine.
+//
+//   node scripts/test-perf-budgets.mjs          # report and check
+//   node scripts/test-perf-budgets.mjs --json   # machine-readable
+//
+// Needs a build (`npm run build`), playwright-core and Chrome, like the other browser checks.
+import { gzipSync, brotliCompressSync } from "node:zlib";
+import { readFile } from "node:fs/promises";
+import { startBrowserApp } from "./browser-harness.mjs";
+
+// The caps live in one file, shared with tests/headline-budgets.test.ts: see its note for which measurement owns which.
+const BUDGETS = JSON.parse(await readFile(new URL("../perf-budgets.json", import.meta.url), "utf8"));
+
+const json = process.argv.includes("--json");
+const runs = Math.max(3, Number(process.env.PERF_RUNS ?? 5));
+const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+
+const files = {
+  "pages/bench-counter.vue": [
+    '<script setup lang="ts">',
+    "const count = ref(0)",
+    "const items = ref(Array.from({ length: 200 }, (_, i) => ({ id: i, name: 'item ' + i })))",
+    "function inc() { count.value++ }",
+    "</script>",
+    "<template>",
+    "  <main>",
+    '    <button id="inc" @click="inc">{{ count }}</button>',
+    '    <ul><li v-for="item in items" :key="item.id">{{ item.name }}</li></ul>',
+    "  </main>",
+    "</template>",
+    "",
+  ].join("\n"),
+};
+
+const inlineScripts = (html) =>
+  [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)].map((match) => ({
+    attrs: match[1].trim(),
+    raw: Buffer.byteLength(match[2]),
+    gzip: gzipSync(match[2]).length,
+  }));
+
+/** One cold load, then one click, counting every script response body. */
+async function measureOnce(browser, url, selector) {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const scripts = [];
+  page.on("response", (response) => {
+    if (response.request().resourceType() !== "script") return;
+    scripts.push(
+      response.body().then((body) => ({
+        url: new URL(response.url()).pathname,
+        raw: body.length,
+        gzip: gzipSync(body).length,
+        brotli: brotliCompressSync(body).length,
+        encoding: response.headers()["content-encoding"] ?? "none",
+      })),
+    );
+  });
+  await page.goto(url, { waitUntil: "load" });
+  await page.waitForTimeout(150);
+  const timing = await page.evaluate(() => {
+    const nav = performance.getEntriesByType("navigation")[0];
+    return { dcl: nav.domContentLoadedEventEnd, load: nav.loadEventEnd };
+  });
+  const onLoad = await Promise.all(scripts);
+  let click = null;
+  if (selector && (await page.locator(selector).count())) {
+    const before = onLoad.length;
+    const clickMs = await page.evaluate(
+      (sel) =>
+        new Promise((resolve) => {
+          const element = document.querySelector(sel);
+          const start = performance.now();
+          const observer = new MutationObserver(() => {
+            observer.disconnect();
+            resolve(performance.now() - start);
+          });
+          observer.observe(element, { childList: true, characterData: true, subtree: true });
+          element.click();
+        }),
+      selector,
+    );
+    await page.waitForTimeout(500);
+    const after = await Promise.all(scripts);
+    click = { ms: clickMs, scripts: after.slice(before) };
+  }
+  await context.close();
+  const sum = (list, key) => list.reduce((total, entry) => total + entry[key], 0);
+  return {
+    scripts: onLoad,
+    jsRaw: sum(onLoad, "raw"),
+    jsGzip: sum(onLoad, "gzip"),
+    jsBrotli: sum(onLoad, "brotli"),
+    dcl: timing.dcl,
+    clickMs: click?.ms ?? null,
+    clickScripts: click?.scripts.map((entry) => entry.url) ?? [],
+    clickRaw: click ? sum(click.scripts, "raw") : 0,
+    clickGzip: click ? sum(click.scripts, "gzip") : 0,
+  };
+}
+
+async function measure(browser, url, selector) {
+  await measureOnce(browser, url, selector); // warm the server
+  const samples = [];
+  for (let index = 0; index < runs; index++) samples.push(await measureOnce(browser, url, selector));
+  const first = samples[0];
+  return {
+    runs,
+    scriptCount: first.scripts.length,
+    urls: first.scripts.map((entry) => entry.url),
+    jsRaw: median(samples.map((sample) => sample.jsRaw)),
+    jsGzip: median(samples.map((sample) => sample.jsGzip)),
+    jsBrotli: median(samples.map((sample) => sample.jsBrotli)),
+    dcl: median(samples.map((sample) => sample.dcl)),
+    clickMs: first.clickMs === null ? null : median(samples.map((sample) => sample.clickMs)),
+    clickScripts: first.clickScripts,
+    clickRaw: first.clickRaw,
+    clickGzip: first.clickGzip,
+    encodings: [...new Set(first.scripts.map((entry) => entry.encoding))],
+  };
+}
+
+const results = {};
+const failures = [];
+const check = (name, actual, ok, expected) => {
+  if (!ok) failures.push(`${name}: measured ${actual}, expected ${expected}`);
+};
+
+// The default template: an island page and a page with no client work at all.
+const app = await startBrowserApp({}, "about", { template: "default", projectName: "perf-default" });
+try {
+  const base = `http://127.0.0.1:${app.port}`;
+  results.island = await measure(app.browser, `${base}/`, "button");
+  results.plain = await measure(app.browser, `${base}/about`, null);
+
+  const islandHtml = await (await fetch(`${base}/`)).text();
+  results.islandInline = inlineScripts(islandHtml);
+  const bootstrap = results.islandInline.find((entry) => entry.attrs.includes('type="module"'));
+  results.bootstrapRaw = bootstrap?.raw ?? 0;
+  results.bootstrapGzip = bootstrap?.gzip ?? 0;
+
+  const aboutHtml = await (await fetch(`${base}/about`)).text();
+  results.plainHtmlBytes = Buffer.byteLength(aboutHtml);
+  results.plainScriptTags = (aboutHtml.match(/<script\b/g) ?? []).length;
+
+  const chunkUrl = results.island.urls.find((url) => url.includes("/chunks/runtime-client"));
+  if (!chunkUrl) throw new Error("the island page loaded no runtime chunk");
+  const chunk = Buffer.from(await (await fetch(base + chunkUrl)).arrayBuffer());
+  results.chunk = {
+    raw: chunk.length,
+    gzip: gzipSync(chunk).length,
+    brotli: brotliCompressSync(chunk).length,
+    encoding: (await fetch(base + chunkUrl)).headers.get("content-encoding") ?? "none",
+  };
+} finally {
+  await app.close();
+}
+
+// The minimal template with one resumable page: nothing at load, the runtime on the first click.
+const minimal = await startBrowserApp(files, "bench-counter", { template: "minimal", projectName: "perf-minimal" });
+try {
+  const base = `http://127.0.0.1:${minimal.port}`;
+  results.resume = await measure(minimal.browser, `${base}/bench-counter`, "#inc");
+  const html = await (await fetch(`${base}/bench-counter`)).text();
+  results.resumeInline = inlineScripts(html);
+  const bootstrap = results.resumeInline.find((entry) => entry.attrs.includes('type="module"'));
+  results.resumeBootstrapRaw = bootstrap?.raw ?? 0;
+  results.resumeBootstrapGzip = bootstrap?.gzip ?? 0;
+} finally {
+  await minimal.close();
+}
+
+// The numbers below are the caps. They were taken on this ruler at main 5388f38 (resuxjs 1.15.0): the caps sit about
+// 1.5% above the measurement, so a feature that adds a few hundred bytes passes and a runtime that doubles does not.
+// A cap that has to move is a size decision, reported with the measurement and the reason - never widened to get green.
+check("client runtime chunk raw", results.chunk.raw, results.chunk.raw < BUDGETS.shippedChunkRawBytes, `< ${BUDGETS.shippedChunkRawBytes} B`);
+check("client runtime chunk gzip", results.chunk.gzip, results.chunk.gzip < BUDGETS.shippedChunkGzipBytes, `< ${BUDGETS.shippedChunkGzipBytes} B`);
+check("client runtime chunk brotli", results.chunk.brotli, results.chunk.brotli < BUDGETS.shippedChunkBrotliBytes, `< ${BUDGETS.shippedChunkBrotliBytes} B`);
+
+// The island page is three files: the re-export shim, the runtime chunk and the island module. The docs quote "about
+// 86 KB gzip in three files"; 90,000 leaves room without letting a fourth module or a second copy of Vue in.
+check("island page script files", results.island.scriptCount, results.island.scriptCount === BUDGETS.islandPageFiles, `exactly ${BUDGETS.islandPageFiles}`);
+check("island page gzip", results.island.jsGzip, results.island.jsGzip < BUDGETS.islandPageGzipBytes, `< ${BUDGETS.islandPageGzipBytes} B`);
+check("island page raw", results.island.jsRaw, results.island.jsRaw < BUDGETS.islandPageRawBytes, `< ${BUDGETS.islandPageRawBytes} B`);
+
+// The inline bootstrap is what a page carries before any interaction. It is budgeted at 14,720 B raw / 5,280 B gzip
+// in runtime-size-budget.json on a synthetic worst case; this is the real page, so it must sit inside the same caps.
+check("island inline bootstrap raw", results.bootstrapRaw, results.bootstrapRaw > 0 && results.bootstrapRaw <= BUDGETS.inlineBootstrapRawBytes, `<= ${BUDGETS.inlineBootstrapRawBytes} B`);
+check("island inline bootstrap gzip", results.bootstrapGzip, results.bootstrapGzip <= BUDGETS.inlineBootstrapGzipBytes, `<= ${BUDGETS.inlineBootstrapGzipBytes} B`);
+
+// "A page with no client work requests no JavaScript" - the claim the whole resume story rests on.
+check("plain page script tags", results.plainScriptTags, results.plainScriptTags === 0, "0");
+check("plain page script requests", results.plain.scriptCount, results.plain.scriptCount === 0, "0");
+check("plain page script bytes", results.plain.jsRaw, results.plain.jsRaw === 0, "0 B");
+
+// A resumable page with no island fetches nothing at load and the runtime on the first interaction.
+check("resumable page scripts at load", results.resume.scriptCount, results.resume.scriptCount === 0, "0");
+check("resumable page inline bootstrap raw", results.resumeBootstrapRaw, results.resumeBootstrapRaw > 0 && results.resumeBootstrapRaw <= BUDGETS.inlineBootstrapRawBytes, `<= ${BUDGETS.inlineBootstrapRawBytes} B`);
+check("resumable page scripts after first click", results.resume.clickScripts.length, results.resume.clickScripts.length === BUDGETS.resumeClickFiles, `exactly ${BUDGETS.resumeClickFiles} (shim, runtime chunk, handler)`);
+check("resumable page bytes after first click", results.resume.clickRaw, results.resume.clickRaw < BUDGETS.resumeClickRawBytes, `< ${BUDGETS.resumeClickRawBytes} B`);
+
+if (json) {
+  console.log(JSON.stringify({ node: process.version, runs, results, failures }, null, 2));
+} else {
+  const rows = [
+    ["client runtime chunk", "raw / gzip / brotli", `${results.chunk.raw} / ${results.chunk.gzip} / ${results.chunk.brotli}`, "< 190,000 / 60,000 / 52,000"],
+    ["island page at load", "files / raw / gzip / brotli", `${results.island.scriptCount} / ${results.island.jsRaw} / ${results.island.jsGzip} / ${results.island.jsBrotli}`, "3 files, < 270,000 / 90,000"],
+    ["island inline bootstrap", "raw / gzip", `${results.bootstrapRaw} / ${results.bootstrapGzip}`, "<= 14,720 / 5,280"],
+    ["plain page", "script tags / requests / bytes", `${results.plainScriptTags} / ${results.plain.scriptCount} / ${results.plain.jsRaw}`, "0 / 0 / 0"],
+    ["resumable page at load", "script requests / inline raw", `${results.resume.scriptCount} / ${results.resumeBootstrapRaw}`, "0 / <= 14,720"],
+    ["resumable page, first click", "files / raw / gzip", `${results.resume.clickScripts.length} / ${results.resume.clickRaw} / ${results.resume.clickGzip}`, "3 files, < 200,000"],
+    ["time to first effect (not asserted)", "island click / resume click, ms", `${results.island.clickMs.toFixed(1)} / ${results.resume.clickMs.toFixed(1)}`, "machine-specific"],
+  ];
+  console.log(`\nresux perf budgets: Node ${process.version}, median of ${runs} cold loads\n`);
+  for (const [surface, what, measured, cap] of rows) {
+    console.log(`${surface.padEnd(34)} ${what.padEnd(36)} ${measured.padEnd(28)} ${cap}`);
+  }
+  console.log(`\nserver encoding on load: ${results.island.encodings.join(", ") || "none"}; chunk served as ${results.chunk.encoding}`);
+}
+if (failures.length > 0) {
+  console.error(`\n${failures.length} budget failure(s):`);
+  for (const failure of failures) console.error(`  - ${failure}`);
+  process.exitCode = 1;
+}

@@ -466,6 +466,11 @@ jobs:
       - run: npm install --no-save --no-audit --no-fund --ignore-scripts --package-lock=false playwright-core@1.60.0
       - name: Verify resumability in Chrome
         run: npm run test:browser
+      # The sizes the README quotes, measured on the packed framework in the same Chrome rather than on a fixture built
+      # inside the test runner: the runtime chunk, the island page, the inline bootstrap, a page with no client work and
+      # the files a first click fetches. Bytes are asserted; the millisecond figures are printed and never asserted.
+      - name: Verify the published size and resume budgets
+        run: npm run test:perf
       # The component checks decide whether a component works rather than whether it renders: the player's stylesheet
       # is page-scoped and in place before the first frame of a client navigation, the player decodes, and the loading
       # indicator draws through a real transition. They live in the repo because they were written once in /tmp and

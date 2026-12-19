@@ -139,6 +139,9 @@ export async function collectRuntimeMetrics() {
   const resumeBootstrapData = `<script type="application/json" id="${resumeModule.RESUX_RESUME_BOOT_DATA_ID}">${JSON.stringify(resumeBootData)}</script>`;
   const resumeBootstrap = resumeBootstrapScript + resumeBootstrapData;
   const clientRuntimeMinified = await minified(clientRuntime, "the client runtime");
+  // The media runtime is shipped minified by the build like the client runtime, so it is measured the same way: the
+  // budget beside the client runtime's has to be on the same ruler, or a change that grows what ships can pass it.
+  const mediaRuntimeMinified = await minified(mediaRuntime, "the media runtime");
   const resumeBootstrapMinified = (await minified(resumeBootstrapScript, "the resume bootstrap")) + resumeBootstrapData;
 
   return {
@@ -152,8 +155,10 @@ export async function collectRuntimeMetrics() {
     generatedClientRuntimeGzipBytes: gzipSync(clientRuntimeMinified).byteLength,
     generatedClientRuntimeSourceBytes: Buffer.byteLength(clientRuntime),
     generatedClientRuntimeSourceGzipBytes: gzipSync(clientRuntime).byteLength,
-    generatedMediaRuntimeBytes: Buffer.byteLength(mediaRuntime),
-    generatedMediaRuntimeGzipBytes: gzipSync(mediaRuntime).byteLength,
+    generatedMediaRuntimeBytes: Buffer.byteLength(mediaRuntimeMinified),
+    generatedMediaRuntimeGzipBytes: gzipSync(mediaRuntimeMinified).byteLength,
+    generatedMediaRuntimeSourceBytes: Buffer.byteLength(mediaRuntime),
+    generatedMediaRuntimeSourceGzipBytes: gzipSync(mediaRuntime).byteLength,
     generatedResumeBootstrapBytes: Buffer.byteLength(resumeBootstrapMinified),
     generatedResumeBootstrapGzipBytes: gzipSync(resumeBootstrapMinified).byteLength,
     generatedResumeBootstrapSourceBytes: Buffer.byteLength(resumeBootstrap),

@@ -150,26 +150,33 @@ function buildIdentity() {
 /** Every anchor has to be there exactly once: a mutation that silently matches nothing would "pass" for the wrong reason. */
 function verifyAnchors(selected) {
   let bad = 0;
+  let absent = 0;
+  let repeated = 0;
   for (const mutation of selected) {
     for (const edit of mutation.edits) {
       const file = path.join(repoRoot, edit.file);
       if (!existsSync(file)) {
         bad += 1;
+        absent += 1;
         console.error(`[mutation] anchor missing file ${edit.file} for "${mutation.check}"`);
         continue;
       }
       const count = countOccurrences(readFileSync(file, "utf8"), edit.find);
       if (count !== 1) {
         bad += 1;
+        if (count === 0) absent += 1;
+        else repeated += 1;
         console.error(`[mutation] anchor appears ${count} time(s), expected 1, in ${edit.file} for "${mutation.check}": ${edit.find.split("\n")[0]}`);
       }
     }
   }
   if (bad) {
     console.error(`[mutation] ${bad} anchor(s) do not match the build. The code this proof edits has changed: re-derive the mutation, or the check it guards may no longer be the thing it claims.`);
-    // The usual cause is not the source moving: an interrupted run leaves its replacement in dist, and the next run
-    // then finds an anchor that appears zero times. Saying so here stops that being read as a regression in the code.
-    console.error("[mutation] If an earlier mutation run was interrupted, its replacement may still be in dist: run npm run build and try again before re-deriving anything.");
+    // The two counts have different causes, and advice that fits one misleads on the other: an anchor that is gone is
+    // usually an interrupted run's replacement still sitting in dist, while an anchor that now appears twice is the
+    // code emitting it in more than one branch, which a rebuild cannot fix.
+    if (absent > 0) console.error("[mutation] An anchor that appears zero times is usually a cut-short run: it left its replacement in dist, and npm run build clears it - rebuild and try again before re-deriving anything.");
+    if (repeated > 0) console.error("[mutation] An anchor that appears more than once is the build emitting it in more than one branch: re-derive it against the branch the check actually drives.");
     process.exit(1);
   }
   console.log(`[mutation] ${selected.length} mutation(s): every anchor matches the build exactly once.`);
@@ -183,7 +190,12 @@ function applyMutation(mutation) {
     if (!originals.has(file)) originals.set(file, readFileSync(file, "utf8"));
     const current = readFileSync(file, "utf8");
     const count = countOccurrences(current, edit.find);
-    if (count !== 1) throw new Error(`anchor appears ${count} time(s), expected 1, in ${edit.file}`);
+    // Same two causes as verifyAnchors, in the path where a run has already started mutating: an anchor that is gone
+    // is usually a cut-short run's replacement left in dist, which npm run build clears.
+    if (count !== 1) {
+      const why = count === 0 ? " (if a previous run was cut short, its replacement is still in dist: npm run build clears it)" : "";
+      throw new Error(`anchor appears ${count} time(s), expected 1, in ${edit.file}${why}`);
+    }
     writeFileSync(file, current.replace(edit.find, edit.replace), "utf8");
   }
   return originals;

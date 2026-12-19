@@ -3034,9 +3034,11 @@ function readCompileIconsConfig(config: Record<string, unknown>, appRoot: string
 
 /** Attaches the resolved icon to a statically named <Icon>; a name that arrives through a binding is left to the runtime. */
 function attachCompiledIcon(element: ElementTemplateNode, file: string): void {
-  if (!compileIconsConfig) {
-    return;
-  }
+  // Resolution does not need the icons config: aliases, collections and the custom directory are all optional, and a
+  // name that only the static registry knows resolves without one. The early return that used to sit here is why an
+  // app with no icons config shipped placeholder circles in a green build: the apps most likely to name an icon that
+  // does not exist are the ones that never configured a collection, and they were the only ones told nothing.
+  const iconsConfig = compileIconsConfig;
   const hasDynamicName = element.attrs.some(
     (attr) => attr.kind === "dynamic" && (attr.name === "name" || attr.name === "icon"),
   );
@@ -3050,7 +3052,7 @@ function attachCompiledIcon(element: ElementTemplateNode, file: string): void {
     return;
   }
   const name = nameAttr.value.trim();
-  const data = resolveIconSync(name, compileIconsConfig);
+  const data = resolveIconSync(name, iconsConfig);
   if (data) {
     element.iconData = data;
     return;
@@ -3062,7 +3064,7 @@ function attachCompiledIcon(element: ElementTemplateNode, file: string): void {
   }
   warnedUnresolvedIcons.add(key);
   if (typeof console !== "undefined" && typeof console.warn === "function") {
-    const dir = compileIconsConfig.customCollectionsDir || "./assets/icons";
+    const dir = iconsConfig?.customCollectionsDir || "./assets/icons";
     console.warn(
       `[resux] Warning: icon "${name}" could not be resolved, so <${element.tag}> renders the placeholder icon (${file}). Install the collection package (@iconify-json/<collection>) or add the SVG under ${dir}.`,
     );

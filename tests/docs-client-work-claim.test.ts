@@ -87,3 +87,38 @@ describe("the README's links", () => {
     expect(targets.filter((target) => !target.startsWith("https://") && !target.startsWith("#"))).toEqual([]);
   });
 });
+
+// The claim above is only true while the island is off screen, and the default template's island is on screen at load in a
+// desktop-sized window. Measured on a built default scaffold: at 1280x800 the island's top is inside the viewport and the
+// browser requests the runtime and the island module at load; at 390x844 the island starts below the fold and nothing is
+// requested until it is scrolled to. The caveat is the same words in all three files for the same reason the claim is.
+
+const CAVEAT_START = "That holds while the island is off screen.";
+
+function caveat(markdown: string): string | null {
+  const start = markdown.indexOf(CAVEAT_START);
+  if (start === -1) {
+    return null;
+  }
+  const end = markdown.indexOf("\n", start);
+  // The scaffolder states it inside a table cell, so the line ends with the cell's pipe.
+  return markdown
+    .slice(start, end === -1 ? undefined : end)
+    .replace(/\s*\|\s*$/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+describe("the viewport caveat beside the zero-load claim", () => {
+  it("is in the README, the resume-first page and the scaffolder, word for word", async () => {
+    const [readme, resumeFirst, scaffolder] = await Promise.all([
+      readFile(files.readme, "utf8"),
+      readFile(files.resumeFirst, "utf8"),
+      readFile(files.scaffolder, "utf8"),
+    ]);
+
+    expect(caveat(readme)).not.toBeNull();
+    expect(caveat(resumeFirst)).toBe(caveat(readme));
+    expect(caveat(scaffolder)).toBe(caveat(readme));
+  });
+});

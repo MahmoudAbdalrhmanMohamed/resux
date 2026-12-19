@@ -97,7 +97,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const requestTimeoutMs = Number(args["request-timeout-ms"] ?? 15_000);
   let lastReason = "the registry was never read";
   // One elapsed deadline: the attempts x delay budget has to cover the requests, not just the sleeps.
-  const deadline = Date.now() + attempts * delayMs;
+  const deadline = Date.now() + attempts * delayMs + requestTimeoutMs;
   for (let attempt = 1; attempt <= attempts && Date.now() < deadline; attempt += 1) {
     try {
       const remaining = Math.max(1_000, Math.min(requestTimeoutMs, deadline - Date.now()));

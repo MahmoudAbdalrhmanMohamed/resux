@@ -67,7 +67,9 @@ export async function verifyPublishedPackage(options) {
   let lastTag = "not attempted";
   // One elapsed deadline for the whole stage. `attempts x delayMs` is the budget the workflow documents, and it has to
   // cover the requests as well as the sleeps, or a slow registry turns a sixteen-minute check into an unbounded one.
-  const deadline = Date.now() + attempts * delayMs;
+  // The budget is the sleeps plus one request's worth of slack: without the slack, a caller with a small delay
+  // (a test, or a fast registry) would have a deadline shorter than a single request and stop after one attempt.
+  const deadline = Date.now() + attempts * delayMs + requestTimeoutMs;
   // Clamped to what is left of the budget: the last request may not run past the deadline the stage documents.
   const bounded = (url) =>
     fetchImpl(url, {

@@ -12,6 +12,11 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
+// This file writes a shell script fixture with a shebang and chmods it, which only means anything on a POSIX host:
+// Windows cannot execute a shebang script and does not model mode bits. The bound itself is platform-independent, so
+// these cases are skipped there by process.platform rather than left to pass for the wrong reason.
+const posixOnly = process.platform !== "win32";
+
 const scriptPath = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "scripts", "npm-bounded.mjs");
 
 function fakeNpm(body: string) {
@@ -42,7 +47,7 @@ function run(args: string[], pathPrefix: string) {
   });
 }
 
-describe("bounded npm invocations", () => {
+describe.skipIf(!posixOnly)("bounded npm invocations", () => {
   it("lets a command that answers finish, and passes its status through", async () => {
     const dir = fakeNpm('echo "1.15.3"');
     const result = await run(["--seconds", "5", "--", "npm", "view", "resuxjs", "version"], dir);

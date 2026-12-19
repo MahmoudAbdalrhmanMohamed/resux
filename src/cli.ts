@@ -4301,9 +4301,10 @@ Commands:
   halal     Check a project against Halal Core, or work with its report and review files
 
 Options:
-  --security-headers  Enable default production security headers
+  --security-headers  Serve the framework's default production security headers, including in dev
   --no-security-headers
-                      Disable default production security headers
+                      Stop serving the framework's default security headers; headers an app module or the
+                      config sets are still sent
   --json              Print JSON output for inspect
   --open              Open the app in your default browser
   --https             Emit HTTPS dev/preview URL (transport stays HTTP locally)

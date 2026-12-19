@@ -114,6 +114,36 @@ async function clientNavigation(page, selector) {
 }
 
 /**
+ * Opens a route that renders an island and does not return until the island's own module has arrived.
+ *
+ * The markup is server-rendered, so the button a check wants to press is on the page before any of the island's
+ * JavaScript has run: the island fetches its module when it becomes visible, and its handlers exist only after that
+ * module has executed. Waiting for the markup alone therefore races the fetch, and it lost that race on CI - the
+ * popover check pressed Enter on a server-rendered button whose click handler did not exist yet, so the body never
+ * appeared and the check read as a slow component. The module's own response is the readiness signal that cannot be
+ * a proxy: nothing below it can be true before it arrives. The wait is armed before the navigation, because a fast
+ * response can land before goto resolves.
+ */
+async function openIsland(page, route, island) {
+  const arrival = page.waitForResponse(
+    (response) => response.url().includes(`/__resux/runtime/vue-islands/${island}.`),
+    { timeout: 20_000 },
+  );
+  await page.goto(url(route));
+  await arrival;
+}
+
+/** The same wait for a page whose behaviour comes from the client runtime rather than from an island. */
+async function openEnhancedPage(page, route) {
+  const arrival = page.waitForResponse(
+    (response) => response.url().includes("/__resux/runtime/runtime-client."),
+    { timeout: 20_000 },
+  );
+  await page.goto(url(route));
+  await arrival;
+}
+
+/**
  * Opens the player page and waits until its element has data, which is what every control check needs first: a
  * control driven before the element has metadata acts on a video that cannot do anything yet.
  */
@@ -858,7 +888,7 @@ function checks() {
       // page's own spans are the control: they say the page's member reads worked whether or not the handler did.
       name: "a member read inside an inline handler runs on click and records the unwrapped value",
       run: async (page) => {
-        await page.goto(url("/bc-composable-ref"));
+        await openEnhancedPage(page, "/bc-composable-ref");
         await page.waitForSelector("#cr-read");
         const textOf = async (selector) => (await page.textContent(selector))?.trim() ?? "MISSING";
         const label = await textOf("#cr-label");
@@ -885,7 +915,7 @@ function checks() {
       // keyboard. This focuses the trigger and presses Enter: only a real button turns that key into a click.
       name: "ui: the popover opens from the keyboard, and closes the same way",
       run: async (page) => {
-        await page.goto(url("/bc-ui"));
+        await openIsland(page, "/bc-ui", "BcUi");
         await step("the popover renders a button as its trigger", () =>
           page.waitForSelector("#ui-pop button", { timeout: 5000 }));
         await page.focus("#ui-pop button");
@@ -903,7 +933,7 @@ function checks() {
       // Hover is the whole of the tooltip's contract, and only a real pointer produces it.
       name: "ui: the tooltip shows its text on hover and takes it away on leave",
       run: async (page) => {
-        await page.goto(url("/bc-ui"));
+        await openIsland(page, "/bc-ui", "BcUi");
         await page.waitForSelector("#ui-tip-target");
         assert((await page.locator("#ui-tip .rx-tooltip").count()) === 0, "the tooltip was on screen before any pointer reached it");
         await page.hover("#ui-tip-target");
@@ -919,7 +949,7 @@ function checks() {
     {
       name: "ui: the accordion discloses its content on click, and hides it again",
       run: async (page) => {
-        await page.goto(url("/bc-ui"));
+        await openIsland(page, "/bc-ui", "BcUi");
         await page.waitForSelector("#ui-acc .rx-accordion-header");
         assert((await page.locator("#ui-acc-body").count()) === 0, "the accordion body was rendered before it was opened");
         await page.click("#ui-acc .rx-accordion-header");
@@ -935,7 +965,7 @@ function checks() {
       // strip around the content.
       name: "ui: the modal closes from its own button",
       run: async (page) => {
-        await page.goto(url("/bc-ui"));
+        await openIsland(page, "/bc-ui", "BcUi");
         await page.waitForSelector("#ui-open-modal");
         await page.click("#ui-open-modal");
         await step("the modal opens", () =>
@@ -951,7 +981,7 @@ function checks() {
       // person actually pastes, and the cap at the field's length is what the last assertion is about.
       name: "ui: the verification code takes typing and a real paste",
       run: async (page) => {
-        await page.goto(url("/bc-ui"));
+        await openIsland(page, "/bc-ui", "BcUi");
         await page.waitForSelector("#ui-otp input");
         await page.click("#ui-otp");
         await page.keyboard.type("12");

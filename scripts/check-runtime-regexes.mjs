@@ -258,7 +258,7 @@ function regexLiteralsInLine(source) {
 // One worker per pattern and size pair, so a pattern that hangs costs one deadline instead of the
 // run. Rows arrive as they are measured, so a shape that never finishes is reported with the
 // evidence gathered before it instead of swallowing the pattern.
-function measureAtSize(candidate, pair) {
+export function measureAtSize(candidate, pair) {
   return new Promise((resolve) => {
     const worker = new Worker(new URL("./runtime-regex-worker.mjs", import.meta.url), {
       workerData: { body: candidate.body, flags: candidate.flags, small: pair.small, large: pair.large, repeats: REPEATS, floorMs: FLOOR_MS, ceilingMs: CEILING_MS, ratioLimit: RATIO_LIMIT, minGrowthMs: MIN_GROWTH_MS },
@@ -277,6 +277,7 @@ function measureAtSize(candidate, pair) {
     const deadline = setTimeout(() => finish({ timedOut: true, hangingShape: currentShape, hangingSmall: currentSmall }), WORKER_DEADLINE_MS);
     worker.on("message", (message) => {
       if (settled) return;
+      if (message.error) { finish({ error: message.error }); return; }
       if (message.type === "start") { currentShape = message.label; currentSmall = null; }
       if (message.type === "small") currentSmall = message.small;
       if (message.type === "row") {
@@ -287,6 +288,7 @@ function measureAtSize(candidate, pair) {
       if (message.type === "done") finish({});
     });
     worker.on("error", (error) => finish({ error: String(error?.message || error) }));
+    worker.on("exit", (code) => finish({ error: `worker exited with code ${code} without returning a verdict` }));
   });
 }
 
@@ -298,12 +300,28 @@ async function measurePattern(candidate) {
   for (let rung = 0; rung < SIZE_LADDER.length; rung += 1) {
     const pair = SIZE_LADDER[rung];
     outcome = { ...(await measureAtSize(candidate, pair)), pair };
-    if (rung === SIZE_LADDER.length - 1) break;
+    if (rung === SIZE_LADDER.length - 1 || outcome.error || outcome.rows.some((row) => row.verdict === "fail")) break;
     const tooSlow = outcome.rows?.some((row) => row.tooSlow);
     if (outcome.timedOut || tooSlow) continue;
     break;
   }
   return outcome;
+}
+
+export function incompleteRegexMeasurement(outcome) {
+  if (outcome.error) return `not measurable: ${outcome.error}`;
+  if (outcome.rows.some((row) => row.verdict === "fail")) return undefined;
+  if (outcome.timedOut) {
+    const bound = WORKER_DEADLINE_MS / Math.max(outcome.hangingSmall ?? 0, FLOOR_MS);
+    if (outcome.hangingSmall == null || bound <= RATIO_LIMIT) {
+      const pair = outcome.pair ?? SIZE_LADDER[0];
+      return `inconclusive: the worker did not finish within ${WORKER_DEADLINE_MS} ms at ${pair.small} -> ${pair.large} characters`;
+    }
+    return undefined;
+  }
+  const notAttempted = outcome.rows.find((row) => row.tooSlow);
+  if (notAttempted) return `${notAttempted.label}: ${notAttempted.reason}`;
+  return outcome.rows.length ? undefined : "not measurable: worker returned no measurements";
 }
 
 async function runStatic(source, label) {
@@ -425,28 +443,26 @@ async function main() {
   }
 
   const dynamicFindings = [];
+  const incomplete = [];
   const measured = [];
   for (const candidate of candidates.values()) {
     const outcome = await measurePattern(candidate);
-    if (outcome.error) {
-      measured.push({ pattern: candidate.literal, note: `not measurable: ${outcome.error}` });
+    const incompleteReason = incompleteRegexMeasurement(outcome);
+    if (incompleteReason) {
+      incomplete.push({ ...candidate, reason: incompleteReason });
       continue;
     }
     if (outcome.timedOut) {
       // Even a hang is judged as a ratio: it did not finish inside the deadline while the smaller
       // input finished in hangingSmall, so its ratio is at least the deadline over that cost.
-      // Under the limit the run says nothing about the pattern and is reported as inconclusive
-      // rather than failing it.
+      // Inconclusive timeouts were already recorded separately. Here the lower bound proves a finding.
       const pair = outcome.pair ?? SIZE_LADDER[0];
       const where = outcome.hangingShape ? `shape ${outcome.hangingShape} ` : "";
       const small = outcome.hangingSmall ?? null;
       const bound = WORKER_DEADLINE_MS / Math.max(small ?? 0, FLOOR_MS);
-      if (small === null || bound <= RATIO_LIMIT) {
-        measured.push({ pattern: candidate.literal, note: `${where}did not finish inside ${WORKER_DEADLINE_MS} ms at ${pair.small} -> ${pair.large} characters, and the lower bound on its ratio is ${bound.toFixed(1)}, under the limit of ${RATIO_LIMIT}` });
-        continue;
-      }
       dynamicFindings.push({
-        key: candidate.literal,
+        key: candidate.key,
+        source: candidate.source,
         pattern: candidate.literal,
         shape: outcome.hangingShape || "deadline",
         small,
@@ -474,6 +490,13 @@ async function main() {
   }
 
   const dynamicKeys = new Set(baseline.dynamic.map((entry) => entry.key));
+
+  if (incomplete.length) {
+    for (const item of incomplete) console.error(`  unchecked [${item.source}] ${item.literal}: ${item.reason}`);
+    console.error(`check-runtime-regexes: ${incomplete.length} pattern(s) could not be checked. No passing verdict for the sweep.`);
+    process.exitCode = 1;
+    if (updateBaseline) return;
+  }
 
   if (updateBaseline) {
     const previousNotes = new Map(
@@ -507,7 +530,8 @@ async function main() {
   const newStatic = staticFindings.filter((finding) => !staticKeys.has(finding.key));
   const newDynamic = dynamicFindings.filter((finding) => !dynamicKeys.has(finding.key));
   const staleStatic = baseline.static.filter((entry) => !staticFindings.some((finding) => finding.key === entry.key));
-  const staleDynamic = baseline.dynamic.filter((entry) => !dynamicFindings.some((finding) => finding.key === entry.key));
+  const uncheckedKeys = new Set(incomplete.map((item) => item.key));
+  const staleDynamic = baseline.dynamic.filter((entry) => !uncheckedKeys.has(entry.key) && !dynamicFindings.some((finding) => finding.key === entry.key));
 
   for (const { label, source } of sources) {
     console.log(`${label}: ${source.length} bytes, ${source.split("\n").length} lines, ${literalsBySource.get(label)} distinct regex literals`);
@@ -533,8 +557,7 @@ async function main() {
 
   if (verbose) {
     for (const row of measured) {
-      if (row.note) console.log(`  skipped ${row.pattern}: ${row.note}`);
-      else console.log(`  measured ${row.pattern} ${row.label} ${formatMs(row.small)} -> ${formatMs(row.large)} ratio ${row.ratio === null ? "n/a" : row.ratio.toFixed(1)} ${row.verdict}`);
+      console.log(`  measured ${row.pattern} ${row.label} ${formatMs(row.small)} -> ${formatMs(row.large)} ratio ${row.ratio === null ? "n/a" : row.ratio.toFixed(1)} ${row.verdict}`);
     }
   }
 
@@ -544,10 +567,12 @@ async function main() {
     console.error("Fix the pattern, or record it in scripts/runtime-regex-baseline.json with a note saying why it is acceptable.");
     process.exit(1);
   }
-  console.log("check-runtime-regexes: no new super-linear patterns.");
+  if (!incomplete.length) console.log("check-runtime-regexes: no new super-linear patterns.");
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exit(1);
-});
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
+}

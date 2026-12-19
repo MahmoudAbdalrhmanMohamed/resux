@@ -19,11 +19,13 @@ describe("the runtime budget measures what ships", () => {
     // downloads.
     expect(metrics.generatedClientRuntimeGzipBytes).toBeLessThan(metrics.generatedClientRuntimeSourceGzipBytes);
     expect(metrics.generatedResumeBootstrapGzipBytes).toBeLessThan(metrics.generatedResumeBootstrapSourceGzipBytes);
+    // The media runtime is measured on the minified artifact too, or its budget guards a string nobody downloads.
+    expect(metrics.generatedMediaRuntimeGzipBytes).toBeLessThan(metrics.generatedMediaRuntimeSourceGzipBytes);
   }, 120_000);
 
   it("holds the caps at their real values, not the temporary raises", async () => {
     const budgets = await readRuntimeBudgets();
-    expect(budgets.generatedClientRuntimeGzipBytes).toBe(100000);
+    expect(budgets.generatedClientRuntimeGzipBytes).toBe(63000);
     expect(budgets.generatedResumeBootstrapBytes).toBe(14720);
     expect(budgets.generatedResumeBootstrapGzipBytes).toBe(5280);
   });
@@ -40,6 +42,6 @@ describe("the runtime budget measures what ships", () => {
 
   it("reads the budget file the script actually loads", async () => {
     const raw = JSON.parse(await readFile(path.join(rootDir, "runtime-size-budget.json"), "utf8"));
-    expect(raw.generatedClientRuntimeGzipBytes).toBe(100000);
+    expect(raw.generatedClientRuntimeGzipBytes).toBe(63000);
   });
 });

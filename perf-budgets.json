@@ -1,0 +1,13 @@
+{
+  "shippedChunkRawBytes": 190000,
+  "shippedChunkGzipBytes": 60000,
+  "shippedChunkBrotliBytes": 52000,
+  "islandPageFiles": 3,
+  "islandPageRawBytes": 270000,
+  "islandPageGzipBytes": 90000,
+  "inlineBootstrapRawBytes": 14720,
+  "inlineBootstrapGzipBytes": 5280,
+  "resumeClickFiles": 3,
+  "resumeClickRawBytes": 200000,
+  "_note": "One source of truth for the headline numbers, and the only file that owns them. The chunk caps are the bytes `resux build` writes for the client runtime (raw / gzip / brotli); tests/headline-budgets.test.ts reads them for the repo fixture, whose chunk is nine bytes larger than the built file, and scripts/test-perf-budgets.mjs reads them for the packed artifact in Chrome. The page caps are measured in Chrome on the packed artifact. runtime-size-budget.json owns a different measurement and is not a second copy of these: it caps the generated source strings after an in-process minify (190,781 raw / 61,027 gzip for the client runtime), which is not the chunk the build writes (187,863 / 59,082). Caps sit about 1.5% above the chunk measurement and about 3% above the generated-string measurement; both margins are documented beside their numbers."
+}

@@ -4,10 +4,13 @@ import { evaluateRules } from "../rules/defaultBlockedRules.js";
 import { loadProjectPolicy } from "../config.js";
 import { resolveProjectName } from "../review/projectName.js";
 import { createReviewEvidenceHash } from "../review/signedReviewFile.js";
+import { resolveScanBuildDir } from "../scanOptions.js";
 
-export async function runHalalVerifyReview(appRoot: string): Promise<boolean> {
+export async function runHalalVerifyReview(appRoot: string, outDir?: string): Promise<boolean> {
   const policy = await loadProjectPolicy(appRoot);
-  const scanned = scanProject(appRoot);
+  // The evidence hash binds an approval to a scan, so this command has to scan the tree the build guard and `check`
+  // scan. Reading the build output here produced a different hash - and a different verdict - for the same project.
+  const scanned = scanProject(appRoot, { buildDir: resolveScanBuildDir(appRoot, outDir) });
   const report = evaluateRules(scanned, policy);
 
   // Bound the same way the build guard binds it, or this command can never verify an approval it should accept.

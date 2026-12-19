@@ -4,13 +4,16 @@ import { scanProject } from "../scanner/scanProject.js";
 import { createProjectSummary } from "../ai/createProjectSummary.js";
 import type { ResuxHalalPolicy } from "../config.js";
 import { resolveProjectName } from "./projectName.js";
+import { resolveScanBuildDir } from "../scanOptions.js";
 
 export function createReviewRequest(
   appRoot: string,
   policy: ResuxHalalPolicy,
   outDir: string
 ): string {
-  const scanned = scanProject(appRoot);
+  // What a reviewer is asked to read is the project's own sources, the same tree the build guard scans: its build
+  // directory is output the framework wrote, and sending it read as project code nobody reviewed.
+  const scanned = scanProject(appRoot, { buildDir: resolveScanBuildDir(appRoot, outDir) });
   const summary = createProjectSummary(scanned);
 
   const requestPayload = {

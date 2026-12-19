@@ -6,6 +6,13 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+## [1.15.3] - 2026-12-19
+
+### Changed
+
+- ci: a publish that stops part-way is finished by re-running it, and the job waits as long as the registry actually needs. On 1.15.2 the framework package published under `staging-1.15.2`, its tarball answered 404 for the whole five-minute staging budget, and the job failed seven minutes after the publish had landed: the create package never published, `latest` never moved, and every re-run failed, because the step that moves the release tag ran only in the run that published the version. The move now runs on every pass and `scripts/guard-release-dist-tag.mjs` decides, per package: the tarball for this exact version must serve for both packages, and the move must not lower the tag. A run that published one of the two is refused until the other lands, a run that published both under staging and died before the move is finished by a retry, and a re-run of an older release is still refused as backwards. Each verify asks the registry which tag points at the version (`scripts/pick-published-tag.mjs`) instead of inferring it from which steps ran, the tag lookup and the tarball check share one bounded budget of twenty minutes per check, and one concurrency group now serializes every stable release, because two versions racing for the single `latest` can each read a forward move and the later write lands the older version. Every registry request and every npm command the job runs is bounded: a request that never answers is abandoned at its bound, an npm command runs under `scripts/npm-bounded.mjs` in its own process group with a wall-clock limit, and a timed-out write is never repeated blindly - the tag is re-read and the outcome reported as landed, not landed, or unknown. A version's existence is read from the registry document rather than from `npm view`, so an authentication error fails the job instead of reading as "not published" and publishing over a version that exists. The job's timeout is the sum of every bounded wait it runs: one hundred and fifteen minutes.
+
+
 ## [1.15.2] - 2026-12-19
 
 ### Added

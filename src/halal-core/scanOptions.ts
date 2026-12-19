@@ -13,6 +13,7 @@ import { readProjectBuildDir } from "./config.js";
  * A caller that already resolved the output directory passes it, and that value wins, because it is the directory this
  * run wrote or read. A caller that did not - the exported functions are called directly by project scripts and tests -
  * gets the directory the project declares in its own config, which is the same answer `resux build` uses.
+ * @internal
  */
 export function resolveScanBuildDir(appRoot: string, outDir?: string): string | undefined {
   if (outDir) {

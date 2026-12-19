@@ -560,6 +560,7 @@ export function scanBuiltOutput(appRoot: string, outDir?: string): ScanResult[] 
  * becomes review, because bundled dependency code can trip keyword rules without
  * the project doing anything wrong. Explicit category actions in the project
  * policy are preserved.
+ * @internal
  */
 export function withBuiltOutputReviewPolicy(policy: ResuxHalalPolicy): ResuxHalalPolicy {
   const categories: Record<string, "review"> = {};

@@ -1,6 +1,7 @@
 import { DEFAULT_ICON_API_PROVIDER } from "./constants.js";
 import type { ParsedIconName } from "./types.js";
 
+/** @internal */
 export function stripTrailingSlashes(value: string): string {
   let end = value.length;
   while (end > 0 && value.codePointAt(end - 1) === 47) {
@@ -9,6 +10,7 @@ export function stripTrailingSlashes(value: string): string {
   return value.slice(0, end);
 }
 
+/** @internal */
 export function normalizeIconApiProvider(value: unknown): string {
   const raw = typeof value === "string" ? stripTrailingSlashes(value.trim()) : "";
   if (!raw || raw.startsWith("//")) {
@@ -57,6 +59,7 @@ function splitHyphenatedIconName(candidate: string): ParsedIconName | null {
   return null;
 }
 
+/** @internal */
 export function parseIconName(
   rawName: string,
   aliases?: Record<string, string>,

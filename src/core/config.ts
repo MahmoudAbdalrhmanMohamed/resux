@@ -62,6 +62,7 @@ const warnedConfigKeys = new Set<string>();
 /**
  * True when two strings differ by at most one inserted, deleted or replaced character. Shared with the media and config
  * diagnostics so a near-miss suggestion is computed the same way everywhere.
+ * @internal
  */
 export function isOneEditApart(left: string, right: string): boolean {
   const [shorter, longer] = left.length <= right.length ? [left, right] : [right, left];
@@ -81,6 +82,7 @@ export function isOneEditApart(left: string, right: string): boolean {
 /**
  * Warns about a top-level config key the framework does not read. A key one edit away from a real one names the likely
  * intent, which is what a typo needs; anything else only says it is not recognised.
+ * @internal
  */
 export function warnOnUnknownConfigKeys(
   input: Record<string, unknown>,

@@ -159,6 +159,7 @@ function applyDotEnvLine(line: string): void {
   process.env[key] = stripWrappingQuotes(rawValue);
 }
 
+/** @internal */
 export function loadProjectDotEnv(appRoot: string): void {
   const envFiles = [".env.local", ".env"];
   for (const file of envFiles) {
@@ -306,13 +307,16 @@ export async function loadMainResuxConfig(appRoot: string): Promise<Record<strin
   return {};
 }
 
-/** The shipped copy of the main config that a build leaves in a deployment, relative to the Nitro output's server dir. */
+/** The shipped copy of the main config that a build leaves in a deployment, relative to the Nitro output's server dir.
+ * @internal
+ */
 export const SHIPPED_CONFIG_RELATIVE = path.join("chunks", "raw", "config.mjs");
 
 /**
  * Reads the compiled config a build ships. Nitro bundles it as a raw chunk that exports the config module's source as a
  * string, and `.resux/server/config.mjs` is the same module as plain source; both carry `export default <JSON>;`.
  * Returns null when the file is absent or is not in that shape.
+ * @internal
  */
 export function readShippedConfigFile(file: string): Record<string, any> | null {
   let text: string;
@@ -343,7 +347,9 @@ export function readShippedConfigFile(file: string): Record<string, any> | null 
   }
 }
 
-/** The file a build writes beside its compiled config, recording that it wrote it and which file it wrote. */
+/** The file a build writes beside its compiled config, recording that it wrote it and which file it wrote.
+ * @internal
+ */
 export const POLICY_PROVENANCE_FILE = "halal-policy-provenance.json";
 
 /**
@@ -358,6 +364,7 @@ export interface BuildPolicyProvenance {
   configSha256: string | null;
 }
 
+/** @internal */
 export function policyProvenancePath(serverDir: string): string {
   return path.join(serverDir, POLICY_PROVENANCE_FILE);
 }
@@ -373,6 +380,7 @@ function sha256OfFile(file: string): string | null {
 /**
  * Records that this build produced `serverDir`. Written for every server directory the build produced, including one with
  * no config at all, so that a deployment built today never depends on the shape test that a source tree can also pass.
+ * @internal
  */
 export function recordBuildPolicyProvenance(appRoot: string, serverDir: string): void {
   const resolvedRoot = path.resolve(appRoot);
@@ -444,7 +452,9 @@ function isDeclaredBuildServerDir(dir: string, buildDirs: readonly string[]): bo
   return path.basename(dir) === "server" && buildDirs.includes(path.basename(path.dirname(dir)));
 }
 
-/** The directory this framework module sits in, or "" when the bundle exposes no module URL. */
+/** The directory this framework module sits in, or "" when the bundle exposes no module URL.
+ * @internal
+ */
 export function ownModuleDir(): string {
   try {
     return path.dirname(fileURLToPath(import.meta.url));
@@ -517,6 +527,7 @@ export type ShippedConfigLookup =
  * The config a deployment ships, found from the framework module itself and not from the working directory. When the
  * module sits inside `.output/server` or `.resux/server`, that build's config is the project's policy, whatever
  * directory the host started the process in. `none` means a source tree, where the project's own config is the policy.
+ * @internal
  */
 export function findShippedConfigFromModule(
   moduleDir: string = ownModuleDir(),
@@ -575,6 +586,7 @@ export function findShippedConfigFromModule(
  * project that set `halalAI.runtimeScanMaxCharacters` still refused bodies at 500,000 characters. Writing the same
  * compiled config beside the Nitro output leaves the artifact with one policy, in both places, so whichever copy a
  * deployment reads says the same thing.
+ * @internal
  */
 export function mirrorFoldedPolicyIntoBuiltOutput(appRoot: string, outDir: string): string | null {
   const source = path.join(outDir, "server", "config.mjs");
@@ -631,7 +643,9 @@ function recordProducedServerDirs(appRoot: string, outDir: string): void {
   }
 }
 
-/** Every directory under the app root that could be a build output, default names first. */
+/** Every directory under the app root that could be a build output, default names first.
+ * @internal
+ */
 export function declaredBuildDirs(appRoot: string): string[] {
   // The directory the project's own config names comes first, then the defaults. A project that now builds into
   // `.build-out` keeps a stale `.output` from an earlier build beside it, and reading the defaults first enforced the
@@ -656,6 +670,7 @@ export function declaredBuildDirs(appRoot: string): string[] {
  * the host happened to start the process in: `process.cwd()` became the app root, and a server started anywhere else
  * read no config at all and scanned on the framework defaults, silently ignoring every key the project set - including
  * `halalAI.runtimeScanMaxCharacters`, which then refused large responses at the default ceiling.
+ * @internal
  */
 export function findBuildOutputAboveModule(
   moduleDir: string,
@@ -745,6 +760,7 @@ export function findBuildOutputAboveModule(
  * `buildDir: ".build-out"` gets its bundle and its report there instead, and a start has to look where the build wrote.
  * The `server` directory has to look like a bundle (`index.mjs` or `chunks/`), not like the project's own `server/`
  * routes directory, so a source tree is never read as a build output.
+ * @internal
  */
 export function findBuildRootFromModule(
   moduleDir: string = ownModuleDir(),
@@ -779,6 +795,7 @@ function looksLikeApplicationRoot(appRoot: string): boolean {
  * The `buildDir` a project's own config names, for the case where no artifact is readable - a deployment that ships the
  * source config beside its output. Read as text, the same way `resux build` reads it, because this runs during server
  * startup and cannot import a project module.
+ * @internal
  */
 export function readProjectBuildDir(appRoot: string): string | null {
   for (const name of ["resux.config.ts", "resux.config.mjs", "resux.config.js"]) {
@@ -801,6 +818,7 @@ export function readProjectBuildDir(appRoot: string): string | null {
  * directory. A production server started from anywhere - a supervisor, a container WORKDIR, an absolute path - has to
  * find the report and the policy its own build wrote, and both live under the app root, not under wherever the host
  * happened to start the process.
+ * @internal
  */
 export function findApplicationRootFromModule(moduleDir: string = ownModuleDir()): string | null {
   if (!moduleDir) {
@@ -830,6 +848,7 @@ export function findApplicationRootFromModule(moduleDir: string = ownModuleDir()
 /**
  * The build directory a deployment's report lives in: the one its own shipped config names, and the default when it
  * names none. Read from the artifact, so a project with a custom `buildDir` is not asked for a `.resux` it never wrote.
+ * @internal
  */
 export function resolveBuildDirFromShippedConfig(appRoot: string, moduleDir: string = ownModuleDir()): string {
   const buildRoot = findBuildRootFromModule(moduleDir, declaredBuildDirs(appRoot));

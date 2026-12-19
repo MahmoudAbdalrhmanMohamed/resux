@@ -1,5 +1,6 @@
 import { readFile, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep, win32 } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const root = process.cwd();
 const createPackageRoot = resolve(root, "packages/create-resuxjs");
@@ -169,6 +170,25 @@ for (const [command, target] of collectBinTargets(createPkg.bin, createPkg.name)
     kind: "bin",
     label: `${createPkg.name} bin ${command}`,
   });
+}
+
+// The published `./compiler` entry is not src/compiler/index.ts: scripts/prepare-compiler-entry.mjs installs the built
+// adapter over dist/compiler/index.* after tsdown. Nothing else reads the built entry, so a re-export dropped from the
+// adapter, or the preparation step silently not running, would publish as a missing public API while every test stayed
+// green (the unit suite resolves resuxjs/compiler to the adapter source, not to the artifact). Both checks below need
+// the built package, which is why they live in this build-backed step instead of the unit suite.
+const compilerEntry = await import(pathToFileURL(resolve(root, "dist/compiler/index.js")).href);
+for (const name of ["normalizeResuxDirectiveSyntax", "normalizeResuxSfcSource"]) {
+  if (typeof compilerEntry[name] !== "function") {
+    fail(`dist/compiler/index.js does not export ${name}; the published compiler entry must keep every export it shipped`);
+  }
+}
+const [compilerEntryDeclaration, compilerAdapterDeclaration] = await Promise.all([
+  readFile(resolve(root, "dist/compiler/index.d.ts"), "utf8"),
+  readFile(resolve(root, "dist/compiler/adapter.d.ts"), "utf8"),
+]);
+if (compilerEntryDeclaration !== compilerAdapterDeclaration) {
+  fail("dist/compiler/index.d.ts does not match adapter.d.ts: the entry preparation step did not run, or installed a different adapter");
 }
 
 console.log(`[package-contract] verified resuxjs@${pkg.version} and create-resuxjs@${createPkg.version}`);

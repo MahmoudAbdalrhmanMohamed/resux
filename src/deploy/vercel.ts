@@ -186,6 +186,57 @@ async function listFunctionDirectories(functionsDir: string): Promise<string[]> 
   return functionNames;
 }
 
+/**
+ * Removes catch-all functions no route can reach, and the routes that pointed at them.
+ *
+ * A Vercel route table is evaluated in order, so two catch-all routes are legal but only the first can ever match.
+ * Nitro emits one catch-all for its handler and one for its fallback function, and Resux used to ship both: a
+ * scaffolded app's deployment carried two identical copies of the whole server (73 MB each, measured on 1.15.0) where
+ * only the first was ever invoked. Nothing about serving changes - the routes removed here could not match - and the
+ * upload is one server smaller.
+ */
+async function pruneUnreachableCatchAllFunctions(
+  functionsDir: string,
+  functionNames: string[],
+  routes: BuildOutputRoute[],
+): Promise<{ functionNames: string[]; routes: BuildOutputRoute[] }> {
+  const catchAllRoutes = routes.filter(
+    (route): route is BuildOutputRoute & { dest: string } =>
+      isRecord(route) && isCatchAllRouteSrc(route.src) && typeof route.dest === "string",
+  );
+  if (catchAllRoutes.length < 2) {
+    return { functionNames, routes };
+  }
+
+  const reachable = catchAllRoutes[0];
+  const unreachable = new Set(catchAllRoutes.slice(1));
+  const keptRoutes = routes.filter((route) => !unreachable.has(route as typeof reachable));
+  const stillReferenced = new Set(
+    keptRoutes
+      .map((route) => (isRecord(route) && typeof route.dest === "string" ? route.dest : null))
+      .filter((dest): dest is string => dest !== null)
+      .map((dest) => (dest.startsWith("/") ? dest.slice(1) : dest)),
+  );
+
+  const keptFunctionNames = [...functionNames];
+  for (const route of unreachable) {
+    const functionName = route.dest.startsWith("/") ? route.dest.slice(1) : route.dest;
+    // Only a function whose every route was unreachable is removed: one that another route still reaches stays.
+    if (stillReferenced.has(functionName)) {
+      continue;
+    }
+    const directoryName = `${functionName}.func`;
+    const index = keptFunctionNames.indexOf(directoryName);
+    if (index === -1) {
+      continue;
+    }
+    await rm(path.join(functionsDir, directoryName), { recursive: true, force: true });
+    keptFunctionNames.splice(index, 1);
+  }
+
+  return { functionNames: keptFunctionNames, routes: keptRoutes };
+}
+
 async function postBuild(context: DeployBuildContext): Promise<void> {
   await ensureResuxClientAssets(context.appRoot, [
     {
@@ -213,12 +264,28 @@ async function postBuild(context: DeployBuildContext): Promise<void> {
   const functionsDir = path.join(outputDir, "functions");
   await materializeLinkedFunctions(functionsDir);
 
-  const functionNames = await listFunctionDirectories(functionsDir);
-  if (!functionNames.length) {
+  const listedFunctionNames = await listFunctionDirectories(functionsDir);
+  if (!listedFunctionNames.length) {
     throw new Error(
       "Resux vercel deployment output is missing function directories under .vercel/output/functions.",
     );
   }
+
+  // The route table decides which functions a deployment can reach, and it is read before anything is copied into a
+  // function: a function no route reaches is deleted here rather than filled first and deleted after.
+  const outputConfigPath = path.join(outputDir, "config.json");
+  const parsedOutputConfig = await readJsonRecord(outputConfigPath);
+  const safeOutputConfig = normalizeBuildOutputConfig(parsedOutputConfig ?? {});
+  const initialRoutes = Array.isArray(safeOutputConfig.routes)
+    ? (safeOutputConfig.routes as BuildOutputRoute[]).map(normalizeRoute)
+    : [];
+  const pruned = await pruneUnreachableCatchAllFunctions(
+    functionsDir,
+    listedFunctionNames,
+    initialRoutes,
+  );
+  const functionNames = pruned.functionNames;
+  const routes = pruned.routes;
 
   const functionRoots = functionNames.map((functionName) =>
     path.join(functionsDir, functionName)
@@ -282,12 +349,6 @@ async function postBuild(context: DeployBuildContext): Promise<void> {
     }
   }
 
-  const outputConfigPath = path.join(outputDir, "config.json");
-  const parsedOutputConfig = await readJsonRecord(outputConfigPath);
-  const safeOutputConfig = normalizeBuildOutputConfig(parsedOutputConfig ?? {});
-  const routes = Array.isArray(safeOutputConfig.routes)
-    ? (safeOutputConfig.routes as BuildOutputRoute[]).map(normalizeRoute)
-    : [];
   const hasFilesystemRoute = routes.some((route) => route?.handle === "filesystem");
   if (!hasFilesystemRoute) {
     routes.push({ handle: "filesystem" });

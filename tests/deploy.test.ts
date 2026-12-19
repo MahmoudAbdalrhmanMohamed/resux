@@ -1,4 +1,4 @@
-import { mkdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -291,5 +291,98 @@ describe("vercel static asset packaging", () => {
 
     expect(await fileExists(path.join(root, ".vercel", "output", "static", "assets", "logo.webp"))).toBe(true);
     expect(await fileExists(path.join(root, ".vercel", "output", "static", "assets", "footer", "footer.webp"))).toBe(true);
+  });
+});
+
+describe("vercel output with two catch-all functions", () => {
+  // Nitro emits a catch-all function for its handler and one for its fallback, and the route table lists both. Vercel
+  // evaluates routes in order, so the second catch-all can never match: a scaffolded app's deployment used to carry two
+  // identical copies of the whole server (73 MB each on 1.15.0) where only the first was ever invoked.
+  async function scaffoldTwoCatchAllFunctions(root: string): Promise<void> {
+    const functionsDir = path.join(root, ".vercel", "output", "functions");
+    await mkdir(path.join(root, ".vercel", "output", "static"), { recursive: true });
+    for (const name of ["[...].func", "__fallback.func"]) {
+      const functionRoot = path.join(functionsDir, name);
+      await mkdir(functionRoot, { recursive: true });
+      await writeFile(path.join(functionRoot, "index.mjs"), "export default () => {};\n", "utf8");
+    }
+    await writeFile(
+      path.join(root, ".vercel", "output", "config.json"),
+      JSON.stringify({
+        version: 3,
+        routes: [
+          { handle: "filesystem" },
+          { src: "/(?:.*)", dest: "/[...]" },
+          { src: "/(.*)", dest: "/__fallback" },
+        ],
+      }, null, 2),
+      "utf8",
+    );
+
+    await mkdir(path.join(root, ".resux", "client"), { recursive: true });
+    await writeFile(path.join(root, ".resux", "client", "runtime-client.mjs"), "export {};\n", "utf8");
+    await mkdir(path.join(root, ".resux", "server"), { recursive: true });
+    await writeFile(path.join(root, ".resux", "server", "manifest.mjs"), "export {};\n", "utf8");
+    await writeFile(
+      path.join(root, ".resux", "halal-report.json"),
+      JSON.stringify({ status: "pass", signature: "hmac-sha256:test" }, null, 2),
+      "utf8",
+    );
+    await scaffoldMinimalResuxRuntime(root);
+    await scaffoldSharpPackages(root);
+  }
+
+  it("keeps the function the first catch-all route reaches and drops the other with its route", async () => {
+    const root = await createTempApp("resux-deploy-vercel-two-catchalls");
+    await scaffoldTwoCatchAllFunctions(root);
+
+    await applyDeploymentPostBuild({
+      appRoot: root,
+      outDir: path.join(root, ".resux"),
+      env: {} as NodeJS.ProcessEnv,
+      nitroPreset: "vercel",
+      target: "vercel",
+    });
+
+    const functionsDir = path.join(root, ".vercel", "output", "functions");
+    expect(await fileExists(path.join(functionsDir, "[...].func", "index.mjs"))).toBe(true);
+    expect(await fileExists(path.join(functionsDir, "__fallback.func"))).toBe(false);
+
+    const config = JSON.parse(
+      await readFile(path.join(root, ".vercel", "output", "config.json"), "utf8"),
+    ) as { routes: Array<Record<string, unknown>> };
+    const catchAllRoutes = config.routes.filter((route) => typeof route.dest === "string");
+    expect(catchAllRoutes).toEqual([{ src: "/(?:.*)", dest: "/[...]" }]);
+    // The function the deployment can still reach keeps everything it needs.
+    expect(await fileExists(path.join(functionsDir, "[...].func", "node_modules", "sharp", "package.json"))).toBe(true);
+  });
+
+  it("keeps both functions when both are reached by their own routes", async () => {
+    const root = await createTempApp("resux-deploy-vercel-two-reachable");
+    await scaffoldTwoCatchAllFunctions(root);
+    const functionsDir = path.join(root, ".vercel", "output", "functions");
+    await writeFile(
+      path.join(root, ".vercel", "output", "config.json"),
+      JSON.stringify({
+        version: 3,
+        routes: [
+          { handle: "filesystem" },
+          { src: "^/api/(.*)$", dest: "/__fallback" },
+          { src: "/(?:.*)", dest: "/[...]" },
+        ],
+      }, null, 2),
+      "utf8",
+    );
+
+    await applyDeploymentPostBuild({
+      appRoot: root,
+      outDir: path.join(root, ".resux"),
+      env: {} as NodeJS.ProcessEnv,
+      nitroPreset: "vercel",
+      target: "vercel",
+    });
+
+    expect(await fileExists(path.join(functionsDir, "__fallback.func", "index.mjs"))).toBe(true);
+    expect(await fileExists(path.join(functionsDir, "[...].func", "index.mjs"))).toBe(true);
   });
 });

@@ -100,7 +100,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const deadline = Date.now() + attempts * delayMs;
   for (let attempt = 1; attempt <= attempts && Date.now() < deadline; attempt += 1) {
     try {
-      const tags = await readTags(registry, name, globalThis.fetch, requestTimeoutMs);
+      const remaining = Math.max(1_000, Math.min(requestTimeoutMs, deadline - Date.now()));
+      const tags = await readTags(registry, name, globalThis.fetch, remaining);
       const picked = pickPublishedTag({ version, releaseTag, tags });
       if (picked) {
         console.log(picked);

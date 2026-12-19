@@ -68,7 +68,12 @@ export async function verifyPublishedPackage(options) {
   // One elapsed deadline for the whole stage. `attempts x delayMs` is the budget the workflow documents, and it has to
   // cover the requests as well as the sleeps, or a slow registry turns a sixteen-minute check into an unbounded one.
   const deadline = Date.now() + attempts * delayMs;
-  const bounded = (url) => fetchImpl(url, { redirect: "follow", signal: AbortSignal.timeout(requestTimeoutMs) });
+  // Clamped to what is left of the budget: the last request may not run past the deadline the stage documents.
+  const bounded = (url) =>
+    fetchImpl(url, {
+      redirect: "follow",
+      signal: AbortSignal.timeout(Math.max(1_000, Math.min(requestTimeoutMs, deadline - Date.now()))),
+    });
 
   for (let attempt = 1; attempt <= attempts && Date.now() < deadline; attempt += 1) {
     try {

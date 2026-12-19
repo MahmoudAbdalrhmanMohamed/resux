@@ -361,16 +361,17 @@ jobs:
     name: Publish validated npm artifacts
     needs: validate
     runs-on: ubuntu-latest
-    # One bounded propagation budget per check, covering the tag and the tarball together: eight lookups thirty
-    # seconds apart for the tag (four minutes) plus thirty-two attempts thirty seconds apart for the tarball (sixteen
-    # minutes) is twenty minutes per staging check. The read-back against the release tag runs that same check twice,
-    # once per package, so it waits forty. Every wait is sequential: 20 + 20 + 40 = 80 minutes before the publish, the
-    # downloads and the checkout, so the timeout is ninety-five and leaves fifteen. The budget comes from the worst
-    # lags measured, not the average: 1.10.2 answered 404 for about nine minutes, 1.12.0 for about fifteen, and on
-    # 1.15.2 the framework tarball took seven while a five-minute budget failed a publish that had already landed. The
-    # tag lag belongs in the same budget - on 1.15.2 the staging tag took about three minutes to appear - rather than
-    # in a shorter loop of its own that could fail first.
-    timeout-minutes: 95
+    # Every wait is sequential and every one is bounded, so the job timeout is their sum plus overhead. The JS checks:
+    # eight tag lookups and thirty-two tarball attempts thirty seconds apart is twenty minutes per staging check, and
+    # the read-back runs that check twice, so 20 + 20 + 40 = 80. The npm invocations, each bounded by
+    # scripts/npm-bounded.mjs: three existence checks and four tag reads at 45s, two publishes at 300s, two dist-tag
+    # writes at 60s - 17 minutes. That is 97 minutes of bounded waiting, so the timeout is 110 and leaves thirteen for
+    # the downloads, the checkout and the install. The waits come from the worst lags measured, not the average:
+    # 1.10.2 answered 404 for about nine minutes, 1.12.0 for about fifteen, and on 1.15.2 the framework tarball took
+    # seven while a five-minute budget failed a publish that had already landed. The tag lag belongs in the same
+    # budget - on 1.15.2 the staging tag took about three minutes to appear - rather than in a shorter loop that could
+    # fail first.
+    timeout-minutes: 110
     # contents: read is what the checkout above needs. This job's permissions replace the workflow's `permissions: {}`
     # entirely, so without it the checkout fails with "Resource not accessible by integration" and the job is back to
     # having no script to run.
@@ -457,7 +458,16 @@ jobs:
           PACKAGE_NAME: ${{ needs.validate.outputs.package_name }}
           PACKAGE_VERSION: ${{ needs.validate.outputs.package_version }}
         run: |
-          if npm view "${PACKAGE_NAME}@${PACKAGE_VERSION}" version >/dev/null 2>&1; then echo "exists=true" >> "$GITHUB_OUTPUT"; else echo "exists=false" >> "$GITHUB_OUTPUT"; fi
+          # Bounded, and a timeout is not an answer: "not published" would publish over a version that is already there.
+          set +e
+          node scripts/npm-bounded.mjs --seconds 45 -- npm view "${PACKAGE_NAME}@${PACKAGE_VERSION}" version >/dev/null 2>&1
+          status=$?
+          set -e
+          if [ "${status}" = "124" ]; then
+            echo "the existence check for ${PACKAGE_NAME}@${PACKAGE_VERSION} timed out; refusing to guess whether it is published" >&2
+            exit 1
+          fi
+          if [ "${status}" = "0" ]; then echo "exists=true" >> "$GITHUB_OUTPUT"; else echo "exists=false" >> "$GITHUB_OUTPUT"; fi
 
       - name: Check whether create package version already exists
         id: create_published
@@ -466,7 +476,16 @@ jobs:
           CREATE_PACKAGE_NAME: ${{ needs.validate.outputs.create_package_name }}
           CREATE_PACKAGE_VERSION: ${{ needs.validate.outputs.create_package_version }}
         run: |
-          if npm view "${CREATE_PACKAGE_NAME}@${CREATE_PACKAGE_VERSION}" version >/dev/null 2>&1; then echo "exists=true" >> "$GITHUB_OUTPUT"; else echo "exists=false" >> "$GITHUB_OUTPUT"; fi
+          # Bounded, and a timeout is not an answer: "not published" would publish over a version that is already there.
+          set +e
+          node scripts/npm-bounded.mjs --seconds 45 -- npm view "${CREATE_PACKAGE_NAME}@${CREATE_PACKAGE_VERSION}" version >/dev/null 2>&1
+          status=$?
+          set -e
+          if [ "${status}" = "124" ]; then
+            echo "the existence check for ${CREATE_PACKAGE_NAME}@${CREATE_PACKAGE_VERSION} timed out; refusing to guess whether it is published" >&2
+            exit 1
+          fi
+          if [ "${status}" = "0" ]; then echo "exists=true" >> "$GITHUB_OUTPUT"; else echo "exists=false" >> "$GITHUB_OUTPUT"; fi
 
       - name: Check whether create package exists on npm
         id: create_package
@@ -475,7 +494,15 @@ jobs:
         env:
           CREATE_PACKAGE_NAME: ${{ needs.validate.outputs.create_package_name }}
         run: |
-          if npm view "${CREATE_PACKAGE_NAME}" name >/dev/null 2>&1; then echo "exists=true" >> "$GITHUB_OUTPUT"; else echo "exists=false" >> "$GITHUB_OUTPUT"; fi
+          set +e
+          node scripts/npm-bounded.mjs --seconds 45 -- npm view "${CREATE_PACKAGE_NAME}" name >/dev/null 2>&1
+          status=$?
+          set -e
+          if [ "${status}" = "124" ]; then
+            echo "the existence check for ${CREATE_PACKAGE_NAME} timed out; refusing to guess whether the package exists" >&2
+            exit 1
+          fi
+          if [ "${status}" = "0" ]; then echo "exists=true" >> "$GITHUB_OUTPUT"; else echo "exists=false" >> "$GITHUB_OUTPUT"; fi
 
       - name: Fail if create package is not bootstrapped
         if: steps.create_published.outputs.exists == 'false' && steps.create_package.outputs.exists == 'false'
@@ -497,7 +524,15 @@ jobs:
         env:
           PACKAGE_NAME: ${{ needs.validate.outputs.package_name }}
           PACKAGE_VERSION: ${{ needs.validate.outputs.package_version }}
-        run: npm publish "./release-artifacts/${PACKAGE_NAME}-${PACKAGE_VERSION}.tgz" --access public --tag "staging-${PACKAGE_VERSION}" --provenance
+        run: |
+          set +e
+          node scripts/npm-bounded.mjs --seconds 300 -- npm publish "./release-artifacts/${PACKAGE_NAME}-${PACKAGE_VERSION}.tgz" --access public --tag "staging-${PACKAGE_VERSION}" --provenance
+          status=$?
+          set -e
+          if [ "${status}" = "124" ]; then
+            echo "the framework publish timed out after 300s; its outcome is unknown, so it is not repeated here - the next run re-reads the registry and skips the publish if it landed" >&2
+          fi
+          exit "${status}"
 
       # The publish step's exit code is not evidence that anyone can install the package: 1.10.2 reported success
       # while its tarball answered 404 for about nine minutes, and a re-run would have skipped itself because the
@@ -532,7 +567,15 @@ jobs:
         env:
           CREATE_PACKAGE_NAME: ${{ needs.validate.outputs.create_package_name }}
           CREATE_PACKAGE_VERSION: ${{ needs.validate.outputs.create_package_version }}
-        run: npm publish "./release-artifacts/${CREATE_PACKAGE_NAME}-${CREATE_PACKAGE_VERSION}.tgz" --access public --tag "staging-${CREATE_PACKAGE_VERSION}" --provenance
+        run: |
+          set +e
+          node scripts/npm-bounded.mjs --seconds 300 -- npm publish "./release-artifacts/${CREATE_PACKAGE_NAME}-${CREATE_PACKAGE_VERSION}.tgz" --access public --tag "staging-${CREATE_PACKAGE_VERSION}" --provenance
+          status=$?
+          set -e
+          if [ "${status}" = "124" ]; then
+            echo "the create publish timed out after 300s; its outcome is unknown, so it is not repeated here - the next run re-reads the registry and skips the publish if it landed" >&2
+          fi
+          exit "${status}"
 
       # After the create package is published, not before. `create_package.outputs.exists` answers whether the package
       # NAME is on npm at all, which is true on every release after the first, so verifying on that answer checked
@@ -587,11 +630,11 @@ jobs:
           read_current_tags() {
             # --fetch-timeout and --fetch-retries bound the read: npm's own default is long enough to outlast the step,
             # and a read that hangs is a step that hangs.
-            CURRENT_FRAMEWORK="$(npm view "${PACKAGE_NAME}" "dist-tags.${DIST_TAG}" --fetch-timeout=20000 --fetch-retries=1 2>/dev/null)" || {
+            CURRENT_FRAMEWORK="$(node scripts/npm-bounded.mjs --seconds 45 -- npm view "${PACKAGE_NAME}" "dist-tags.${DIST_TAG}" --fetch-timeout=20000 --fetch-retries=1 2>/dev/null)" || {
               echo "could not read the ${DIST_TAG} tag for ${PACKAGE_NAME}; refusing to move anything" >&2
               exit 1
             }
-            CURRENT_CREATE="$(npm view "${CREATE_PACKAGE_NAME}" "dist-tags.${DIST_TAG}" --fetch-timeout=20000 --fetch-retries=1 2>/dev/null)" || {
+            CURRENT_CREATE="$(node scripts/npm-bounded.mjs --seconds 45 -- npm view "${CREATE_PACKAGE_NAME}" "dist-tags.${DIST_TAG}" --fetch-timeout=20000 --fetch-retries=1 2>/dev/null)" || {
               echo "could not read the ${DIST_TAG} tag for ${CREATE_PACKAGE_NAME}; refusing to move anything" >&2
               exit 1
             }
@@ -616,8 +659,12 @@ jobs:
           # nothing and runs no script - it edits the registry's tag metadata - so there is no install for the flag to
           # harden. It is passed because a Security Rating of A on new code is a required check and this is the
           # smallest way to satisfy it. No other npm command in this workflow carries it.
-          npm dist-tag add "${PACKAGE_NAME}@${PACKAGE_VERSION}" "${DIST_TAG}" --ignore-scripts
-          npm dist-tag add "${CREATE_PACKAGE_NAME}@${CREATE_PACKAGE_VERSION}" "${DIST_TAG}" --ignore-scripts
+          node scripts/npm-bounded.mjs --seconds 60 \
+            --verify-tag "${DIST_TAG}" --verify-name "${PACKAGE_NAME}" --verify-version "${PACKAGE_VERSION}" \
+            -- npm dist-tag add "${PACKAGE_NAME}@${PACKAGE_VERSION}" "${DIST_TAG}" --ignore-scripts
+          node scripts/npm-bounded.mjs --seconds 60 \
+            --verify-tag "${DIST_TAG}" --verify-name "${CREATE_PACKAGE_NAME}" --verify-version "${CREATE_PACKAGE_VERSION}" \
+            -- npm dist-tag add "${CREATE_PACKAGE_NAME}@${CREATE_PACKAGE_VERSION}" "${DIST_TAG}" --ignore-scripts
 
       - name: Verify both packages are installable from the release tag
         shell: bash

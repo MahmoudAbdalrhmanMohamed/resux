@@ -85,6 +85,11 @@ function retryBudgetMs(step: Step): number {
   for (const match of step.text.matchAll(pattern)) {
     budgets.push(Number(match[1]) * Number(match[2]));
   }
+  // Every registry npm invocation is bounded by scripts/npm-bounded.mjs --seconds, and it runs inside this job, so its
+  // bound is part of the job's worst case. A wait the budget test cannot see is how the timeout came out too small.
+  for (const match of step.text.matchAll(/npm-bounded\.mjs --seconds (\d+)/g)) {
+    budgets.push(Number(match[1]) * 1000);
+  }
   return budgets.reduce((total, value) => total + value, 0);
 }
 
@@ -108,18 +113,22 @@ describe("the publish job verifies a package after it publishes it", () => {
     expect(verify.text).toMatch(/if: .*create_published\.outputs\.exists == 'true'/);
   });
 
-  it("gives the job enough time for every verify at the full retry budget", () => {
+  it("gives the job enough time for every bounded wait it runs, npm commands included", () => {
     const { steps, timeoutMinutes } = publishJobSteps();
     const verifies = [stepNamed(steps, frameworkVerify), stepNamed(steps, createVerify), stepNamed(steps, releaseVerify)];
     // Two staging checks and the read-back that proves the release tag points at both.
     expect(verifies).toHaveLength(3);
-    const worstCaseMs = verifies.reduce((total, step) => total + retryBudgetMs(step), 0);
+    // Every step, not only the verifies: the existence checks, both publishes and the two dist-tag writes are bounded
+    // waits inside this job too.
+    const worstCaseMs = steps.reduce((total, step) => total + retryBudgetMs(step), 0);
     expect(worstCaseMs).toBeGreaterThan(0);
     // Every check runs one after another and the read-back runs two of them, so the timeout has to cover all of that
     // plus the publish, the downloads and the checkout. 1.15.2 failed on a budget that did not: five minutes of waiting
     // inside a fifty-minute job that also had to publish. Ten minutes of overhead, not five, because the job also
     // downloads an artifact and runs two publishes before the first wait begins.
-    expect(worstCaseMs).toBeGreaterThanOrEqual(76 * 60_000);
+    // 80 minutes of JS waits plus the bounded npm commands: existence checks and tag reads at 45s, publishes at 300s,
+    // dist-tag writes at 60s.
+    expect(worstCaseMs).toBeGreaterThanOrEqual(95 * 60_000);
     expect(timeoutMinutes * 60_000).toBeGreaterThanOrEqual(worstCaseMs + 10 * 60_000);
   });
 

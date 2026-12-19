@@ -274,6 +274,7 @@
     "readdir-glob": {
       "minimatch": "11.0.19"
     },
-    "terser": "^5.51.4"
+    "terser": "^5.51.4",
+    "tar": "^8.1.10"
   }
 }

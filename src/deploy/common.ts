@@ -107,21 +107,44 @@ function extractDeployBlock(source: string): string | null {
   return source.slice(start);
 }
 
+/**
+ * The deploy config the project is asking for now.
+ *
+ * The compiled copy in `outDir` belongs to the previous build: `resux build` compiles `resux.config.*` into
+ * `<outDir>/server/config.mjs` partway through the build, after the Halal guard has already decided whether this
+ * build is a deployment. Reading the compiled copy first therefore judged a build by the config of the build before
+ * it, and a project that switched `deploy.target` to a provider kept passing the guard without a signing secret for
+ * one build - long enough to ship a production artifact whose report nobody can prove was not edited.
+ *
+ * The source is read first and decides. The compiled copy is still used for the two things the source reader cannot
+ * answer: a target computed at runtime rather than written as a literal, and an output directory whose source config
+ * is not there at all.
+ */
 export async function loadResuxDeployConfig(
   appRoot: string,
   outDir: string,
 ): Promise<ResuxDeployConfig> {
-  const compiledConfigFile = path.join(outDir, "server", "config.mjs");
-  if (await pathExists(compiledConfigFile)) {
-    const configModule = await import(
-      `${pathToFileURL(compiledConfigFile).href}?t=${Date.now()}`
-    ).catch(() => null);
-    const resolved = parseDeployConfig((configModule as { default?: unknown } | null)?.default);
-    if (resolved.target || resolved.nitroPreset) {
-      return resolved;
-    }
+  const fromSource = await readDeployConfigFromSource(appRoot);
+  const fromCompiled = await readDeployConfigFromCompiled(outDir);
+  if (!fromSource.target && !fromSource.nitroPreset) {
+    return fromCompiled;
   }
+  // The source wins on what it names; anything it does not name keeps the compiled value.
+  return { ...fromCompiled, ...fromSource };
+}
 
+async function readDeployConfigFromCompiled(outDir: string): Promise<ResuxDeployConfig> {
+  const compiledConfigFile = path.join(outDir, "server", "config.mjs");
+  if (!(await pathExists(compiledConfigFile))) {
+    return {};
+  }
+  const configModule = await import(
+    `${pathToFileURL(compiledConfigFile).href}?t=${Date.now()}`
+  ).catch(() => null);
+  return parseDeployConfig((configModule as { default?: unknown } | null)?.default);
+}
+
+async function readDeployConfigFromSource(appRoot: string): Promise<ResuxDeployConfig> {
   const sourceConfigFiles = [
     path.join(appRoot, "resux.config.ts"),
     path.join(appRoot, "resux.config.mjs"),

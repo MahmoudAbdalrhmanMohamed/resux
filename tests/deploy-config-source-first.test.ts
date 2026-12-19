@@ -1,0 +1,102 @@
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { loadResuxDeployConfig } from "../src/deploy/common.js";
+
+// Which deploy config decides the build being made.
+//
+// `resux build` compiles resux.config.* into <outDir>/server/config.mjs partway through the build, after the Halal
+// guard has already asked whether this build is a deployment. So at the moment of the question, the compiled copy on
+// disk belongs to the previous build, and reading it first meant a project that switched deploy.target to a provider
+// kept passing the guard without a signing secret for one build.
+//
+// These cases pin the rule that replaced it: the source config decides what it names, the compiled copy answers only
+// what the source cannot - a computed value, or an output directory with no source beside it.
+
+const roots: string[] = [];
+
+afterEach(async () => {
+  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
+});
+
+async function project(options: {
+  sourceTarget?: string;
+  sourceBody?: string;
+  compiledTarget?: string;
+}): Promise<{ appRoot: string; outDir: string }> {
+  const root = await mkdtemp(path.join(os.tmpdir(), "resux-deploy-config-"));
+  roots.push(root);
+  const appRoot = path.join(root, "app");
+  const outDir = path.join(appRoot, ".resux");
+  await mkdir(outDir, { recursive: true });
+
+  if (options.sourceBody !== undefined) {
+    await writeFile(path.join(appRoot, "resux.config.ts"), options.sourceBody);
+  } else if (options.sourceTarget !== undefined) {
+    await writeFile(
+      path.join(appRoot, "resux.config.ts"),
+      `export default defineResuxConfig({\n  deploy: {\n    target: "${options.sourceTarget}"\n  }\n})\n`,
+    );
+  }
+
+  if (options.compiledTarget !== undefined) {
+    await mkdir(path.join(outDir, "server"), { recursive: true });
+    await writeFile(
+      path.join(outDir, "server", "config.mjs"),
+      `export default { deploy: { target: "${options.compiledTarget}" } };\n`,
+    );
+  }
+
+  return { appRoot, outDir };
+}
+
+describe("the source config decides the build being made", () => {
+  it("source vercel wins over a compiled auto from the previous build", async () => {
+    const { appRoot, outDir } = await project({ sourceTarget: "vercel", compiledTarget: "auto" });
+    expect(await loadResuxDeployConfig(appRoot, outDir)).toEqual({ target: "vercel" });
+  });
+
+  it("source auto wins over a compiled vercel, so a target the project dropped stops arming the guard", async () => {
+    const { appRoot, outDir } = await project({ sourceTarget: "auto", compiledTarget: "vercel" });
+    expect(await loadResuxDeployConfig(appRoot, outDir)).toEqual({ target: "auto" });
+  });
+
+  it("an unchanged project reads the same target either way", async () => {
+    const { appRoot, outDir } = await project({ sourceTarget: "vercel", compiledTarget: "vercel" });
+    expect(await loadResuxDeployConfig(appRoot, outDir)).toEqual({ target: "vercel" });
+  });
+
+  it("with no source config the compiled one still answers", async () => {
+    const { appRoot, outDir } = await project({ compiledTarget: "netlify" });
+    expect(await loadResuxDeployConfig(appRoot, outDir)).toEqual({ target: "netlify" });
+  });
+
+  it("with no compiled config the source still answers", async () => {
+    const { appRoot, outDir } = await project({ sourceTarget: "cloudflare" });
+    expect(await loadResuxDeployConfig(appRoot, outDir)).toEqual({ target: "cloudflare" });
+  });
+
+  it("with neither, the answer is empty rather than an invented target", async () => {
+    const { appRoot, outDir } = await project({});
+    expect(await loadResuxDeployConfig(appRoot, outDir)).toEqual({});
+  });
+
+  it("a target the source reader cannot see keeps the compiled value", async () => {
+    // `target: process.env.DEPLOY_TARGET` is not a literal, so the source reader yields nothing for it. The compiled
+    // copy from the previous build is then the only evidence there is, and using it is the fallback's whole purpose.
+    const { appRoot, outDir } = await project({
+      sourceBody: 'export default defineResuxConfig({\n  deploy: { target: process.env.DEPLOY_TARGET }\n})\n',
+      compiledTarget: "vercel",
+    });
+    expect(await loadResuxDeployConfig(appRoot, outDir)).toEqual({ target: "vercel" });
+  });
+
+  it("a source deploy block with no target still falls back for the preset", async () => {
+    const { appRoot, outDir } = await project({
+      sourceBody: 'export default defineResuxConfig({\n  deploy: { nitroPreset: "vercel" }\n})\n',
+      compiledTarget: "auto",
+    });
+    expect(await loadResuxDeployConfig(appRoot, outDir)).toEqual({ target: "auto", nitroPreset: "vercel" });
+  });
+});

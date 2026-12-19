@@ -19,48 +19,66 @@ import { pathToFileURL } from "node:url";
  * Semver precedence for the shapes this repository publishes: `major.minor.patch` with an optional prerelease.
  * Returns -1, 0 or 1. Build metadata is not compared, as semver says.
  */
-export function compareVersions(a, b) {
-  const parse = (value) => {
-    const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(String(value).trim());
-    if (!match) {
-      throw new Error(`"${value}" is not a version this can compare`);
-    }
-    return {
-      core: [Number(match[1]), Number(match[2]), Number(match[3])],
-      pre: match[4] ? match[4].split(".") : [],
-    };
-  };
-  const left = parse(a);
-  const right = parse(b);
-  for (let index = 0; index < 3; index += 1) {
-    if (left.core[index] !== right.core[index]) {
-      return left.core[index] < right.core[index] ? -1 : 1;
-    }
+
+function parseVersion(value) {
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(String(value).trim());
+  if (!match) {
+    throw new TypeError(`"${value}" is not a version this can compare`);
   }
-  if (left.pre.length === 0 && right.pre.length === 0) return 0;
-  // A prerelease sorts below the release it leads to: 1.15.1-next.1 < 1.15.1.
-  if (left.pre.length === 0) return 1;
-  if (right.pre.length === 0) return -1;
-  const length = Math.max(left.pre.length, right.pre.length);
-  for (let index = 0; index < length; index += 1) {
-    const l = left.pre[index];
-    const r = right.pre[index];
-    if (l === undefined) return -1;
-    if (r === undefined) return 1;
-    const lNumeric = /^\d+$/.test(l);
-    const rNumeric = /^\d+$/.test(r);
-    if (lNumeric && rNumeric) {
-      const li = Number(l);
-      const ri = Number(r);
-      if (li !== ri) return li < ri ? -1 : 1;
-      continue;
+  return {
+    core: [Number(match[1]), Number(match[2]), Number(match[3])],
+    pre: match[4] ? match[4].split(".") : [],
+  };
+}
+
+function compareCore(left, right) {
+  for (let index = 0; index < 3; index += 1) {
+    if (left[index] !== right[index]) {
+      return left[index] < right[index] ? -1 : 1;
     }
-    // Numeric identifiers always have lower precedence than alphanumeric ones.
-    if (lNumeric) return -1;
-    if (rNumeric) return 1;
-    if (l !== r) return l < r ? -1 : 1;
   }
   return 0;
+}
+
+function compareIdentifier(left, right) {
+  const leftNumeric = /^\d+$/.test(left);
+  const rightNumeric = /^\d+$/.test(right);
+  if (leftNumeric && rightNumeric) {
+    const leftNumber = Number(left);
+    const rightNumber = Number(right);
+    if (leftNumber === rightNumber) return 0;
+    return leftNumber < rightNumber ? -1 : 1;
+  }
+  // Numeric identifiers always have lower precedence than alphanumeric ones.
+  if (leftNumeric !== rightNumeric) {
+    return leftNumeric ? -1 : 1;
+  }
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
+}
+
+function comparePrerelease(left, right) {
+  const length = Math.max(left.length, right.length);
+  for (let index = 0; index < length; index += 1) {
+    // A shorter prerelease sorts first when every identifier so far matched: 1.15.1-next < 1.15.1-next.1.
+    if (index >= left.length) return -1;
+    if (index >= right.length) return 1;
+    const order = compareIdentifier(left[index], right[index]);
+    if (order !== 0) return order;
+  }
+  return 0;
+}
+
+export function compareVersions(a, b) {
+  const left = parseVersion(a);
+  const right = parseVersion(b);
+  const core = compareCore(left.core, right.core);
+  if (core !== 0) return core;
+  // A prerelease sorts below the release it leads to: 1.15.1-next.1 < 1.15.1.
+  if (left.pre.length === 0 && right.pre.length === 0) return 0;
+  if (left.pre.length === 0) return 1;
+  if (right.pre.length === 0) return -1;
+  return comparePrerelease(left.pre, right.pre);
 }
 
 /**
@@ -75,7 +93,7 @@ export function checkTagMove({ tag, version, entries }) {
     if (typeof current !== "string") {
       // An unread tag is not the same as an absent one: treating a failed read as "nothing there" is how a guard
       // waves through the case it exists for.
-      throw new Error(`the current value of ${tag} for ${name} was not read`);
+      throw new TypeError(`the current value of ${tag} for ${name} was not read`);
     }
     const trimmed = current.trim();
     if (trimmed === "") {

@@ -15,15 +15,22 @@ import ts from "typescript";
 const MAX_SOURCE_CHARS = 2_000_000;
 const MAX_VALUE_CHARS = 4096;
 const MAX_ARRAY_ITEMS = 4096;
-const MAX_DEPTH = 40;
+// Measured, not guessed: the framework's own cloudflare deploy output (.output/server/index.mjs, built from this
+// repository) reaches a fold depth of 108. At 40 the framework could not deploy itself, and a project that ships a
+// normal bundle would hit the same wall. 200 leaves room for a real bundle to grow while the depth bound still keeps
+// the walk finite; anything past it is reported as an incomplete analysis and goes to review, which is correct.
+const MAX_DEPTH = 200;
 const MAX_STEPS_PER_EXPRESSION = 5_000;
 const MAX_STEPS_PER_FILE = 1_000_000;
 const MAX_DERIVED_CHARS_PER_FILE = 100_000;
+const MAX_TEMPLATE_EXPRESSIONS = 2_000;
 
 const SCRIPT_EXTENSIONS = new Set([".ts", ".js", ".mjs", ".cjs", ".mts", ".cts", ".jsx", ".tsx"]);
 const SFC_EXTENSIONS = new Set([".vue", ".astro", ".svelte", ".html", ".htm"]);
 
 class Unfoldable extends Error {}
+class FoldBudgetReached extends Error {}
+type RecordLimit = (reason: string) => void;
 
 interface ByteBox {
   bytes: Buffer;
@@ -58,8 +65,8 @@ const STRING_METHODS = new Set([
 
 /**
  * Returns the strings that the source builds from literal-only expressions, other than
- * plain literals (the scanner already reads those). Never throws; returns [] on any
- * parse or budget problem.
+ * plain literals (the scanner already reads those). A scan that supplies a failure sink
+ * receives the reasons when only part of the file could be analyzed.
  */
 export function foldDerivedStrings(
   file: string,
@@ -81,12 +88,16 @@ export function foldDerivedStrings(
     return [];
   }
   try {
+    const limits = new Set<string>();
+    const recordLimit: RecordLimit = (reason) => { limits.add(reason); };
+    let found: string[] = [];
     if (SCRIPT_EXTENSIONS.has(extension)) {
-      return foldSource(text, extension === ".tsx" || extension === ".jsx");
+      found = foldSource(text, extension === ".tsx" || extension === ".jsx", recordLimit);
+    } else if (SFC_EXTENSIONS.has(extension)) {
+      found = foldSfc(text, extension, recordLimit);
     }
-    if (SFC_EXTENSIONS.has(extension)) {
-      return foldSfc(text, extension);
-    }
+    if (limits.size) onAnalyzerFailure?.(`some string expressions were not analyzed: ${[...limits].join("; ")}`);
+    return found;
   } catch (error) {
     // A file the folder cannot analyze is a file whose assembled strings are unseen. That is never clean: it is
     // reported for review when the caller takes findings, and the scan refuses when there is nowhere to report it.
@@ -100,29 +111,29 @@ export function foldDerivedStrings(
       + "Halal Core does not skip a file it cannot analyze, because a string built at run time would go unseen.",
     );
   }
-  return [];
 }
 
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function foldSfc(text: string, extension: string): string[] {
+function foldSfc(text: string, extension: string, recordLimit: RecordLimit): string[] {
   const found = new Set<string>();
   let budget = MAX_DERIVED_CHARS_PER_FILE;
   const add = (values: string[]): void => {
     for (const value of values) {
-      if (budget <= 0) {
-        return;
-      }
       if (!found.has(value)) {
+        if (budget <= 0) {
+          recordLimit(`the file output budget is ${MAX_DERIVED_CHARS_PER_FILE} derived characters`);
+          return;
+        }
         found.add(value);
         budget -= value.length;
       }
     }
   };
   for (const match of text.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)) {
-    add(foldSource(match[1] ?? "", false));
+    add(foldSource(match[1] ?? "", false, recordLimit));
   }
   if (extension === ".vue" || extension === ".svelte" || extension === ".astro") {
     const expressions: string[] = [];
@@ -132,16 +143,19 @@ function foldSfc(text: string, extension: string): string[] {
     for (const match of text.matchAll(/\s(?:v-[\w:.-]+|[:@#][\w:.-]*)="([^"]*)"/g)) {
       expressions.push(match[1] ?? "");
     }
-    for (const expression of expressions.slice(0, 2000)) {
+    if (expressions.slice(MAX_TEMPLATE_EXPRESSIONS).some((expression) => /[+`([]/.test(expression))) {
+      recordLimit(`the analysis budget is ${MAX_TEMPLATE_EXPRESSIONS} template expressions`);
+    }
+    for (const expression of expressions.slice(0, MAX_TEMPLATE_EXPRESSIONS)) {
       if (/[+`([]/.test(expression)) {
-        add(foldSource(`(${expression});`, false));
+        add(foldSource(`(${expression});`, false, recordLimit));
       }
     }
   }
   return [...found];
 }
 
-function foldSource(code: string, jsx: boolean): string[] {
+function foldSource(code: string, jsx: boolean, recordLimit: RecordLimit): string[] {
   const sourceFile = ts.createSourceFile(
     jsx ? "fold.tsx" : "fold.ts",
     code,
@@ -175,14 +189,14 @@ function foldSource(code: string, jsx: boolean): string[] {
   const tick = (depth: number): void => {
     steps += 1;
     fileSteps += 1;
-    if (steps > MAX_STEPS_PER_EXPRESSION || fileSteps > MAX_STEPS_PER_FILE || depth > MAX_DEPTH) {
-      throw new Unfoldable("budget");
-    }
+    if (steps > MAX_STEPS_PER_EXPRESSION) throw new FoldBudgetReached(`the expression budget is ${MAX_STEPS_PER_EXPRESSION} steps`);
+    if (fileSteps > MAX_STEPS_PER_FILE) throw new FoldBudgetReached(`the file budget is ${MAX_STEPS_PER_FILE} steps`);
+    if (depth > MAX_DEPTH) throw new FoldBudgetReached(`the expression depth budget is ${MAX_DEPTH} levels`);
   };
 
   const limitString = (value: string): string => {
     if (value.length > MAX_VALUE_CHARS) {
-      throw new Unfoldable("long");
+      throw new FoldBudgetReached(`the expression output budget is ${MAX_VALUE_CHARS} result characters`);
     }
     return value;
   };
@@ -218,7 +232,7 @@ function foldSource(code: string, jsx: boolean): string[] {
   };
   const arrayOf = (items: Value[]): Value[] => {
     if (items.length > MAX_ARRAY_ITEMS) {
-      throw new Unfoldable("long array");
+      throw new FoldBudgetReached(`the array budget is ${MAX_ARRAY_ITEMS} elements`);
     }
     return items;
   };
@@ -439,7 +453,7 @@ function foldSource(code: string, jsx: boolean): string[] {
       if (owner === "Array" && name === "from" && !env.has("Array")) {
         const args = evaluateArguments(node, env, depth);
         const source = args[0] as Value;
-        return typeof source === "string" ? [...source] : [...asArray(source)];
+        return arrayOf(typeof source === "string" ? [...source] : [...asArray(source)]);
       }
     }
 
@@ -503,10 +517,7 @@ function foldSource(code: string, jsx: boolean): string[] {
     switch (name) {
       case "split": {
         const separator = asString(args[0] as Value);
-        if (text.length > MAX_ARRAY_ITEMS * 4) {
-          throw new Unfoldable("long");
-        }
-        return arrayOf(text.split(separator).slice(0, MAX_ARRAY_ITEMS + 1));
+        return arrayOf(text.split(separator, MAX_ARRAY_ITEMS + 1));
       }
       case "replace":
       case "replaceAll": {
@@ -537,8 +548,9 @@ function foldSource(code: string, jsx: boolean): string[] {
         return text.trimEnd();
       case "repeat": {
         const count = asNumber(args[0] as Value);
-        if (!Number.isInteger(count) || count < 0 || count * text.length > MAX_VALUE_CHARS) {
-          throw new Unfoldable("long");
+        if (!Number.isInteger(count) || count < 0) throw new Unfoldable("invalid repeat count");
+        if (count * text.length > MAX_VALUE_CHARS) {
+          throw new FoldBudgetReached(`the expression output budget is ${MAX_VALUE_CHARS} result characters`);
         }
         return text.repeat(count);
       }
@@ -552,7 +564,7 @@ function foldSource(code: string, jsx: boolean): string[] {
       case "padEnd": {
         const length = asNumber(args[0] as Value);
         if (length > MAX_VALUE_CHARS) {
-          throw new Unfoldable("long");
+          throw new FoldBudgetReached(`the expression output budget is ${MAX_VALUE_CHARS} result characters`);
         }
         const fill = args[1] === undefined ? " " : asString(args[1]);
         return name === "padStart" ? text.padStart(length, fill) : text.padEnd(length, fill);
@@ -566,33 +578,41 @@ function foldSource(code: string, jsx: boolean): string[] {
 
   const derived = new Set<string>();
   let derivedChars = 0;
-  const visit = (node: ts.Node): void => {
-    if (derivedChars > MAX_DERIVED_CHARS_PER_FILE || fileSteps > MAX_STEPS_PER_FILE) {
-      return;
+  // One candidate expression: true when the whole expression folded, so its parts are inputs rather than separate
+  // results, and true when a budget stopped the walk at this node. Either way the children are not visited.
+  const visitCandidate = (node: ts.Node): boolean => {
+    if (derivedChars > MAX_DERIVED_CHARS_PER_FILE) {
+      recordLimit(`the file output budget is ${MAX_DERIVED_CHARS_PER_FILE} derived characters`);
+      return true;
     }
+    if (fileSteps > MAX_STEPS_PER_FILE) {
+      recordLimit(`the file budget is ${MAX_STEPS_PER_FILE} steps`);
+      return true;
+    }
+    steps = 0;
+    try {
+      const value = evaluate(node, new Map(), 0);
+      const text = typeof value === "string" ? value : Array.isArray(value) ? value.map(toText).join("") : null;
+      if (!text || !limitString(text)) return false;
+      if (!derived.has(text)) {
+        derived.add(text);
+        derivedChars += text.length;
+      }
+      return true;
+    } catch (error) {
+      if (error instanceof FoldBudgetReached) recordLimit(error.message);
+      // Not foldable: look at the parts.
+      return false;
+    }
+  };
+
+  const visit = (node: ts.Node): void => {
     const candidate =
       ts.isBinaryExpression(node) ||
       ts.isTemplateExpression(node) ||
       ts.isCallExpression(node) ||
       ts.isElementAccessExpression(node);
-    if (candidate) {
-      steps = 0;
-      try {
-        const value = evaluate(node, new Map(), 0);
-        const text = typeof value === "string" ? value : Array.isArray(value) ? value.map(toText).join("") : null;
-        if (text && text.length > 0 && text.length <= MAX_VALUE_CHARS) {
-          if (!derived.has(text)) {
-            derived.add(text);
-            derivedChars += text.length;
-          }
-          // The whole expression folded: its parts are inputs, not separate results.
-          return;
-        }
-      } catch {
-        // Not foldable: look at the parts.
-      }
-    }
-    ts.forEachChild(node, visit);
+    if (!candidate || !visitCandidate(node)) ts.forEachChild(node, visit);
   };
   visit(sourceFile);
   return [...derived];

@@ -133,16 +133,6 @@ async function openIsland(page, route, island) {
   await arrival;
 }
 
-/** The same wait for a page whose behaviour comes from the client runtime rather than from an island. */
-async function openEnhancedPage(page, route) {
-  const arrival = page.waitForResponse(
-    (response) => response.url().includes("/__resux/runtime/runtime-client."),
-    { timeout: 20_000 },
-  );
-  await page.goto(url(route));
-  await arrival;
-}
-
 /**
  * Opens the player page and waits until its element has data, which is what every control check needs first: a
  * control driven before the element has metadata acts on a video that cannot do anything yet.
@@ -888,7 +878,7 @@ function checks() {
       // page's own spans are the control: they say the page's member reads worked whether or not the handler did.
       name: "a member read inside an inline handler runs on click and records the unwrapped value",
       run: async (page) => {
-        await openEnhancedPage(page, "/bc-composable-ref");
+        await page.goto(url("/bc-composable-ref"));
         await page.waitForSelector("#cr-read");
         const textOf = async (selector) => (await page.textContent(selector))?.trim() ?? "MISSING";
         const label = await textOf("#cr-label");

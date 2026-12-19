@@ -318,7 +318,9 @@ deployment-target build is the exception: `resux build` fails when it resolves a
 missing, because a report served in production has to be signed, and the failure names the target and the secret. A
 build made through the compiler API is not covered by that guard: it writes an unscanned marker, which `start` serves
 with a warning unless report authentication is required. A build made with a secret refuses to boot under a `start`
-that does not have the same one.
+that does not have the same one, unless that start sets `RESUX_HALAL_ALLOW_UNVERIFIABLE_REPORT=true`, which serves the
+artifact while saying that nothing in the process can check its signature, and that a report whose status was edited
+from blocked to allowed serves under it too.
 
 Set one secret of at least 32 characters, and set the same value for the build and for the server:
 

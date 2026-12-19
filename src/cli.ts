@@ -2544,11 +2544,16 @@ async function updateNitroConfigPrerenderRoutes(appRoot: string, outDir: string)
     .map((route) => (route && typeof route.path === "string" ? route.path : null))
     .filter((route): route is string => route !== null);
 
+  // What the framework wrote last time, so this build can tell its own entries from the project's. Without it a
+  // static build left its routes behind for every later build: measured on 1.15.0, a project built once as static and
+  // then built for node still prerendered four routes, because the block it had rewritten was never taken back.
+  const previous = readPrerenderMarker(source);
   // Routes the project maintains by hand stay in the file: the generated ones are added, never substituted.
   const existingRoutes = /prerender\s*:\s*\{[\s\S]*?routes\s*:\s*\[([\s\S]*?)\]/.exec(source)?.[1] ?? "";
   const handMaintained = [...existingRoutes.matchAll(/["'`]([^"'`]+)["'`]/g)]
     .map((match) => match[1]!.trim())
-    .filter(Boolean);
+    .filter(Boolean)
+    .filter((route) => !previous.routes.includes(route));
   // Named for every target, not only for the static one. A hand-written route is requested exactly as written wherever
   // the prerender runs: a static preset on a host that is not `deploy.target: "static"` prerenders it too, and a route
   // that answers no page prerenders nothing there either. Gating this behind the target is how the warning came to
@@ -2556,6 +2561,21 @@ async function updateNitroConfigPrerenderRoutes(appRoot: string, outDir: string)
   warnOnPrerenderRoutesWithNoPage(handMaintained, manifestRoutePaths);
 
   if (!isStatic) {
+    // Nothing of ours is in the file, so nothing of the project's is touched.
+    if (!previous.marker) {
+      return;
+    }
+    const restored = rewritePrerenderBlock(source, {
+      routes: handMaintained,
+      crawlLinks: previous.crawlLinks ? "false" : null,
+      marker: null,
+    });
+    if (restored !== source) {
+      await writeFile(configFile, restored, "utf8");
+      console.log(
+        `Removed ${previous.routes.length} prerender route${previous.routes.length === 1 ? "" : "s"} the static target had generated.`,
+      );
+    }
     return;
   }
 
@@ -2582,26 +2602,88 @@ async function updateNitroConfigPrerenderRoutes(appRoot: string, outDir: string)
   const mergedRoutes = [...handMaintained.filter((route) => !prerenderRoutes.includes(route)), ...prerenderRoutes];
   prerenderRoutes = mergedRoutes;
 
-  let updated = source;
-  const prerenderBlockRegex = /prerender\s*:\s*\{[\s\S]*?\}/m;
-  const newPrerenderBlock = `prerender: {
-    crawlLinks: ${isStatic ? "true" : "false"},
-    routes: ${JSON.stringify(prerenderRoutes, null, 2)}
-  }`;
-
-  if (prerenderBlockRegex.test(updated)) {
-    updated = updated.replace(prerenderBlockRegex, newPrerenderBlock);
-  } else {
-    updated = updated.replace(
-      /export\s+default\s+defineNitroConfig\s*\(\s*\{/,
-      `export default defineNitroConfig({\n  ${newPrerenderBlock},`
-    );
-  }
+  const generated = prerenderRoutes.filter((route) => !handMaintained.includes(route));
+  const updated = rewritePrerenderBlock(source, {
+    routes: prerenderRoutes,
+    crawlLinks: "true",
+    marker: { routes: generated, crawlLinks: true },
+  });
 
   if (updated !== source) {
     await writeFile(configFile, updated, "utf8");
     console.log(`Updated nitro.config.ts with ${prerenderRoutes.length} prerender routes for static target.`);
   }
+}
+
+/**
+ * The record of what the framework generated, written as a comment it owns.
+ *
+ * The routes themselves are plain strings, so after a build nothing in the file says which of them the framework wrote
+ * and which the project did. The marker answers that, and only the routes it lists are ever removed again.
+ */
+interface PrerenderMarker {
+  marker: boolean;
+  routes: string[];
+  crawlLinks: boolean;
+}
+
+function readPrerenderMarker(source: string): PrerenderMarker {
+  // No braces in the marker: the prerender block is rewritten by patterns that stop at the first closing brace, and a
+  // JSON object in a comment would end those matches early.
+  const match = /\/\/\s*resux:generated-prerender\s+crawlLinks=(true|false)\s+routes=(\[[^\n]*\])/.exec(source);
+  if (!match) {
+    return { marker: false, routes: [], crawlLinks: false };
+  }
+  try {
+    const parsed = JSON.parse(match[2] ?? "[]") as unknown;
+    return {
+      marker: true,
+      routes: Array.isArray(parsed) ? parsed.filter((route): route is string => typeof route === "string") : [],
+      crawlLinks: match[1] === "true",
+    };
+  } catch {
+    return { marker: false, routes: [], crawlLinks: false };
+  }
+}
+
+function formatPrerenderMarker(marker: { routes: string[]; crawlLinks: boolean }): string {
+  return `// resux:generated-prerender crawlLinks=${marker.crawlLinks ? "true" : "false"} routes=${JSON.stringify(marker.routes)}`;
+}
+
+/**
+ * Rewrites the prerender block's routes (and crawlLinks, when asked) in place, leaving every other key the project put
+ * there alone. A block that does not exist yet is added to the config call.
+ */
+function rewritePrerenderBlock(
+  source: string,
+  options: { routes: string[]; crawlLinks: "true" | "false" | null; marker: { routes: string[]; crawlLinks: boolean } | null },
+): string {
+  const markerLine = options.marker ? `    ${formatPrerenderMarker(options.marker)}\n` : "";
+  const routesLine = `routes: ${JSON.stringify(options.routes, null, 2)}`;
+  const blockRegex = /prerender\s*:\s*\{[\s\S]*?\n(\s*)\}/m;
+  const match = blockRegex.exec(source);
+
+  if (!match) {
+    const block = `prerender: {\n    crawlLinks: ${options.crawlLinks ?? "false"},\n${markerLine}    ${routesLine}\n  }`;
+    return source.replace(
+      /export\s+default\s+defineNitroConfig\s*\(\s*\{/,
+      `export default defineNitroConfig({\n  ${block},`,
+    );
+  }
+
+  let block = match[0];
+  // The marker the framework wrote last time goes before it writes the new one.
+  block = block.replace(/\s*\/\/\s*resux:generated-prerender[^\n]*/, "");
+  block = /routes\s*:\s*\[/.test(block)
+    ? block.replace(/routes\s*:\s*\[[\s\S]*?\]/, routesLine)
+    : block.replace(/\n(\s*)\}/, `\n    ${routesLine}\n$1}`);
+  if (options.crawlLinks !== null) {
+    block = block.replace(/crawlLinks\s*:\s*(?:true|false)/, `crawlLinks: ${options.crawlLinks}`);
+  }
+  if (markerLine) {
+    block = block.replace(/routes\s*:/, `${markerLine}    routes:`);
+  }
+  return source.replace(match[0], block);
 }
 
 const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";

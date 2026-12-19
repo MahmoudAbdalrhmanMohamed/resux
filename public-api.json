@@ -303,12 +303,11 @@
   },
   "./node": {
    "public": [
-    "createResuxNodeHandler"
-   ],
-   "internal": [
+    "createResuxNodeHandler",
     "publicAssetRoots",
     "servePublicAssetRange"
-   ]
+   ],
+   "internal": []
   },
   "./globals": {
    "public": [],

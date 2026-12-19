@@ -58,9 +58,7 @@ export type RangedAssetEvent = {
   };
 };
 
-/** Where public files are at runtime: the build output when it exists, the source folders in dev.
- * @internal
- */
+/** Where public files are at runtime: the build output when it exists, the source folders in dev. */
 export function publicAssetRoots(cwd: string): string[] {
   return [
     path.join(cwd, ".output", "public"),
@@ -88,7 +86,6 @@ function resolveAssetFile(roots: string[], requestPath: string): string | undefi
 /**
  * Answers a ranged request for a public file. Returns true when the response was written, false when the request is
  * not this function's to answer and nitro should handle it as it always has.
- * @internal
  */
 export function servePublicAssetRange(event: RangedAssetEvent, options: { roots?: string[] } = {}): boolean {
   const request = event.node?.req;

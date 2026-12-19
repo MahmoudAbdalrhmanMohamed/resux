@@ -48,8 +48,11 @@ describe("the resume-first claim", () => {
 // so it fetches the runtime at load. The number in the sentence will drift and is not what this pins; what it pins is
 // that the exception is stated at all, in the same words, where a reader choosing a template looks for it.
 
+// The sentence now names each starter's own trigger: `default`'s island loads when it is visible, `minimal` loads
+// nothing until the first interaction. The end anchor is the last clause of that sentence, so the span still covers the
+// whole claim and the two files still have to carry it word for word.
 const FULL_START = "`full` is the exception to the resume-first startup:";
-const FULL_END = "fetch no JavaScript until the first interaction.";
+const FULL_END = "`minimal` downloads nothing until the first interaction.";
 
 function fullTemplateClaim(markdown: string): string | null {
   const start = markdown.indexOf(FULL_START);

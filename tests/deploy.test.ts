@@ -1,4 +1,4 @@
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -355,6 +355,35 @@ describe("vercel output with two catch-all functions", () => {
     expect(catchAllRoutes).toEqual([{ src: "/(?:.*)", dest: "/[...]" }]);
     // The function the deployment can still reach keeps everything it needs.
     expect(await fileExists(path.join(functionsDir, "[...].func", "node_modules", "sharp", "package.json"))).toBe(true);
+  });
+
+  it("leaves both routes and the surviving function alone when the first catch-all's function is missing", async () => {
+    const root = await createTempApp("resux-deploy-vercel-first-catchall-missing");
+    await scaffoldTwoCatchAllFunctions(root);
+    const functionsDir = path.join(root, ".vercel", "output", "functions");
+    // The layout an interrupted copy leaves: both routes are listed, and only the second catch-all's function is on
+    // disk. The first catch-all is the one that is reachable by the route table, so taking it on trust deleted the only
+    // function that existed and kept the route that points at the missing one.
+    await rm(path.join(functionsDir, "[...].func"), { recursive: true, force: true });
+
+    await applyDeploymentPostBuild({
+      appRoot: root,
+      outDir: path.join(root, ".resux"),
+      env: {} as NodeJS.ProcessEnv,
+      nitroPreset: "vercel",
+      target: "vercel",
+    });
+
+    expect(await fileExists(path.join(functionsDir, "__fallback.func", "index.mjs"))).toBe(true);
+
+    const config = JSON.parse(
+      await readFile(path.join(root, ".vercel", "output", "config.json"), "utf8"),
+    ) as { routes: Array<Record<string, unknown>> };
+    const catchAllRoutes = config.routes.filter((route) => typeof route.dest === "string");
+    expect(catchAllRoutes).toEqual([
+      { src: "/(?:.*)", dest: "/[...]" },
+      { src: "/(.*)", dest: "/__fallback" },
+    ]);
   });
 
   it("keeps both functions when both are reached by their own routes", async () => {

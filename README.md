@@ -318,9 +318,16 @@ deployment-target build is the exception: `resux build` fails when it resolves a
 missing, because a report served in production has to be signed, and the failure names the target and the secret. A
 build made through the compiler API is not covered by that guard: it writes an unscanned marker, which `start` serves
 with a warning unless report authentication is required. A build made with a secret refuses to boot under a `start`
-that does not have the same one, unless that start sets `RESUX_HALAL_ALLOW_UNVERIFIABLE_REPORT=true`, which serves the
-artifact while saying that nothing in the process can check its signature, and that a report whose status was edited
-from blocked to allowed serves under it too.
+that does not have the same one. A start that sets `RESUX_HALAL_ALLOW_UNVERIFIABLE_REPORT=true` is the one exception,
+and it is narrow: it serves an artifact whose report carries an `hmac-sha256:` signature that process has no secret to
+check, and it warns that nothing in the process can check it, so nothing can check that the verdict and date it
+records are the ones the build wrote, and a report whose status was edited from blocked to allowed serves under the
+flag too. The flag cannot override a requirement the build recorded: a build that required an authenticated report,
+through `policy.halalAI.requireAuthenticated` or `RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED`, records that requirement
+inside the signed report, and `start` refuses that artifact whatever the flag says. The flag cannot help either when
+the start process is itself asked to require authentication, or when it holds a secret: it covers only the case where
+no `RESUX_HALAL_REPORT_SIGNING_SECRET` is present at all. If authentication was turned on for the build, the serving
+environment needs the same secret.
 
 Set one secret of at least 32 characters, and set the same value for the build and for the server:
 

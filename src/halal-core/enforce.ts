@@ -132,8 +132,11 @@ export async function enforceBuildGuard(
     // A checksum can be verified by any later process, so start and preview still reject a report that
     // was modified after the build. An ephemeral HMAC secret cannot be verified by anything: it is gone
     // when the build ends, and a build signed that way was refused at start, which took a site down.
+    // One line, because this is the first thing a new project prints and a block that long reads like a failure.
+    // Everything the longer text said is still here in the sentence, the fix and the docs link, and the deployment
+    // case above still refuses the build rather than warning.
     console.warn(
-      "\x1b[33m[resux-halal-core] Warning: RESUX_HALAL_REPORT_SIGNING_SECRET is not configured, so the Halal report is signed with an unauthenticated checksum. resux start and resux preview will serve it and warn that the report is not authenticated. That checksum catches a report edited without recomputing it, but anyone who edits the report can recompute it, so it does not show that this report is the one this build wrote. To authenticate reports, set RESUX_HALAL_REPORT_SIGNING_SECRET (at least 32 characters, in your environment or .env file; copy .env.example to .env) for the build and for start, then rebuild.\x1b[0m"
+      `\x1b[33m[resux-halal-core] Warning: RESUX_HALAL_REPORT_SIGNING_SECRET is not configured, so the Halal report is signed with an unauthenticated checksum that anyone who edits the report can recompute. Copy .env.example to .env and set it (at least 32 characters) for the build and for start to authenticate reports: ${resuxDocsUrl("/guide/getting-started")}\x1b[0m`
     );
   }
 
@@ -621,6 +624,49 @@ function warnUnverifiableByChoice(reason: string): void {
   );
 }
 
+/**
+ * The refusals that need no signature, in the order they run: a verdict this framework cannot read, a blocked
+ * verdict, a report format it does not write, and a current-format report with no recorded requirement. Each one
+ * prints the reason and exits; the caller keeps the signature check and the two warnings that may still serve.
+ */
+function refuseUnservableReport(
+  report: Record<string, unknown> | undefined,
+  rejection: string,
+  state: {
+    verdict: ReturnType<typeof normalizeReportStatus>;
+    rawReportFormat: unknown;
+    reportFormat: number | undefined;
+    reportFormatInvalid: boolean;
+    requirementMissing: boolean;
+  },
+): void {
+  if (report && !state.verdict) {
+    console.error(
+      `\x1b[31m[resux-halal-core] ${rejection}: the Halal report carries a status this framework does not write (${Array.isArray(report.status) ? "an array" : JSON.stringify(report.status)}), so its verdict cannot be read. A report this framework writes carries allowed, warning, review_required or blocked. Rebuild and serve the report that build wrote.\x1b[0m`,
+    );
+    process.exit(1);
+  }
+  if (state.verdict === "blocked") {
+    const reasons = Array.isArray(report?.reasons) ? (report?.reasons as unknown[]).map(String).join(", ") : "";
+    console.error(
+      `\x1b[31m[resux-halal-core] ${rejection}: the Halal report records a blocked build${reasons ? ` (${reasons})` : ""}. A blocked build cannot be served: remove what the policy blocks and rebuild, or restore the artifact the last allowed build wrote.\x1b[0m`,
+    );
+    process.exit(1);
+  }
+  if (state.reportFormatInvalid) {
+    console.error(
+      `\x1b[31m[resux-halal-core] ${rejection}: the Halal report declares a format this framework does not write (${JSON.stringify(state.rawReportFormat)}). Rebuild and serve the report that build wrote.\x1b[0m`,
+    );
+    process.exit(1);
+  }
+  if (state.requirementMissing) {
+    console.error(
+      `\x1b[31m[resux-halal-core] ${rejection}: the Halal report declares format ${state.reportFormat} and carries no authentication requirement, and a report this framework writes at that format always records one. This file was edited after the build. Rebuild and serve the report that build wrote.\x1b[0m`,
+    );
+    process.exit(1);
+  }
+}
+
 // The CLI start path and the programmatic handler have to agree: the same artifact, the same secret, the same
 // answer. They did not, and a build made without the signing secret was refused by `resux start` at cold start
 // while the handler served it with a warning.
@@ -631,7 +677,7 @@ function warnUnverifiableByChoice(reason: string): void {
 // fatal unless the artifact records that its build never scanned, and only while reports are not being
 // authenticated; an HMAC report this process has no secret for is fatal unless the operator set
 // RESUX_HALAL_ALLOW_UNVERIFIABLE_REPORT=true by name.
-function guardReportAtStart(outDir: string, rejection: string): void {
+function guardReportAtStart(outDir: string, rejection: string, options: { localOnly?: boolean } = {}): void {
   const secret = process.env.RESUX_HALAL_REPORT_SIGNING_SECRET;
   const report = readOnDiskReport(outDir);
   // A build that required an authenticated report records that requirement inside the signed payload, so the
@@ -657,37 +703,19 @@ function guardReportAtStart(outDir: string, rejection: string): void {
   // The verdict is normalised, and a verdict this framework does not write is refused rather than read as
   // allowed: an editor can spell it "Blocked" or " blocked " and recompute the checksum.
   const verdict = normalizeReportStatus(report?.status);
-  if (report && !verdict) {
-    console.error(
-      `\x1b[31m[resux-halal-core] ${rejection}: the Halal report carries a status this framework does not write (${Array.isArray(report.status) ? "an array" : JSON.stringify(report.status)}), so its verdict cannot be read. A report this framework writes carries allowed, warning, review_required or blocked. Rebuild and serve the report that build wrote.\x1b[0m`,
-    );
-    process.exit(1);
-  }
-  if (verdict === "blocked") {
-    const reasons = Array.isArray(report?.reasons) ? (report?.reasons as unknown[]).map(String).join(", ") : "";
-    console.error(
-      `\x1b[31m[resux-halal-core] ${rejection}: the Halal report records a blocked build${reasons ? ` (${reasons})` : ""}. A blocked build cannot be served: remove what the policy blocks and rebuild, or restore the artifact the last allowed build wrote.\x1b[0m`,
-    );
-    process.exit(1);
-  }
-
-  if (reportFormatInvalid) {
-    console.error(
-      `\x1b[31m[resux-halal-core] ${rejection}: the Halal report declares a format this framework does not write (${JSON.stringify(rawReportFormat)}). Rebuild and serve the report that build wrote.\x1b[0m`,
-    );
-    process.exit(1);
-  }
-
-  if (requirementMissing) {
-    console.error(
-      `\x1b[31m[resux-halal-core] ${rejection}: the Halal report declares format ${reportFormat} and carries no authentication requirement, and a report this framework writes at that format always records one. This file was edited after the build. Rebuild and serve the report that build wrote.\x1b[0m`,
-    );
-    process.exit(1);
-  }
+  // The four states that refuse an artifact outright, in the order a report that fails more than one of them is
+  // refused for: an unreadable verdict, a blocked verdict, a format this framework does not write, and a report at
+  // the current format that lost its recorded requirement. None of them looks at a signature, so an artifact nothing
+  // in this process can verify is still refused for what it says about itself.
+  refuseUnservableReport(report, rejection, { verdict, rawReportFormat, reportFormat, reportFormatInvalid, requirementMissing });
 
   const check = checkOnDiskReportSignature(outDir, { requireAuthenticated, secret });
   if (check.valid) {
-    if (!requireAuthenticated) {
+    // A server bound to a loopback address only serves this machine, and the build that wrote this artifact has
+    // already said the same thing: the line is a repeat, not a warning anyone can act on. Every other bind - the
+    // default one included, which listens on every interface - keeps it, because then the artifact really is being
+    // served to somebody else.
+    if (!requireAuthenticated && options.localOnly !== true) {
       warnUnauthenticatedReport("Serving");
     }
     return;
@@ -724,8 +752,8 @@ function guardReportAtStart(outDir: string, rejection: string): void {
   process.exit(1);
 }
 
-export function enforcePreviewGuard(outDir: string): void {
-  guardReportAtStart(outDir, "Preview rejected");
+export function enforcePreviewGuard(outDir: string, options: { localOnly?: boolean } = {}): void {
+  guardReportAtStart(outDir, "Preview rejected", options);
 }
 
 export function enforceProductionServerGuard(outDir: string): void {

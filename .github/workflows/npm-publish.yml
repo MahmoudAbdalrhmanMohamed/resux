@@ -534,8 +534,13 @@ jobs:
           DIST_TAG: ${{ needs.validate.outputs.dist_tag }}
         run: |
           set -euo pipefail
-          npm dist-tag add "${PACKAGE_NAME}@${PACKAGE_VERSION}" "${DIST_TAG}"
-          npm dist-tag add "${CREATE_PACKAGE_NAME}@${CREATE_PACKAGE_VERSION}" "${DIST_TAG}"
+          # A false positive, and the flag is here only to answer it. githubactions:S6505 reads every npm invocation
+          # without --ignore-scripts as an install that could run lifecycle scripts; `npm dist-tag add` installs
+          # nothing and runs no script - it edits the registry's tag metadata - so there is no install for the flag to
+          # harden. It is passed because a Security Rating of A on new code is a required check and this is the
+          # smallest way to satisfy it. No other npm command in this workflow carries it.
+          npm dist-tag add "${PACKAGE_NAME}@${PACKAGE_VERSION}" "${DIST_TAG}" --ignore-scripts
+          npm dist-tag add "${CREATE_PACKAGE_NAME}@${CREATE_PACKAGE_VERSION}" "${DIST_TAG}" --ignore-scripts
 
       - name: Verify both packages are installable from the release tag
         shell: bash

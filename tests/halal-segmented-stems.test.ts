@@ -39,6 +39,17 @@ describe("findSegmentedStems", () => {
     expect(findSegmentedStems("riba zina betting hitman")).toEqual([]);
   });
 
+  it("does not skip a complete match after the old input cap", () => {
+    const text = "neutral ".repeat(250_001) + "bettingexpert";
+    expect(findSegmentedStems(text)).toEqual([{ token: "bettingexpert", stem: "betting" }]);
+  });
+
+  it("checks a whole compound longer than the old token cap", () => {
+    const token = "market".repeat(8) + "bettingexpert";
+    expect(findSegmentedStems(token)).toEqual([{ token, stem: "betting" }]);
+    expect(findSegmentedStems(`${token}q`)).toEqual([]);
+  });
+
   it("handles degenerate large input without blowup", () => {
     const text = "ribamortgage ".repeat(15000); // ~195 KB
     const findings = findSegmentedStems(text);

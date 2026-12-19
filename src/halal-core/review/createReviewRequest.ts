@@ -24,7 +24,9 @@ export function createReviewRequest(
     description: policy.description || summary.projectDescription,
     reviewContact: policy.reviewContact || {},
     evidence: policy.evidence || [],
-    projectSummary: summary,
+    // A sample, and named one: the request used to carry it as `projectSummary`, which reads as a description of the
+    // whole project rather than the part of it a reviewer is being shown.
+    projectSample: summary,
     timestamp: new Date().toISOString()
   };
 

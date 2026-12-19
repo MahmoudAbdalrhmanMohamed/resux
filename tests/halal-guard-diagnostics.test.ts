@@ -107,13 +107,14 @@ describe("project name used for review approvals", () => {
       ".output/server/index.mjs": "export default {}",
     });
     const requestPath = createReviewRequest(root, {}, path.join(root, ".output"));
-    const request = JSON.parse(await readFile(requestPath, "utf8")) as { projectName?: string; projectSummary?: unknown };
+    const request = JSON.parse(await readFile(requestPath, "utf8")) as { projectName?: string; projectSample?: unknown };
     expect(request.projectName).toBe("acme-app");
     expect(resolveProjectName(root, {})).toBe(request.projectName);
-    expect(request.projectSummary).toMatchObject({
+    expect(request.projectSample).toMatchObject({
+      authority: { kind: "sample", authoritative: false, canAllowOrBlockABuild: false },
       evidenceCoverage: { authoritative: false, kind: "sample", fileExcerptLimit: 100, translationLimit: 50 },
     });
-    expect(request.projectSummary).not.toHaveProperty("status");
+    expect(request.projectSample).not.toHaveProperty("status");
   });
 
   it("accepts an approval signed under the resolved name when no projectName is configured", async () => {

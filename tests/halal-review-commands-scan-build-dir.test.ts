@@ -142,8 +142,8 @@ describe("the halal commands scan the tree the build guard scans", () => {
     try {
       const requestPath = await runHalalSubmitReview(root, path.join(root, "out-build"));
       output.restore();
-      const request = JSON.parse(await readFile(requestPath, "utf8")) as { projectSummary?: { files?: Array<{ file: string }> } };
-      expect(request.projectSummary?.files?.map((file) => file.file) ?? []).not.toContain("out-build/chunk.js");
+      const request = JSON.parse(await readFile(requestPath, "utf8")) as { projectSample?: { files?: Array<{ file: string }> } };
+      expect(request.projectSample?.files?.map((file) => file.file) ?? []).not.toContain("out-build/chunk.js");
     } finally {
       output.restore();
     }

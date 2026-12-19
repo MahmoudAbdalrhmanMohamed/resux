@@ -35,6 +35,7 @@ function cacheAndReturnParsedSvg(cacheKey: string, content: string): IconData | 
   return data;
 }
 
+/** @internal */
 export function loadLocalSvgIconSync(
   name: string,
   dir: string = DEFAULT_CUSTOM_COLLECTIONS_DIR,
@@ -75,6 +76,7 @@ export async function loadLocalSvgIcon(
   }
 }
 
+/** @internal */
 export function clearLocalSvgCache(): void {
   localSvgCache.clear();
 }

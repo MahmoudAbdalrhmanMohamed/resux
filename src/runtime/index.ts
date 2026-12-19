@@ -2568,6 +2568,7 @@ export function setHeader(event: EventHandlerEvent, name: string, value: number 
 
 // Shared with the server result writer in the CLI so an explicit status survives
 // the writeHead call that sends the handler's return value.
+/** @internal */
 export const RESPONSE_STATUS_SET = Symbol.for("resux.responseStatusSet");
 
 export function getRouterParam(event: EventHandlerEvent, name: string): string | undefined {
@@ -2886,6 +2887,7 @@ function warnResumeAtLoadWithoutClientWork(routePath: string | undefined): void 
   console.error(message);
 }
 
+/** @internal */
 export function getClientRuntimeBootPlan(result: RenderResult): ResuxClientBootPlan {
   const eventNames = collectResumableEventNames(result.html);
   const enhancementTriggers = collectEnhancementTriggers(result.html);
@@ -2905,6 +2907,7 @@ export function getClientRuntimeBootPlan(result: RenderResult): ResuxClientBootP
   return { mode: "none", eventNames: [], deferEnhancements: false, deferVueIslands: false };
 }
 
+/** @internal */
 export function shouldLoadClientRuntime(result: RenderResult): boolean {
   return getClientRuntimeBootPlan(result).mode !== "none";
 }
@@ -2913,6 +2916,7 @@ export function shouldLoadClientRuntime(result: RenderResult): boolean {
  * The text inside the built-in `<style>` element every Resux page carries. It is the same on every page and every
  * request (the nonce is an attribute, not part of the text), so its SHA-256 is a stable `style-src` hash source:
  * see `getBuiltinStyleCspHash()` in `resuxjs/runtime/resume-csp`.
+ * @internal
  */
 export function getBuiltinFrameworkStyleSource(): string {
   return `
@@ -3169,6 +3173,7 @@ export function renderDocument(
   return assembleHtmlDocument(htmlContext);
 }
 
+/** @internal */
 export async function renderDocumentAsync(
   result: RenderResult,
   title = "Resux App",
@@ -9865,6 +9870,7 @@ function normalizeLayoutName(name: string): string {
     .toLowerCase() || "default";
 }
 
+/** @internal */
 export function evaluateExpression(
   expression: string,
   scope: Record<string, unknown>,
@@ -9914,6 +9920,7 @@ function blockChildKeysOf(
   });
 }
 
+/** @internal */
 export function renderClientPatches(
   template: TemplateNode[],
   scope: Record<string, unknown>,
@@ -10294,6 +10301,7 @@ function warnDroppedFallthrough(definition: ComponentDefinition, attrs: string[]
 // A component can take fallthrough attributes and listeners when its template is one plain element, or one component
 // (without v-if) whose own template can take them. Fragments, text roots, conditional roots and slots are skipped, as
 // Vue skips non-element roots. A root component passes them on only when it is registered and keeps inheritAttrs on.
+/** @internal */
 export function hasFallthroughRoot(template: TemplateNode[], components?: Record<string, ComponentDefinition>, depth = 0): boolean {
   const roots = template.filter((node) => node.type !== "text" || node.value.trim().length > 0);
   if (roots.length !== 1) return false;
@@ -10309,6 +10317,7 @@ export function hasFallthroughRoot(template: TemplateNode[], components?: Record
 
 // attrs hold data-rx-on-<event> (plus locals and modifiers) for the parent's handlers. An event the root already
 // listens to itself is left alone: one element carries one handler per event.
+/** @internal */
 export function injectRootEventAttributes(template: TemplateNode[], html: string, attrs: string[], components?: Record<string, ComponentDefinition>): string {
   if (!hasFallthroughRoot(template, components)) return html;
   const root = template.filter((node) => node.type !== "text" || node.value.trim().length > 0)[0] as ElementTemplateNode;
@@ -10693,6 +10702,7 @@ export function getClientRuntimeSource(options: ClientRuntimeSourceOptions = {})
 
 // The managed media runtime (lazy images, managed video controls) ships as its own chunk so pages
 // without media never download it. The entry loads it on demand through the gateway in part-gateway.ts.
+/** @internal */
 export function getClientRuntimeMediaSource(): string {
   return [
     'import { dispatchManagedEvent, escapeHtml, escapeAttribute, isManagedMediaDebugEnabled, logManagedMediaDebug, managedPageLoadReady, RESUX_LAZY_PLACEHOLDER_SRC, RESUX_DEFAULT_PLACEHOLDER_SRC } from "./runtime-client.mjs";\n\n',
@@ -10818,6 +10828,7 @@ function assertJsonSerializable(value: unknown, label: string, rejectCollections
 // because that bundle is generated rather than imported; the two must stay identical, and
 // tests/raw-text-fold.test.ts ("the fold and the single-binding path render the same text") is what fails when one
 // of them moves. Objects render as indented JSON here, which is a rendering detail, not a promised API shape.
+/** @internal */
 export function stringifyValue(value: unknown): string {
   if (value === null || value === undefined) {
     return "";

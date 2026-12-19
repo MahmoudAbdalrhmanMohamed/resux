@@ -4,6 +4,7 @@
  * element in the head, and a client-side navigation to such a page gets them injected by the media runtime, which is
  * already the only chunk that ships for media. `getVideoStyleCspHash()` in `resuxjs/runtime/resume-csp` is the
  * matching `style-src` hash source.
+ * @internal
  */
 export function getVideoStyleSource(): string {
   return String.raw`

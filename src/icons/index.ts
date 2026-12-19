@@ -9,6 +9,7 @@ import type { IconMode, ResuxIconsConfig } from "./types.js";
 
 export interface ResuxIconsModuleOptions extends ResuxIconsConfig {}
 
+/** @internal */
 export function defineIconCollections(collections: string[]): ResuxIconsModuleOptions {
   return { collections };
 }

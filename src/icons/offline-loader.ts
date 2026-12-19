@@ -29,6 +29,7 @@ function setBoundedIconCache(key: string, value: IconData | null) {
   offlineIconCache.set(key, value);
 }
 
+/** @internal */
 export function registerOfflineCollection(prefix: string, data: IconifyJsonCollection): void {
   const normPrefix = prefix.toLowerCase();
   offlineCollectionCache.set(normPrefix, data);
@@ -40,6 +41,7 @@ export function registerOfflineCollection(prefix: string, data: IconifyJsonColle
   }
 }
 
+/** @internal */
 export function clearOfflineCollectionCache(): void {
   offlineCollectionCache.clear();
   offlineIconCache.clear();

@@ -304,6 +304,7 @@ interface BuiltinResuxModule {
   setup: ResuxModuleSetup;
 }
 
+/** @internal */
 export const RESUMABLE_HANDLER_ALLOWED_GLOBALS = new Set([
   "Math",
   "Number",
@@ -1279,6 +1280,7 @@ async function buildServerBundle(root: string, outDir: string, compilesVueIsland
  * Vite splits the style of a component two islands share into a chunk of its own, and only that shared chunk lists the
  * stylesheet. Reading an island's own chunk alone therefore drops the CSS of every shared component it renders: the
  * build passes, the page links nothing, and the component hydrates with its scope attribute and none of its rules.
+ * @internal
  */
 export function collectIslandCssClosure(
   islandChunkFile: string,
@@ -1322,6 +1324,7 @@ function recordIslandCssClosures(
   return islandCss;
 }
 
+/** @internal */
 export function findUnreferencedCssAssets(
   emitted: Iterable<string>,
   imported: Iterable<string>,
@@ -1650,6 +1653,7 @@ async function buildClientAssets(
 // A chunk counts as dependency code only when the bundler built it from installed packages and nothing else:
 // every module is under a node_modules folder (or a bundler helper such as `\0vite/preload-helper`), and at
 // least one is a package module. A single module the project wrote makes the whole chunk the project's.
+/** @internal */
 export function isDependencyOnlyChunk(moduleIds: readonly string[]): boolean {
   let packageModules = 0;
   for (const id of moduleIds) {
@@ -1665,6 +1669,7 @@ export function isDependencyOnlyChunk(moduleIds: readonly string[]): boolean {
   return packageModules > 0;
 }
 
+/** @internal */
 export const DEPENDENCY_CHUNKS_MANIFEST = path.join("manifest", "dependency-chunks.json");
 
 async function writeDependencyChunkManifest(outDir: string, chunks: Record<string, { sha256: string }>): Promise<void> {
@@ -1792,6 +1797,7 @@ async function writeViteClientRuntime(
 // Which packages each enhancement imports, limited to packages that configure CSS. The client runtime reads this map
 // from the manifest module and injects a package's stylesheet when that enhancement runs, which is what the cookbook
 // promises: the CSS arrives together with the enhancement's own JavaScript.
+/** @internal */
 export async function resolveClientEnhancementPackages(
   entries: ClientEnhancementManifestEntry[],
   packageRegistry: ClientRuntimePackageRegistry,
@@ -2005,7 +2011,9 @@ function styleBlockLocation(file: string, style: SFCStyleBlock): CompileErrorLoc
 
 const warnedUnroutablePages = new Set<string>();
 
-/** Test hook: the warning is once per file per process. */
+/** Test hook: the warning is once per file per process.
+ * @internal
+ */
 export function resetUnroutablePageWarnings(): void {
   warnedUnroutablePages.clear();
 }
@@ -3015,6 +3023,7 @@ const MEDIA_ICON_TAGS = new Set(["ResuxIcon", "Icon", "NuxtIcon"]);
 let compileIconsConfig: ResuxIconsConfig | null = null;
 const warnedUnresolvedIcons = new Set<string>();
 
+/** @internal */
 export function setCompileIconsConfig(config: ResuxIconsConfig | null | undefined): void {
   compileIconsConfig = config && typeof config === "object" ? config : null;
 }
@@ -4579,11 +4588,13 @@ export const TEMPLATE_REF_FACTORY_NAMES = [
 // ref-valued property set of AsyncDataResource in src/runtime/index.ts, and
 // tests/async-data-resource-template-unwrap.test.ts reads that interface and fails when the two disagree, so a new
 // ref property cannot render empty in silence.
+/** @internal */
 export const ASYNC_DATA_RESOURCE_REF_PROPERTIES = ["data", "value", "pending", "error"] as const;
 
 // useI18n() returns UseI18nResult (src/i18n/index.ts), a plain object whose `locale` and `dir` are computed refs.
 // Same rule as the resource: the object itself is not a ref, its ref-valued properties are. Enumerated from that
 // interface and guarded by tests/i18n-ref-properties-template-unwrap.test.ts.
+/** @internal */
 export const I18N_REF_PROPERTIES = ["locale", "dir"] as const;
 
 function isTemplateRefFactory(name: string): boolean {
@@ -7324,6 +7335,7 @@ const CLIENT_ONLY_SERVER_STUB =
  * Replaces static imports of packages.clientOnly packages (and their subpaths) in a server module with stub bindings,
  * so the package is not evaluated on the server and Nitro does not bundle it. Property reads give undefined, which the
  * template renders as empty until the browser takes over.
+ * @internal
  */
 export function stubClientOnlyPackageImports(source: string, clientOnly: string[]): string {
   if (clientOnly.length === 0) {

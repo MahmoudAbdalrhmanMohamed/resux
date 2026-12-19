@@ -87,6 +87,7 @@ for (const row of BUILTIN_ICON_ROWS) {
   iconRegistry[name] = viewBox ? { path, viewBox, ...paint } : { path, ...paint };
 }
 
+/** @internal */
 export const iconAliases: Record<string, string> = {
   call: "material-symbols:call",
   "material-symbols-light:mail-outline-sharp": "material-symbols:mail",
@@ -126,6 +127,7 @@ export function registerStaticIcon(name: string, data: IconData): void {
   }
 }
 
+/** @internal */
 export function getStaticIcon(name: string): IconData | undefined {
   const normalized = String(name || "").trim().toLowerCase();
   return iconRegistry[normalized];

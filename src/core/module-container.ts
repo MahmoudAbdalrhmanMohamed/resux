@@ -3,9 +3,13 @@ import { dedupeHeadScripts } from "../head/utils.js";
 
 export type ResuxSupportMode = "all" | "server" | "client";
 
+/** @internal */
 export const RESUX_RUNTIME_CLIENT_PATH = "/__resux/runtime-client.mjs";
+/** @internal */
 export const RESUX_HANDLER_MODULES_PATH = "/__resux/handlers/**";
+/** @internal */
 export const RESUX_VUE_ISLAND_MODULES_PATH = "/__resux/vue-islands/**";
+/** @internal */
 export const RESUX_RUNTIME_CLIENT_CACHE_CONTROL = "no-cache, no-store, must-revalidate";
 
 const RESUX_STABLE_RESUMABILITY_ASSET_PATHS = new Set([

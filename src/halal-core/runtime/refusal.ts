@@ -60,6 +60,7 @@ function describe(refusal: HalalRefusal): { error: string; message: string } {
   return { error: "content_withheld", message: CONTENT_MESSAGE };
 }
 
+/** @internal */
 export function formatHalalRefusal(
   kind: HalalResponseBodyKind,
   refusal: HalalRefusal = { reason: "content" },

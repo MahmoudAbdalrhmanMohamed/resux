@@ -2,6 +2,7 @@ import { h, type VNode } from "vue";
 import { maskUrlForDataUri, paintAttributes, resolveIconPaint } from "./paint.js";
 import type { IconData } from "./types.js";
 
+/** @internal */
 export function iconDataToSvgString(data: IconData): string {
   const viewBox = data.viewBox || "0 0 24 24";
 
@@ -28,6 +29,7 @@ export function iconDataToSvgString(data: IconData): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" ${paint}>${pathElements}</svg>`;
 }
 
+/** @internal */
 export function svgToDataUri(svg: string): string {
   // Clean, minimal escaping for inline svg in CSS url()
   const cleanSvg = svg.trim().replaceAll(/\s+/g, " ");
@@ -41,6 +43,7 @@ export function svgToDataUri(svg: string): string {
   return `data:image/svg+xml;utf8,${encoded}`;
 }
 
+/** @internal */
 export function buildCssMaskStyle(data: IconData, size: string): Record<string, string> {
   const svg = iconDataToSvgString(data);
   const maskValue = `${maskUrlForDataUri(svgToDataUri(svg))} no-repeat 50% 50%`;
@@ -57,6 +60,7 @@ export function buildCssMaskStyle(data: IconData, size: string): Record<string, 
   };
 }
 
+/** @internal */
 export function renderCssMaskIcon(
   data: IconData,
   size: string,

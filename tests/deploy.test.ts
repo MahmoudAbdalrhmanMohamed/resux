@@ -218,6 +218,42 @@ describe("deployment resolution", () => {
   });
 });
 
+describe("a stale build output does not decide the next build's target", () => {
+  async function withStaleStaticConfig(root: string): Promise<void> {
+    await mkdir(path.join(root, ".resux", "server"), { recursive: true });
+    await writeFile(
+      path.join(root, ".resux", "server", "config.mjs"),
+      'export default { deploy: { target: "static" } };\n',
+      "utf8",
+    );
+  }
+
+  it("targets node when the config configures nothing, and does not name the config as the source", async () => {
+    const root = await createTempApp("resux-deploy-stale-static");
+    await withStaleStaticConfig(root);
+    await writeFile(
+      path.join(root, "resux.config.ts"),
+      "export default defineResuxConfig({\n  modules: []\n})\n",
+      "utf8",
+    );
+
+    const resolved = await resolveDeployment(root, path.join(root, ".resux"), {});
+    expect(resolved.target).toBe("node");
+    expect(resolved.reason).toBe("default node target");
+    expect(resolved.isProductionDeployment).toBe(false);
+  });
+
+  it("names the previous build's compiled config when that is where the target came from", async () => {
+    const root = await createTempApp("resux-deploy-compiled-only");
+    await withStaleStaticConfig(root);
+
+    const resolved = await resolveDeployment(root, path.join(root, ".resux"), {});
+    expect(resolved.target).toBe("static");
+    expect(resolved.reason).toContain("previous build's compiled config");
+    expect(resolved.reason).not.toContain("resux.config");
+  });
+});
+
 describe("vercel post-build dependencies", () => {
   it("copies sharp runtime packages when package.json is hidden by exports", async () => {
     const root = await createTempApp("resux-deploy-vercel-sharp");

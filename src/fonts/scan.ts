@@ -689,8 +689,8 @@ async function resolveFamilyLicence(
       "A miss here usually means the family's directory in the provider's repository is named differently from the name this build derives from the family name.",
       "The build stopped rather than ship the font files without the licence they are redistributed under. Do one of these:",
       `  - self-host it: add { name: "${family}", provider: "local", src: "/fonts/your-file.woff2" } to the fonts families in resux.config.ts, with its licence file next to it`,
-      `  - ship without the text: set fonts.scan.onLicenceMissing: "warn" to write a licence file naming the source instead`,
-      `  - leave the family alone: add "${family}" to fonts.scan.ignore`,
+      `  - ship without the text: set scan.onLicenceMissing: "warn" in the resuxjs/fonts module options in resux.config.ts to write a licence file naming the source instead`,
+      `  - leave the family alone: add "${family}" to fonts.scan.ignore in resux.config.ts (the resuxjs/fonts module option scan.ignore)`,
     ].join("\n"));
   }
   warn(
@@ -848,8 +848,8 @@ function unresolvedMessage(
     "The build stopped because the page would otherwise request that family from the provider at runtime.",
     "Do one of these:",
     `  - self-host it: add { name: "${scanned.family}", provider: "local", src: "/fonts/your-file.woff2" } to the fonts families in resux.config.ts`,
-    `  - leave it to a fallback: add "${scanned.family}" to fonts.scan.ignore`,
-    "  - stop scanning: set fonts.autoScan: false",
+    `  - leave it to a fallback: add "${scanned.family}" to fonts.scan.ignore in resux.config.ts (the resuxjs/fonts module option scan.ignore)`,
+    "  - stop scanning: set autoScan: false in the resuxjs/fonts module options in resux.config.ts",
     details,
   ].filter(Boolean).join("\n");
 }

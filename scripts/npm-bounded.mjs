@@ -53,12 +53,13 @@ function groupAlive(pid) {
   // container whose PID 1 does not reap promptly that can be never. Scanning /proc for the group's members and
   // ignoring state Z is what tells "the command is gone" from "the command is still running".
   if (process.platform === "linux") {
-    let members = [];
-    try {
-      members = readdirSync("/proc");
-    } catch {
-      members = [];
-    }
+    const members = (() => {
+      try {
+        return readdirSync("/proc");
+      } catch {
+        return [];
+      }
+    })();
     if (members.length > 0) {
       for (const entry of members) {
         if (!/^\d+$/.test(entry)) continue;

@@ -136,13 +136,13 @@ async function tarballStatus(url, fetchImpl = globalThis.fetch, requestTimeoutMs
     const response = await fetchImpl(url, {
       method: "HEAD",
       redirect: "follow",
-      signal: AbortSignal.timeout(requestTimeoutMs),
+      signal: globalThis.AbortSignal.timeout(requestTimeoutMs),
     });
     if (response.status !== 405) {
       return response.status;
     }
     // A registry that refuses HEAD is not a registry without the tarball: ask again the way an installer would.
-    const fallback = await fetchImpl(url, { redirect: "follow", signal: AbortSignal.timeout(requestTimeoutMs) });
+    const fallback = await fetchImpl(url, { redirect: "follow", signal: globalThis.AbortSignal.timeout(requestTimeoutMs) });
     return fallback.status;
   } catch {
     return "unreachable";

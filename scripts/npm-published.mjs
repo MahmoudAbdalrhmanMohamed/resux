@@ -85,7 +85,7 @@ function parseArgs(argv) {
 }
 
 async function probe(url, requestTimeoutMs, fetchImpl = globalThis.fetch) {
-  const response = await fetchImpl(url, { redirect: "follow", signal: AbortSignal.timeout(requestTimeoutMs) });
+  const response = await fetchImpl(url, { redirect: "follow", signal: globalThis.AbortSignal.timeout(requestTimeoutMs) });
   const body = await response.text();
   return { status: response.status, body };
 }

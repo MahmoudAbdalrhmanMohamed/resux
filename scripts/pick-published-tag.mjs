@@ -59,7 +59,7 @@ async function readTags(registry, name, fetchImpl = globalThis.fetch, requestTim
   const url = `${registry.replace(/\/+$/, "")}/-/package/${name}/dist-tags`;
   // Bounded: a registry that accepts the connection and never answers must not hold the step open. The signal covers
   // the body read too, so a server that stalls mid-body is bounded the same way.
-  const response = await fetchImpl(url, { redirect: "follow", signal: AbortSignal.timeout(requestTimeoutMs) });
+  const response = await fetchImpl(url, { redirect: "follow", signal: globalThis.AbortSignal.timeout(requestTimeoutMs) });
   if (response.status !== 200) {
     throw new Error(`${url} answered HTTP ${response.status}`);
   }

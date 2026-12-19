@@ -72,7 +72,7 @@ export async function verifyPublishedPackage(options) {
   const bounded = (url) =>
     fetchImpl(url, {
       redirect: "follow",
-      signal: AbortSignal.timeout(Math.max(1_000, Math.min(requestTimeoutMs, deadline - Date.now()))),
+      signal: globalThis.AbortSignal.timeout(Math.max(1_000, Math.min(requestTimeoutMs, deadline - Date.now()))),
     });
 
   for (let attempt = 1; attempt <= attempts && Date.now() < deadline; attempt += 1) {
@@ -119,7 +119,7 @@ export async function verifyPublishedPackage(options) {
   try {
     const response = await fetchImpl(`${registry.replace(/\/+$/, "")}/${name}`, {
       redirect: "follow",
-      signal: AbortSignal.timeout(requestTimeoutMs),
+      signal: globalThis.AbortSignal.timeout(requestTimeoutMs),
     });
     if (response.status === 200) {
       const document = await response.json();

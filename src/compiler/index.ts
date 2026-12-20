@@ -584,12 +584,17 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
     ]);
     const componentAutoImports = await discoverAutoImportsFromDirs(absoluteRoot, componentAutoImportDirs);
     warnAboutRuntimeBuiltinCollisions(componentAutoImports);
+    // Every compiled file's module, so a .vue import can name the component the build already produced for it.
+    const componentModules = new Map<string, string>(
+      [...idByFile].map(([file, id]) => [normalizePath(file), `./${id}.mjs`])
+    );
     for (const file of allFiles) {
       const component = await compileVueFile(file, {
         id: idByFile.get(file)!,
         name: inferComponentName(absoluteRoot, file, componentDirs),
         outDir: absoluteOut,
-        autoImports: componentAutoImports
+        autoImports: componentAutoImports,
+        componentModules
       });
       compiledByFile.set(file, component);
       // A package listed in packages.clientOnly must never execute while the server renders, so the server module does
@@ -1863,18 +1868,19 @@ async function writeClientEnhancementManifests(
   }
 }
 
-export async function compileVueFile(file: string, options: { id: string; name?: string; outDir?: string; autoImports?: Array<{ from: string; name: string }> }): Promise<CompiledComponent> {
+export async function compileVueFile(file: string, options: { id: string; name?: string; outDir?: string; autoImports?: Array<{ from: string; name: string }>; componentModules?: Map<string, string> }): Promise<CompiledComponent> {
   const source = await readFile(file, "utf8");
   return compileVueSource(source, {
     file,
     id: options.id,
     name: options.name ?? pascalCase(path.basename(file, ".vue")),
     outDir: options.outDir,
-    autoImports: options.autoImports
+    autoImports: options.autoImports,
+    componentModules: options.componentModules
   });
 }
 
-export function compileVueSource(source: string, options: { file: string; id: string; name: string; outDir?: string; autoImports?: Array<{ from: string; name: string }> }): CompiledComponent {
+export function compileVueSource(source: string, options: { file: string; id: string; name: string; outDir?: string; autoImports?: Array<{ from: string; name: string }>; componentModules?: Map<string, string> }): CompiledComponent {
   const parsed = parseSfc(source, { filename: options.file });
   const descriptor = parsed.descriptor;
 
@@ -1885,7 +1891,7 @@ export function compileVueSource(source: string, options: { file: string; id: st
   const script = withAutoImportedNames(descriptor.scriptSetup?.content ?? "", options.file, options.autoImports ?? [], descriptor.template.content);
   const templateBindings = inferTemplateBindings(script, options.file);
   const template = compileTemplate(descriptor.template.content, options.file, templateBindings.refs, templateBindings.refProperties, templateBindings.plainValues, templateBindings.mutableLocals);
-  const analysis = analyzeScript(script, options.file, template.inlineHandlers);
+  const analysis = analyzeScript(script, options.file, template.inlineHandlers, options.componentModules);
   const compiledStyles = compileSfcStyles(descriptor.styles, {
     id: options.id,
     file: options.file
@@ -1903,7 +1909,8 @@ export function compileVueSource(source: string, options: { file: string; id: st
     styleScopeId: compiledStyles.styleScopeId,
     client: false,
     expressions: template.expressions,
-    outDir: options.outDir
+    outDir: options.outDir,
+    componentModules: options.componentModules
   });
   const clientSource = createComponentModuleSource({
     id: options.id,
@@ -1917,7 +1924,8 @@ export function compileVueSource(source: string, options: { file: string; id: st
     styleScopeId: compiledStyles.styleScopeId,
     client: true,
     expressions: template.expressions,
-    outDir: options.outDir
+    outDir: options.outDir,
+    componentModules: options.componentModules
   });
 
   return {
@@ -3800,7 +3808,8 @@ function parseBindingNames(expression: string): string[] {
 function rewriteImportStatementText(
   statement: ts.ImportDeclaration | ts.ImportEqualsDeclaration,
   sourceFile: ts.SourceFile,
-  file: string
+  file: string,
+  componentModules?: Map<string, string>
 ): string {
   if (ts.isImportDeclaration(statement)) {
     const specifier = statement.moduleSpecifier;
@@ -3809,7 +3818,9 @@ function rewriteImportStatementText(
       if (importPath.startsWith(".")) {
         const absoluteImported = path.resolve(path.dirname(file), importPath);
         const resolvedPath = resolveFileExtension(absoluteImported);
-        const normalized = fileUrl(resolvedPath);
+        const normalized = /\.vue$/.test(resolvedPath)
+          ? compiledComponentSpecifier(resolvedPath, componentModules, file)
+          : fileUrl(resolvedPath);
         const fullText = statement.getFullText(sourceFile);
         const start = specifier.getStart(sourceFile) - statement.getFullStart();
         const end = specifier.getEnd() - statement.getFullStart();
@@ -3833,6 +3844,48 @@ function rewriteImportStatementText(
     }
   }
   return statement.getFullText(sourceFile);
+}
+
+/**
+ * Throws for `import("./Thing.vue")`. The compiler maps a static .vue import to the module it produced for that file,
+ * so a dynamic one would leave a path the build cannot resolve, and the bundler's "could not resolve" error sends the
+ * reader looking for a bundler problem instead of at the import.
+ */
+function assertNoDynamicVueImport(sourceFile: ts.SourceFile, script: string, file: string): void {
+  const visit = (node: ts.Node): void => {
+    if (
+      ts.isCallExpression(node)
+      && node.expression.kind === ts.SyntaxKind.ImportKeyword
+      && node.arguments.length > 0
+      && ts.isStringLiteral(node.arguments[0]!)
+      && /\.vue$/.test((node.arguments[0] as ts.StringLiteral).text)
+    ) {
+      const specifier = node.arguments[0] as ts.StringLiteral;
+      throw new ResuxCompileError(
+        `${specifier.text} is imported dynamically, but a .vue file has to be imported statically: the compiler maps it to the compiled component module, and a dynamic import leaves a path the build cannot resolve. Import it with a static import instead.`,
+        locationFromOffset(file, script, specifier.getStart(sourceFile))
+      );
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+}
+
+// The module the compiler already produced for a .vue file. A missing entry is a build error, not a reason to fall
+// back to the file:// URL: that fallback is what made the build green and the page fail at request time.
+function compiledComponentSpecifier(
+  resolvedPath: string,
+  componentModules: Map<string, string> | undefined,
+  importingFile: string
+): string {
+  const specifier = componentModules?.get(normalizePath(resolvedPath));
+  if (!specifier) {
+    throw new ResuxCompileError(
+      `${path.basename(importingFile)} imports ${path.basename(resolvedPath)}, but the build has no compiled module for it.`,
+      locationFromOffset(importingFile, "", 0)
+    );
+  }
+  return specifier;
 }
 
 function findProjectRoot(startFile: string): string {
@@ -3975,7 +4028,8 @@ function processImportDeclaration(
   sourceFile: ts.SourceFile,
   file: string,
   client: boolean,
-  outDir?: string
+  outDir?: string,
+  componentModules?: Map<string, string>
 ): string {
   if (ts.isImportDeclaration(statement)) {
     const specifier = statement.moduleSpecifier;
@@ -3986,6 +4040,24 @@ function processImportDeclaration(
     const isRelative = importPath.startsWith(".");
     const isAlias = importPath.startsWith("@/") || importPath.startsWith("~/");
     const ext = path.extname(importPath).toLowerCase();
+
+    // A .vue import names a component the compiler has already produced a module for. Both output homes put the
+    // modules side by side - the server's in <out>/server, the browser's in <out>/vite-client/handlers - so the
+    // sibling specifier resolves in either one.
+    if (ext === ".vue" && (isRelative || isAlias)) {
+      const absoluteImported = isRelative
+        ? path.resolve(path.dirname(file), importPath)
+        : path.resolve(findProjectRoot(file), importPath.slice(2));
+      const componentSpecifier = compiledComponentSpecifier(
+        resolveFileExtension(absoluteImported),
+        componentModules,
+        file
+      );
+      const fullText = statement.getFullText(sourceFile);
+      const start = specifier.getStart(sourceFile) - statement.getFullStart();
+      const end = specifier.getEnd() - statement.getFullStart();
+      return fullText.slice(0, start) + JSON.stringify(componentSpecifier) + fullText.slice(end);
+    }
 
     if (IMAGE_VIDEO_FONT_EXTENSIONS.has(ext) || STYLESHEET_EXTENSIONS.has(ext)) {
       if (client) {
@@ -4195,8 +4267,14 @@ function processImportDeclaration(
   return statement.getFullText(sourceFile);
 }
 
-function analyzeScript(script: string, file: string, inlineHandlers: GeneratedHandler[] = []): ScriptAnalysis {
+function analyzeScript(
+  script: string,
+  file: string,
+  inlineHandlers: GeneratedHandler[] = [],
+  componentModules?: Map<string, string>
+): ScriptAnalysis {
   const sourceFile = ts.createSourceFile(file, script, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  assertNoDynamicVueImport(sourceFile, script, file);
   const imports: string[] = [];
   const importDeclarations: (ts.ImportDeclaration | ts.ImportEqualsDeclaration)[] = [];
   const body: string[] = [];
@@ -4218,7 +4296,7 @@ function analyzeScript(script: string, file: string, inlineHandlers: GeneratedHa
   for (const statement of sourceFile.statements) {
     const text = statement.getFullText(sourceFile);
     if (ts.isImportDeclaration(statement) || ts.isImportEqualsDeclaration(statement)) {
-      imports.push(rewriteImportStatementText(statement, sourceFile, file));
+      imports.push(rewriteImportStatementText(statement, sourceFile, file, componentModules));
       importDeclarations.push(statement);
       if (ts.isImportDeclaration(statement)) {
         const clause = statement.importClause;
@@ -4945,6 +5023,7 @@ function createComponentModuleSource(options: {
   client: boolean;
   expressions?: { id: string; original: string; transformed: string; locals: string[]; foldedRawText?: boolean }[];
   outDir?: string;
+  componentModules?: Map<string, string>;
 }): string {
   const importPath = options.client ? "/__resux/runtime-client.mjs" : "resuxjs/runtime";
   const factory = options.client ? "createClientComponent" : "defineComponent";
@@ -4997,6 +5076,7 @@ function createComponentModuleSource(options: {
       options.file,
       options.client,
       options.outDir,
+      options.componentModules,
     );
   }).filter(Boolean).join("\n");
 

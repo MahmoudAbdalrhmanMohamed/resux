@@ -1,9 +1,14 @@
 import path from "node:path";
+import vue from "@vitejs/plugin-vue";
 import { defineConfig } from "vitest/config";
 
 const rootDir = import.meta.dirname;
 
 export default defineConfig({
+  // A test that renders a built app imports the modules the build wrote, and a Vue island's server module imports the
+  // island's own .vue file. Without this plugin in the test pipeline that import fails here with "Install
+  // @vitejs/plugin-vue to handle .vue files", which is a limit of the test process, not of the build.
+  plugins: [vue()],
   resolve: {
     alias: [
       // Exact root import only; the subpaths below (and unaliased ones like

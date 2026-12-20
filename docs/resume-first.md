@@ -219,9 +219,10 @@ Rules:
 
 ## Error pages
 
-A request that matches no page, or a page that throws, is answered with an HTML error page rather than a line of text, whenever the client accepts HTML. A client that does not - curl, an SDK, a bare `*/*` - gets one plain line instead, `Not found` for a 404.
+A request that matches no page, or a page that throws, is answered with an HTML page, unless the client asked for JSON: an `Accept` that names `application/json` before `text/html`, or a path under `/api`, gets a JSON body with the status, the reason phrase and the message when there is one.
 
-- With no `error.vue` of its own, the framework's page answers: status code, reason phrase and a link back to `/`. It ships no `<script>` at all, because that page has no client work, so it never pays for the runtime.
+- A project with its own `error.vue` renders that component for every other client, whatever `Accept` says: a request that sends no `Accept` header at all, or a bare `*/*`, gets the rendered page too.
+- With no `error.vue` of its own, the framework's page answers a client that asked for HTML: status code, reason phrase and a link back to `/`. It ships no `<script>` at all, because that page has no client work, so it never pays for the runtime. A client that did not ask for HTML - no `Accept` header at all, or a bare `*/*` - gets one line of plain text instead: `Not found` for a 404, `Internal Server Error` for a 500.
 - A 4xx message is shown, because the project wrote it for the reader. A 5xx message is never shown and never reaches the client: the page renders the reason phrase instead, and the payload carries no message either, so an internal error's text cannot leak through the HTML.
 - A client navigation that fails falls back to a full load of the same URL, which renders the error page, and dispatches `resux:navigation-error` once. A second attempt does not re-enter the fallback.
 - `useError()` reads the error from a component or a plugin, on the server and in the browser, and is null on a normal page render. The error object also travels in the payload, so the browser reads the same status the server rendered.

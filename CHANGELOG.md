@@ -6,6 +6,8 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+## [1.16.1] - 2026-12-20
+
 ### Fixed
 
 - repo: the `node_modules` symlink that 7508a461 added to the repository is removed. It pointed at `/workspace/resux/node_modules`, so a fast-forward pull replaced the reader's installed `node_modules` with a dangling link and nothing resolved until `npm ci` ran again, and every install after that left the tree showing `D node_modules`. `.gitignore` listed `node_modules/`, which matches a directory and not a symlink, so the entry was not ignored when it was added; a bare `node_modules` line now covers both, and a test fails if any tracked path is a dependency install.

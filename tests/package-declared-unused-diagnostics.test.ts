@@ -33,7 +33,33 @@ async function buildDeclaredUnusedFixture() {
   }
 }
 
+async function buildDeclaredMissingFixture() {
+  const root = path.join(os.tmpdir(), `resux-declared-missing-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  await mkdir(path.join(root, "pages"), { recursive: true });
+  await writeFile(path.join(root, "pages", "index.vue"), "<template><main>Home</main></template>");
+  // Declared, and nothing installs it: the build used to say its client chunk was emitted, which sent the reader
+  // looking for a file that was never written.
+  await writeFile(
+    path.join(root, "resux.config.ts"),
+    "export default defineResuxConfig({\n  packages: {\n    lazy: ['resux-declared-missing-fixture']\n  }\n})\n",
+  );
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    await buildProject(root);
+    return warn.mock.calls.map((call) => String(call[0] ?? "")).join("\n");
+  } finally {
+    warn.mockRestore();
+  }
+}
+
 describe("package diagnostics: declared but unused", () => {
+  it("says a declared package that is not installed emits nothing, instead of claiming a chunk", async () => {
+    const warnings = await buildDeclaredMissingFixture();
+    expect(warnings).toContain('package "resux-declared-missing-fixture" is declared in packages config');
+    expect(warnings).toContain("is not installed, so nothing is emitted for it");
+    expect(warnings).not.toContain("Its client chunk is emitted");
+  }, 120000);
+
   it("lists a declared package that nothing uses, with its mode and a warning", async () => {
     const { buildManifest, warnings } = await buildDeclaredUnusedFixture();
     const packages = buildManifest.packages ?? [];

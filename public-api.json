@@ -514,6 +514,7 @@
     "collectIslandCssClosure",
     "findUnreferencedCssAssets",
     "isDependencyOnlyChunk",
+    "isIslandServerBuildFailure",
     "normalizeResuxDirectiveSyntax",
     "normalizeResuxSfcSource",
     "resetUnroutablePageWarnings",

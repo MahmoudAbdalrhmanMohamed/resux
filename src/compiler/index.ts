@@ -1174,7 +1174,12 @@ function serverAssetQueryGuard(): Plugin {
  * a module an island imports) is still a failed build, because silently serving a page without server rendering is
  * better than not building, but silently dropping an API route is not.
  */
-function isIslandServerBuildFailure(error: unknown, islands: VueIslandRecord[], outDir: string): boolean {
+/**
+ * Exported for its test: the decision this makes decides whether a failed server build is retried without islands or
+ * stops the build, and nothing exercised it.
+ * @internal
+ */
+export function isIslandServerBuildFailure(error: unknown, islands: VueIslandRecord[], outDir: string): boolean {
   const candidate = error as { id?: unknown; loc?: { file?: unknown }; message?: unknown } | null;
   const places = [candidate?.id, candidate?.loc?.file, candidate?.message]
     .filter((value): value is string => typeof value === "string")

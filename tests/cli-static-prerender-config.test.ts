@@ -49,6 +49,53 @@ async function setTarget(root: string, target: string): Promise<void> {
 
 const readNitroConfig = (root: string): Promise<string> => readFile(path.join(root, "nitro.config.ts"), "utf8");
 
+describe("the routes a static build generated are taken back when the target changes", () => {
+  it("records what it generated, and removes exactly that on the next non-static build", async () => {
+    const root = await createProject("static");
+    await runResuxCli(["prepare", root]);
+    const generated = await readNitroConfig(root);
+    expect(generated).toContain("// resux:generated-prerender");
+    expect(generated).toContain('"/about"');
+
+    await setTarget(root, "node");
+    await runResuxCli(["prepare", root]);
+    const config = await readNitroConfig(root);
+    expect(config).not.toContain("resux:generated-prerender");
+    expect(config).toContain("crawlLinks: false");
+    expect(config).not.toContain('"/about"');
+    expect(config).not.toContain('"/__resux/route/payloads/about.json"');
+  });
+
+  it("keeps a route the project added by hand", async () => {
+    const root = await createProject("static");
+    await runResuxCli(["prepare", root]);
+    const withGenerated = await readNitroConfig(root);
+    await writeFile(
+      path.join(root, "nitro.config.ts"),
+      withGenerated.replace(/routes\s*:\s*\[/, 'routes: [\n  "/contact",'),
+      "utf8",
+    );
+
+    await setTarget(root, "node");
+    await runResuxCli(["prepare", root]);
+    const config = await readNitroConfig(root);
+    expect(config).toContain('"/contact"');
+    expect(config).not.toContain('"/about"');
+  });
+
+  it("leaves a prerender block it never wrote alone", async () => {
+    const root = await createProject("node");
+    const handWritten = `import { defineNitroConfig } from "resuxjs/nitro-config";\n\nexport default defineNitroConfig({\n  prerender: {\n    crawlLinks: false,\n    routes: ["/contact"]\n  }\n});\n`;
+    await writeFile(path.join(root, "nitro.config.ts"), handWritten, "utf8");
+    await runResuxCli(["prepare", root]);
+    // prepare writes the framework's own handlers into the file, which is not this test's subject: the prerender block
+    // is, and a file the framework never generated routes into keeps it exactly as written.
+    const config = await readNitroConfig(root);
+    expect(config).toContain('prerender: {\n    crawlLinks: false,\n    routes: ["/contact"]\n  }');
+    expect(config).not.toContain("resux:generated-prerender");
+  });
+});
+
 describe("prerender block of nitro.config.ts follows the current deploy target", () => {
   it("lists pages for the static target on the first prepare after switching to it", async () => {
     const root = await createProject("node");

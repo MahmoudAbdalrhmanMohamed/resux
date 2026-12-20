@@ -6,9 +6,34 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-20
+
+### Added
+
+- test: `resux inspect --json` and the CLI's version switches are pinned, so their output shape and exit codes are checked rather than assumed.
+- test: the packed framework is measured in headless Chrome and its headline sizes are pinned as budgets, so a size regression fails a test instead of being noticed later.
+- test: the teleport click-mounts-scope checks wait on their own budget and report the DOM when they time out, so a slow machine no longer reads as a broken mount.
+- test: which server-build failures count as island-only is pinned, and the i18n sitemap, page head and delivery report are pinned to the same URLs.
+- test: the `--trace-build` asset line is held to its documented shape, and the mutation proof tells its two anchor failures apart.
+
 ### Changed
 
 - halal: the translation sample reads the catalogs the project's own `i18n.messages` names - at the top level or on the `resuxjs/i18n` module entry, whose map wins over the top-level one - a path string, a `file://` URL, a loader function or an inline object, resolved the way the i18n module resolves them - instead of guessing at `i18n/` and `locales/`. A project that named its catalogs anywhere else used to get a sample built from a folder the app never loads, with the catalog it does load missing and nothing in the report saying so. The `i18n/` + `locales/` walk now runs only when the config names no sources, and the report says it was a fallback. A source the scan cannot read is recorded not-read with its reason rather than passed over. The report carries the catalogs and the source, and the review evidence hash covers the report, so a review approval signed before this change no longer verifies: that invalidation is intended, because the scan a reviewer approved is not the scan that now runs.
+- docs: the default template's fetch-at-load behaviour is stated, and the JS-at-load paragraph moved out of the table so it reads as prose.
+- docs(resume-first): the payload block and the error page are documented along with what counts as prefetch intent, the plain 404 line is the `no-error.vue` case rather than every app, and the bootstrap budget the guard enforces is quoted.
+- cli: `--no-security-headers` says what it actually covers.
+- scripts: the browser scripts name the Playwright install they need instead of failing on the import.
+- create: the two nitro build chains that carry advisories are pinned, and the build tree takes the two audit fixes that exist for it.
+
+### Fixed
+
+- deploy: a Vercel build no longer ships the function its own routing makes unreachable, and the prune leaves a partly-broken output alone instead of deleting the only function that exists.
+- deploy: a build with no deploy block no longer inherits the previous build's target, and comments and strings are masked before the deploy block is read.
+- compiler: a relative `.vue` import resolves to the compiled component instead of a `file://` URL Node refuses at request time.
+- compiler: a static icon name that cannot resolve now warns instead of rendering nothing, and a declared package that is not installed says it emits nothing.
+- cli: a static build takes back the prerender routes it generated, and `start --open` keeps serving when there is no opener binary.
+- icons: a dynamically named icon keeps the component's default size on the server, so the server render and the hydrated component agree.
+- fonts: `SFMono-Regular` and `Apple Color Emoji` are treated as system families rather than fonts to self-host, so a scan no longer refuses a project that names them.
 
 ## [1.15.3] - 2026-12-19
 

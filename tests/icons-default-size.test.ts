@@ -10,9 +10,9 @@ import { createResuxNodeHandler } from "resuxjs/node";
 // renderer never read it, so <Icon /> rendered at the svg's hardcoded 1em whatever the module said, while an explicit
 // size="2em" worked.
 //
-// The fix has one hard constraint: a project that did not set defaultSize must render exactly what it renders today.
-// The module always resolves a default of its own (1.25rem) for the static transform, so the runtime config publishes
-// defaultSize only when the project passed one, and an unset option produces no size style at all.
+// The renderer now answers with the module's own default (1.25rem) when the project set no `defaultSize`, which is the
+// same default the Vue component's size prop carries: one number on both paths, so an icon does not resize when the
+// component takes over. A project that sets `defaultSize` still overrides it, and an explicit `size` wins over both.
 
 const roots: string[] = [];
 afterAll(async () => {
@@ -54,11 +54,13 @@ function styleOf(span: string): string {
 const ONE_ICON = '<Icon name="lucide:check" />';
 
 describe("the icons module's defaultSize", () => {
-  it("renders no size style when the project did not set one", async () => {
+  it("renders the module's default size when the project did not set one", async () => {
     const html = await renderIcons("{}", ONE_ICON);
     const [span] = iconSpans(html);
     expect(span, "the icon rendered").toBeTruthy();
-    expect(styleOf(span)).toBe("");
+    expect(styleOf(span)).toContain("font-size: 1.25rem");
+    expect(styleOf(span)).toContain("width: 1.25rem");
+    expect(styleOf(span)).toContain("height: 1.25rem");
   }, 180000);
 
   it("renders the configured size when the project set one", async () => {

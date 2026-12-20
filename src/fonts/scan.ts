@@ -73,6 +73,7 @@ const GENERIC_FAMILIES = new Set([
  */
 const SYSTEM_FAMILIES = new Set([
   "-apple-system",
+  "apple color emoji",
   "blinkmacsystemfont",
   "segoe ui",
   "segoe ui variable",
@@ -107,6 +108,7 @@ const SYSTEM_FAMILIES = new Set([
   "sf pro text",
   "sf pro display",
   "sf mono",
+  "sfmono-regular",
   "new york",
   "iowan old style",
 ]);

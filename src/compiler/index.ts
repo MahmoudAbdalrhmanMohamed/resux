@@ -1885,6 +1885,25 @@ export async function compileVueFile(file: string, options: { id: string; name?:
   });
 }
 
+function assertTranspilableScript(script: string, file: string): void {
+  if (!script.trim()) {
+    return;
+  }
+  const result = ts.transpileModule(script, {
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.ES2022
+    },
+    reportDiagnostics: true
+  });
+  const error = result.diagnostics?.find((diagnostic) => diagnostic.category === ts.DiagnosticCategory.Error);
+  if (!error) {
+    return;
+  }
+  const message = ts.flattenDiagnosticMessageText(error.messageText, "\n");
+  throw new ResuxCompileError(message, locationFromOffset(file, script, error.start ?? 0));
+}
+
 export function compileVueSource(source: string, options: { file: string; id: string; name: string; outDir?: string; autoImports?: Array<{ from: string; name: string }>; componentModules?: Map<string, string> }): CompiledComponent {
   const parsed = parseSfc(source, { filename: options.file });
   const descriptor = parsed.descriptor;
@@ -1894,6 +1913,10 @@ export function compileVueSource(source: string, options: { file: string; id: st
   }
 
   const script = withAutoImportedNames(descriptor.scriptSetup?.content ?? "", options.file, options.autoImports ?? [], descriptor.template.content);
+  // A script the compiler cannot transpile is a compile error, not a module: without this the build writes invalid
+  // JavaScript and the first request dies with Node's own "Unexpected token" stack, naming neither file nor line.
+  // The script text is what gets diagnosed; the generated module is not, because it contains syntax of its own.
+  assertTranspilableScript(script, options.file);
   const templateBindings = inferTemplateBindings(script, options.file);
   const template = compileTemplate(descriptor.template.content, options.file, templateBindings.refs, templateBindings.refProperties, templateBindings.plainValues, templateBindings.mutableLocals);
   const analysis = analyzeScript(script, options.file, template.inlineHandlers, options.componentModules);

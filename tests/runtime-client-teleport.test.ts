@@ -4,6 +4,49 @@ import { Window } from "happy-dom";
 import { describe, expect, it, vi } from "vitest";
 import { clickRuntimeFixture, createClientComponentRuntimeFixture, createClientRuntimeFixture, createDynamicTeleportRuntimeFixture, installClientRuntimeFixture, managedTeleportBindingSourceComment, managedTeleportCommentRecords, managedTeleportSourceComment, nextRuntimeImportQuery, resetClientRuntimeFixture, script, waitForCondition, waitForHtml } from "./helpers/runtime-fixtures.js";
 
+// The first click on a deferred handler is what fetches the scope's module and mounts it: the dynamic import resolves,
+// then the patch that creates the scope's content runs. On a cold windows-latest runner that import has taken longer
+// than the 5 s the shared helper allows, so these waits carry their own budget, and a timeout reports what the DOM
+// actually held - which scopes mounted, which targets exist, which elements appeared while waiting - instead of only
+// how long it waited.
+const CLICK_MOUNT_TIMEOUT_MS = 10_000;
+
+async function waitForClickMountedScope(
+  window: Window,
+  predicate: () => boolean,
+  what: string,
+  facts: () => Record<string, unknown> = () => ({}),
+): Promise<void> {
+  const appeared: string[] = [];
+  const observer = new window.MutationObserver((records) => {
+    for (const record of records) {
+      for (const node of Array.from(record.addedNodes)) {
+        const element = node as unknown as { id?: string; tagName?: string };
+        appeared.push(element.id ? `#${element.id}` : String(element.tagName ?? "node").toLowerCase());
+      }
+    }
+  });
+  observer.observe(window.document.body, { childList: true, subtree: true });
+  const startedAt = Date.now();
+  try {
+    while (Date.now() - startedAt < CLICK_MOUNT_TIMEOUT_MS) {
+      if (predicate()) return;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    const scopes = (globalThis as any).__RESUX__?.scopes;
+    const mounted = scopes ? Object.keys(scopes) : [];
+    const details = Object.entries(facts()).map(([name, value]) => `${name}: ${String(value)}.`);
+    throw new Error([
+      `Timed out after ${CLICK_MOUNT_TIMEOUT_MS} ms waiting for ${what}.`,
+      `scopes mounted: ${mounted.length > 0 ? mounted.join(", ") : "none"}.`,
+      `elements added while waiting: ${appeared.length > 0 ? appeared.join(", ") : "none"}.`,
+      ...details,
+    ].join(" "));
+  } finally {
+    observer.disconnect();
+  }
+}
+
 describe("client resume loader: teleport and transitions", () => {
   it("moves teleported transition content to #teleports and keeps resumed handlers reactive", async () => {
     const { runtimeUrl, handlerUrl } = await createClientRuntimeFixture(
@@ -90,7 +133,7 @@ export default createClientComponent({ id: "m0", name: "TeleportPanel", file: "T
     window.document.getElementById("toggle")!.dispatchEvent(
       new window.MouseEvent("click", { bubbles: true, button: 0 }),
     );
-    await waitForCondition(() => Boolean(window.document.getElementById("teleported-action")));
+    await waitForClickMountedScope(window, () => Boolean(window.document.getElementById("teleported-action")), "the teleported action after the toggle click");
     expect(target.querySelector("#teleported-icon")).toBe(teleportedIcon);
 
     const action = window.document.getElementById("teleported-action")!;
@@ -208,7 +251,16 @@ export default createClientComponent({ id: "m0", name: "NestedTeleport", file: "
     const innerTarget = window.document.getElementById("inner-target")!;
     const toggle = window.document.getElementById("toggle-nested")!;
     toggle.dispatchEvent(new window.MouseEvent("click", { bubbles: true, button: 0 }));
-    await waitForCondition(() => Boolean(innerTarget.querySelector("#nested-action")));
+    await waitForClickMountedScope(
+      window,
+      () => Boolean(innerTarget.querySelector("#nested-action")),
+      "the nested teleport content after the toggle click",
+      () => ({
+        "outer teleport target in the document": Boolean(window.document.getElementById("outer-target")),
+        "inner teleport target in the document": innerTarget.isConnected,
+        "block span in the document": Boolean(window.document.querySelector('[data-rx-block="s0:b0"]')),
+      }),
+    );
     expect(managedTeleportCommentRecords(window.document.body).length).toBeGreaterThanOrEqual(2);
     expect(innerTarget.firstElementChild?.id).toBe("nested-action");
 
@@ -260,7 +312,7 @@ export default createClientComponent({ id: "m0", name: "PatchedTeleportIsland", 
     window.document.getElementById("reveal")!.dispatchEvent(
       new window.MouseEvent("click", { bubbles: true, button: 0 }),
     );
-    await waitForCondition(() => Boolean(window.document.getElementById("teleported-island")));
+    await waitForClickMountedScope(window, () => Boolean(window.document.getElementById("teleported-island")), "the teleported island after the reveal click");
     const island = window.document.getElementById("teleported-island")!;
     expect(window.document.getElementById("teleports")!.firstElementChild).toBe(island);
     await waitForCondition(() => island.getAttribute("data-rx-vue-error") === "missing");
@@ -319,7 +371,7 @@ export default createClientComponent({ id: "m0", name: "RestoreNamespace", file:
     window.document.getElementById("disable-namespace")!.dispatchEvent(
       new window.MouseEvent("click", { bubbles: true, button: 0 }),
     );
-    await waitForCondition(() => Boolean(source.querySelector("#restore-namespace-node")));
+    await waitForClickMountedScope(window, () => Boolean(source.querySelector("#restore-namespace-node")), "the disabled teleport content restored to the source after the click");
     expect(source.querySelector("#restore-namespace-node")?.namespaceURI).toBe("http://www.w3.org/1999/xhtml");
     await waitForCondition(() => Boolean(window.document.getElementById("missing-target-restored")));
     expect(window.document.getElementById("missing-target-restored")?.textContent).toBe("Inline");
@@ -415,7 +467,7 @@ export default createClientComponent({ id: "m0", name: "TeleportOrder", file: "T
     window.document.getElementById("enable-first")!.dispatchEvent(
       new window.MouseEvent("click", { bubbles: true, button: 0 }),
     );
-    await waitForCondition(() => Boolean(target.querySelector("#first-teleport")));
+    await waitForClickMountedScope(window, () => Boolean(target.querySelector("#first-teleport")), "the first teleport after the enable click");
     expect(Array.from(target.children).map((element) => element.id)).toEqual(["first-teleport", "second-teleport"]);
   });
 
@@ -517,7 +569,7 @@ export default createClientComponent({ id: "m0", name: "TeleportOrder", file: "T
         new htmlContextWindow.MouseEvent("click", { bubbles: true, button: 0 }),
       );
       const htmlTarget = htmlContextWindow.document.getElementById("plain-html-target")!;
-      await waitForCondition(() => Boolean(htmlTarget.querySelector("#html-context-input")));
+      await waitForClickMountedScope(htmlContextWindow, () => Boolean(htmlTarget.querySelector("#html-context-input")), "the moved html-context input after the click");
       const movedInput = htmlTarget.querySelector("#html-context-input") as HTMLInputElement;
       expect(movedInput).toBe(input);
       expect(movedInput.value).toBe("Edited");
@@ -621,7 +673,7 @@ export default createClientComponent({ id: "m0", name: "TeleportOrder", file: "T
       new window.MouseEvent("click", { bubbles: true, button: 0 }),
     );
 
-    await waitForCondition(() => appOwnedTarget.id === "moved-target");
+    await waitForClickMountedScope(window, () => appOwnedTarget.id === "moved-target", "the framework-owned teleport target after the click");
     expect(frameworkTarget.id).toBe("teleports");
     expect(frameworkTarget.querySelector("#framework-teleport-content")).toBeTruthy();
     expect(appOwnedTarget.querySelector("#framework-teleport-content")).toBeNull();
@@ -716,7 +768,7 @@ async function script(ctx) {
       new window.MouseEvent("click", { bubbles: true, button: 0 }),
     );
 
-    await waitForCondition(() => Boolean(second.querySelector("#element-target-content")));
+    await waitForClickMountedScope(window, () => Boolean(second.querySelector("#element-target-content")), "the element-target content after the click");
     expect(first.querySelector("#element-target-content")).toBeNull();
   });
 
@@ -1651,7 +1703,7 @@ export default createClientComponent({ id: "m0", name: "TeleportNamespaceReinit"
     );
 
     const svgTarget = window.document.getElementById("svg-target")!;
-    await waitForCondition(() => Boolean(svgTarget.querySelector("#namespace-island")));
+    await waitForClickMountedScope(window, () => Boolean(svgTarget.querySelector("#namespace-island")), "the namespace island after the click");
     const recreatedIsland = svgTarget.querySelector("#namespace-island") as Element;
     expect(recreatedIsland).not.toBe(initialIsland);
     expect(recreatedIsland.namespaceURI).toBe("http://www.w3.org/2000/svg");
@@ -1726,7 +1778,7 @@ export default createClientComponent({ id: "m0", name: "DeferredTeleport", file:
       new window.MouseEvent("click", { bubbles: true, button: 0 }),
     );
 
-    await waitForCondition(() => Boolean(window.document.getElementById("late-target")));
+    await waitForClickMountedScope(window, () => Boolean(window.document.getElementById("late-target")), "the late teleport target after the click");
     await waitForCondition(() => Boolean(window.document.getElementById("late-target")?.querySelector("#deferred-content")));
     const source = managedTeleportCommentRecords(window.document.body)
       .find((record) => record.metadata.to === "#late-target");
@@ -2244,7 +2296,7 @@ export default createClientComponent({ id: "m0", name: "TransitionList", file: "
 
     const item = (text: string) => Array.from(window.document.querySelectorAll("li")).find((node) => node.textContent === text);
     const leaving = (text: string) => Array.from(window.document.querySelectorAll('li[data-rx-transition-leaving="true"]')).find((node) => node.textContent === text);
-    await waitForCondition(() => Boolean(item("3")));
+    await waitForClickMountedScope(window, () => Boolean(item("3")), "the committed list item after the click");
     expect(item("3")?.textContent).toContain("3");
     expect(leaving("1")).toBeTruthy();
 

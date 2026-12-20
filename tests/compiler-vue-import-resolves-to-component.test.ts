@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildProject } from "resuxjs/compiler";
-import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
@@ -14,8 +14,15 @@ import { promisify } from "node:util";
 const run = promisify(execFile);
 const repoRoot = path.resolve(import.meta.dirname, "..");
 
+// The temp root is canonicalised before anything is built in it. On Windows `os.tmpdir()` answers with the 8.3 short
+// form (`RUNNER~1`), while the Vite root and the ids it resolves are long-form, so @vitejs/plugin-vue refuses to load a
+// `.vue` file whose id is the short form: "Denied ID ...". Same directory, two spellings - realpath makes them one.
+async function tempRoot(prefix: string): Promise<string> {
+  return path.join(await realpath(os.tmpdir()), `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+}
+
 async function buildSharedComponentApp() {
-  const root = path.join(os.tmpdir(), `resux-vue-import-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  const root = await tempRoot("resux-vue-import");
   await mkdir(path.join(root, "pages"), { recursive: true });
   await mkdir(path.join(root, "components"), { recursive: true });
   await mkdir(path.join(root, "islands", "vue"), { recursive: true });
@@ -107,7 +114,7 @@ process.stdout.write(result.html);
 
 describe("a .vue file imported dynamically", () => {
   it("fails the build with a message about the import, not about the bundler", async () => {
-    const root = path.join(os.tmpdir(), `resux-vue-dynamic-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+    const root = await tempRoot("resux-vue-dynamic");
     await mkdir(path.join(root, "pages"), { recursive: true });
     await mkdir(path.join(root, "components"), { recursive: true });
     await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "vue-dynamic", type: "module" }));

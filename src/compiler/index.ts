@@ -564,9 +564,9 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
     }
 
     const vueIslands = await discoverVueIslands(absoluteRoot);
-    if (vueIslands.length > 0) {
-      await warnIslandRuntimeTemplates(absoluteRoot);
-    }
+    // Not gated on there being a .vue island: the files this warns about are the ones that are not .vue islands, and an
+    // app whose only island is a .ts file with a template string is exactly the app that never heard about it.
+    await warnIslandRuntimeTemplates(absoluteRoot);
     const allFiles = [...uniqueComponentFiles, ...layoutFiles, ...pageFiles, ...(appFile ? [appFile] : []), ...(errorFile ? [errorFile] : [])];
     const idByFile = new Map<string, string>();
     const compiledByFile = new Map<string, CompiledComponent>();

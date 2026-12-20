@@ -3123,7 +3123,8 @@ function warnOnNamelessIcon(
   warnedIconLocations.add(key);
   if (typeof console !== "undefined" && typeof console.warn === "function") {
     console.warn(
-      `[resux] Warning: <${tag}> has no "name", so it renders the placeholder icon (${file}).`,
+      `[resux] Warning: <${tag}> has no "name", so it renders the placeholder icon (${file}). `
+      + `Add one, as in <${tag} name="lucide:check" />, or pass it through a binding such as :name="iconName".`,
     );
   }
 }

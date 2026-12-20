@@ -33,6 +33,9 @@ it("warns once when a ResuxIcon has no name, and still builds", async () => {
   const output = warnings(warn);
   expect(output).toContain('<ResuxIcon> has no "name", so it renders the placeholder icon');
   expect(output.match(/has no "name"/g)).toHaveLength(1);
+  // A warning that says what is wrong and not what to write leaves the reader to guess. This one names both forms.
+  expect(output).toContain('<ResuxIcon name="lucide:check" />');
+  expect(output).toContain(':name="iconName"');
 });
 
 it("stays quiet when the name arrives through a binding", async () => {

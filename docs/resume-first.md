@@ -20,7 +20,7 @@ Normal links are not a reason to boot the framework. Before Resux resumes, the b
 
 ### The payload block
 
-A page in `interaction` or `eager` mode carries its state in one JSON block, `<script type="application/json" id="__resux-payload">`: the route's scopes and their async data, page meta, the island CSS the page needs, the media player's CSS when the page renders video, and the error object on an error page. A static build marks the block with `data-static`, so whatever reads it back knows the state came from a build rather than a request. The bootstrap's own parameters travel separately, in `#__rxb`. Those two elements are the contract: a project that proxies the HTML, rewrites it, or writes its own Content-Security-Policy can rely on the ids and the flags rather than on the shape of the rest of the document.
+A page in `interaction` or `eager` mode carries its state in one JSON block, `<script type="application/json" id="__rx_payload">`: the route's scopes and their async data, page meta, the island CSS the page needs, the media player's CSS when the page renders video, and the error object on an error page. A static build marks the block with `data-static`, so whatever reads it back knows the state came from a build rather than a request. The bootstrap's own parameters travel separately, in `#__rxb`. Those two elements are the contract: a project that proxies the HTML, rewrites it, or writes its own Content-Security-Policy can rely on the ids and the flags rather than on the shape of the rest of the document.
 
 ## Zero-JS first
 

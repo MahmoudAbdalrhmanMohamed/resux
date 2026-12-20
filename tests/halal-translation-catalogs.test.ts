@@ -7,6 +7,7 @@ import { scanProject } from "../src/halal-core/scanner/scanProject.js";
 import { createReviewSample } from "../src/halal-core/review/createReviewSample.js";
 import { generateHalalReport } from "../src/halal-core/report/generateHalalReport.js";
 import { evaluateRules } from "../src/halal-core/rules/defaultBlockedRules.js";
+import { i18nMessageSourcesFromConfig } from "../src/halal-core/config.js";
 
 // The i18n module takes a catalog path (`messages: { en: './locales/en.json' }`), and `create-resuxjs` writes the
 // catalogs into `locales/`. The translation scan read `i18n/*.json` only: top level, JSON, nothing else. A project
@@ -321,5 +322,100 @@ describe("what the sample and the report say about where the list came from", ()
     generateHalalReport(scanProject(root, { i18nMessages: { en: "./translations/en.json" } }), { projectType: "website" }, outDir);
     const markdown = await readFile(path.join(outDir, "halal-report.md"), "utf8");
     expect(markdown).toContain("i18n.messages` names");
+  });
+});
+
+// The compiler and the i18n module accept the message map in more than one place, and the scan has to read the same one
+// the app loads. `resolveModuleEntry` in the compiler builds a module's options as `{ ...fromConfig, ...tupleOptions }`,
+// and `buildRuntimeI18nConfig` merges `{ ...configFromResux.messages, ...inline.messages }`, so a tuple's messages win
+// over the top-level block per locale. A scan that read only the top-level block would sample a decoy there and call it
+// the config's own list, which is the defect this scan exists to remove.
+
+describe("every shape a messages map can arrive in", () => {
+  it("reads the top-level i18n.messages block", () => {
+    const sources = i18nMessageSourcesFromConfig({ i18n: { messages: { en: "./locales/en.json" } } });
+    expect(sources).toEqual({ en: "./locales/en.json" });
+  });
+
+  it("reads the module tuple when the module is named resuxjs/i18n", () => {
+    const sources = i18nMessageSourcesFromConfig({
+      modules: [["resuxjs/i18n", { messages: { en: "./translations/en.json" } }]],
+    });
+    expect(sources).toEqual({ en: "./translations/en.json" });
+  });
+
+  it("reads the module tuple when the module is named i18n", () => {
+    const sources = i18nMessageSourcesFromConfig({
+      modules: [["i18n", { messages: { en: "./translations/en.json" } }]],
+    });
+    expect(sources).toEqual({ en: "./translations/en.json" });
+  });
+
+  it("reads the module tuple when the module is named @resuxjs/i18n", () => {
+    const sources = i18nMessageSourcesFromConfig({
+      modules: [["@resuxjs/i18n", { messages: { en: "./translations/en.json" } }]],
+    });
+    expect(sources).toEqual({ en: "./translations/en.json" });
+  });
+
+  it("reads the module tuple when it passes the imported module object", () => {
+    const i18nModule = { meta: { configKey: "i18n" } };
+    const sources = i18nMessageSourcesFromConfig({
+      modules: [[i18nModule, { messages: { en: "./translations/en.json" } }]],
+    });
+    expect(sources).toEqual({ en: "./translations/en.json" });
+  });
+
+  it("reads a tuple that names messages when the top level names none", () => {
+    const sources = i18nMessageSourcesFromConfig({
+      modules: [["resuxjs/i18n", { messages: { en: "./locales/en.json" } }]],
+    });
+    expect(sources).toBeDefined();
+    expect(sources).toEqual({ en: "./locales/en.json" });
+  });
+
+  it("lets the tuple's messages win over a decoy in the top-level block", () => {
+    const sources = i18nMessageSourcesFromConfig({
+      i18n: { messages: { en: "./decoy.json" } },
+      modules: [["resuxjs/i18n", { messages: { en: "./translations/en.json" } }]],
+    });
+    expect(sources).toEqual({ en: "./translations/en.json" });
+  });
+
+  it("keeps a locale the tuple does not name and the top level does", () => {
+    const sources = i18nMessageSourcesFromConfig({
+      i18n: { messages: { ar: "./translations/ar.json" } },
+      modules: [["resuxjs/i18n", { messages: { en: "./translations/en.json" } }]],
+    });
+    expect(sources).toEqual({ ar: "./translations/ar.json", en: "./translations/en.json" });
+  });
+
+  it("ignores a tuple for a module that is not i18n", () => {
+    const sources = i18nMessageSourcesFromConfig({
+      modules: [["resuxjs/seo", { messages: { en: "./decoy.json" } }]],
+    });
+    expect(sources).toBeUndefined();
+  });
+
+  it("returns nothing when no shape names messages, so the scan falls back and says so", () => {
+    expect(i18nMessageSourcesFromConfig({ modules: ["resuxjs/i18n"] })).toBeUndefined();
+    expect(i18nMessageSourcesFromConfig({})).toBeUndefined();
+    expect(i18nMessageSourcesFromConfig(undefined)).toBeUndefined();
+  });
+
+  it("samples the catalog the tuple names and never the decoy the top level names", async () => {
+    const root = await project();
+    await write(root, "decoy.json", JSON.stringify({ a: "Decoy copy" }));
+    await write(root, "translations/en.json", JSON.stringify({ a: "Real copy" }));
+    const sources = i18nMessageSourcesFromConfig({
+      i18n: { messages: { en: "./decoy.json" } },
+      modules: [["resuxjs/i18n", { messages: { en: "./translations/en.json" } }]],
+    });
+
+    const scan = scanTranslationCatalogs(root, { messageSources: sources });
+    expect(scan.source).toBe("config");
+    expect(scan.catalogsRead).toEqual(["translations/en.json"]);
+    expect(scan.words).toEqual(["Real copy"]);
+    expect(scan.words).not.toContain("Decoy copy");
   });
 });

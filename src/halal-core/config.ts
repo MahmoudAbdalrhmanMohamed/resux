@@ -912,20 +912,62 @@ export interface ProjectPolicyOptions {
   captureMainConfig?: (config: Record<string, any>) => void;
 }
 
+/** The names the compiler accepts for the i18n builtin module. */
+const I18N_MODULE_NAMES = new Set(["i18n", "resuxjs/i18n", "@resuxjs/i18n"]);
+
+/** Whether a `modules` entry names the i18n module: by name, or as the imported module object with its config key. */
+function isI18nModuleEntry(entry: unknown): boolean {
+  if (typeof entry === "string") {
+    return I18N_MODULE_NAMES.has(entry.trim());
+  }
+  if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+    const meta = (entry as Record<string, unknown>).meta;
+    return Boolean(meta && typeof meta === "object" && (meta as Record<string, unknown>).configKey === "i18n");
+  }
+  return false;
+}
+
+function plainMessageMap(value: unknown): Record<string, unknown> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return undefined;
+  }
+  return value as Record<string, unknown>;
+}
+
 /**
  * The `i18n.messages` a scan should read, taken from the config a policy was resolved from.
+ *
+ * The message sources can arrive in more than one place, and the effective map is their merge in the order the
+ * framework resolves it:
+ *
+ * - the top-level `i18n.messages` block;
+ * - the i18n module entry's own options, when `modules` carries it as a tuple. `resolveModuleEntry` in the compiler
+ *   builds `{ ...fromConfig, ...tupleOptions }`, so a tuple's `messages` key replaces the top-level one there, and
+ *   `buildRuntimeI18nConfig` then merges `{ ...configFromResux.messages, ...inline.messages }`, which comes to the
+ *   tuple's entries winning over the top-level ones per locale.
+ *
+ * The module entry may name the module by any of its accepted names, or pass the imported module object itself, which
+ * is what `modules: [i18nModule, { messages }]` does; both are read here. The compiler has no preset or layer merge, so
+ * these are all the shapes a `messages` map can arrive in.
  * @internal
  */
 export function i18nMessageSourcesFromConfig(config: Record<string, any> | undefined): Record<string, unknown> | undefined {
-  const i18n = config?.i18n;
-  if (!i18n || typeof i18n !== "object" || Array.isArray(i18n)) {
-    return undefined;
+  const topLevel = plainMessageMap((config?.i18n as Record<string, unknown> | undefined)?.messages) ?? {};
+  let fromModuleEntry: Record<string, unknown> | undefined;
+  const modules = Array.isArray(config?.modules) ? (config?.modules as unknown[]) : [];
+  for (const entry of modules) {
+    const head = Array.isArray(entry) ? entry[0] : entry;
+    if (!isI18nModuleEntry(head)) {
+      continue;
+    }
+    const options = Array.isArray(entry) ? plainMessageMap(entry[1]) : undefined;
+    const messages = plainMessageMap(options?.messages);
+    if (messages) {
+      fromModuleEntry = messages;
+    }
   }
-  const messages = (i18n as Record<string, unknown>).messages;
-  if (!messages || typeof messages !== "object" || Array.isArray(messages)) {
-    return undefined;
-  }
-  return messages as Record<string, unknown>;
+  const merged = { ...topLevel, ...(fromModuleEntry ?? {}) };
+  return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
 export async function loadProjectPolicy(

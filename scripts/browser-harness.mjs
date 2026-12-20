@@ -20,6 +20,36 @@ const npmExecutable = "npm";
  */
 export const HARNESS_SETUP_EXIT_CODE = 78;
 
+/**
+ * `playwright-core` is not a dependency of this package: CI installs it with `--no-save` before the browser jobs run, so
+ * a clean clone has `npm ci` and no Playwright. Importing it plainly answered that with a module-not-found stack from
+ * inside node, which reads like a broken script rather than a missing install step - and the docs now tell a reader to
+ * run `npm run test:perf`, which lands exactly there. This says what to install and why, in the same setup-failure shape
+ * as the other pre-check failures.
+ */
+async function loadPlaywrightCore() {
+  const specifier = process.env.RESUX_PLAYWRIGHT_CORE ?? "playwright-core";
+  try {
+    return await import(specifier);
+  } catch (error) {
+    if (error?.code !== "ERR_MODULE_NOT_FOUND") {
+      throw error;
+    }
+    console.error("[browser] setup failed at playwright: no check ran, so nothing here is a verdict on the code.");
+    console.error(
+      `Could not import \`${specifier}\`. It is not a dependency of this package, because the browser jobs install it `
+      + "separately, so a fresh clone after `npm ci` does not have it. Install it without saving it, so the lockfile is "
+      + "left alone:"
+    );
+    console.error("  npm install --no-save --no-audit --no-fund playwright-core@1.60.0");
+    console.error(
+      "1.60.0 is the version .github/workflows/ci.yml pins for the browser jobs; a different major may not expose the "
+      + "same Chromium launch options. The script also needs a Chrome or Chromium binary, which CHROME_BIN can point at."
+    );
+    process.exit(HARNESS_SETUP_EXIT_CODE);
+  }
+}
+
 /** A failure before any check ran: the app could not be scaffolded, installed, built or started. */
 class HarnessSetupError extends Error {
   constructor(stage, detail) {
@@ -44,7 +74,7 @@ export async function startBrowserApp(files, readyRoute, options = {}) {
     console.error("Missing dist/create.js. Run `npm run build` before browser tests.");
     process.exit(1);
   }
-  const { chromium } = await import(process.env.RESUX_PLAYWRIGHT_CORE ?? "playwright-core");
+  const { chromium } = await loadPlaywrightCore();
   const chromePath = findChrome();
   if (!chromePath) {
     // Nothing has been built yet, so there is nothing to clean up: report it in the same shape as the steps below.

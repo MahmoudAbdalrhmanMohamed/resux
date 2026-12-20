@@ -906,10 +906,10 @@ async function selfHostScannedFonts(
   options: ResuxFontsModuleOptions,
   resux: { rootDir?: string },
   configuredFamilies: ResuxFontFamilyInput[],
-): Promise<{ css: string; unresolved: ResuxFontFamilyInput[] }> {
+): Promise<{ css: string; unresolved: ResuxFontFamilyInput[]; leftToBrowser: string[] }> {
   const rootDir = typeof resux.rootDir === "string" ? resux.rootDir : "";
   if (!rootDir || options.autoScan === false) {
-    return { css: "", unresolved: [] };
+    return { css: "", unresolved: [], leftToBrowser: [] };
   }
 
   const scanConfig: FontScanConfig = options.scan ?? {};
@@ -920,7 +920,7 @@ async function selfHostScannedFonts(
       .filter(Boolean),
   });
   if (discovered.length === 0) {
-    return { css: "", unresolved: [] };
+    return { css: "", unresolved: [], leftToBrowser: [] };
   }
 
   const { resolve, fingerprint } = await createProviderResolver(
@@ -944,6 +944,9 @@ async function selfHostScannedFonts(
     css: result.css,
     // A family the scan could not self-host keeps the runtime stylesheet link the app had before.
     unresolved: result.unresolved.map((name) => ({ name, provider: "google" as const })),
+    // A family no provider has gets no runtime link either: the request could never succeed, and the page already
+    // falls back to a system font for that name.
+    leftToBrowser: result.leftToBrowser,
   };
 }
 
@@ -1032,7 +1035,7 @@ export default /* @__PURE__ */ defineResuxModule<ResuxFontsModuleOptions>({
         resux as unknown as { rootDir?: string },
         [...configuredFamilies, ...legacyGoogleFamilies],
       )
-      : { css: "", unresolved: [] as ResuxFontFamilyInput[] };
+      : { css: "", unresolved: [] as ResuxFontFamilyInput[], leftToBrowser: [] as string[] };
 
     const googleFamilies = [
       ...legacyGoogleFamilies,

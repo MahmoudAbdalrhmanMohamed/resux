@@ -100,6 +100,9 @@ const SYSTEM_FAMILIES = new Set([
   "book antiqua",
   "courier",
   "courier new",
+  "liberation mono",
+  "liberation sans",
+  "liberation serif",
   "consolas",
   "menlo",
   "monaco",
@@ -205,6 +208,11 @@ export interface EmittedScannedFonts {
   files: string[];
   /** Families that were discovered but not self-hosted, in `onError: "warn"` mode only. */
   unresolved: string[];
+  /**
+   * Families no configured provider has, which the build left to the browser instead of stopping. They get no runtime
+   * stylesheet link: asking a provider for a family it does not have is a request that cannot succeed.
+   */
+  leftToBrowser: string[];
   manifest: FontManifest;
 }
 
@@ -237,6 +245,18 @@ export class ResuxFontScanError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "ResuxFontScanError";
+  }
+}
+
+/**
+ * No configured provider has the family at all. That is not a failure the framework can fix by retrying, or by telling
+ * the project to self-host something the provider never had: the browser falls back to a system font for that name,
+ * which is what the page did before the scan existed. The build says so and carries on.
+ */
+export class ResuxFontNotServedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ResuxFontNotServedError";
   }
 }
 
@@ -861,6 +881,18 @@ export interface EmitScannedFontsOptions {
   log?: (message: string) => void;
 }
 
+function leftToBrowserMessage(scanned: ScannedFontFamily, reason: string): string {
+  const places = describeDeclarations(scanned.declarations);
+  return [
+    `[resux:fonts] Left the font family "${scanned.family}" to the browser: it is used in ${places}, and it cannot be self-hosted.`,
+    reason,
+    "The page falls back to a system font for that name. A misspelled family name falls back the same way instead of being self-hosted, so check the spelling if you meant a family the provider has.",
+    "To self-host it, add it to the fonts families in resux.config.ts:",
+    `  { name: "${scanned.family}", provider: "local", src: "/fonts/your-file.woff2" }`,
+    `To say nothing about it, add "${scanned.family}" to fonts.scan.ignore in resux.config.ts (the resuxjs/fonts module option scan.ignore).`,
+  ].join("\n");
+}
+
 function unresolvedMessage(
   scanned: ScannedFontFamily,
   reason: string,
@@ -903,6 +935,7 @@ export async function emitScannedFonts(options: EmitScannedFontsOptions): Promis
 
   const emitted: Array<{ family: FontManifestFamily; css: string }> = [];
   const unresolved: string[] = [];
+  const leftToBrowser: string[] = [];
   const failures: string[] = [];
 
   for (const scanned of families) {
@@ -925,6 +958,13 @@ export async function emitScannedFonts(options: EmitScannedFontsOptions): Promis
         });
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
+        if (error instanceof ResuxFontNotServedError) {
+          // Not a build failure: no provider has the family, so nothing could ever be self-hosted for it. The scan
+          // says which family, where it is used and how to silence it, then leaves the name to the browser.
+          warn(leftToBrowserMessage(scanned, reason));
+          leftToBrowser.push(scanned.family);
+          continue;
+        }
         if (onError === "warn") {
           warn(error instanceof ResuxFontScanError ? error.message : unresolvedMessage(scanned, reason, ""));
           unresolved.push(scanned.family);
@@ -978,6 +1018,12 @@ export async function emitScannedFonts(options: EmitScannedFontsOptions): Promis
     throw new ResuxFontScanError(failures.join("\n\n"));
   }
 
+  if (leftToBrowser.length > 0) {
+    // One line in the build summary, so a family the build walked past is not only in a warning further up the log.
+    const names = leftToBrowser.map((family) => `"${family}"`).join(", ");
+    log(`[resux:fonts] left ${leftToBrowser.length === 1 ? "a family" : `${leftToBrowser.length} families`} to the browser: ${names}`);
+  }
+
   const manifest: FontManifest = {
     generatedBy: "resuxjs/fonts",
     version,
@@ -992,6 +1038,7 @@ export async function emitScannedFonts(options: EmitScannedFontsOptions): Promis
     css: emitted.map((entry) => entry.css).filter(Boolean).join("\n"),
     files: manifest.families.flatMap((family) => family.files),
     unresolved,
+    leftToBrowser,
     manifest,
   };
 }
@@ -1009,7 +1056,7 @@ async function downloadFamily(options: {
   const { scanned, request, resolve, fetchFont, fingerprint, cacheDirectory, warn } = options;
   const resolved = await resolve(scanned.family, request);
   if (!resolved || resolved.faces.length === 0) {
-    throw new Error(
+    throw new ResuxFontNotServedError(
       `No configured font provider has a family named "${scanned.family}" (providers: ${fingerprint}).`,
     );
   }

@@ -53,3 +53,20 @@ it("does not repeat the warning for the same source location across builds", asy
   await buildProject(root);
   expect(warnings(warn).match(/has no "name"/g)).toHaveLength(1);
 });
+
+it("warns when a static icon name cannot resolve in an app with no icons config", async () => {
+  // The apps most likely to name an icon that does not exist are the ones that never configured a collection, and an
+  // early return on a missing icons config meant they were the only ones told nothing: the build stayed green and the
+  // page shipped the placeholder icon.
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  await buildPage("icon-unresolvable-no-config", '<main><ResuxIcon name="nope:nothing" /></main>');
+  const output = warnings(warn);
+  expect(output).toContain('icon "nope:nothing" could not be resolved');
+  expect(output).toContain("renders the placeholder icon");
+});
+
+it("stays quiet for a name the static registry resolves without an icons config", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  await buildPage("icon-resolvable-no-config", '<main><ResuxIcon name="hamburger" /></main>');
+  expect(warnings(warn)).not.toContain("could not be resolved");
+});

@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+### Changed
+
+- halal: the translation sample reads the catalogs the project's own `i18n.messages` names - a path string, a `file://` URL, a loader function or an inline object, resolved the way the i18n module resolves them - instead of guessing at `i18n/` and `locales/`. A project that named its catalogs anywhere else used to get a sample built from a folder the app never loads, with the catalog it does load missing and nothing in the report saying so. The `i18n/` + `locales/` walk now runs only when the config names no sources, and the report says it was a fallback. A source the scan cannot read is recorded not-read with its reason rather than passed over. The report carries the catalogs and the source, and the review evidence hash covers the report, so a review approval signed before this change no longer verifies: that invalidation is intended, because the scan a reviewer approved is not the scan that now runs.
+
 ## [1.15.3] - 2026-12-19
 
 ### Changed

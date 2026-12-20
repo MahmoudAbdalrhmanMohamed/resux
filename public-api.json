@@ -773,6 +773,7 @@
     "findShippedConfigFromModule",
     "formatHalalRefusal",
     "getHalalResponseScanner",
+    "i18nMessageSourcesFromConfig",
     "loadProjectDotEnv",
     "mirrorFoldedPolicyIntoBuiltOutput",
     "ownModuleDir",

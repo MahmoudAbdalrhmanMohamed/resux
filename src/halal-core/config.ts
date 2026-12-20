@@ -904,6 +904,28 @@ function loadShippedMainConfig(appRoot: string): Record<string, any> | null {
 export interface ProjectPolicyOptions {
   /** The directory the framework module sits in. Only tests set this, to place the module inside a deployment. */
   moduleDir?: string;
+  /**
+   * Called with the main config this policy was resolved from, whichever copy answered - the project's own
+   * `resux.config` or the one a build shipped. It exists so a caller that needs one more value out of the same config
+   * (the halal scan needs `i18n.messages` for the translation sample) does not evaluate the config a second time.
+   */
+  captureMainConfig?: (config: Record<string, any>) => void;
+}
+
+/**
+ * The `i18n.messages` a scan should read, taken from the config a policy was resolved from.
+ * @internal
+ */
+export function i18nMessageSourcesFromConfig(config: Record<string, any> | undefined): Record<string, unknown> | undefined {
+  const i18n = config?.i18n;
+  if (!i18n || typeof i18n !== "object" || Array.isArray(i18n)) {
+    return undefined;
+  }
+  const messages = (i18n as Record<string, unknown>).messages;
+  if (!messages || typeof messages !== "object" || Array.isArray(messages)) {
+    return undefined;
+  }
+  return messages as Record<string, unknown>;
 }
 
 export async function loadProjectPolicy(
@@ -961,6 +983,7 @@ export async function loadProjectPolicy(
       ? await loadMainResuxConfig(appRoot)
       : (loadShippedMainConfig(appRoot) ?? {});
   }
+  options.captureMainConfig?.(mainConfig);
   if (mainConfig.halalAI) {
     policy.halalAI = mainConfig.halalAI;
   }

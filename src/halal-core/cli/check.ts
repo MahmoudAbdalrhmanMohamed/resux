@@ -1,15 +1,19 @@
 import path from "node:path";
 import { scanProject } from "../scanner/scanProject.js";
 import { evaluateRules } from "../rules/defaultBlockedRules.js";
-import { loadProjectPolicy } from "../config.js";
+import { i18nMessageSourcesFromConfig, loadProjectPolicy } from "../config.js";
 import { formatTerminalReport } from "../report/formatTerminalReport.js";
 import { verifyReviewApproval } from "../review/verifyReviewApproval.js";
 import { resolveProjectName } from "../review/projectName.js";
 import { createReviewEvidenceHash } from "../review/signedReviewFile.js";
 
 export async function runHalalCheck(appRoot: string, outDir: string): Promise<boolean> {
-  const policy = await loadProjectPolicy(appRoot);
-  const scanned = scanProject(appRoot, { buildDir: path.relative(appRoot, outDir) });
+  let mainConfig: Record<string, any> = {};
+  const policy = await loadProjectPolicy(appRoot, { captureMainConfig: (config) => { mainConfig = config; } });
+  const scanned = scanProject(appRoot, {
+    buildDir: path.relative(appRoot, outDir),
+    i18nMessages: i18nMessageSourcesFromConfig(mainConfig),
+  });
   const report = evaluateRules(scanned, policy);
 
   let verified = true;

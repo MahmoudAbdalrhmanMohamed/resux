@@ -371,7 +371,7 @@ jobs:
     # writes at 60s plus a 45s re-read and the 10s kill grace after a timeout. That is about 129 minutes of bounded
     # waiting, so the timeout is 140 and leaves eleven for the downloads, the checkout and the install. A JS stage can
     # overrun its deadline by at most one second, because each request is clamped to the time left with a one-second floor so the abort is not
-    # instant; that second is inside the eighteen. The waits come from the worst lags measured, not the average:
+    # instant; that second is inside the eleven. The waits come from the worst lags measured, not the average:
     # 1.10.2 answered 404 for about nine minutes, 1.12.0 for about fifteen, and on 1.15.2 the framework tarball took
     # seven while a five-minute budget failed a publish that had already landed. The tag lag belongs in the same
     # budget - on 1.15.2 the staging tag took about three minutes to appear, and on 1.16.0 four - rather than in a

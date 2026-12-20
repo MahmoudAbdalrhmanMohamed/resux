@@ -1,16 +1,20 @@
 import { verifyReviewApproval } from "../review/verifyReviewApproval.js";
 import { scanProject } from "../scanner/scanProject.js";
 import { evaluateRules } from "../rules/defaultBlockedRules.js";
-import { loadProjectPolicy } from "../config.js";
+import { i18nMessageSourcesFromConfig, loadProjectPolicy } from "../config.js";
 import { resolveProjectName } from "../review/projectName.js";
 import { createReviewEvidenceHash } from "../review/signedReviewFile.js";
 import { resolveScanBuildDir } from "../scanOptions.js";
 
 export async function runHalalVerifyReview(appRoot: string, outDir?: string): Promise<boolean> {
-  const policy = await loadProjectPolicy(appRoot);
+  let mainConfig: Record<string, any> = {};
+  const policy = await loadProjectPolicy(appRoot, { captureMainConfig: (config) => { mainConfig = config; } });
   // The evidence hash binds an approval to a scan, so this command has to scan the tree the build guard and `check`
   // scan. Reading the build output here produced a different hash - and a different verdict - for the same project.
-  const scanned = scanProject(appRoot, { buildDir: resolveScanBuildDir(appRoot, outDir) });
+  const scanned = scanProject(appRoot, {
+    buildDir: resolveScanBuildDir(appRoot, outDir),
+    i18nMessages: i18nMessageSourcesFromConfig(mainConfig),
+  });
   const report = evaluateRules(scanned, policy);
 
   // A project the scan allows needs no approval, and there is no approval file to verify for it. Saying "verified" here

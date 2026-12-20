@@ -79,6 +79,7 @@ import {
   enforceProductionServerGuard,
   enforceDeploymentGuard,
   loadProjectDotEnv,
+  i18nMessageSourcesFromConfig,
   loadProjectPolicy,
   scanProject,
   evaluateRules,
@@ -471,8 +472,12 @@ function reportCliError(error: unknown): void {
  * naming generated code as the violation, while `check` on the same project said allowed.
  */
 export async function resolveDevHalalOverlay(appRoot: string, outDir: string): Promise<string | null> {
-  const policy = await loadProjectPolicy(appRoot);
-  const scanned = scanProject(appRoot, { buildDir: resolveScanBuildDir(appRoot, outDir) });
+  let mainConfig: Record<string, any> = {};
+  const policy = await loadProjectPolicy(appRoot, { captureMainConfig: (config) => { mainConfig = config; } });
+  const scanned = scanProject(appRoot, {
+    buildDir: resolveScanBuildDir(appRoot, outDir),
+    i18nMessages: i18nMessageSourcesFromConfig(mainConfig),
+  });
   const report = evaluateRules(scanned, policy);
   return report.status === "allowed" ? null : formatBrowserOverlayScript(report);
 }

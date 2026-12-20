@@ -1,12 +1,16 @@
 import { scanProject } from "../scanner/scanProject.js";
 import { generateHalalReport } from "../report/generateHalalReport.js";
 import { describeReportSigningSecretProblem } from "../report/signReport.js";
-import { loadProjectPolicy } from "../config.js";
+import { i18nMessageSourcesFromConfig, loadProjectPolicy } from "../config.js";
 import path from "node:path";
 
 export async function runHalalReport(appRoot: string, outDir: string): Promise<string> {
-  const policy = await loadProjectPolicy(appRoot);
-  const scanned = scanProject(appRoot, { buildDir: path.relative(appRoot, outDir) });
+  let mainConfig: Record<string, any> = {};
+  const policy = await loadProjectPolicy(appRoot, { captureMainConfig: (config) => { mainConfig = config; } });
+  const scanned = scanProject(appRoot, {
+    buildDir: path.relative(appRoot, outDir),
+    i18nMessages: i18nMessageSourcesFromConfig(mainConfig),
+  });
 
   const signingSecret = process.env.RESUX_HALAL_REPORT_SIGNING_SECRET;
   const secretProblem = describeReportSigningSecretProblem(signingSecret);

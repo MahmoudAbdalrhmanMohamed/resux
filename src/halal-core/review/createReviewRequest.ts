@@ -9,11 +9,16 @@ import { resolveScanBuildDir } from "../scanOptions.js";
 export function createReviewRequest(
   appRoot: string,
   policy: ResuxHalalPolicy,
-  outDir: string
+  outDir: string,
+  /** `i18n.messages` from the config the caller already loaded, so the sample reads the app's own catalogs. */
+  i18nMessages?: Record<string, unknown>,
 ): string {
   // What a reviewer is asked to read is the project's own sources, the same tree the build guard scans: its build
   // directory is output the framework wrote, and sending it read as project code nobody reviewed.
-  const scanned = scanProject(appRoot, { buildDir: resolveScanBuildDir(appRoot, outDir) });
+  const scanned = scanProject(appRoot, {
+    buildDir: resolveScanBuildDir(appRoot, outDir),
+    i18nMessages,
+  });
   const summary = createReviewSample(scanned);
 
   const requestPayload = {

@@ -1,13 +1,17 @@
 import { scanProject } from "../scanner/scanProject.js";
 import { evaluateRules } from "../rules/defaultBlockedRules.js";
-import { loadProjectPolicy } from "../config.js";
+import { i18nMessageSourcesFromConfig, loadProjectPolicy } from "../config.js";
 import { resolveScanBuildDir } from "../scanOptions.js";
 
 export async function runHalalExplain(appRoot: string, outDir?: string): Promise<void> {
-  const policy = await loadProjectPolicy(appRoot);
+  let mainConfig: Record<string, any> = {};
+  const policy = await loadProjectPolicy(appRoot, { captureMainConfig: (config) => { mainConfig = config; } });
   // The same tree `check` and the build guard scan: the project's build directory is generated output, and explaining
   // a block on it told a developer to remove code the framework wrote.
-  const scanned = scanProject(appRoot, { buildDir: resolveScanBuildDir(appRoot, outDir) });
+  const scanned = scanProject(appRoot, {
+    buildDir: resolveScanBuildDir(appRoot, outDir),
+    i18nMessages: i18nMessageSourcesFromConfig(mainConfig),
+  });
   const report = evaluateRules(scanned, policy);
 
   console.log("\x1b[1mResux Halal Core Explanation Report\x1b[0m\n");

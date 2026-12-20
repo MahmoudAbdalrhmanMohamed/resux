@@ -5,7 +5,7 @@ import { scanDomains } from "./scanner/scanDomains.js";
 import { evaluateRules } from "./rules/defaultBlockedRules.js";
 import { scanNamedVariants } from "./rules/scanVariants.js";
 import { isSecondOpinionEnabled, runSecondOpinion } from "./ai/secondOpinion.js";
-import { loadProjectPolicy, readShippedConfigFile, SHIPPED_CONFIG_RELATIVE, type ResuxHalalPolicy } from "./config.js";
+import { i18nMessageSourcesFromConfig, loadProjectPolicy, readShippedConfigFile, SHIPPED_CONFIG_RELATIVE, type ResuxHalalPolicy } from "./config.js";
 import { formatTerminalReport } from "./report/formatTerminalReport.js";
 import { generateHalalReport } from "./report/generateHalalReport.js";
 import { describeReportSigningSecretProblem } from "./report/signReport.js";
@@ -25,9 +25,13 @@ import { readUnscannedMarker, UNSCANNED_MARKER_FILE, type UnscannedMarker } from
  * loadProjectPolicy, and the gate refuses here: running on the defaults would drop every category the project
  * hardened, which is the hole this closes. A project with no config file at all still gets the defaults.
  */
-async function loadPolicyOrExit(appRoot: string, gate: string): Promise<ResuxHalalPolicy> {
+async function loadPolicyOrExit(
+  appRoot: string,
+  gate: string,
+  captureMainConfig?: (config: Record<string, any>) => void,
+): Promise<ResuxHalalPolicy> {
   try {
-    return await loadProjectPolicy(appRoot);
+    return await loadProjectPolicy(appRoot, captureMainConfig ? { captureMainConfig } : {});
   } catch (error) {
     const cause = error instanceof Error ? error.message : String(error);
     console.error(
@@ -43,8 +47,12 @@ export async function enforceDevGuard(appRoot: string, outDir: string): Promise<
     process.exit(1);
   }
 
-  const policy = await loadPolicyOrExit(appRoot, "Dev guard");
-  const scanned = scanProject(appRoot, { buildDir: path.relative(appRoot, outDir) });
+  let mainConfig: Record<string, any> = {};
+  const policy = await loadPolicyOrExit(appRoot, "Dev guard", (config) => { mainConfig = config; });
+  const scanned = scanProject(appRoot, {
+    buildDir: path.relative(appRoot, outDir),
+    i18nMessages: i18nMessageSourcesFromConfig(mainConfig),
+  });
   const report = evaluateRules(scanned, policy);
 
   const isStrict = policy.halalAI?.strict === true;
@@ -95,8 +103,12 @@ export async function enforceBuildGuard(
     process.exit(1);
   }
 
-  const policy = await loadPolicyOrExit(appRoot, "Build");
-  const scanned = scanProject(appRoot, { buildDir: path.relative(appRoot, outDir) });
+  let mainConfig: Record<string, any> = {};
+  const policy = await loadPolicyOrExit(appRoot, "Build", (config) => { mainConfig = config; });
+  const scanned = scanProject(appRoot, {
+    buildDir: path.relative(appRoot, outDir),
+    i18nMessages: i18nMessageSourcesFromConfig(mainConfig),
+  });
 
   const requireAuthenticated = policy.halalAI?.requireAuthenticated === true || process.env.RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED === "true";
   let signingSecret: string | undefined = process.env.RESUX_HALAL_REPORT_SIGNING_SECRET;

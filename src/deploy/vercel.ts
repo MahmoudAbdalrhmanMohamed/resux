@@ -209,6 +209,14 @@ async function pruneUnreachableCatchAllFunctions(
   }
 
   const reachable = catchAllRoutes[0];
+  // The first catch-all is reachable only if its function is on disk. A partly-broken output can list the route and be
+  // missing the directory it names; pruning the others then deletes the only function that exists and leaves the route
+  // pointing at nothing, so a partly-broken output becomes an empty one. Leave both lists alone and let the missing
+  // function fail the way it already would.
+  const reachableFunctionName = reachable.dest.startsWith("/") ? reachable.dest.slice(1) : reachable.dest;
+  if (!functionNames.includes(`${reachableFunctionName}.func`)) {
+    return { functionNames, routes };
+  }
   const unreachable = new Set(catchAllRoutes.slice(1));
   const keptRoutes = routes.filter((route) => !unreachable.has(route as typeof reachable));
   const stillReferenced = new Set(

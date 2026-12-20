@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+### Fixed
+
+- ci: the publish job's tag lookup waits twelve minutes for a version the registry is slow to list, instead of four. On 1.16.0 the framework published under `staging-1.16.0` and the job then failed the step that verifies it, because the registry took four minutes and seven seconds to list the version and the lookup gave up at four: the create package, both installability checks, the dist-tag move and the docs rebuild were skipped, and `latest` stayed on the previous version until the job was re-run. The lookup makes twenty-four attempts thirty seconds apart, and the job timeout covers the longer waits.
+
 ## [1.16.0] - 2026-12-20
 
 ### Added

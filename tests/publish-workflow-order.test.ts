@@ -174,6 +174,22 @@ describe("the publish job verifies a package after it publishes it", () => {
     expect(move.text).toContain("guard-release-dist-tag.mjs");
   });
 
+  it("gives the tag lookup enough attempts to outlast a registry that is slow to list a version", () => {
+    const { steps } = publishJobSteps();
+    for (const name of [frameworkVerify, createVerify]) {
+      const verify = stepNamed(steps, name);
+      const attempts = verify.text.match(/pick-published-tag\.mjs[\s\S]*?--attempts (\d+)/);
+      expect(attempts, `${name} passes --attempts to the tag lookup`).toBeTruthy();
+      // 1.16.0 published the framework under staging-1.16.0 and then failed this step: the registry took four minutes
+      // and seven seconds to list the version, and the lookup waited eight attempts thirty seconds apart, which is
+      // four minutes. The wait has to cover the nine-minute lag this workflow documents with margin, not just reach
+      // the lag, because being wrong costs a half-published release.
+      expect(Number(attempts![1]) * 30_000, `${name} waits twelve minutes for the tag`).toBeGreaterThanOrEqual(
+        12 * 60_000,
+      );
+    }
+  });
+
   it("reads the release tag before writing it, and checks both tarballs first", () => {
     const { steps } = publishJobSteps();
     const move = stepNamed(steps, "Point the release dist-tag at this version");

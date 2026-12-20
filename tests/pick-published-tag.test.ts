@@ -5,7 +5,9 @@
 // under staging, failed before the create package, and a retry that asked "did this run publish it?" answered no and
 // verified the release tag the failed run had never moved.
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -89,4 +91,72 @@ describe("the command the verify steps run", () => {
     const result = runPick(["--name", "resuxjs", "--version", "1.15.2", "--tags-json", "not json"]);
     expect(result.status).toBe(2);
   });
+  it("waits long enough for a tag the registry is slow to list", async () => {
+    // 1.16.0: the framework published, and the registry took four minutes and seven seconds to list the version the
+    // publish had already landed. The lookup waited eight attempts thirty seconds apart - four minutes - and failed a
+    // release that was half published. This is that shape: the tag appears on the ninth poll.
+    const version = "1.16.0";
+    const slow = await serveTagsAppearingOnPoll(9, version);
+    try {
+      const oldBudget = await runPickAsync([
+        "--name", "resuxjs",
+        "--version", version,
+        "--registry", slow.registry,
+        "--attempts", "8",
+        "--delay-ms", "10",
+      ]);
+      expect(oldBudget.status, "eight attempts cannot reach the ninth poll").toBe(1);
+      expect(oldBudget.stdout.trim()).toBe("");
+    } finally {
+      await slow.close();
+    }
+
+    const slowForTheNewBudget = await serveTagsAppearingOnPoll(9, version);
+    try {
+      const newBudget = await runPickAsync([
+        "--name", "resuxjs",
+        "--version", version,
+        "--registry", slowForTheNewBudget.registry,
+        "--attempts", "24",
+        "--delay-ms", "10",
+      ]);
+      expect(newBudget.status).toBe(0);
+      expect(newBudget.stdout.trim()).toBe(`staging-${version}`);
+    } finally {
+      await slowForTheNewBudget.close();
+    }
+  });
 });
+
+// A registry that lists the version from its `appearsOn` poll onwards, and answers "not yet" before that.
+async function serveTagsAppearingOnPoll(appearsOn: number, version: string) {
+  let polls = 0;
+  const server = http.createServer((_request, response) => {
+    polls += 1;
+    const tags = polls >= appearsOn ? { [`staging-${version}`]: version } : { latest: "1.15.3" };
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify(tags));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  return {
+    registry: `http://127.0.0.1:${port}`,
+    polls: () => polls,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+function runPickAsync(args: string[]) {
+  return new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {
+    const child = spawn(process.execPath, [scriptPath, ...args], { encoding: "utf8" });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk) => {
+      stdout += String(chunk);
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += String(chunk);
+    });
+    child.on("close", (status) => resolve({ status, stdout, stderr }));
+  });
+}

@@ -362,19 +362,21 @@ jobs:
     needs: validate
     runs-on: ubuntu-latest
     # Every wait is sequential and every one is bounded, so the job timeout is their sum plus overhead. The JS checks:
-    # eight tag lookups and thirty-two tarball attempts thirty seconds apart is twenty minutes per staging check, and
-    # the read-back runs that check twice, so 20 + 20 + 40 = 80. The registry questions, bounded by
-    # scripts/npm-published.mjs at three attempts two seconds apart: three of them. The npm commands, bounded by
-    # scripts/npm-bounded.mjs: four tag reads at 45s, two publishes at 300s, and two dist-tag writes at 60s plus a 45s
-    # re-read and the 10s kill grace after a timeout. That is about 97 minutes of bounded waiting, so the timeout is
-    # 115 and leaves eighteen for the downloads, the checkout and the install. A JS stage can overrun its deadline by
-    # at most one second, because each request is clamped to the time left with a one-second floor so the abort is not
+    # twenty-four tag lookups and thirty-two tarball attempts thirty seconds apart is twenty-eight minutes per staging
+    # check, and the read-back runs its own checks after both, so 28 + 28 + 56 = 112. The tag lookup waits twelve
+    # minutes because on 1.16.0 the registry took four minutes and seven seconds to list a version the publish had
+    # already landed, against a lookup that waited four minutes and failed a release that was half published. The
+    # registry questions, bounded by scripts/npm-published.mjs at three attempts two seconds apart: three of them. The
+    # npm commands, bounded by scripts/npm-bounded.mjs: four tag reads at 45s, two publishes at 300s, and two dist-tag
+    # writes at 60s plus a 45s re-read and the 10s kill grace after a timeout. That is about 129 minutes of bounded
+    # waiting, so the timeout is 140 and leaves eleven for the downloads, the checkout and the install. A JS stage can
+    # overrun its deadline by at most one second, because each request is clamped to the time left with a one-second floor so the abort is not
     # instant; that second is inside the eighteen. The waits come from the worst lags measured, not the average:
     # 1.10.2 answered 404 for about nine minutes, 1.12.0 for about fifteen, and on 1.15.2 the framework tarball took
     # seven while a five-minute budget failed a publish that had already landed. The tag lag belongs in the same
-    # budget - on 1.15.2 the staging tag took about three minutes to appear - rather than in a shorter loop that could
-    # fail first.
-    timeout-minutes: 115
+    # budget - on 1.15.2 the staging tag took about three minutes to appear, and on 1.16.0 four - rather than in a
+    # shorter loop that could fail first.
+    timeout-minutes: 140
     # contents: read is what the checkout above needs. This job's permissions replace the workflow's `permissions: {}`
     # entirely, so without it the checkout fails with "Resource not accessible by integration" and the job is back to
     # having no script to run.
@@ -557,7 +559,7 @@ jobs:
           # question the step needs answered, and it is right for a retry, which the step's own conditions got wrong:
           # a retry after a partial publish found the framework already on the registry, verified the release tag, and
           # failed because the failed run had never moved it.
-          VERIFY_TAG="$(node scripts/pick-published-tag.mjs --name "$PACKAGE_NAME" --version "$PACKAGE_VERSION" --tag "$DIST_TAG" --attempts 8 --delay-ms 30000)"
+          VERIFY_TAG="$(node scripts/pick-published-tag.mjs --name "$PACKAGE_NAME" --version "$PACKAGE_VERSION" --tag "$DIST_TAG" --attempts 24 --delay-ms 30000)"
           echo "verifying ${PACKAGE_NAME}@${PACKAGE_VERSION} under the ${VERIFY_TAG} tag"
           node scripts/verify-published-package.mjs \
             --name "$PACKAGE_NAME" \
@@ -598,7 +600,7 @@ jobs:
           set -euo pipefail
           # Same lookup as the framework check above, per package: a retry may find the create package on the staging
           # tag, on the release tag, or - for a version published before staging tags existed - only on the release tag.
-          VERIFY_TAG="$(node scripts/pick-published-tag.mjs --name "$PACKAGE_NAME" --version "$PACKAGE_VERSION" --tag "$DIST_TAG" --attempts 8 --delay-ms 30000)"
+          VERIFY_TAG="$(node scripts/pick-published-tag.mjs --name "$PACKAGE_NAME" --version "$PACKAGE_VERSION" --tag "$DIST_TAG" --attempts 24 --delay-ms 30000)"
           echo "verifying ${PACKAGE_NAME}@${PACKAGE_VERSION} under the ${VERIFY_TAG} tag"
           node scripts/verify-published-package.mjs \
             --name "$PACKAGE_NAME" \

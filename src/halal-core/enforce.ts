@@ -298,6 +298,11 @@ export async function enforceBuiltOutputGuard(appRoot: string, outDir?: string):
     return;
   }
 
+  // The scan is the quietest stretch of a build: several seconds with nothing printed, right after Nitro says the
+  // output is ready. One line before the work starts, so a reader sees a build that is still going rather than a
+  // build that has stopped.
+  console.log("[resux-halal-core] Scanning the built output for keyword matches.");
+
   const { appTexts: outputTexts, dependencyTexts, analyzerFindings, scanSkips, identifierWalk } = scanBuiltOutputParts(appRoot, outDir);
   // The record behind the identifier blanking, printed with the build: which directories were not read and why, so a
   // reader sees what the record leaves out instead of trusting that leaving it out did not matter.

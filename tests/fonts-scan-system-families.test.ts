@@ -21,6 +21,12 @@ describe("font families that ship with the platform are not fetched", () => {
     expect(firstResolvableFamily("Apple Color Emoji, Segoe UI Emoji, sans-serif")).toBeNull();
   });
 
+  it("skips Liberation Mono", () => {
+    // Tailwind's default mono stack, verbatim. Every other family in it is a system family already, and this one made
+    // the resux-lab build stop after 1.16.0 fixed SFMono-Regular: the list is only as good as the stacks it has met.
+    expect(firstResolvableFamily('ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace')).toBeNull();
+  });
+
   it("still resolves a real family that follows them in the stack", () => {
     expect(firstResolvableFamily("SFMono-Regular, Apple Color Emoji, Inter, monospace")).toBe("Inter");
   });

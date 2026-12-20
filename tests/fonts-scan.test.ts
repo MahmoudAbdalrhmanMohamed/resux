@@ -332,23 +332,53 @@ describe("font-family scanning", () => {
     });
   });
 
-  it("fails with the family, where it is declared and the three ways out", async () => {
+  it("leaves a family no provider has to the browser, naming it, where it is declared and how to silence it", async () => {
+    // A family no configured provider has cannot be self-hosted by anyone, so stopping the build was the wrong answer:
+    // the browser falls back to a system font for that name. It is recorded as left to the browser and warned about.
     await withAppRoot(async (root) => {
-      const failure = emitScannedFonts({
+      const warnings: string[] = [];
+      const logged: string[] = [];
+      const result = await emitScannedFonts({
         rootDir: root,
         families: [interFamily("assets/theme.css", 7)],
         resolve: async () => null,
         fingerprint: "google",
         version: "1",
         request,
+        warn: (message) => warnings.push(message),
+        log: (message) => logged.push(message),
         fetchFont: fetchBytes,
       });
 
-      await expect(failure).rejects.toThrow(/Cannot self-host the font family "Inter" used in assets\/theme\.css:7/);
-      await expect(failure).rejects.toThrow(/No configured font provider has a family named "Inter"/);
-      await expect(failure).rejects.toThrow(/provider: "local"/);
-      await expect(failure).rejects.toThrow(/fonts\.scan\.ignore in resux\.config\.ts/);
-      await expect(failure).rejects.toThrow(/autoScan: false in the resuxjs\/fonts module options in resux\.config\.ts/);
+      expect(result.leftToBrowser).toEqual(["Inter"]);
+      expect(result.unresolved).toEqual([]);
+      expect(result.css).toBe("");
+      expect(result.files).toEqual([]);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain('Left the font family "Inter" to the browser');
+      expect(warnings[0]).toContain("assets/theme.css:7");
+      expect(warnings[0]).toContain('No configured font provider has a family named "Inter"');
+      expect(warnings[0]).toContain('provider: "local"');
+      expect(warnings[0]).toContain("fonts.scan.ignore in resux.config.ts");
+      // The typo case is the risk this trade accepts, so the warning says it out loud.
+      expect(warnings[0]).toContain("misspelled family name falls back the same way");
+      expect(logged.join("\n")).toContain('left a family to the browser: "Inter"');
+    });
+  });
+
+  it("stops the build for a family a provider has but cannot download", async () => {
+    // The change is only about a family no provider serves. A family the provider does serve, whose download fails,
+    // still fails the build: that is a real fetch problem the project can fix.
+    await withAppRoot(async (root) => {
+      await expect(emitScannedFonts({
+        rootDir: root,
+        families: [interFamily("assets/theme.css", 7)],
+        resolve: resolveInter,
+        fingerprint: "google",
+        version: "1",
+        request,
+        fetchFont: async () => new Response("not found", { status: 404 }),
+      })).rejects.toThrow(/Inter/);
     });
   });
 
@@ -368,22 +398,24 @@ describe("font-family scanning", () => {
     });
   });
 
-  it("keeps building in warn mode and leaves the family out of the output", async () => {
+  it("keeps building in warn mode and keeps the runtime link for a family it could not download", async () => {
     await withAppRoot(async (root) => {
       const warnings: string[] = [];
       const result = await emitScannedFonts({
         rootDir: root,
         families: [interFamily()],
-        resolve: async () => null,
+        resolve: resolveInter,
         fingerprint: "google",
         version: "1",
         request,
         onError: "warn",
         warn: (message) => warnings.push(message),
-        fetchFont: fetchBytes,
+        fetchFont: async () => new Response("not found", { status: 404 }),
       });
 
+      // `unresolved` is what keeps its runtime stylesheet link, so it is still the list for a family the provider has.
       expect(result.unresolved).toEqual(["Inter"]);
+      expect(result.leftToBrowser).toEqual([]);
       expect(result.css).toBe("");
       expect(result.files).toEqual([]);
       expect(warnings[0]).toContain('Cannot self-host the font family "Inter"');

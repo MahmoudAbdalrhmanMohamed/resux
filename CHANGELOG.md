@@ -8,6 +8,7 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ### Fixed
 
+- repo: the `node_modules` symlink that 7508a461 added to the repository is removed. It pointed at `/workspace/resux/node_modules`, so a fast-forward pull replaced the reader's installed `node_modules` with a dangling link and nothing resolved until `npm ci` ran again, and every install after that left the tree showing `D node_modules`. `.gitignore` listed `node_modules/`, which matches a directory and not a symlink, so the entry was not ignored when it was added; a bare `node_modules` line now covers both, and a test fails if any tracked path is a dependency install.
 - ci: the publish job's tag lookup waits twelve minutes for a version the registry is slow to list, instead of four. On 1.16.0 the framework published under `staging-1.16.0` and the job then failed the step that verifies it, because the registry took four minutes and seven seconds to list the version and the lookup gave up at four: the create package, both installability checks, the dist-tag move and the docs rebuild were skipped, and `latest` stayed on the previous version until the job was re-run. The lookup makes twenty-four attempts thirty seconds apart, and the job timeout covers the longer waits.
 
 ## [1.16.0] - 2026-12-20

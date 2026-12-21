@@ -86,7 +86,7 @@ const probePng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAA
 
 const signingSecret = "resux-artifact-serves-secret-0123456789";
 
-const report = { routes: [], failures: [], artifactBytes: 0, typescriptBytes: 0 };
+const report = { routes: [], failures: [], artifactBytes: 0, typescriptBytes: 0, vueGraphBytes: 0, imageOptimizerBytes: 0 };
 const fail = (message) => {
   report.failures.push(message);
 };
@@ -297,12 +297,30 @@ try {
   report.artifactBytes = Number(
     (spawnSync(fixedTool("du"), ["-sb", path.join(isolatedRoot, ".output", "server")], { encoding: "utf8" }).stdout ?? "0").split(/\s+/)[0] ?? 0,
   );
-  const typescriptRoot = path.join(isolatedModules, "typescript");
-  report.typescriptBytes = existsSync(typescriptRoot)
-    ? Number((spawnSync(fixedTool("du"), ["-sb", typescriptRoot], { encoding: "utf8" }).stdout ?? "0").split(/\s+/)[0] ?? 0)
-    : 0;
+  const sizeOf = (target) =>
+    existsSync(target)
+      ? Number((spawnSync(fixedTool("du"), ["-sb", target], { encoding: "utf8" }).stdout ?? "0").split(/\s+/)[0] ?? 0)
+      : 0;
+  report.typescriptBytes = sizeOf(path.join(isolatedModules, "typescript"));
+  // The three things a build carries for an app that asks for them, measured one by one: a single cap on the whole
+  // artifact only catches a regression bigger than the headroom, and the drift we chase is smaller than that.
+  report.vueGraphBytes = sizeOf(path.join(isolatedModules, "vue")) + sizeOf(path.join(isolatedModules, "@vue"));
+  report.imageOptimizerBytes = sizeOf(path.join(isolatedModules, "sharp"))
+    + sizeOf(path.join(isolatedModules, "@img"))
+    + sizeOf(path.join(isolatedModules, "detect-libc"))
+    + sizeOf(path.join(isolatedModules, "semver"));
   // The ceiling is checked after the measurement, not before it: a compare against the initial zero passes every time.
   const budget = JSON.parse(await readFile(path.join(repoRoot, "deploy-artifact-budget.json"), "utf8"));
+  for (const [key, measured, label] of [
+    ["typescriptBytes", report.typescriptBytes, "typescript, the halal scanner's compiler"],
+    ["vueGraphBytes", report.vueGraphBytes, "the vue and @vue graph, the island renderer"],
+    ["imageOptimizerBytes", report.imageOptimizerBytes, "sharp with this host's platform pair, the image optimizer"],
+  ]) {
+    const ceiling = budget[key];
+    if (typeof ceiling === "number" && measured >= ceiling) {
+      fail(`${label}: ${measured} B is past its ${ceiling} B ceiling`);
+    }
+  }
   if (report.artifactBytes >= budget.halalAppServerBytes) {
     fail(`the halal app's artifact is ${report.artifactBytes} B, past the ${budget.halalAppServerBytes} B ceiling: the compiler and its graph are the expensive part, so a jump here is a regression in what a halal app ships`);
   }
@@ -319,6 +337,8 @@ if (json) {
   for (const route of report.routes) console.log(`${route.route.padEnd(12)} ${route.status}`);
   console.log(`\nartifact          ${report.artifactBytes} B under .output/server`);
   console.log(`typescript        ${report.typescriptBytes} B of it`);
+  console.log(`vue graph         ${report.vueGraphBytes} B of it`);
+  console.log(`image optimizer   ${report.imageOptimizerBytes} B of it`);
   console.log(`image route       ${report.imageRoute?.status ?? "-"} ${report.imageRoute?.contentType ?? ""}`);
 }
 if (report.failures.length > 0) {

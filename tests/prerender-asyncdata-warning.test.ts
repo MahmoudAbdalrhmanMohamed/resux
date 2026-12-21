@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collectPrerenderAsyncDataErrors } from "../src/cli.js";
+import { collectPrerenderAsyncDataErrors } from "../src/server/runtime.js";
 
 const failing = {
   scopes: {

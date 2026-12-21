@@ -37,7 +37,10 @@ describe("package exports", () => {
     expect(packageJson.sideEffects).toBe(false);
     expect(rootIndex.trim()).toBe('export * from "./runtime/index.js";');
     expect(rootIndex).not.toMatch(/node:|vite|compiler|create\.js|createResuxNodeHandler/);
-    expect(nodeEntry).toContain('from "./cli.js"');
+    // The node adapter builds its handler from the server runtime module. It must not reach the CLI entry: that
+    // import pulled the whole compiler into the adapter's graph, which is what the runtime entry move undid.
+    expect(nodeEntry).not.toContain('from "./cli.js"');
+    expect(nodeEntry).toContain('from "./server/runtime.js"');
     expect(createWrapper).toContain('require.resolve("resuxjs/create")');
   });
 

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const delegatedUrls: string[] = [];
 
-vi.mock("../src/cli.js", () => ({
+vi.mock("../src/server/runtime.js", () => ({
   createResuxNodeHandler: () => (request: any, response: any) => {
     delegatedUrls.push(request.url ?? "");
     response.writeHead(200, {

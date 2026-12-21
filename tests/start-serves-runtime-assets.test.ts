@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveResuxAssetPath } from "../src/cli.ts";
+import { resolveResuxAssetPath } from "../src/server/runtime.ts";
 
 // The build writes hashed handler, plugin, middleware, island and chunk files under /__resux/runtime/<dir>/.
 // `resux start` and `resux preview` must map every URL the page references to the client output folder.

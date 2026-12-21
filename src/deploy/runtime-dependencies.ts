@@ -1,4 +1,4 @@
-import { cp, mkdir, readFile, readdir, rm, stat } from "node:fs/promises";
+import { cp, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { builtinModules, createRequire } from "node:module";
 import path from "node:path";
 import ts from "typescript";
@@ -121,6 +121,13 @@ export async function collectServerRuntimeDependencyNames(
   const dependencyNames = new Set<string>();
 
   for (const file of await walkRuntimeModuleFiles(serverRoot)) {
+    // The framework's own copy is already classified where it is copied, by reachability from its runtime entry. Letting
+    // it vote again here is what shipped typescript: this scan reads every file under the server output, the framework's
+    // dist is already inside it, and its CLI and deploy modules import the build toolchain. Ask what the entry reaches,
+    // not what a tree imports.
+    if (isFrameworkPackageFile(serverRoot, file)) {
+      continue;
+    }
     const source = await readFile(file, "utf8");
     const sourceFile = ts.createSourceFile(
       file,
@@ -133,12 +140,29 @@ export async function collectServerRuntimeDependencyNames(
     for (const specifier of collectModuleSpecifiers(sourceFile)) {
       const packageName = packageNameFromSpecifier(specifier);
       if (packageName && packageName !== "resuxjs" && packageName !== "resux") {
+        if (process.env.RESUX_PRUNE_DEBUG && packageName === "typescript") console.error("[prune-debug] typescript imported by", file);
         dependencyNames.add(packageName);
       }
     }
   }
 
   return [...dependencyNames].sort(compareStrings);
+}
+
+/**
+ * A file inside the framework package copied *under this scan root*, whose dependencies were classified when it was
+ * copied. Keyed on the root rather than on a path fragment: the same function scans the framework's own dist when the
+ * framework runtime is packaged, and a fragment test would skip every file there and drop Vue from the artifact.
+ */
+function isFrameworkPackageFile(serverRoot: string, file: string): boolean {
+  for (const name of ["resuxjs", "resux"]) {
+    const packageRoot = path.join(serverRoot, "node_modules", name);
+    const relative = path.relative(packageRoot, file);
+    if (relative && !relative.startsWith("..") && !path.isAbsolute(relative)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function collectStaticModuleSpecifiers(sourceFile: ts.SourceFile): string[] {
@@ -231,7 +255,7 @@ export async function collectRuntimeEntryDependencyNames(
     }
   }
 
-  return [...dependencyNames].sort((left, right) => left.localeCompare(right));
+  return [...dependencyNames].sort(comparePackageNames);
 }
 
 async function readStaticSpecifierTargets(
@@ -508,4 +532,189 @@ export async function ensureServerRuntimeDependencyTrees(
     );
   }
   return dependencies;
+}
+
+/**
+ * Removes the packages a runtime root carries but nothing it runs can reach.
+ *
+ * The bundler copies what the entry's module graph imports, and the framework's own package brings its declared
+ * dependencies with it, so a build-time library can arrive in a function that never loads it: typescript rode in every
+ * function at 23 MB that way. The question this asks is reachability from the entry, not what some file in the tree
+ * imports, which is the question that shipped it.
+ *
+ * Returns the package names it removed, so a caller can report them and a test can assert on them.
+ */
+/**
+ * Package names, ordered by an explicit English locale. Sonar asks for a comparator that depends on localeCompare rather
+ * than on code-unit order, and the locale is named so the order cannot change with the machine the build runs on.
+ */
+function comparePackageNames(left: string, right: string): number {
+  return left.localeCompare(right, "en");
+}
+
+export async function pruneUnreachableRuntimeDependencies(options: {
+  appRoot: string;
+  serverRoot: string;
+  entryFiles: string[];
+  keep?: Iterable<string>;
+}): Promise<string[]> {
+  const nodeModules = path.join(options.serverRoot, "node_modules");
+  if (!(await pathExists(nodeModules))) {
+    return [];
+  }
+
+  // The framework's own package is the thing being carried, not a dependency of itself: the tracer skips it, so it has
+  // to be kept explicitly or the prune deletes the runtime it was asked to slim.
+  const reachable = new Set<string>(["resuxjs", "resux", ...(options.keep ?? [])]);
+  for (const entry of options.entryFiles) {
+    if (!(await pathExists(entry))) {
+      if (process.env.RESUX_PRUNE_DEBUG) console.error("[prune-debug] entry missing", entry);
+      continue;
+    }
+    const names = await collectRuntimeEntryDependencyNames(entry);
+    if (process.env.RESUX_PRUNE_DEBUG) console.error("[prune-debug] entry", entry, "->", names.join(","));
+    for (const name of names) {
+      reachable.add(name);
+    }
+  }
+  // What the app's own server code imports, which the entry graph does not cover.
+  for (const name of await collectServerRuntimeDependencyNames(options.serverRoot)) {
+    reachable.add(name);
+  }
+
+  // The app's own dependencies are runtime dependencies by declaration: a function that carries the app must carry the
+  // packages its package.json names, whether or not the framework's scan can see the import. They are also kept against
+  // the build-only list below: the list is the framework's opinion about what an app needs at run time, and an app that
+  // names a package in its own manifest has said otherwise about itself. A package named here is never pruned.
+  const appPackageJson = (await readJsonRecord(path.join(options.appRoot, "package.json"))) as PackageRecord | null;
+  const appDeclared = new Set<string>(runtimeDependencyNames(appPackageJson?.dependencies));
+  for (const name of appDeclared) {
+    reachable.add(name);
+  }
+
+  // The reachability walk reads a lazy load as a static one: `createRequire(...)("typescript")` is a call, not an
+  // import, but the specifier is still in the source. The framework names the libraries it only uses while building,
+  // and that list is the second check that keeps them out when the first is too generous.
+  const frameworkPackageJson = (await readJsonRecord(
+    path.join(nodeModules, "resuxjs", "package.json"),
+  )) as PackageRecord | null;
+  // The framework's own runtime dependencies, by declaration: what it imports while serving is what it names in its
+  // package.json minus the libraries it declares as build-only. Reachability adds to this; it does not replace it,
+  // because a scaffold's entry files are not always the real ones.
+  for (const name of runtimeDependencyNames(frameworkPackageJson?.dependencies)) {
+    reachable.add(name);
+  }
+  // What is removed is decided by declaration, not by a guess about reachability. The framework names the libraries it
+  // only uses while building, and that list wins over the walk: the walk reads a lazy load as a static import, so with
+  // the walk deciding, the compiler the framework loads through createRequire would never leave the function. Two
+  // things are kept anyway - a package the app names in its own package.json, which is the app's statement about what
+  // it needs and outranks ours, and the framework's own package, which is the runtime being carried rather than a
+  // dependency of itself. So the rule is "build-only loses, unless the app asked for it by name".
+  const buildOnly = readBuildOnlyDependencies(frameworkPackageJson);
+  for (const name of [...reachable]) {
+    if (buildOnly.has(name) && !appDeclared.has(name)) {
+      reachable.delete(name);
+    }
+  }
+
+  const removed: string[] = [];
+  for (const entry of await readdir(nodeModules, { withFileTypes: true })) {
+    if (!entry.isDirectory() && !entry.isSymbolicLink()) {
+      continue;
+    }
+    const name = entry.name;
+    if (name.startsWith(".") || name.startsWith("@")) {
+      // A scope is a directory of packages, not a package: judge each one inside it.
+      if (name.startsWith("@")) {
+        const scopeDir = path.join(nodeModules, name);
+        for (const scoped of await readdir(scopeDir, { withFileTypes: true }).catch(() => [])) {
+          const scopedName = `${name}/${scoped.name}`;
+          if (reachable.has(scopedName) || !buildOnly.has(scopedName)) {
+            continue;
+          }
+          await rm(path.join(scopeDir, scoped.name), { recursive: true, force: true });
+          removed.push(scopedName);
+        }
+      }
+      continue;
+    }
+    if (reachable.has(name) || !buildOnly.has(name)) {
+      continue;
+    }
+    await rm(path.join(nodeModules, name), { recursive: true, force: true });
+    removed.push(name);
+  }
+
+  const packageJsonPath = path.join(options.serverRoot, "package.json");
+  const packageJson = await readJsonRecord(packageJsonPath);
+  if (packageJson) {
+    for (const field of ["dependencies", "optionalDependencies"]) {
+      const value = packageJson[field];
+      if (!isRecord(value)) {
+        continue;
+      }
+      for (const name of Object.keys(value)) {
+        if (!reachable.has(name)) {
+          delete value[name];
+        }
+      }
+    }
+    await writeFile(packageJsonPath, `${JSON.stringify(packageJson, null, 2)}\n`, "utf8");
+  }
+
+  if (process.env.RESUX_PRUNE_DEBUG) console.error("[prune-debug]", options.serverRoot, "removed:", removed.join(","), "reachable:", [...reachable].sort(comparePackageNames).join(","));
+  return removed.sort(comparePackageNames);
+}
+
+/** The libraries the framework names as build-only in its own package.json. */
+function readBuildOnlyDependencies(packageJson: PackageRecord | null): Set<string> {
+  const deploy = packageJson?.deploy;
+  if (!isRecord(deploy)) {
+    return new Set();
+  }
+  const declared = (deploy as Record<string, unknown>).buildOnlyDependencies;
+  if (!Array.isArray(declared)) {
+    return new Set();
+  }
+  return new Set(declared.filter((entry): entry is string => typeof entry === "string"));
+}
+
+/**
+ * Whether a module graph contains a dynamic import whose specifier is not a literal, which the reachability walk cannot
+ * follow. `import(name)` and `require(name)` with a computed name are the two forms that hide a dependency.
+ */
+async function hasOpaqueDynamicImport(entryFile: string): Promise<boolean> {
+  const seen = new Set<string>();
+  const pending = [entryFile];
+  while (pending.length > 0 && seen.size < 2000) {
+    const file = pending.pop();
+    if (!file || seen.has(file)) continue;
+    seen.add(file);
+    const source = await readFile(file, "utf8").catch(() => null);
+    if (source === null) continue;
+    const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
+    let opaque = false;
+    const visit = (node: ts.Node): void => {
+      if (opaque) return;
+      if (
+        ts.isCallExpression(node)
+        && node.arguments.length > 0
+        && !ts.isStringLiteral(node.arguments[0]!)
+        && !ts.isNoSubstitutionTemplateLiteral(node.arguments[0]!)
+        && (node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === "require"))
+      ) {
+        opaque = true;
+        return;
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sourceFile);
+    if (opaque) return true;
+    for (const specifier of collectStaticModuleSpecifiers(sourceFile)) {
+      if (!specifier.startsWith(".")) continue;
+      const resolved = await resolveRelativeModuleFile(path.dirname(file), specifier);
+      if (resolved) pending.push(resolved);
+    }
+  }
+  return false;
 }

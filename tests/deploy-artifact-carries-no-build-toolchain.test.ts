@@ -1,4 +1,5 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { createServer } from "node:net";
 import { cp, mkdir, mkdtemp, readdir, rm, symlink } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import os from "node:os";
@@ -21,7 +22,7 @@ const repoRoot = path.resolve(import.meta.dirname, "..");
 const SECRET = "resux-deploy-artifact-verification-secret-0123456789";
 
 /** The packages a deploy artifact must never carry: the build toolchain, by the names a reader would recognise. */
-const BUILD_TOOLCHAIN = [/^@esbuild(\/|$)/, /^esbuild$/, /^rollup$/, /^@rollup\//, /^@vercel\/nft$/, /^nitropack$/];
+const BUILD_TOOLCHAIN = [/^@esbuild(\/|$)/, /^esbuild$/, /^rollup$/, /^@rollup\//, /^@vercel\/nft$/, /^nitropack$/, /^typescript$/];
 
 /**
  * An app installed the way npm leaves one: the framework in its own node_modules as a real directory, and every other
@@ -51,6 +52,35 @@ async function installedApp(): Promise<string> {
   return app;
 }
 
+
+/** A port nothing is listening on, so a parallel run cannot collide with this one. */
+async function freePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  const port = typeof address === "object" && address !== null ? address.port : 0;
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  return port;
+}
+
+/** The first response the server gives, waiting for it to come up rather than sleeping a guessed number of seconds. */
+async function fetchWhenServing(url: string, child: { exitCode: number | null }, stderr: () => string): Promise<Response> {
+  const deadline = Date.now() + 30_000;
+  let lastError = "no attempt made";
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) {
+      throw new Error(`the server exited with ${child.exitCode} before answering: ${stderr().slice(-2000)}`);
+    }
+    try {
+      return await fetch(url);
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+  }
+  throw new Error(`the server never answered ${url}: ${lastError}\n${stderr().slice(-2000)}`);
+}
+
 describe("the deploy artifact", () => {
   it("carries what the server imports, not the build toolchain", async () => {
     const app = await installedApp();
@@ -71,7 +101,62 @@ describe("the deploy artifact", () => {
 
       // Not a magic total: a count small enough that a package the server does not import cannot hide in it.
       expect(packages.length, `the deploy artifact carries ${packages.length} packages: ${packages.join(", ")}`).toBeLessThan(20);
+
+      // typescript is the case that proves the rule, because it is the one that shipped for months while the named
+      // list above passed. A compiler in a function that never compiles is the exact failure this guard is for.
+      expect(packages, "the deploy artifact carries the TypeScript compiler").not.toContain("typescript");
+
+      // And the artifact still runs. This is the served-page check in its smallest honest form: the module the server
+      // starts from has to import and build its handler with nothing else on disk.
+      const boots = spawnSync(
+        process.execPath,
+        ["--input-type=module", "-e", "await import('resuxjs/node'); process.stdout.write('ok')"],
+        { cwd: path.join(app, ".output", "server"), encoding: "utf8", env: { ...process.env } },
+      );
+      expect(boots.status, `the pruned artifact could not import its runtime: ${boots.stderr.slice(-2000)}`).toBe(0);
+      expect(boots.stdout.trim()).toBe("ok");
     } finally {
+      await rm(path.dirname(app), { recursive: true, force: true });
+    }
+  }, 240_000);
+
+  // The artifact importing its runtime is not the same claim as the artifact serving a page. The prune deletes packages
+  // from a function's node_modules, and a package a route needs at request time is exactly the thing that imports
+  // cleanly and then fails on the first request - so this starts the built server, asks it for the page and reads the
+  // markup back. It is the check that would catch a prune that went one package too far.
+  it("serves a page from the pruned artifact", async () => {
+    const app = await installedApp();
+    const built = spawnSync(process.execPath, [path.join(app, "node_modules", "resuxjs", "dist", "bin.js"), "build"], {
+      cwd: app,
+      encoding: "utf8",
+      env: { ...process.env, RESUX_HALAL_REPORT_SIGNING_SECRET: SECRET },
+    });
+    expect(built.status, built.stderr.slice(-2000)).toBe(0);
+
+    const port = await freePort();
+    const serverDir = path.join(app, ".output", "server");
+    const child = spawn(process.execPath, [path.join(serverDir, "index.mjs")], {
+      cwd: serverDir,
+      env: {
+        ...process.env,
+        PORT: String(port),
+        NITRO_PORT: String(port),
+        NITRO_HOST: "127.0.0.1",
+        HOST: "127.0.0.1",
+        RESUX_HALAL_REPORT_SIGNING_SECRET: SECRET,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stderr = "";
+    child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
+    try {
+      const response = await fetchWhenServing(`http://127.0.0.1:${port}/`, child, () => stderr);
+      expect(response.status, `the pruned artifact answered ${response.status}`).toBe(200);
+      const html = await response.text();
+      expect(html).toContain("<html");
+      expect(html.toLowerCase()).toContain("resux");
+    } finally {
+      child.kill("SIGKILL");
       await rm(path.dirname(app), { recursive: true, force: true });
     }
   }, 240_000);

@@ -1,6 +1,4 @@
 import { resuxDocsUrl } from "../docs-links.js";
-import { scanProject } from "./scanner/scanProject.js";
-import { formatIdentifierWalk, scanBuiltOutputParts, withBuiltOutputReviewPolicy } from "./scanner/scanBuiltOutput.js";
 import { scanDomains } from "./scanner/scanDomains.js";
 import { evaluateRules } from "./rules/defaultBlockedRules.js";
 import { scanNamedVariants } from "./rules/scanVariants.js";
@@ -49,6 +47,9 @@ export async function enforceDevGuard(appRoot: string, outDir: string): Promise<
 
   let mainConfig: Record<string, any> = {};
   const policy = await loadPolicyOrExit(appRoot, "Dev guard", (config) => { mainConfig = config; });
+  // The scanner is a build-time dependency, so the dev guard loads it when it runs rather than at import time: the
+  // production entry reaches this module for the report checks and must not carry the scan with it.
+  const { scanProject } = await import("./scanner/scanProject.js");
   const scanned = scanProject(appRoot, {
     buildDir: path.relative(appRoot, outDir),
     i18nMessages: i18nMessageSourcesFromConfig(mainConfig),
@@ -105,6 +106,7 @@ export async function enforceBuildGuard(
 
   let mainConfig: Record<string, any> = {};
   const policy = await loadPolicyOrExit(appRoot, "Build", (config) => { mainConfig = config; });
+  const { scanProject } = await import("./scanner/scanProject.js");
   const scanned = scanProject(appRoot, {
     buildDir: path.relative(appRoot, outDir),
     i18nMessages: i18nMessageSourcesFromConfig(mainConfig),
@@ -303,6 +305,7 @@ export async function enforceBuiltOutputGuard(appRoot: string, outDir?: string, 
   // build that has stopped.
   console.log("[resux-halal-core] Scanning the built output for keyword matches.");
 
+  const { formatIdentifierWalk, scanBuiltOutputParts } = await import("./scanner/scanBuiltOutput.js");
   const { appTexts: outputTexts, dependencyTexts, analyzerFindings, scanSkips, identifierWalk } = scanBuiltOutputParts(appRoot, outDir, undefined, deployTarget);
   // The record behind the identifier blanking, printed with the build: which directories were not read and why, so a
   // reader sees what the record leaves out instead of trusting that leaving it out did not matter.
@@ -336,6 +339,7 @@ export async function enforceBuiltOutputGuard(appRoot: string, outDir?: string, 
     scanSkips,
     allowedData: { applied: [], rejected: [] },
   };
+  const { withBuiltOutputReviewPolicy } = await import("./scanner/scanBuiltOutput.js");
   const report = evaluateRules(scanned, withBuiltOutputReviewPolicy(policy));
   if (report.status === "allowed") {
     return;

@@ -9,6 +9,8 @@ import {
 import { ensureResuxFrameworkRuntime } from "./framework-runtime.js";
 import { ensureResuxProductionReport } from "./production-report.js";
 import {
+  collectServerRuntimeDependencyNames,
+  pruneUnreachableRuntimeDependencies,
   ensureRuntimeDependencyTrees,
   ensureServerRuntimeDependencyTrees,
 } from "./runtime-dependencies.js";
@@ -58,18 +60,35 @@ async function postBuild(context: DeployBuildContext): Promise<void> {
   await ensureResuxServerPayload(context.appRoot, payloadTargets, context.outDir);
   await ensureResuxProductionReport(context.appRoot, functionRoots, context.outDir);
   await ensureResuxFrameworkRuntime(context.appRoot, functionRoots);
-  await ensureServerRuntimeDependencyTrees(
-    context.appRoot,
-    path.join(context.outDir, "server"),
-    functionRoots,
-    "Resux Netlify",
-  );
+  // The same rule as the node and vercel targets: a function carries what its runtime entry reaches. Without this the
+  // Netlify target would keep shipping the build toolchain after the others stopped.
   await ensureRuntimeDependencyTrees(
     context.appRoot,
     functionRoots,
     "sharp",
     "Resux Netlify image optimizer",
   );
+
+  await ensureServerRuntimeDependencyTrees(
+    context.appRoot,
+    path.join(context.outDir, "server"),
+    functionRoots,
+    "Resux Netlify",
+  );
+
+  // The same rule as the node and vercel targets, last so every copy is in place first.
+  const appDependencies = await collectServerRuntimeDependencyNames(path.join(context.outDir, "server"));
+  for (const functionRoot of functionRoots) {
+    await pruneUnreachableRuntimeDependencies({
+      appRoot: context.appRoot,
+      serverRoot: functionRoot,
+      keep: [...appDependencies, "sharp"],
+      entryFiles: [
+        path.join(functionRoot, ".resux", "server", "node_modules", "resuxjs", "dist", "node.js"),
+        path.join(functionRoot, ".resux", "server", "node_modules", "resuxjs", "dist", "runtime", "index.js"),
+      ],
+    });
+  }
   await assertRuntimeClientAsset(path.join(context.appRoot, "dist"));
 }
 

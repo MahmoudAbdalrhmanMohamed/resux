@@ -7,7 +7,8 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { acceptsEncoding, precompressedStaticAsset } from "../src/cli.ts";
+import { acceptsEncoding } from "../src/cli.ts";
+import { precompressedStaticAsset } from "../src/server/runtime.ts";
 
 // `resux build` writes .br and .gz copies of the public files next to them in .output/public, which is the tree Nitro's
 // own server serves, and that server answers a request that accepts brotli with the copy and Content-Encoding: br. The

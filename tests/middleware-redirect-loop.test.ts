@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { warnOnMiddlewareRedirectLoop } from "../src/cli.js";
+import { warnOnMiddlewareRedirectLoop } from "../src/server/runtime.js";
 
 // Two page middlewares that redirect to each other leave the browser on its own "too many redirects" page, and nothing
 // on the server said so. Following the chain means running the middleware again for each page it points at, so the

@@ -9,8 +9,8 @@
 //   node scripts/test-deploy-artifact.mjs --json
 //
 // Needs a build (`npm run build`); no browser.
-import { spawn, spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -47,9 +47,38 @@ if (sourceStamp > distStamp) {
   fail("dist is older than src or package.json, so the packed tarball would not be this checkout. Run `npm run build` first.");
 }
 
-const packed = spawnSync("npm", ["pack", "--silent"], { cwd: repoRoot, encoding: "utf8" });
+/**
+ * A tool by absolute path, from a fixed set of directories.
+ *
+ * Sonar's S4036 is the reason this is not `spawnSync("npm", ...)`: a bare name is resolved through PATH, and PATH is
+ * whatever the caller's shell made it, which on a developer's machine includes directories anyone can write to. This
+ * check runs `npm pack` and `tar` on the framework's own tarball, so it looks for them where they are installed and
+ * fails with a sentence when they are not there, rather than running whichever binary the environment happened to put
+ * first.
+ */
+function fixedTool(name) {
+  const dirs = [path.dirname(process.execPath)];
+  if (process.platform === "win32") {
+    const programFiles = process.env.ProgramFiles ?? "C:\\Program Files";
+    dirs.push(path.join(process.env.SystemRoot ?? "C:\\Windows", "System32"), path.join(programFiles, "Git", "usr", "bin"));
+  } else {
+    dirs.push("/usr/local/bin", "/usr/bin", "/bin");
+  }
+  const names = process.platform === "win32" ? [`${name}.cmd`, `${name}.exe`] : [name];
+  for (const dir of dirs) {
+    for (const candidate of names) {
+      const full = path.join(dir, candidate);
+      if (existsSync(full)) {
+        return full;
+      }
+    }
+  }
+  fail(`${name} was not found in a fixed directory (${dirs.join(", ")}); this check does not search PATH.`);
+}
+
+const packed = spawnSync(fixedTool("npm"), ["pack", "--silent"], { cwd: repoRoot, encoding: "utf8" });
 if (packed.status !== 0) fail(`npm pack failed:\n${packed.stderr ?? ""}${packed.stdout ?? ""}`);
-const tarballName = (packed.stdout ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean).at(-1);
+const tarballName = (packed.stdout ?? "").split(/\r?\n/).map((line) => line.trim()).findLast(Boolean);
 const tarball = path.resolve(repoRoot, tarballName);
 if (!tarballName || !existsSync(tarball)) fail(`npm pack wrote no tarball (read "${tarballName ?? ""}")`);
 
@@ -69,7 +98,7 @@ try {
   const modules = path.join(appRoot, "node_modules");
   const target = path.join(modules, "resuxjs");
   await mkdir(target, { recursive: true });
-  const unpacked = spawnSync("tar", ["-xzf", tarball, "-C", target, "--strip-components=1"], { encoding: "utf8" });
+  const unpacked = spawnSync(fixedTool("tar"), ["-xzf", tarball, "-C", target, "--strip-components=1"], { encoding: "utf8" });
   if (unpacked.status !== 0) fail(`unpacking the tarball failed:\n${unpacked.stderr ?? ""}`);
   for (const name of await readdir(path.join(repoRoot, "node_modules"))) {
     if (name === "resuxjs" || name.startsWith(".")) continue;

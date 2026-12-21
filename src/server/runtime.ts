@@ -2570,6 +2570,33 @@ export async function tryServeGeneratedMediaCache(
   return true;
 }
 
+/**
+ * A deploy can hand the server a filesystem it cannot write to: a hardened container, a distroless image, a function
+ * runtime that never announced itself through the environment. The generated-media cache is an optimisation, not a
+ * requirement, so a write that fails because the filesystem will not take one serves the transform statelessly instead
+ * of failing the request. Only the codes that mean "this filesystem will not accept a write" are treated this way: a
+ * full disk and a missing path still throw, because those mean something else.
+ */
+const UNWRITABLE_CACHE_CODES = new Set(["EACCES", "EROFS", "ENOTDIR"]);
+let generatedMediaCacheUnavailableReported = false;
+
+function unwritableCacheCode(error: unknown): string | null {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" && UNWRITABLE_CACHE_CODES.has(code) ? code : null;
+}
+
+function reportGeneratedMediaCacheUnavailable(code: string, appRoot: string): void {
+  if (generatedMediaCacheUnavailableReported) {
+    return;
+  }
+  generatedMediaCacheUnavailableReported = true;
+  console.warn(
+    `[resux] Warning: the generated-media cache under ${appRoot} cannot be written (${code}), so every generated-media `
+    + "request is transformed again instead of being served from disk. Point the cache at a writable directory, or keep "
+    + "a CDN cache in front of these URLs.",
+  );
+}
+
 export async function respondWithGeneratedMedia(
   response: ServerResponse,
   method: string,
@@ -2589,14 +2616,24 @@ export async function respondWithGeneratedMedia(
     cacheMaxAgeSeconds,
   );
 
+  let cacheStored = Boolean(cacheMaxAgeSeconds);
   if (cacheMaxAgeSeconds) {
-    await writeGeneratedMediaCache(
-      appRoot,
-      filePath,
-      metadataPath,
-      body,
-      createMetadata(expiresAt),
-    );
+    try {
+      await writeGeneratedMediaCache(
+        appRoot,
+        filePath,
+        metadataPath,
+        body,
+        createMetadata(expiresAt),
+      );
+    } catch (error) {
+      const code = unwritableCacheCode(error);
+      if (!code) {
+        throw error;
+      }
+      cacheStored = false;
+      reportGeneratedMediaCacheUnavailable(code, appRoot);
+    }
   }
 
   response.writeHead(200, {
@@ -2604,7 +2641,7 @@ export async function respondWithGeneratedMedia(
     "cache-control": cacheMaxAgeSeconds
       ? `public, max-age=${responseMaxAge}`
       : "no-store",
-    "x-resux-cache": cacheMaxAgeSeconds ? "miss" : "bypass",
+    "x-resux-cache": cacheMaxAgeSeconds ? (cacheStored ? "miss" : "stateless") : "bypass",
     vary: "Accept",
   });
   if (method === "HEAD") {

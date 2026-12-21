@@ -837,6 +837,7 @@ export async function resolveFrameworkSubpathModule(nodeModules: string, subpath
     }
   }
   return null;
+}
 
 /**
  * What the packages already kept say they need, followed until it stops growing: dependencies and optionalDependencies

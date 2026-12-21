@@ -465,8 +465,8 @@ function readDependencyChunks(outDir: string | undefined): Map<string, string> {
  *
  * Values are taken one per line and never glued together, so a rule cannot match a word the page did not write. The
  * order is the payload's own: array elements and ordinary keys keep their order, while integer-like keys come first
- * because that is the order JavaScript enumerates an object's keys in. Order only decides which line a hit is reported
- * from, never whether a line is judged.
+ * because that is the order JavaScript enumerates an object's keys in. Every line is judged, but the window a rule reads
+ * spans lines, so the order decides which values sit next to each other in that window - and so it can decide a verdict.
  */
 export function decodedPayloadTexts(html: string): string[] {
   const texts: string[] = [];

@@ -575,9 +575,12 @@ export async function pruneUnreachableRuntimeDependencies(options: {
   }
 
   // The app's own dependencies are runtime dependencies by declaration: a function that carries the app must carry the
-  // packages its package.json names, whether or not the framework's scan can see the import.
+  // packages its package.json names, whether or not the framework's scan can see the import. They are also kept against
+  // the build-only list below: the list is the framework's opinion about what an app needs at run time, and an app that
+  // names a package in its own manifest has said otherwise about itself. A package named here is never pruned.
   const appPackageJson = (await readJsonRecord(path.join(options.appRoot, "package.json"))) as PackageRecord | null;
-  for (const name of runtimeDependencyNames(appPackageJson?.dependencies)) {
+  const appDeclared = new Set<string>(runtimeDependencyNames(appPackageJson?.dependencies));
+  for (const name of appDeclared) {
     reachable.add(name);
   }
 
@@ -594,12 +597,14 @@ export async function pruneUnreachableRuntimeDependencies(options: {
     reachable.add(name);
   }
   // What is removed is decided by declaration, not by a guess about reachability. The framework names the libraries it
-  // only uses while building; a package in that list is removed unless a literal import in the entry graph names it. An
-  // app package is never in that list, so a dynamic import the walk cannot follow can never cost one: the walk is used
-  // to keep, never to delete.
+  // only uses while building, and that list wins over the walk: the walk reads a lazy load as a static import, so with
+  // the walk deciding, the compiler the framework loads through createRequire would never leave the function. Two
+  // things are kept anyway - a package the app names in its own package.json, which is the app's statement about what
+  // it needs and outranks ours, and the framework's own package, which is the runtime being carried rather than a
+  // dependency of itself. So the rule is "build-only loses, unless the app asked for it by name".
   const buildOnly = readBuildOnlyDependencies(frameworkPackageJson);
   for (const name of [...reachable]) {
-    if (buildOnly.has(name)) {
+    if (buildOnly.has(name) && !appDeclared.has(name)) {
       reachable.delete(name);
     }
   }

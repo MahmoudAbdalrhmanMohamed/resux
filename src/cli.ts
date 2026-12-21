@@ -116,9 +116,11 @@ import {
   exists,
   fileContents,
   handleRequest,
+  importManifest,
   importRuntimeModule,
   latestSourceMtime,
   parseAcceptEncoding,
+  parseImageCacheMaxAgeSeconds,
   runCompilerBuild,
   shouldSkipDevWatch,
   version,
@@ -2548,8 +2550,6 @@ function rewritePrerenderBlock(
   return source.replace(match[0], block);
 }
 
-const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
-
 const MEDIA_CACHE_OFF_VALUES = new Set(["false", "0", "off", "no"]);
 
 /**
@@ -3816,7 +3816,6 @@ p{color:#a9a9b3}</style></head>
 }
 
 export async function startServer(options: {
-async function startServer(options: {
   appRoot: string;
   outDir: string;
   port: number;

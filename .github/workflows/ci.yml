@@ -202,6 +202,19 @@ jobs:
             exit 1
           fi
 
+      # `resux --version` reads the version out of the package the file was built into, and that read moved when the
+      # runtime pipeline did. Every deployment job passed while it printed "unknown", because no deployment job asks a
+      # CLI for its version - so it is asked here, where the built CLI is already on disk.
+      - name: The built CLI reports the package version
+        run: |
+          version="$(node dist/bin.js --version | tr -d '[:space:]')"
+          expected="$(node -p "require('./package.json').version")"
+          echo "resux --version -> '$version', package.json says '$expected'"
+          if [ "$version" != "$expected" ]; then
+            echo "::error::resux --version printed '$version', not '$expected'"
+            exit 1
+          fi
+
       - name: Package check
         run: npm run pack:check
 

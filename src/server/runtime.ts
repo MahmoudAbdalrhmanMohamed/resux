@@ -224,7 +224,21 @@ export function getResuxVersion(): string {
       : undefined;
     if (fileUrl) {
       const req = createRequire(fileUrl);
-      return (req("../package.json") as { version?: string }).version ?? "unknown";
+      // This module sits one level deeper than the file it was moved out of, so the package root is two up in the source
+      // layout (src/server -> package root) and one up in the built layout (dist/server -> package root). Both are
+      // tried rather than one guessed: a version that reads "unknown" is the failure this check exists for, and it is
+      // silent - a deployed CLI answers every other question correctly.
+      for (const specifier of ["../../package.json", "../package.json"]) {
+        try {
+          const version = (req(specifier) as { version?: string }).version;
+          if (typeof version === "string" && version.length > 0) {
+            return version;
+          }
+        } catch {
+          // Not at this depth; try the next one.
+        }
+      }
+      return "unknown";
     }
   } catch {}
   return "unknown";

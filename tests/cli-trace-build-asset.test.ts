@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { serveResuxAsset } from "../src/cli.ts";
+import { serveResuxAsset } from "../src/server/runtime.ts";
 
 // `--trace-build` promises a `[resux:trace-build]` line when an asset request resolves to a file that is not there.
 // The flag had no test at all, so nothing held the line to its shape: it names the request path and the path it

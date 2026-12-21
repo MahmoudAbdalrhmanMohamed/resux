@@ -35,8 +35,23 @@ const routes = ["/", "/api/halal-probe"];
 const halalRoute = `import { evaluateRules } from "resuxjs/halal";
 
 export default defineEventHandler(() => {
-  const report = evaluateRules({ routes: [], pages: [], components: [], metadata: { title: "probe", description: "probe" }, envNames: [] }, {});
-  return { ok: true, blocked: Boolean(report?.blocked) };
+  try {
+    const report = evaluateRules({
+      routes: ["/api/halal-probe"],
+      pages: [],
+      components: [],
+      metadata: { title: "probe", description: "probe" },
+      envNames: [],
+      dependencies: {},
+      i18nWords: [],
+      contentTexts: [],
+      endpoints: [],
+    }, {});
+    return { ok: true, blocked: Boolean(report?.blocked) };
+  } catch (error) {
+    console.error("[halal-probe]", error instanceof Error ? error.stack : String(error));
+    throw error;
+  }
 });
 `;
 const signingSecret = "resux-artifact-serves-secret-0123456789";
@@ -214,7 +229,7 @@ try {
       const body = await response.text();
       report.routes.push({ route, status: response.status });
       if (response.status !== 200) {
-        fail(`${route} answered ${response.status}`);
+        fail(`${route} answered ${response.status}: ${body.replace(/\s+/g, " ").slice(0, 400)}`);
       }
       if (/ERR_MODULE_NOT_FOUND|Cannot find package/.test(body)) {
         fail(`${route} answered with a module resolution error: ${body.slice(0, 400)}`);
@@ -231,6 +246,10 @@ try {
   const output = log.join("");
   if (/ERR_MODULE_NOT_FOUND|Cannot find package/.test(output)) {
     fail(`the server log carries a module resolution error:\n${output.slice(0, 2000)}`);
+  }
+  if (report.failures.length > 0) {
+    // A route that failed leaves its reason in the server's own output; without it the failure is just a number.
+    fail(`the server log:\n${output.slice(-1500)}`);
   }
   report.artifactBytes = Number(
     (spawnSync(fixedTool("du"), ["-sb", path.join(isolatedRoot, ".output", "server")], { encoding: "utf8" }).stdout ?? "0").split(/\s+/)[0] ?? 0,

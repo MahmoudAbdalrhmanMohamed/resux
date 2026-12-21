@@ -2330,11 +2330,13 @@ async function ensureNitroBuildFiles(appRoot: string, options: { updatePrerender
       createNitroConfig(
         await resolveConfiguredCompatibilityDate(appRoot),
         await resolveConfiguredPerformanceHeaders(appRoot),
+        [],
+        await resolveResuxTraceIncludes(appRoot),
       ),
       false,
     );
   } else {
-    await upgradeNitroConfigForResux(nitroConfigFile);
+    await upgradeNitroConfigForResux(nitroConfigFile, await resolveResuxTraceIncludes(appRoot));
   }
 
   const nitroHandlerFile = path.join(appRoot, ".resux-nitro", "handler.ts");
@@ -2886,7 +2888,53 @@ async function buildNitroInProcess(
   }
 }
 
-async function upgradeNitroConfigForResux(configFile: string): Promise<void> {
+
+/**
+ * The framework modules the app's own server code imports, as paths Nitro's trace can follow.
+ *
+ * The bundle that carries those imports is loaded at request time by a computed path, so the trace never sees them and
+ * never copies the graph they reach: an app whose route imports `resuxjs/halal` shipped without the compiler its scanner
+ * needs, and on the node target every route answered 500 at startup. The paths are relative to the app root because the
+ * artifact has to stay relocatable.
+ */
+async function resolveResuxTraceIncludes(appRoot: string): Promise<string[]> {
+  const bundleRoot = path.join(appRoot, ".resux", "server-bundle");
+  if (!(await exists(bundleRoot))) {
+    return [];
+  }
+  const found = new Set<string>();
+  const walk = async (dir: string): Promise<void> => {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await walk(full);
+        continue;
+      }
+      if (!/\.(mjs|js)$/.test(entry.name)) {
+        continue;
+      }
+      const text = await readFile(full, "utf8");
+      for (const match of text.matchAll(/(?:from|import\()\s*["'](resuxjs\/[A-Za-z0-9._/-]+)["']/g)) {
+        found.add(match[1]);
+      }
+    }
+  };
+  await walk(bundleRoot);
+  const includes: string[] = [];
+  for (const specifier of [...found].sort()) {
+    const subpath = specifier.slice("resuxjs/".length);
+    for (const candidate of [`${subpath}.js`, `${subpath}/index.js`]) {
+      const relative = path.posix.join("node_modules", "resuxjs", "dist", candidate);
+      if (await exists(path.join(appRoot, relative))) {
+        includes.push(relative);
+        break;
+      }
+    }
+  }
+  return includes;
+}
+
+async function upgradeNitroConfigForResux(configFile: string, traceIncludes: string[] = []): Promise<void> {
   let source: string;
   try {
     source = await readFile(configFile, "utf8");
@@ -2896,6 +2944,15 @@ async function upgradeNitroConfigForResux(configFile: string): Promise<void> {
 
   let updated = upgradeNitroConfigSpecifier(source);
   updated = withResuxRouteOwnership(updated);
+  // Every existing project takes this path - createNitroConfig only writes a config the project does not have - so the
+  // trace has to be told here too. JSON, interpolated once: the block cannot be mis-escaped, and the generated file can
+  // be read and asserted before a build runs.
+  if (traceIncludes.length > 0 && !updated.includes("traceInclude")) {
+    updated = updated.replace(
+      /export default defineNitroConfig\(\{/,
+      `export default defineNitroConfig({\n  externals: {\n    traceInclude: ${JSON.stringify(traceIncludes)}\n  },`,
+    );
+  }
 
   const resuxClientAssetBlock =
     /dir:\s*["']\.resux\/client["']\s*,\s*\n\s*baseURL:\s*["']\/__resux["']\s*\n\s*\}/m;
@@ -3359,6 +3416,7 @@ export function createNitroConfig(
   compatibilityDate: string = DEFAULT_NITRO_COMPATIBILITY_DATE,
   performance: ResolvedPerformanceHeaders = DEFAULT_PERFORMANCE_HEADERS,
   prerenderRoutes: string[] = [],
+  traceIncludes: string[] = [],
 ): string {
   // Nitro's own route rules are the single place that decides the asset and payload headers, so the values the
   // performance module publishes have to be written here rather than left at their defaults.
@@ -3421,6 +3479,10 @@ export default defineNitroConfig({
   },
   // Writes .br and .gz copies of compressible public files, the runtime client included, at build time.
   compressPublicAssets: true,
+  // The framework modules this app's own bundle imports, named for Nitro's trace so it copies the graph they reach.
+  externals: {
+    traceInclude: ${JSON.stringify(traceIncludes)}
+  },
   // The framework modules the app's own bundle imports, handed to Nitro's trace so it copies the graph they reach.
   externals: {
     traceInclude: getResuxSubpathImports()

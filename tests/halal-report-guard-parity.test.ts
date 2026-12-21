@@ -203,7 +203,7 @@ describe("the Halal report guard answers the same at start as at build", () => {
   it("keeps the build guard after every pass that can rewrite the report", async () => {
     const cli = await readFile(path.join(process.cwd(), "src/cli.ts"), "utf8");
     const hook = cli.indexOf('callHook("build:finished"');
-    const builtOutput = cli.indexOf("await enforceBuiltOutputGuard(appRoot, outDir);");
+    const builtOutput = cli.indexOf("await enforceBuiltOutputGuard(appRoot, outDir");
     const reportGuard = cli.indexOf("enforceBuildReportGuard(outDir);");
     expect(hook).toBeGreaterThan(-1);
     expect(builtOutput).toBeGreaterThan(hook);

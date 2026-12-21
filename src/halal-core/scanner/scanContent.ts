@@ -32,6 +32,9 @@ export type ScanSkipReason = "gitignored" | "generated output" | "node_modules" 
   // The built-output pass with no artefact to read. Not a path that was skipped: a pass that could not run, which the
   // report has to say instead of letting its silence read as clean.
   | `built-output pass did not run: ${string}`
+  // The built-output pass read a directory its deploy target does not write to, because the target's own was absent.
+  // Named rather than silent: a verdict from the wrong directory is not the verdict on the artefact that ships.
+  | `built-output pass read a fallback root: ${string}`
   // A file past the analysis budget that was read in overlapping slices instead of being reported unanalyzed. Not an
   // exclusion: the note says how the scanner read it, so a reader never takes "allowed" for "read whole in one pass".
   | `analysed in slices: ${string}`;

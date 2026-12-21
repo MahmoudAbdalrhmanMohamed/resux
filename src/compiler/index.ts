@@ -564,9 +564,9 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
     }
 
     const vueIslands = await discoverVueIslands(absoluteRoot);
-    // Not gated on there being a .vue island: the files this warns about are the ones that are not .vue islands, and an
-    // app whose only island is a .ts file with a template string is exactly the app that never heard about it.
-    await warnIslandRuntimeTemplates(absoluteRoot);
+    // Not gated on there being a .vue island: the files this names are the ones that are not .vue islands, and an app
+    // whose only island is a .ts file with a template string is exactly the app that never heard about it.
+    await failIslandRuntimeTemplates(absoluteRoot);
     const allFiles = [...uniqueComponentFiles, ...layoutFiles, ...pageFiles, ...(appFile ? [appFile] : []), ...(errorFile ? [errorFile] : [])];
     const idByFile = new Map<string, string>();
     const compiledByFile = new Map<string, CompiledComponent>();
@@ -8057,10 +8057,11 @@ async function discoverVueIslands(root: string): Promise<VueIslandRecord[]> {
 // script builds a component with defineComponent({ template: "..." }) renders nothing for that component, and the
 // <template> block of the island itself cannot match, because the pattern needs `template` followed by a colon and a
 // quote. A template string in a module outside the islands tree, or in a file nothing imports, is not reported: the
-// check is a notice, not a proof.
+// check is a pattern, not a proof. It stops the build rather than warning, because the component it names cannot
+// render anything at all, and a page with a hole in it is not a page that built.
 const ISLAND_TEMPLATE_STRING = /(?:^|[\s,{])template\s*:\s*["'`]/m;
 
-async function warnIslandRuntimeTemplates(root: string): Promise<void> {
+async function failIslandRuntimeTemplates(root: string): Promise<void> {
   const islandRoot = path.join(root, "islands");
   let entries: string[];
   try {
@@ -8068,6 +8069,7 @@ async function warnIslandRuntimeTemplates(root: string): Promise<void> {
   } catch {
     return;
   }
+  const offenders: string[] = [];
   for (const entry of entries) {
     const file = path.join(islandRoot, entry);
     if (!/\.(m?[jt]s|jsx|tsx|vue)$/.test(file) || /\.d\.ts$/.test(file)) continue;
@@ -8078,10 +8080,14 @@ async function warnIslandRuntimeTemplates(root: string): Promise<void> {
       continue;
     }
     if (!ISLAND_TEMPLATE_STRING.test(source)) continue;
-    console.warn(
-      `\x1b[33m[resux] ${path.relative(root, file)}: a component with a template string needs Vue's template compiler, which an island build does not include, so this component renders nothing. Move the template into a .vue file or write a render function.\x1b[0m`,
-    );
+    offenders.push(path.relative(root, file));
   }
+  if (offenders.length === 0) {
+    return;
+  }
+  throw new ResuxCompileError(
+    `[resux] ${offenders.join(", ")}: a component with a template string needs Vue's template compiler, which an island build does not include, so this component cannot render anything. Move the template into a .vue file or write a render function.`,
+  );
 }
 
 async function findFirstExisting(files: string[]): Promise<string | null> {

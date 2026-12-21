@@ -502,6 +502,12 @@ jobs:
       # CI runner's clock is not a stable ruler).
       - name: Verify the deployed artifact budget
         run: npm run test:artifact
+      # The budget above measures an artifact; this serves it. The app is assembled the way a deploy ships it - the
+      # artifact, .resux, the framework and the app's install minus devDependencies, nothing above it - and a route that
+      # imports resuxjs/halal has to answer 200 from that. On 1.16.2 the same assembly answers 500 for every route with
+      # "Cannot find package 'typescript'", so this is the check that would have caught the release.
+      - name: Verify every route serves from the deployed artifact
+        run: npm run test:artifact:serves
       # The three boot modes the lifecycle page documents, proved on a real built app: the document's markers say which
       # mode it declared and the network says which one the browser applied, for every trigger that can be built in a
       # small app, plus a page at the 32-event-name bound and the two image paths the README promises.

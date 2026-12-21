@@ -415,6 +415,18 @@ const DEPENDENCY_CHUNKS_MANIFEST = path.join("manifest", "dependency-chunks.json
 // bytes (`<outDir>/manifest/dependency-chunks.json`). The origin is the bundler's own module list for the chunk.
 // A file is treated as dependency code only when it sits at the recorded chunk path in the shipped client folder
 // AND its bytes still hash to the recorded value, so an edited, swapped or unrecorded file is scanned in full.
+/**
+ * The path from the `__resux/` segment on. The directory above that segment belongs to the deploy target - `public/`
+ * for a public-folder build, `.vercel/output/static/` for vercel, `dist/` for netlify - so the recorded chunk path and
+ * the scanned path can only be compared from `__resux/` down. Keying on `.output/public/__resux/` exempted nothing on a
+ * provider build, and every chunk the bundler made from installed packages was reviewed as project code.
+ */
+function resuxRelativePath(relativePath: string): string | null {
+  const normalized = relativePath.replace(/\\/g, "/");
+  const index = normalized.lastIndexOf("__resux/");
+  return index === -1 ? null : normalized.slice(index);
+}
+
 function readDependencyChunks(outDir: string | undefined): Map<string, string> {
   const known = new Map<string, string>();
   if (!outDir) {
@@ -431,7 +443,7 @@ function readDependencyChunks(outDir: string | undefined): Map<string, string> {
     }
     for (const [fileName, entry] of Object.entries(parsed.chunks)) {
       if (typeof entry?.sha256 === "string" && /^[0-9a-f]{64}$/.test(entry.sha256) && !fileName.includes("..") && !path.isAbsolute(fileName)) {
-        known.set(`.output/public/__resux/${fileName.replace(/\\/g, "/")}`, entry.sha256);
+        known.set(`__resux/${fileName.replace(/\\/g, "/")}`, entry.sha256);
       }
     }
   } catch {
@@ -554,7 +566,8 @@ export function scanBuiltOutputParts(
         scanSkips.push({ path: relativePath, reason: "source map" });
         return null;
       }
-      const recorded = dependencyChunks.get(relativePath.replace(/\\/g, "/"));
+      const resuxPath = resuxRelativePath(relativePath);
+      const recorded = resuxPath === null ? undefined : dependencyChunks.get(resuxPath);
       if (recorded !== undefined && createHash("sha256").update(text).digest("hex") === recorded) {
         // Kept apart, not dropped: the caller still checks it for domains.
         dependencyTexts.push({ file: relativePath, text });

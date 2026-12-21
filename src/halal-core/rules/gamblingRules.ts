@@ -49,14 +49,22 @@ const CONTEXT_WINDOW = 80;
 // benign-neighbour test then reads "perfum" instead of "perfume", and a page that says what it means is blocked
 // because of where a character count landed. Both edges move out to the nearest word boundary, so the same text
 // always judges the same way and a word is never half-read.
+// How far past the window an edge may travel to finish a word. Without a cap the reach is the window plus the length
+// of whatever run straddles the edge, and the page chooses that length: a minified bundle is one unbroken run, and a
+// benign word parked inside it would be pulled in from thousands of characters away and allow a gambling page. The cap
+// keeps the reach a neighbourhood, and keeps the work linear when a long run holds many matches.
+const WORD_EDGE_CAP = 40;
+
 function neighbourhood(text: string, start: number, end: number, radius: number): string {
   let from = Math.max(0, start - radius);
   let to = Math.min(text.length, end + radius);
   const isWordChar = (index: number): boolean => index >= 0 && index < text.length && !/\s/.test(text[index]!);
-  while (from > 0 && isWordChar(from - 1) && isWordChar(from)) {
+  const floor = Math.max(0, from - WORD_EDGE_CAP);
+  const ceiling = Math.min(text.length, to + WORD_EDGE_CAP);
+  while (from > floor && isWordChar(from - 1) && isWordChar(from)) {
     from -= 1;
   }
-  while (to < text.length && isWordChar(to) && isWordChar(to - 1)) {
+  while (to < ceiling && isWordChar(to) && isWordChar(to - 1)) {
     to += 1;
   }
   return text.slice(from, to);

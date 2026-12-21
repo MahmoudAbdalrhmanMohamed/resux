@@ -33,6 +33,14 @@ describe("baccarat is judged by meaning", () => {
     expect(scan(text).status).toBe("allowed");
   });
 
+  it("does not reach a benign word parked inside a long unbroken run", () => {
+    // The edge may travel to finish a word, but not forever: a 500-character token with a perfume word buried in it
+    // must not allow a page whose baccarat has no signal word, or the allowance is a page's to manufacture.
+    const buried = "x".repeat(200) + "perfume" + "x".repeat(290);
+    const text = `Baccarat ${buried}`;
+    expect(scan(text).status).not.toBe("allowed");
+  });
+
   const violations = [
     "Play baccarat online and win real money",
     "Baccarat tables, deposit and play",

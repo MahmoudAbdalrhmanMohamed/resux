@@ -4,9 +4,9 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { decodedPayloadTexts, scanBuiltOutput } from "../src/halal-core/scanner/scanBuiltOutput.js";
 
-// A prerendered page carries its payload as JSON inside the HTML. Escaped text in that payload is invisible to a scan
-// that only reads the HTML: the browser shows an Arabic word and the file says \u0645. The values are decoded and taken
-// in document order, so the scan judges what the page will show.
+// A prerendered page carries its payload as JSON inside the HTML. Text a project escaped itself is invisible to a scan
+// that only reads the HTML: the browser shows the word and the file says \u0645. The values are decoded and taken one
+// per line in the payload's own order, so the scan judges what the page will show and never a word it invented.
 
 const roots: string[] = [];
 
@@ -41,7 +41,7 @@ describe("the prerendered payload is judged decoded and in order", () => {
     expect(decodedPayloadTexts(html)).toEqual([]);
   });
 
-  it("judges a word that only exists after the payload is decoded", async () => {
+  it("judges a word a project escaped in its own payload", async () => {
     // The word is written as JSON escapes, so the HTML itself never contains it: the file says \u0642 and the browser
     // shows the letter. Only a scan that decodes the payload can see what the page says.
     const root = await builtPage('{"title":"\\u0642\\u0645\\u0627\\u0631","body":"welcome"}');

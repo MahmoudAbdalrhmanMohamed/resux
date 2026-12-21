@@ -458,10 +458,15 @@ function readDependencyChunks(outDir: string | undefined): Map<string, string> {
  * project wrote stays in `appTexts`.
  */
 /**
- * The prerendered payload is JSON: its text is escaped, so the raw HTML says `\u0645` where the browser will show an
- * Arabic letter, and a page's own words can be invisible to a scan that only reads the HTML. The values are decoded and
- * taken in the order they appear in the document, one per line, so a rule sees the text the browser will show and never
- * a word the scanner invented by gluing two values together.
+ * The prerendered payload is JSON inside the HTML. Parsing it recovers the text the browser will show where the file
+ * does not say it plainly: the framework escapes `&`, `<` and `>` for the HTML context (escapeJsonForHtml over
+ * JSON.stringify), so those come back as the characters they stand for, and anything a project escaped itself - a
+ * `\u` sequence in its own data, for instance - comes back decoded too.
+ *
+ * Values are taken one per line and never glued together, so a rule cannot match a word the page did not write. The
+ * order is the payload's own: array elements and ordinary keys keep their order, while integer-like keys come first
+ * because that is the order JavaScript enumerates an object's keys in. Order only decides which line a hit is reported
+ * from, never whether a line is judged.
  */
 export function decodedPayloadTexts(html: string): string[] {
   const texts: string[] = [];

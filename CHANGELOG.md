@@ -6,6 +6,27 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+## [1.16.3] - 2026-12-22
+
+### Fixed
+
+- deploy: a deployed node artifact carries the packages its server bundle reaches at request time. 1.16.2 shipped an artifact whose first request died with `ERR_MODULE_NOT_FOUND` for `typescript`, imported by the halal scanner, so every route of such a deploy answered 500 while the artifact itself measured small: it was small because it was missing packages. The app's own `resuxjs/<subpath>` imports are resolved to real files and named for Nitro's trace, and the packaging walk follows the lazy relative imports inside the framework package, so an app whose route imports `resuxjs/halal` carries the compiler that route needs. Measured on the app that imports the halal API: typescript 9,123,975 B, artifact 34,086,628 B against a 40,000,000 B ceiling.
+- deploy: a package kept because the artifact names it brings its dependencies with it. The keep set closed over the graph-kept and declared names only, so `@vue/compiler-ssr` was kept and `@vue/compiler-dom`, which it requires at load, was deleted. It closes over the string-kept names too, and over the dependencies and optional dependencies of everything it keeps, so `sharp`'s platform binary stays with `sharp` instead of being removed as undeclared.
+- deploy: a server-rendered island renders in a deployed node artifact. `resuxjs/vue-runtime` and `resuxjs/vue-server-renderer` were never named for the trace and `@vue/compiler-dom` was deleted as build-only, so an eager island served its placeholder at 200 - the page a crawler and a no-JS visitor see. The island renderer's graph is carried (vue and `@vue` 754,517 B) and `@vue/compiler-dom` is off `deploy.buildOnlyDependencies`, because `@vue/compiler-ssr` requires it at request time.
+- deploy: the image optimizer is carried when the app uses it. `/__resux/image` is wired for every app, so the build cannot decide by the route: a page or component that calls `useResuxImage` or renders `<ResuxImage>` makes the node deploy copy `sharp`, its own dependencies and this host's one platform pair (20,608,751 B), and an app that does not use the pipeline carries none of it. Calling the route without the optimizer answers 501 with what to do about it rather than a module error.
+- deploy: the build-only list no longer deletes a package the request path loads. `@vue/compiler-dom` and `sharp` were both on `deploy.buildOnlyDependencies` while the request path loads them, and the prune trusts that list over its own walk. The rule is written where the list is read: an entry is a claim about the request path and has to be true of it.
+
+### Changed
+
+- test: `test:artifact:serves` serves the artifact the way a host does - the artifact, `.resux`, the framework and only the app's declared dependencies, nothing above it - and requires `/`, a route importing `resuxjs/halal`, a page with an eager island (rendered markup, not the placeholder) and the image route (a real `image/webp`) to answer. It fails on the published 1.16.2 tarball for the release's own reason. The compiler, the vue graph and the optimizer are gated separately at 9,600,000 B, 800,000 B and 21,600,000 B, measured 2026-12-21 on linux-x64.
+
+### Known limits
+
+- On the Vercel preset an island is still served client-only: the build leaves the island's server module as a raw asset whose `.vue` import Node cannot load, and the compiled renderer is not in the function. The node target renders it.
+- The optimizer's marker covers `pages`, `components`, `layouts`, `islands`, `app.vue` and `error.vue`. An app that builds the transform URL itself, or wraps `useResuxImage` in `composables/`, `utils/`, `plugins/` or `server/`, carries no optimizer and gets the 501 with its instruction.
+- The conditional carry is node-only; the Vercel path keeps `sharp` unconditionally.
+- The optimizer ceiling is a linux-x64 figure.
+
 ## [1.16.2] - 2026-12-21
 
 ### Added

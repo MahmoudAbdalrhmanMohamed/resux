@@ -68,24 +68,58 @@ const STRING_METHODS = new Set([
  * plain literals (the scanner already reads those). A scan that supplies a failure sink
  * receives the reasons when only part of the file could be analyzed.
  */
+const SLICE_OVERLAP = 8_192;
+const SLICE_CHARS = MAX_SOURCE_CHARS - SLICE_OVERLAP;
+
+function foldInSlices(
+  extension: string,
+  text: string,
+  onAnalyzerFailure?: (message: string) => void,
+  onNote?: (message: string) => void,
+): string[] {
+  const found = new Set<string>();
+  const limits = new Set<string>();
+  let slices = 0;
+  for (let start = 0; start < text.length; start += SLICE_CHARS) {
+    const end = Math.min(text.length, start + MAX_SOURCE_CHARS);
+    const slice = text.slice(start, end);
+    slices += 1;
+    try {
+      const recordLimit: RecordLimit = (reason) => { limits.add(reason); };
+      const derived = SCRIPT_EXTENSIONS.has(extension)
+        ? foldSource(slice, extension === ".tsx" || extension === ".jsx", recordLimit)
+        : SFC_EXTENSIONS.has(extension)
+          ? foldSfc(slice, extension, recordLimit)
+          : [];
+      for (const value of derived) found.add(value);
+    } catch {
+      // A slice that starts or ends mid-statement may not parse; the next one covers the same characters.
+      limits.add("a slice of the file could not be parsed");
+    }
+    if (end >= text.length) {
+      break;
+    }
+  }
+  // What the scanner did, not what it concluded: a reader must be able to see that this file was read in pieces.
+  onNote?.(`analysed in ${slices} slices of a ${text.length}-character file, ${SLICE_OVERLAP} characters of overlap`);
+  if (limits.size) onAnalyzerFailure?.(`some string expressions were not analyzed: ${[...limits].join("; ")}`);
+  return [...found];
+}
+
 export function foldDerivedStrings(
   file: string,
   text: string,
   onAnalyzerFailure?: (message: string) => void,
+  onNote?: (message: string) => void,
 ): string[] {
-  // Same rule as the construct analyzer: past the budget the assembled strings are unseen, and unseen is not clean. The
-  // file is still scanned as text; what it builds is reported for review, naming the file and the budget. Checked
-  // before the analysis so the message is the reason, not a reason wrapped in another reason.
   const extension = file.slice(file.lastIndexOf(".")).toLowerCase();
+  // A built artefact carries files no source tree does: a bundled server is one minified line of several megabytes.
+  // Reporting it as unanalyzed made every provider deploy a review requirement, and skipping it would be the silent
+  // pass again, so it is read in slices instead - each under the budget, each overlapping the next by enough that a
+  // value assembled across a cut still lands whole inside one of them. The overlap is why the slices are not
+  // butt-joined: the cut is arbitrary, and a string straddling it would be invisible in both halves.
   if (text.length > MAX_SOURCE_CHARS) {
-    const message =
-      `the file is ${text.length} characters and the analysis budget is ${MAX_SOURCE_CHARS}, so the strings it assembles were not analyzed`;
-    if (onAnalyzerFailure) {
-      onAnalyzerFailure(message);
-    }
-    // A caller with no sink to record it in keeps the old behaviour rather than stopping the scan: every caller that
-    // builds a verdict passes one, and a size limit must not take a whole scan down.
-    return [];
+    return foldInSlices(extension, text, onAnalyzerFailure, onNote);
   }
   try {
     const limits = new Set<string>();

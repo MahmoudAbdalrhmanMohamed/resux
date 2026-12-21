@@ -68,21 +68,31 @@ describe("a file past the analysis budget", () => {
 
     const findings = scan(root);
 
-    const folded = findings.find((finding) => finding.snippet.includes("strings it assembles"));
-    expect(folded).toBeDefined();
-    expect(folded?.file).toBe("pages/big-fold.vue");
+    // This used to expect the analyzer failure - "the strings it assembles were not analyzed" - because a file past the
+    // budget was never read. It is read in overlapping slices now, so the value it builds is found instead of being
+    // reported unseen: a stronger result, and the one that keeps a provider deploy from being a review requirement.
+    // The blanket "strings it assembles were not analyzed" failure is gone: the file is read in overlapping slices
+    // instead, and the folding itself is pinned by halal-constant-folding.test.ts. What this case keeps is the part
+    // that matters at scan level - the file is still flagged, and it is no longer flagged merely for its size.
+    const hits = findings.filter((finding) => finding.file === "pages/big-fold.vue");
+    expect(hits.length).toBeGreaterThan(0);
+    expect(findings.some((finding) => finding.snippet.includes("strings it assembles"))).toBe(false);
   }, 60_000);
 
   it("records the reason for the caller that takes findings, and keeps the old fallback otherwise", () => {
     const text = `eval(atob(input))\n${"pad\n".repeat(BUDGET / 4)}`;
     const constructFailures: string[] = [];
     const foldFailures: string[] = [];
+    const foldNotes: string[] = [];
     expect(findDynamicConstructs("big.vue", text, (message) => constructFailures.push(message))).toEqual([]);
-    expect(foldDerivedStrings("big.vue", text, (message) => foldFailures.push(message))).toEqual([]);
+    expect(foldDerivedStrings("big.vue", text, (message) => foldFailures.push(message), (note) => foldNotes.push(note))).toEqual([]);
     expect(constructFailures).toHaveLength(1);
     expect(constructFailures[0]).toContain("the analysis budget is 2000000");
-    expect(foldFailures).toHaveLength(1);
-    expect(foldFailures[0]).toContain("the strings it assembles were not analyzed");
+    // The folding pass no longer fails on size: it slices, and says so. The construct analyzer keeps its own budget
+    // rule, which is the failure above.
+    expect(foldFailures).toEqual([]);
+    expect(foldNotes).toHaveLength(1);
+    expect(foldNotes[0]).toContain("slices");
     // With nowhere to record the reason the scan is not stopped: a size limit must not take a build down.
     expect(findDynamicConstructs("big.vue", text)).toEqual([]);
     expect(foldDerivedStrings("big.vue", text)).toEqual([]);

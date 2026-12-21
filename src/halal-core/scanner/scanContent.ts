@@ -31,7 +31,10 @@ export type ScanSkipReason = "gitignored" | "generated output" | "node_modules" 
   | `identifier record not used: ${string}`
   // The built-output pass with no artefact to read. Not a path that was skipped: a pass that could not run, which the
   // report has to say instead of letting its silence read as clean.
-  | `built-output pass did not run: ${string}`;
+  | `built-output pass did not run: ${string}`
+  // A file past the analysis budget that was read in overlapping slices instead of being reported unanalyzed. Not an
+  // exclusion: the note says how the scanner read it, so a reader never takes "allowed" for "read whole in one pass".
+  | `analysed in slices: ${string}`;
 
 export interface ScanSkip {
   /** Path relative to the project root, with forward slashes. */
@@ -402,7 +405,9 @@ function scanEntry(realDirectory: string, file: string, context: ScanContext): v
     // the wrong file for an hour, and the built-output pass filters these findings by the path the build wrote them to.
     context.dynamicFindings.push(...findDynamicConstructs(relativePath, text, analyzerFailure));
   }
-  const derived = foldDerivedStrings(file, text, analyzerFailure);
+  const derived = foldDerivedStrings(file, text, analyzerFailure, (note) => {
+    context.skips.push({ path: relativePath, reason: `analysed in slices: ${note}` });
+  });
   if (derived.length > 0) {
     for (const chunk of splitIntoChunks(derived.join("\n"))) {
       context.results.push({ file: relativePath, text: chunk });

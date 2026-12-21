@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { showError } from "resuxjs";
-import { createPlainErrorBody } from "../src/cli.ts";
+import { createPlainErrorBody } from "../src/server/runtime.ts";
 import { resolveErrorStatusCode } from "../src/server-handler-error.js";
 
 // The plain-text error body is what a non-HTML client gets. It had no test of its own: it must never put the message a

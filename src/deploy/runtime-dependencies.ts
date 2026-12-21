@@ -662,7 +662,7 @@ export async function pruneUnreachableRuntimeDependencies(options: {
     await writeFile(packageJsonPath, `${JSON.stringify(packageJson, null, 2)}\n`, "utf8");
   }
 
-  if (process.env.RESUX_PRUNE_DEBUG) console.error("[prune-debug]", options.serverRoot, "removed:", removed.join(","), "reachable:", [...reachable].sort().join(","));
+  if (process.env.RESUX_PRUNE_DEBUG) console.error("[prune-debug]", options.serverRoot, "removed:", removed.join(","), "reachable:", [...reachable].sort(comparePackageNames).join(","));
   return removed.sort(comparePackageNames);
 }
 

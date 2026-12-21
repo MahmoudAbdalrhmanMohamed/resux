@@ -828,12 +828,25 @@ async function runResuxCliCommand(args: string[]): Promise<void> {
       devHalalOverlayScript = (await resolveDevHalalOverlay(appRoot, outDir)) ?? "";
       await runTailwindBuild(appRoot, tailwind, false);
       startTailwindWatch(appRoot, tailwind);
-      const devBuildResult = await runCompilerBuild(appRoot, outDir, { ...buildOptions, vite: "dev" });
+      // A compile error in one file used to end the process here, before anything listened: the person saw
+      // "connection refused" in the browser and the reason only in a terminal they were not watching. The server
+      // comes up either way and serves the compiler's message until the file is fixed and the watcher rebuilds.
+      const devBuildState: { error?: string } = {};
+      let devBuildResult: Awaited<ReturnType<typeof runCompilerBuild>> | undefined;
+      try {
+        devBuildResult = await runCompilerBuild(appRoot, outDir, { ...buildOptions, vite: "dev" });
+      } catch (error) {
+        if (!isResuxCompileError(error)) {
+          throw error;
+        }
+        devBuildState.error = (error as Error).message;
+        console.error((error as Error).stack ?? (error as Error).message);
+      }
       await ensureGeneratedDirectories(appRoot, outDir, { debug: cliOptions.debug === true });
       await ensureGeneratedPlaceholders(appRoot, outDir);
       await ensureNitroBuildFiles(appRoot, { updatePrerender: true });
       const vite = await startViteDevServer(outDir, buildOptions, cliOptions, devBuildResult?.contributions);
-      startDevWatcher(vite, appRoot, outDir, buildOptions);
+      startDevWatcher(vite, appRoot, outDir, buildOptions, devBuildState);
       await startServer({
         appRoot,
         outDir,
@@ -845,6 +858,7 @@ async function runResuxCliCommand(args: string[]): Promise<void> {
         buildOptions,
         vite,
         securityHeaders,
+        devBuildState,
       });
     } else if (command === "preview" || command === "start") {
       warnOnSymlinkedFramework(appRoot);
@@ -3886,6 +3900,7 @@ function startDevWatcher(
   appRoot: string,
   outDir: string,
   buildOptions: BuildOptions,
+  devBuildState: { error?: string },
 ): void {
   let lastSourceMtime = latestSourceMtime(appRoot, outDir);
   const handleChange = (changedPath: string) => {
@@ -3898,11 +3913,15 @@ function startDevWatcher(
     void ensureDevBuild(appRoot, outDir, buildOptions, vite)
       .then((rebuilt) => {
         if (rebuilt) {
+          devBuildState.error = undefined;
           void buildOptions.hooks?.callHook("dev:reload", { appRoot, changedPath });
           notifyDevReloadClients("reload");
         }
       })
       .catch((error) => {
+        if (isResuxCompileError(error)) {
+          devBuildState.error = error.message;
+        }
         void buildOptions.hooks?.callHook("dev:error", { appRoot, error });
         console.error(
           error instanceof Error ? (error.stack ?? error.message) : error,
@@ -3999,6 +4018,40 @@ function latestSourceMtime(root: string, outDir: string): number {
 
 // Exported and returning the listener so a test can start the real server, fetch from it and close it: the flag that
 // reaches the opener runs inside this function, and what it does to the process is only visible from outside it.
+/**
+ * The page a dev server serves while its first build is failing.
+ *
+ * The compiler's message is the whole content: which file, which line, why, and the docs link it already carries. It is
+ * escaped and rendered as text, because the message contains the author's own source and must not be interpreted as
+ * markup. Nothing here runs for a server that started from a good build, and a crash after a good build is untouched.
+ */
+// The compiler is a build-time dependency: importing it here for its error class would drag the whole compiler, and
+// the toolchain behind it, into everything that loads the CLI, which is not what a server runs. The class names
+// itself, so the check is on the name and the module graph stays as it was.
+function isResuxCompileError(error: unknown): error is Error {
+  return error instanceof Error && error.name === "ResuxCompileError";
+}
+
+export function writeDevBuildErrorPage(response: ServerResponse, message: string): void {
+  const escape = (value: string) => value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+  const body = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Resux dev: the build failed</title>
+<style>body{font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;margin:0;padding:24px;background:#1b1b1f;color:#e7e7ea}
+h1{font:600 18px/1.4 system-ui,sans-serif;margin:0 0 12px}pre{white-space:pre-wrap;background:#26262c;padding:16px;border-radius:8px}
+p{color:#a9a9b3}</style></head>
+<body><h1>The build failed, so every route shows this until it compiles</h1>
+<pre>${escape(message)}</pre>
+<p>Fix the file above and the dev server rebuilds on save.</p></body></html>`;
+  response.statusCode = 500;
+  response.setHeader("content-type", "text/html; charset=utf-8");
+  response.setHeader("cache-control", "no-store");
+  response.end(body);
+}
+
 export async function startServer(options: {
   appRoot: string;
   outDir: string;
@@ -4012,8 +4065,17 @@ export async function startServer(options: {
   buildOptions: BuildOptions;
   vite?: ViteDevServer;
   securityHeaders: boolean;
+  /**
+   * Set while a dev build is failing, so every route shows the compiler's message instead of refusing the connection.
+   * A successful rebuild clears it, which is what makes the dev server recover without a restart.
+   */
+  devBuildState?: { error?: string };
 }): Promise<ReturnType<typeof createHttpServer>> {
   const server = createHttpServer((request, response) => {
+    if (options.devBuildState?.error) {
+      writeDevBuildErrorPage(response, options.devBuildState.error);
+      return;
+    }
     void handleRequest(request, response, options);
   });
 

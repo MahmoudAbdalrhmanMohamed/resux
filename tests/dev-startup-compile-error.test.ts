@@ -148,7 +148,9 @@ afterAll(async () => {
     }
   }
   if (tempRoot) {
-    await rm(tempRoot, { recursive: true, force: true });
+    // Windows keeps the scaffold's directories busy for a moment after the child dies, and a bare rm fails the whole
+    // suite with EBUSY on a test that passed. Retry instead of turning a passing run red.
+    await rm(tempRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 }, 60_000);
 

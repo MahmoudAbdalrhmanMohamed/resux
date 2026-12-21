@@ -238,7 +238,8 @@
     "pack:check": "npm run verify:dependencies && npm run build && npm test && npm run verify:package && npm pack --dry-run && npm pack --dry-run ./packages/create-resuxjs",
     "test:published": "node scripts/test-published.mjs",
     "test:reproducible": "node scripts/check-build-reproducible.mjs",
-    "test:perf": "node scripts/test-perf-budgets.mjs"
+    "test:perf": "node scripts/test-perf-budgets.mjs",
+    "map": "node scripts/build-framework-map.mjs"
   },
   "engines": {
     "node": ">=22.19.0"

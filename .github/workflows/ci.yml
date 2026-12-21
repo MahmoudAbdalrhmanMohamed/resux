@@ -193,6 +193,15 @@ jobs:
           RESUX_REQUIRE_FFMPEG: "1"
         run: npm run quality
 
+      - name: The framework map matches the repository
+        run: |
+          node scripts/build-framework-map.mjs
+          if ! git diff --quiet -- framework-map.md; then
+            echo "::error::framework-map.md is stale. Run node scripts/build-framework-map.mjs and commit the result."
+            git diff -- framework-map.md | head -200
+            exit 1
+          fi
+
       - name: Package check
         run: npm run pack:check
 

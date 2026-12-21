@@ -42,7 +42,12 @@ function fakeResponse(): { response: any; captured: Captured } {
 
 describe("a generated-media request on a read-only filesystem", () => {
   it("answers through the transform and says it was not cached", async () => {
-    // Root ignores the mode bits, so this check needs an ordinary user to mean anything.
+    // Mode bits are the permission model on POSIX only: Windows does not make a directory read-only through chmod, so
+    // the shape this asserts does not exist there and running it would only prove that. Root ignores the bits too, so
+    // the check needs an ordinary user to mean anything.
+    if (process.platform === "win32") {
+      return;
+    }
     if (typeof process.getuid === "function" && process.getuid() === 0) {
       return;
     }

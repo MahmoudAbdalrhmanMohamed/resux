@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { enforceBuiltOutputGuard, printBuiltOutputHitLocations } from "../src/halal-core/enforce.js";
+import { enforceBuiltOutputGuard, printBuiltOutputHitLocations } from "../src/halal-core/build-output-guard.js";
 
 // A hit that only a normalisation produces, inside a run of identifier characters, is review_required rather than
 // excused. A minifier's name and a name someone composed to slip a term past the scanner are the same artifact - neither

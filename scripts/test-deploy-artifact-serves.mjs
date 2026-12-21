@@ -56,7 +56,7 @@ export default defineEventHandler(() => {
 `;
 const signingSecret = "resux-artifact-serves-secret-0123456789";
 
-const report = { routes: [], failures: [], artifactBytes: 0 };
+const report = { routes: [], failures: [], artifactBytes: 0, typescriptBytes: 0 };
 const fail = (message) => {
   report.failures.push(message);
 };
@@ -251,13 +251,18 @@ try {
     // A route that failed leaves its reason in the server's own output; without it the failure is just a number.
     fail(`the server log:\n${output.slice(-1500)}`);
   }
+  report.artifactBytes = Number(
+    (spawnSync(fixedTool("du"), ["-sb", path.join(isolatedRoot, ".output", "server")], { encoding: "utf8" }).stdout ?? "0").split(/\s+/)[0] ?? 0,
+  );
+  const typescriptRoot = path.join(isolatedModules, "typescript");
+  report.typescriptBytes = existsSync(typescriptRoot)
+    ? Number((spawnSync(fixedTool("du"), ["-sb", typescriptRoot], { encoding: "utf8" }).stdout ?? "0").split(/\s+/)[0] ?? 0)
+    : 0;
+  // The ceiling is checked after the measurement, not before it: a compare against the initial zero passes every time.
   const budget = JSON.parse(await readFile(path.join(repoRoot, "deploy-artifact-budget.json"), "utf8"));
   if (report.artifactBytes >= budget.halalAppServerBytes) {
     fail(`the halal app's artifact is ${report.artifactBytes} B, past the ${budget.halalAppServerBytes} B ceiling: the compiler and its graph are the expensive part, so a jump here is a regression in what a halal app ships`);
   }
-  report.artifactBytes = Number(
-    (spawnSync(fixedTool("du"), ["-sb", path.join(isolatedRoot, ".output", "server")], { encoding: "utf8" }).stdout ?? "0").split(/\s+/)[0] ?? 0,
-  );
 } catch {
   // A failure already recorded a sentence; the reporting below turns it into the exit code.
 } finally {
@@ -270,6 +275,7 @@ if (json) {
   console.log("\ndeployed artifact: routes served from an isolated copy\n");
   for (const route of report.routes) console.log(`${route.route.padEnd(12)} ${route.status}`);
   console.log(`\nartifact          ${report.artifactBytes} B under .output/server`);
+  console.log(`typescript        ${report.typescriptBytes} B of it`);
 }
 if (report.failures.length > 0) {
   console.error(`\n${report.failures.length} deploy-artifact failure(s):`);

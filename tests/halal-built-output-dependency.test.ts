@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { isDependencyOnlyChunk } from "../src/compiler/index.js";
-import { printBuiltOutputHitLocations } from "../src/halal-core/enforce.js";
+import { printBuiltOutputHitLocations } from "../src/halal-core/build-output-guard.js";
 import { scanBuiltOutput, scanBuiltOutputParts, withBuiltOutputReviewPolicy } from "../src/halal-core/scanner/scanBuiltOutput.js";
 import { evaluateRules } from "../src/halal-core/rules/defaultBlockedRules.js";
 

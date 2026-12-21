@@ -23,7 +23,7 @@ vi.mock("../src/halal-core/scanner/frameworkOwnLines.js", async (importOriginal)
 });
 
 const { scanBuiltOutputParts, withBuiltOutputReviewPolicy } = await import("../src/halal-core/scanner/scanBuiltOutput.js");
-const { enforceBuiltOutputGuard } = await import("../src/halal-core/enforce.js");
+const { enforceBuiltOutputGuard } = await import("../src/halal-core/build-output-guard.js");
 const { evaluateRules } = await import("../src/halal-core/rules/defaultBlockedRules.js");
 
 const roots: string[] = [];

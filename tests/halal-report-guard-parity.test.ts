@@ -2,13 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import {
-  enforceBuildGuard,
-  enforceBuildReportGuard,
-  enforceDeploymentGuard,
-  enforcePreviewGuard,
-  enforceProductionServerGuard,
-} from "../src/halal-core/enforce.js";
+import { enforceBuildGuard } from "../src/halal-core/build-guards.js";
+import { enforceBuildReportGuard, enforceDeploymentGuard, enforcePreviewGuard, enforceProductionServerGuard } from "../src/halal-core/enforce.js";
 import { generateReportChecksum, generateReportSignature } from "../src/halal-core/report/signReport.js";
 import {
   UNSCANNED_MARKER_FILE,

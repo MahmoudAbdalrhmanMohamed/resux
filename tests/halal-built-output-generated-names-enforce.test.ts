@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { enforceBuiltOutputGuard } from "../src/halal-core/enforce.js";
+import { enforceBuiltOutputGuard } from "../src/halal-core/build-output-guard.js";
 
 // The decision that matters is whether the build stops, not what the scan reports, so these cases go through
 // enforceBuiltOutputGuard and trap process.exit. A hit that only exists because a content hash contains four letters

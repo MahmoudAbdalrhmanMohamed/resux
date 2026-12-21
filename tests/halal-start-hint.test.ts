@@ -3,7 +3,8 @@ import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { enforceBuildGuard, enforcePreviewGuard } from "../src/halal-core/enforce.js";
+import { enforceBuildGuard } from "../src/halal-core/build-guards.js";
+import { enforcePreviewGuard } from "../src/halal-core/enforce.js";
 import { createIntegritySignature } from "../src/halal-core/crypto/integrity.js";
 
 // A build without RESUX_HALAL_REPORT_SIGNING_SECRET used to sign the report with a temporary HMAC secret and

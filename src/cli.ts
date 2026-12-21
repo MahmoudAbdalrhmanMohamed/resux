@@ -2925,7 +2925,7 @@ async function resolveResuxTraceIncludes(appRoot: string): Promise<string[]> {
   // without making an island render in the isolated artifact - the prune removes what the walk cannot see, and
   // @vue/compiler-ssr reaches @vue/compiler-dom through a bare require it does not follow. The halal subpath is the case
   // this exists for: its graph imports typescript, which the artifact does not carry, and the route fails without it.
-  const ownRuntimeSubpaths = new Set(["runtime/index", "vue-runtime", "vue-server-renderer"]);
+  const ownRuntimeSubpaths = new Set(["runtime", "runtime/index", "vue-runtime", "vue-server-renderer"]);
   const includes: string[] = [];
   for (const specifier of [...found].sort((a, b) => a.localeCompare(b))) {
     const subpath = specifier.slice("resuxjs/".length);

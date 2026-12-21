@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildProject } from "resuxjs/compiler";
-import { enforceBuildGuard } from "../src/halal-core/enforce.js";
+import { enforceBuildGuard } from "../src/halal-core/build-guards.js";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import os from "node:os";

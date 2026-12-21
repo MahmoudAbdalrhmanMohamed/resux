@@ -502,6 +502,11 @@ jobs:
       # CI runner's clock is not a stable ruler).
       - name: Verify the deployed artifact budget
         run: npm run test:artifact
+      # The three boot modes the lifecycle page documents, proved on a real built app: the document's markers say which
+      # mode it declared and the network says which one the browser applied, for every trigger that can be built in a
+      # small app, plus a page at the 32-event-name bound and the two image paths the README promises.
+      - name: Verify the boot modes
+        run: npm run test:modes
       # The component checks decide whether a component works rather than whether it renders: the player's stylesheet
       # is page-scoped and in place before the first frame of a client navigation, the player decodes, and the loading
       # indicator draws through a real transition. They live in the repo because they were written once in /tmp and

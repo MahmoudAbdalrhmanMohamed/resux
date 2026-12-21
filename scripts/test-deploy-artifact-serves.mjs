@@ -26,7 +26,8 @@ const json = process.argv.includes("--json");
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const tarballFlag = process.argv.indexOf("--tarball");
 const releasedTarball = tarballFlag === -1 ? null : path.resolve(process.argv[tarballFlag + 1] ?? "");
-const routes = ["/", "/api/halal-probe"];
+const routes = ["/", "/api/halal-probe", "/probe-island", "/probe-images"];
+const imageRoute = "/__resux/image?src=/probe.png&w=32&format=webp";
 
 // A server route that imports the halal API. The artifact has to carry what this route reaches - the scanner, and the
 // compiler the scanner imports - and nothing on the framework's own runtime entry says so. 1.16.2 answered 500 on every
@@ -54,6 +55,35 @@ export default defineEventHandler(() => {
   }
 });
 `;
+// An island the page renders eagerly, and a page that asks the image pipeline for a transformed URL. The first has to
+// come back rendered rather than as a placeholder; the second has to make the build carry the optimizer, because the
+// route exists in every app and only the app's own source says whether it is used.
+const probeIsland = `<script setup lang="ts">
+defineProps<{ label: string }>();
+</script>
+
+<template>
+  <div class="probe-island"><span>probe-label: {{ label }}</span></div>
+</template>
+`;
+
+const probeIslandPage = `<template>
+  <main><h1>Island probe</h1><VueIsland name="ProbeIsland" :props="{ label: 'server' }" /></main>
+</template>
+`;
+
+const probeImagesPage = `<script setup lang="ts">
+const image = useResuxImage();
+const src = image("/probe.png", { width: 32 });
+</script>
+
+<template>
+  <main><h1>Image probe</h1><img :src="src" alt="probe" /></main>
+</template>
+`;
+
+const probePng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==";
+
 const signingSecret = "resux-artifact-serves-secret-0123456789";
 
 const report = { routes: [], failures: [], artifactBytes: 0, typescriptBytes: 0 };
@@ -125,6 +155,12 @@ try {
   }
   await mkdir(path.join(appRoot, "server", "api"), { recursive: true });
   await writeFile(path.join(appRoot, "server", "api", "halal-probe.ts"), halalRoute);
+  await mkdir(path.join(appRoot, "islands", "vue"), { recursive: true });
+  await writeFile(path.join(appRoot, "islands", "vue", "ProbeIsland.vue"), probeIsland);
+  await writeFile(path.join(appRoot, "pages", "probe-island.vue"), probeIslandPage);
+  await writeFile(path.join(appRoot, "pages", "probe-images.vue"), probeImagesPage);
+  await mkdir(path.join(appRoot, "public"), { recursive: true });
+  await writeFile(path.join(appRoot, "public", "probe.png"), Buffer.from(probePng, "base64"));
 
   const manifestPath = path.join(appRoot, "package.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
@@ -166,26 +202,17 @@ try {
     }
   }
   await cp(path.join(appRoot, "node_modules", "resuxjs"), path.join(isolatedModules, "resuxjs"), { recursive: true });
-  // Everything the app installed is shipped except its devDependencies, which a host does not ship and which are
-  // exactly where the compiler used to hide: a copy that kept them served 200 on 1.16.2 and hid the bug.
-  for (const entry of await readdir(path.join(appRoot, "node_modules"))) {
-    if (entry.startsWith(".") || entry === "resuxjs") continue;
-    const topLevel = entry.startsWith("@") ? null : entry;
-    if (topLevel && Object.hasOwn(manifest.devDependencies ?? {}, topLevel)) continue;
-    if (!existsSync(path.join(isolatedModules, entry))) {
-      await cp(path.join(appRoot, "node_modules", entry), path.join(isolatedModules, entry), { recursive: true });
-    }
+  // Only the app's DECLARED dependencies are shipped beside the artifact. Copying the whole production install is how a
+  // package the artifact forgot got found from the app's own node_modules and a false green reached a PR body: an app
+  // that names a package gets it, and anything else has to be carried by the build.
+  const declaredDependencies = Object.keys(manifest.dependencies ?? {}).filter((name) => name !== "resuxjs");
+  for (const name of declaredDependencies) {
+    const from = path.join(appRoot, "node_modules", ...name.split("/"));
+    if (!existsSync(from)) continue;
+    const to = path.join(isolatedModules, ...name.split("/"));
+    await mkdir(path.dirname(to), { recursive: true });
+    if (!existsSync(to)) await cp(from, to, { recursive: true });
   }
-  for (const scoped of await readdir(path.join(appRoot, "node_modules")).catch(() => [])) {
-    if (!scoped.startsWith("@")) continue;
-    for (const entry of await readdir(path.join(appRoot, "node_modules", scoped)).catch(() => [])) {
-      const name = `${scoped}/${entry}`;
-      if (Object.hasOwn(manifest.devDependencies ?? {}, name)) continue;
-      const destination = path.join(isolatedModules, scoped, entry);
-      if (!existsSync(destination)) await cp(path.join(appRoot, "node_modules", scoped, entry), destination, { recursive: true });
-    }
-  }
-
   const serverEntry = path.join(isolatedRoot, ".output", "server", "index.mjs");
   if (!existsSync(serverEntry)) {
     fail("the build wrote no .output/server/index.mjs");
@@ -231,9 +258,25 @@ try {
       if (response.status !== 200) {
         fail(`${route} answered ${response.status}: ${body.replace(/\s+/g, " ").slice(0, 400)}`);
       }
+      if (route === "/probe-island" && !/data-rx-vue-ssr/.test(body)) {
+        fail("/probe-island served the placeholder instead of the rendered island: the artifact does not carry what the server renderer needs");
+      }
+      if (route === "/probe-island" && !/probe-label: server/.test(body)) {
+        fail("/probe-island served a rendered island without its props: the label is not in the HTML");
+      }
       if (/ERR_MODULE_NOT_FOUND|Cannot find package/.test(body)) {
         fail(`${route} answered with a module resolution error: ${body.slice(0, 400)}`);
       }
+    }
+
+    // The app's own source uses the image pipeline, so the build has to have carried the optimizer: a 501 here means
+    // the artifact shipped without sharp even though a page asks for it.
+    const imageResponse = await fetch(`http://127.0.0.1:${port}${imageRoute}`).catch((error) => ({ status: 0, headers: new Map(), text: async () => String(error) }));
+    const imageType = imageResponse.headers?.get?.("content-type") ?? "";
+    report.imageRoute = { status: imageResponse.status, contentType: imageType };
+    if (imageResponse.status !== 200 || !/^image\//.test(imageType)) {
+      const imageBody = await imageResponse.text?.().catch(() => "");
+      fail(`the image route answered ${imageResponse.status} (${imageType}): ${String(imageBody).replace(/\s+/g, " ").slice(0, 300)}`);
     }
   }
 
@@ -276,6 +319,7 @@ if (json) {
   for (const route of report.routes) console.log(`${route.route.padEnd(12)} ${route.status}`);
   console.log(`\nartifact          ${report.artifactBytes} B under .output/server`);
   console.log(`typescript        ${report.typescriptBytes} B of it`);
+  console.log(`image route       ${report.imageRoute?.status ?? "-"} ${report.imageRoute?.contentType ?? ""}`);
 }
 if (report.failures.length > 0) {
   console.error(`\n${report.failures.length} deploy-artifact failure(s):`);

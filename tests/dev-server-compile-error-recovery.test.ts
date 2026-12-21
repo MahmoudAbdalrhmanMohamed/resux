@@ -4,6 +4,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { waitForAnnouncedDevServerUrl } from "./helpers/dev-server-url.ts";
 
 // The dev server has to survive a compile error and come back when the file is fixed. That is a promise about a
 // running process, not about a function: the only honest test spawns the CLI the way a person does, breaks a page,
@@ -105,7 +106,7 @@ beforeAll(async () => {
   await symlink(repoRoot, path.join(appModules, "resuxjs"), "junction");
   await writeFile(path.join(appRoot, "pages", "index.vue"), WORKING_PAGE, "utf8");
   const port = await freePort();
-  baseUrl = `http://127.0.0.1:${port}`;
+  const requestedUrl = `http://127.0.0.1:${port}`;
   child = spawn(process.execPath, [cliBin, "dev", ".", "--port", String(port)], {
     cwd: appRoot,
     detached: true,
@@ -113,7 +114,7 @@ beforeAll(async () => {
       ...process.env,
       NODE_ENV: "development",
       RESUX_HALAL_REPORT_SIGNING_SECRET: "resux-dev-recovery-secret-0123456789abcdef",
-      APP_ORIGIN: baseUrl
+      APP_ORIGIN: requestedUrl
     },
     stdio: ["ignore", "pipe", "pipe"]
   });
@@ -123,6 +124,10 @@ beforeAll(async () => {
   child.stderr?.on("data", (chunk) => {
     output += String(chunk);
   });
+  // The server walks forward from the port it was given when that port is taken between the probe above and the bind,
+  // so the port in the banner is the only one this test can trust. APP_ORIGIN keeps the requested origin: these tests
+  // assert markup, not absolute URLs.
+  baseUrl = await waitForAnnouncedDevServerUrl({ readOutput: () => output, child });
   await waitFor(async () => {
     const page = await get("/");
     return page.status === 200 && page.body.includes("recovery page is serving");

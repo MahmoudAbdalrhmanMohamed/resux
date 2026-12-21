@@ -1,0 +1,168 @@
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readdir, rm, symlink } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { ResuxCliError, startServer } from "../src/cli.ts";
+
+// A port someone names is a decision. `--port 40501` has to mean 40501: a container's port mapping, a script, a test and
+// a browser tab already open on that address all depend on the pin holding. Binding the next free port instead and
+// printing a note leaves every one of them talking to nothing, which is exactly how a green main went red once already.
+// The default port is different: nobody named it, so walking forward from it is the point.
+
+const repoRoot = path.resolve(import.meta.dirname, "..");
+const createBin = path.join(repoRoot, "dist", "create.js");
+const cliBin = path.join(repoRoot, "dist", "bin.js");
+
+let tempRoot = "";
+
+beforeAll(async () => {
+  tempRoot = await mkdtemp(path.join(os.tmpdir(), "resux-port-pin-"));
+});
+
+afterAll(async () => {
+  await rm(tempRoot, { recursive: true, force: true });
+});
+
+function occupy(port: number): Promise<net.Server> {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.on("error", reject);
+    server.listen(port, "127.0.0.1", () => resolve(server));
+  });
+}
+
+function release(server: net.Server): Promise<void> {
+  return new Promise((resolve) => server.close(() => resolve()));
+}
+
+function listenOn(port: number): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.on("error", reject);
+    server.listen(port, "127.0.0.1", () => {
+      const address = server.address() as AddressInfo;
+      server.close(() => resolve(address.port));
+    });
+  });
+}
+
+/** A port with its neighbour free too, so the fallback case has somewhere to walk to. */
+async function freePortPair(): Promise<number> {
+  for (;;) {
+    const port = await listenOn(0);
+    try {
+      await listenOn(port + 1);
+      return port;
+    } catch {
+      // The neighbour is taken; ask the kernel for another pair.
+    }
+  }
+}
+
+function serve(port: number, portExplicit?: boolean) {
+  return startServer({
+    appRoot: tempRoot,
+    outDir: path.join(tempRoot, ".resux"),
+    port,
+    portExplicit,
+    host: "127.0.0.1",
+    open: false,
+    https: false,
+    dev: true,
+    buildOptions: {} as Parameters<typeof startServer>[0]["buildOptions"],
+    securityHeaders: false,
+  });
+}
+
+describe("a port the caller named", () => {
+  it("binds that port and nothing else", async () => {
+    const port = await listenOn(0);
+    const server = await serve(port, true);
+    try {
+      expect((server.address() as AddressInfo).port).toBe(port);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("fails naming the port when it is taken, instead of moving to the next one", async () => {
+    const port = await freePortPair();
+    const blocker = await occupy(port);
+    try {
+      await expect(serve(port, true)).rejects.toThrow(
+        new RegExp(`Port ${port} is already in use`),
+      );
+      await expect(serve(port, true)).rejects.toBeInstanceOf(ResuxCliError);
+    } finally {
+      await release(blocker);
+    }
+  });
+});
+
+describe("the default port", () => {
+  it("walks to the next free port when it is taken", async () => {
+    const port = await freePortPair();
+    const blocker = await occupy(port);
+    const server = await serve(port);
+    try {
+      expect((server.address() as AddressInfo).port).toBe(port + 1);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await release(blocker);
+    }
+  });
+});
+
+describe("resux dev with an explicit port", () => {
+  it("exits non-zero and names the taken port", async () => {
+    const scaffoldRoot = await mkdtemp(path.join(os.tmpdir(), "resux-port-pin-app-"));
+    try {
+      const create = spawnSync(
+        process.execPath,
+        [createBin, "app", "--template", "minimal", "--yes", "--no-install"],
+        { cwd: scaffoldRoot, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
+      );
+      expect(create.status, `${create.stdout}\n${create.stderr}`).toBe(0);
+      const appRoot = path.join(scaffoldRoot, "app");
+      // The app resolves this checkout's dependencies through links rather than a second install, the way the dev
+      // recovery tests do it.
+      const repoModules = path.join(repoRoot, "node_modules");
+      const appModules = path.join(appRoot, "node_modules");
+      await mkdir(appModules, { recursive: true });
+      for (const entry of await readdir(repoModules)) {
+        if (entry === "resuxjs") {
+          continue;
+        }
+        await symlink(path.join(repoModules, entry), path.join(appModules, entry), "junction");
+      }
+      await symlink(repoRoot, path.join(appModules, "resuxjs"), "junction");
+
+      const port = await freePortPair();
+      const blocker = await occupy(port);
+      let result: ReturnType<typeof spawnSync>;
+      try {
+        // --host pins the same address the blocker holds. Without it the server binds every interface, and on Windows a
+        // 127.0.0.1 listener and an all-interfaces one can share a port number, so the port would look free.
+        result = spawnSync(process.execPath, [cliBin, "dev", ".", "--host", "127.0.0.1", "--port", String(port)], {
+          cwd: appRoot,
+          encoding: "utf8",
+          timeout: 90_000,
+          env: {
+            ...process.env,
+            NODE_ENV: "development",
+            RESUX_HALAL_REPORT_SIGNING_SECRET: "resux-port-pin-secret-0123456789abcdef",
+          },
+        });
+      } finally {
+        await release(blocker);
+      }
+      expect(result.status, `${result.stdout}\n${result.stderr}`).not.toBe(0);
+      expect(`${result.stdout}${result.stderr}`).toContain(`Port ${port} is already in use`);
+    } finally {
+      await rm(scaffoldRoot, { recursive: true, force: true });
+    }
+  }, 240_000);
+});

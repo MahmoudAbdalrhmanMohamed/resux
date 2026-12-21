@@ -72,7 +72,14 @@ async function fetchWhenServing(url: string, child: { exitCode: number | null },
       throw new Error(`the server exited with ${child.exitCode} before answering: ${stderr().slice(-2000)}`);
     }
     try {
-      return await fetch(url);
+      const response = await fetch(url);
+      // The built server binds the port it was given and exits when it cannot, so a stranger that took the port would
+      // answer here while the child died. Checking the child after the response keeps this from reading a page the
+      // server under test never served.
+      if (child.exitCode !== null) {
+        throw new Error(`the server exited with ${child.exitCode} before answering: ${stderr().slice(-2000)}`);
+      }
+      return response;
     } catch (error) {
       lastError = error instanceof Error ? error.message : String(error);
       await new Promise((resolve) => setTimeout(resolve, 200));

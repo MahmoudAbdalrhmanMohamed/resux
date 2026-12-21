@@ -4,6 +4,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { waitForAnnouncedDevServerUrl } from "./helpers/dev-server-url.ts";
 
 // `resux dev` on an app whose first build fails is the case the dev recovery exists for: before it, the process exited
 // before listening, so the browser showed "connection refused" and the reason was only in a terminal nobody was
@@ -98,7 +99,7 @@ beforeAll(async () => {
   // Broken before the server starts: the first build is the one that fails.
   await writeFile(path.join(appRoot, "pages", "index.vue"), BROKEN_PAGE, "utf8");
   const port = await freePort();
-  baseUrl = `http://127.0.0.1:${port}`;
+  const requestedUrl = `http://127.0.0.1:${port}`;
   child = spawn(process.execPath, [cliBin, "dev", ".", "--port", String(port)], {
     cwd: appRoot,
     detached: true,
@@ -106,7 +107,7 @@ beforeAll(async () => {
       ...process.env,
       NODE_ENV: "development",
       RESUX_HALAL_REPORT_SIGNING_SECRET: "resux-dev-startup-secret-0123456789abcdef",
-      APP_ORIGIN: baseUrl
+      APP_ORIGIN: requestedUrl
     },
     stdio: ["ignore", "pipe", "pipe"]
   });
@@ -116,6 +117,10 @@ beforeAll(async () => {
   child.stderr?.on("data", (chunk) => {
     output += String(chunk);
   });
+  // The server walks forward from the port it was given when that port is taken between the probe above and the bind,
+  // so the port in the banner is the only one this test can trust. APP_ORIGIN keeps the requested origin: these tests
+  // assert markup, not absolute URLs.
+  baseUrl = await waitForAnnouncedDevServerUrl({ readOutput: () => output, child });
   await waitFor(async () => {
     const page = await get("/");
     return page.status === 500 && page.body.includes("The build failed");

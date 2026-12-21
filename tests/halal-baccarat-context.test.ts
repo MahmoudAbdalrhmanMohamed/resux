@@ -34,11 +34,20 @@ describe("baccarat is judged by meaning", () => {
   });
 
   it("does not reach a benign word parked inside a long unbroken run", () => {
-    // The edge may travel to finish a word, but not forever: a 500-character token with a perfume word buried in it
-    // must not allow a page whose baccarat has no signal word, or the allowance is a page's to manufacture.
-    const buried = "x".repeat(200) + "perfume" + "x".repeat(290);
-    const text = `Baccarat ${buried}`;
-    expect(scan(text).status).not.toBe("allowed");
+    // The edge may travel to finish a word, but not forever: an unbroken run with a perfume word buried in it must not
+    // allow a page whose baccarat has no signal word, or the allowance is a page's to manufacture. The window edge is at
+    // 88, the word starts at 185, and the cap stops the edge at 128, so the word stays out; without the cap the edge
+    // runs to the end of the run and the page is allowed. Measured: allowed on the uncapped head, blocked with the cap.
+    //
+    // The run is 100 characters and not 500 on purpose. withVariants re-runs the rule over normalized variants of the
+    // text, and from a few hundred characters of run one of those variants loses the neighbour: a 500-character run is
+    // blocked with or without the cap, so it cannot guard the cap. This shape is the one where the cap decides, and the
+    // reason is checked so an unrelated rule cannot satisfy the assertion.
+    const buried = "p".repeat(100) + "perfume" + "p".repeat(20);
+    const text = `Baccarat${" x".repeat(38)} ${buried}`;
+    const report = scan(text);
+    expect(report.status).not.toBe("allowed");
+    expect(report.reasons.join(" ")).toContain("gambling");
   });
 
   const violations = [

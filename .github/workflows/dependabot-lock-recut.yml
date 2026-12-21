@@ -79,10 +79,26 @@ jobs:
           fi
           # `head` takes `<user>:<branch>`. The full owner/repo in that position matches no user, so the API answers
           # with an empty list and every real bump reads as a branch with no pull request at all.
-          query="repos/$GITHUB_REPOSITORY/pulls?state=open&head=$GITHUB_REPOSITORY_OWNER:$PAYLOAD_BRANCH"
+          #
+          # `state=all`, because a bump can merge in the same seconds this workflow fires: the queue merges a Dependabot
+          # pull request the moment its CI is green, and a run that then asks for `state=open` finds nothing and fails on
+          # a pull request that did exactly what it should. A merged pull request is not a failure to recut - there is
+          # nothing left to recut - so it is read here and reported as the no-op it is. The failure filter on this
+          # workflow only earns its keep if a green run means the recut had nothing to do.
+          query="repos/$GITHUB_REPOSITORY/pulls?state=all&head=$GITHUB_REPOSITORY_OWNER:$PAYLOAD_BRANCH"
           pr="$(gh api "$query" --jq '.[0] // empty')"
           if [ -z "$pr" ]; then
-            echo "::error::No open pull request from $PAYLOAD_BRANCH in this repository (asked: $query)."; exit 1
+            echo "::error::No pull request from $PAYLOAD_BRANCH in this repository, open or closed (asked: $query)."; exit 1
+          fi
+          state="$(printf '%s' "$pr" | jq -r '.state')"
+          merged_at="$(printf '%s' "$pr" | jq -r '.merged_at // ""')"
+          if [ "$state" != "open" ] || [ -n "$merged_at" ]; then
+            if [ -n "$merged_at" ]; then
+              echo "The pull request from $PAYLOAD_BRANCH was merged at $merged_at; there is nothing to recut."
+            else
+              echo "The pull request from $PAYLOAD_BRANCH is closed without being merged; there is nothing to recut."
+            fi
+            exit 0
           fi
           author="$(printf '%s' "$pr" | jq -r '.user.login')"
           head_repo="$(printf '%s' "$pr" | jq -r '.head.repo.full_name')"
@@ -93,9 +109,11 @@ jobs:
           if [ "$head_repo" != "$GITHUB_REPOSITORY" ]; then
             echo "::error::The pull request head lives in $head_repo, not in this repository."; exit 1
           fi
+          # A newer push to the branch gets its own run, and that run is the one that recuts. This one has nothing to
+          # do, so it says so and succeeds: a superseded run reported as a failure buries the failures that matter.
           if [ -n "${HEAD_SHA:-}" ] && [ "$head_sha" != "$HEAD_SHA" ]; then
-            echo "::error::The pull request head has moved to $head_sha; this run was for $HEAD_SHA. Doing nothing."
-            exit 1
+            echo "The pull request head has moved to $head_sha; this run was for $HEAD_SHA. Nothing to recut."
+            exit 0
           fi
           echo "confirmed=true" >> "$GITHUB_OUTPUT"
           echo "Confirmed: Dependabot pull request from $PAYLOAD_BRANCH in $GITHUB_REPOSITORY."

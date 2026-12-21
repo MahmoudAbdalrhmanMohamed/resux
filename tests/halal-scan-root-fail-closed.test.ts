@@ -48,16 +48,20 @@ describe("a scan root the scanner cannot find", () => {
 });
 
 describe("a project with no build output", () => {
-  it("has nothing to scan in its output, and that is not a failure", async () => {
+  it("has nothing to scan in its output, and says the pass did not run", async () => {
     const root = await project();
 
-    expect(scanBuiltOutputParts(root)).toEqual({
-      appTexts: [],
-      dependencyTexts: [],
-      analyzerFindings: [],
-      scanSkips: [],
-      // Nothing was built, so the identifier walk did not run and the map leg decides on its own, as it always did.
-      identifierWalk: { files: 0, skipped: [], unread: [], stoppedBy: null, ran: false },
-    });
+    // This used to assert an empty result with no skips: "nothing to scan, and that is not a failure". That was the
+    // silent pass - on a vercel or netlify build there is no `.output` at all, so the same empty result was returned
+    // for an artefact the pass never read, and a build reported clean on a scan that never happened. The pass now
+    // names the artefact it looked for and records that it did not run; the identifier walk is unchanged.
+    const parts = scanBuiltOutputParts(root);
+    expect(parts.appTexts).toEqual([]);
+    expect(parts.dependencyTexts).toEqual([]);
+    expect(parts.analyzerFindings).toEqual([]);
+    expect(parts.artefact.root).toBeNull();
+    expect(parts.scanSkips.map((skip) => skip.reason).join(" ")).toContain("built-output pass did not run");
+    // Nothing was built, so the identifier walk did not run and the map leg decides on its own, as it always did.
+    expect(parts.identifierWalk).toEqual({ files: 0, skipped: [], unread: [], stoppedBy: null, ran: false });
   }, 30_000);
 });

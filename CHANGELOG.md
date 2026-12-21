@@ -6,6 +6,8 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+## [1.16.2] - 2026-12-21
+
 ### Added
 
 - i18n: the module ships `LocaleSwitcher`, a labelled nav with one anchor per configured locale carrying `hreflang`, `lang`, `dir` and `aria-current`, built from `switchLocalePath` so the default locale's prefix is the module's answer rather than the site's guess. It is a server-rendered anchor, so the switcher is in the HTML before any client JavaScript arrives, and the component is copied into `dist` because the compiler treats a module's component entry as a `.vue` file that has to exist in the published package.
@@ -15,6 +17,8 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 - test: the decoded-payload case now also runs against a provider artefact, where the page that ships is `.vercel/output/static/index.html` beside an earlier build's `.output`.
 
 ### Changed
+
+- deploy: a deployed function carries what its runtime entry reaches. On a packed tarball in a minimal scaffold `.output/server` goes from 12,253,077 B to 2,547,885 B: the framework's declared runtime dependencies stay, and a library it only uses while building - typescript rode in every function at 23 MB that way - leaves unless the app names it in its own `package.json`. `import('resuxjs/node')` inside the built artifact is about five times faster: 418 ms to 76 ms, median of five runs on one machine with one app. The ratio is the claim, the milliseconds are that machine's evidence for it. It is the import, not boot - server boot to the first 200 is about 500 ms before and after.
 
 - halal: the built-output pass reads the artefact the deploy target wrote instead of the first of `.output`, `.vercel/output` and `dist` that exists. A project that built for node once keeps `.output` beside the `.vercel/output` a vercel build writes, so the pass read the earlier build's artefact and the file that ships went unread; the target now decides, and existence probing is the fallback for a target whose own directory is absent or unknown, recorded in the skips that reach the console line and the signed report with the target it expected and the directory it read instead. On a packed build at 504c416d the node-then-vercel tree was read as `.output` with 64 files and the planted file unseen; the same tree with the target resolves `.vercel/output`, scans 65 files and sees it.
 - halal: the framework's own runtime is recognised by the `__resux/` segment rather than a `public/` prefix, and a recorded dependency chunk is compared from `__resux` down. A vercel build copies the same files to `.vercel/output/static/__resux/` and a netlify build to `dist/__resux/`, where both were read as project sources and produced a review requirement nobody can answer.

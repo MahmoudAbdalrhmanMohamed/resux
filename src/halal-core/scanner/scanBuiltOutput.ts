@@ -513,29 +513,78 @@ export function decodedPayloadTexts(html: string): string[] {
 }
 
 /**
- * Where this build put its artefact. The deploy target decides it, and it is not always `.output`: a node build writes
- * `.output`, a vercel build `.vercel/output`, and a netlify build its publish directory `dist`. The built-output pass
- * used to require `.output` and return an empty result without it, so on both providers it scanned nothing and its
- * silence read as clean.
+ * Where each deploy target writes its artefact. The target decides, and it is not always `.output`: a node or static
+ * build writes `.output`, a vercel build `.vercel/output`, and a netlify build its publish directory `dist`.
  */
+const ARTEFACT_DIR_BY_TARGET = new Map<string, string>([
+  ["vercel", path.join(".vercel", "output")],
+  ["netlify", "dist"],
+  ["node", ".output"],
+  ["cloudflare", ".output"],
+  ["static", ".output"],
+]);
+
+/** The directories probed when the target's own one is absent, or when the caller has no target to give. */
 const ARTEFACT_CANDIDATES = [".output", path.join(".vercel", "output"), "dist"] as const;
 
-export function resolveArtefactRoot(appRoot: string): { root: string | null; reason: string } {
-  const candidates: readonly string[] = ARTEFACT_CANDIDATES;
+function isDirectory(candidate: string): boolean {
+  return existsSync(candidate) && statSync(candidate).isDirectory();
+}
+
+/**
+ * Where this build put its artefact. The deploy target decides it. Probing by existence is the fallback for a target
+ * whose own directory is absent, and that fallback is recorded: taking a directory that belongs to a different target
+ * because it happens to be there is how the artefact that ships goes unread, and a pass that read the wrong directory
+ * must never look like a pass that read the right one.
+ */
+/**
+ * Why the pass read a directory the target does not write to, or "" when the target's own directory answered. A target
+ * that was resolved and whose own directory is missing is the case worth recording: the report says which target and
+ * which directory. A target this build has no directory for is recorded the same way, so the next value added to
+ * ResuxDeployTarget cannot inherit a silent probe: it lands here, and the record names it.
+ */
+function fallbackReason(target: string | undefined, own: string | undefined, settled: string): string {
+  if (target === undefined) {
+    return "";
+  }
+  if (own === undefined) {
+    return `no artefact directory is known for the deploy target "${target}", so the pass read ${settled}`;
+  }
+  return `the ${target} build writes ${own}, which is absent, so the pass read ${settled}`;
+}
+
+export function resolveArtefactRoot(appRoot: string, target?: string): { root: string | null; reason: string; fallback: boolean } {
+  const own = target === undefined ? undefined : ARTEFACT_DIR_BY_TARGET.get(target);
+  const ownAbsolute = own === undefined ? null : path.resolve(appRoot, own);
+  if (ownAbsolute !== null && isDirectory(ownAbsolute)) {
+    return { root: ownAbsolute, reason: "", fallback: false };
+  }
   const tried: string[] = [];
-  for (const candidate of candidates) {
+  for (const candidate of ARTEFACT_CANDIDATES) {
     const absolute = path.resolve(appRoot, candidate);
-    if (tried.includes(absolute)) {
+    if (tried.includes(absolute) || absolute === ownAbsolute) {
       continue;
     }
     tried.push(absolute);
-    if (existsSync(absolute) && statSync(absolute).isDirectory()) {
-      return { root: absolute, reason: "" };
+    if (!isDirectory(absolute)) {
+      continue;
     }
+    const settled = path.relative(appRoot, absolute) || ".";
+    return {
+      root: absolute,
+      reason: fallbackReason(target, own, settled),
+      fallback: target !== undefined,
+    };
   }
+  const looked = [...(ownAbsolute === null ? [] : [ownAbsolute]), ...tried]
+    .map((entry) => path.relative(appRoot, entry) || ".")
+    .join(", ");
   return {
     root: null,
-    reason: `no artefact directory for this build (looked for ${tried.map((entry) => path.relative(appRoot, entry) || ".").join(", ")})`,
+    reason: target === undefined
+      ? `no artefact directory for this build (looked for ${looked})`
+      : `no artefact directory for this ${target} build (looked for ${looked})`,
+    fallback: false,
   };
 }
 
@@ -543,9 +592,10 @@ export function scanBuiltOutputParts(
   appRoot: string,
   outDir?: string,
   identifierWalkLimits?: IdentifierWalkLimits,
+  target?: string,
 ): BuiltOutputScan {
   // A build with no artefact to read is reported as a pass that did not run, never as a pass that found nothing.
-  const artefact = resolveArtefactRoot(appRoot);
+  const artefact = resolveArtefactRoot(appRoot, target);
   if (artefact.root === null) {
     const scanSkips: ScanSkip[] = [{ path: ".", reason: `built-output pass did not run: ${artefact.reason}` }];
     return { artefact, appTexts: [], dependencyTexts: [], analyzerFindings: [], scanSkips, identifierWalk: emptyWalk() };
@@ -553,6 +603,11 @@ export function scanBuiltOutputParts(
   const dependencyChunks = readDependencyChunks(outDir);
   const dependencyTexts: ScanResult[] = [];
   const scanSkips: ScanSkip[] = [];
+  // A fallback root is named in the record that reaches the console and the signed report: "allowed" from a directory
+  // the target does not write to is not the same claim as "allowed" from the artefact this build shipped.
+  if (artefact.fallback) {
+    scanSkips.push({ path: ".", reason: `built-output pass read a fallback root: ${artefact.reason}` });
+  }
   // The construct check stays off in this pass: only the analyzer failures are collected.
   const analyzerFindings: DynamicConstructFinding[] = [];
   const appSources = readAppSourceIdentifiers(appRoot, identifierWalkLimits);
@@ -639,8 +694,8 @@ export function scanBuiltOutputParts(
   return { artefact, appTexts: all, dependencyTexts, analyzerFindings: appFindings, scanSkips, identifierWalk: appSources.walk };
 }
 
-export function scanBuiltOutput(appRoot: string, outDir?: string): ScanResult[] {
-  return scanBuiltOutputParts(appRoot, outDir).appTexts;
+export function scanBuiltOutput(appRoot: string, outDir?: string, target?: string): ScanResult[] {
+  return scanBuiltOutputParts(appRoot, outDir, undefined, target).appTexts;
 }
 
 /**

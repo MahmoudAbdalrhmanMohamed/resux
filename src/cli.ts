@@ -706,7 +706,9 @@ async function runResuxCliCommand(args: string[]): Promise<void> {
       // Fires after Nitro, when the prerendered HTML and the copied public files exist: a module that needs rendered
       // pages (llms-full.txt, an AI delivery report) cannot act earlier, because Nitro replaces .output/public.
       await buildOptions.hooks?.callHook("build:finished", { appRoot, outDir, mode: "build" });
-      await enforceBuiltOutputGuard(appRoot, outDir);
+      // The deploy target decides which artefact this build wrote, so the pass is told the target rather than left to
+      // guess from whichever output directory happens to exist.
+      await enforceBuiltOutputGuard(appRoot, outDir, halalDeployment.target);
       // Last, after every pass that can rewrite the report: the artifact has to be one a start accepts.
       enforceBuildReportGuard(outDir);
       // The completed-build line goes after every step that can fail. Printed earlier, it told a user the build was

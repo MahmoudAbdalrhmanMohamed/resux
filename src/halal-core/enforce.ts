@@ -291,7 +291,7 @@ function halalPolicySourceFiles(appRoot: string): string[] {
  * covers them. Off with `halalAI.scanBuiltOutput: false`.
  * @internal
  */
-export async function enforceBuiltOutputGuard(appRoot: string, outDir?: string): Promise<void> {
+export async function enforceBuiltOutputGuard(appRoot: string, outDir?: string, deployTarget?: string): Promise<void> {
   const policy = await loadPolicyOrExit(appRoot, "Built-output guard");
   verifyShippedPolicyOrExit(appRoot, outDir, policy);
   if (policy.halalAI?.scanBuiltOutput === false) {
@@ -303,7 +303,7 @@ export async function enforceBuiltOutputGuard(appRoot: string, outDir?: string):
   // build that has stopped.
   console.log("[resux-halal-core] Scanning the built output for keyword matches.");
 
-  const { appTexts: outputTexts, dependencyTexts, analyzerFindings, scanSkips, identifierWalk } = scanBuiltOutputParts(appRoot, outDir);
+  const { appTexts: outputTexts, dependencyTexts, analyzerFindings, scanSkips, identifierWalk } = scanBuiltOutputParts(appRoot, outDir, undefined, deployTarget);
   // The record behind the identifier blanking, printed with the build: which directories were not read and why, so a
   // reader sees what the record leaves out instead of trusting that leaving it out did not matter.
   if (identifierWalk.ran) {

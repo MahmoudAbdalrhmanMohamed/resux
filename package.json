@@ -239,7 +239,8 @@
     "test:published": "node scripts/test-published.mjs",
     "test:reproducible": "node scripts/check-build-reproducible.mjs",
     "test:perf": "node scripts/test-perf-budgets.mjs",
-    "map": "node scripts/build-framework-map.mjs"
+    "map": "node scripts/build-framework-map.mjs",
+    "test:artifact": "node scripts/test-deploy-artifact.mjs"
   },
   "engines": {
     "node": ">=22.19.0"

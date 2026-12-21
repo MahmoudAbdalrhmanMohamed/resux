@@ -420,6 +420,15 @@ export default /* @__PURE__ */ defineResuxModule<ResuxI18nModuleOptions>({
       }
     });
 
+    // The switcher ships with the module: the alternate locale's URL is the module's own answer, so the component that
+    // links to it belongs here rather than in each site. It is a plain server-rendered anchor, so it works with no
+    // client JavaScript at all.
+    context.addComponent({
+      file: path.resolve(path.dirname(fileURLToPath(import.meta.url)), "LocaleSwitcher.vue"),
+      name: "LocaleSwitcher",
+      global: true
+    });
+
     // Under the "prefix" strategy every locale is prefixed, so the bare root
     // path has no matching page. Redirect it to the default locale instead of
     // 404ing.

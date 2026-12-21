@@ -86,6 +86,30 @@ describe("paths the content scan skips", () => {
     expect(markdown).toContain("node_modules (node_modules)");
   }, 60000);
 
+  it("treats a provider's deployment output as generated output, not project source", async () => {
+    // Nitro writes a vercel build to `.vercel/output` and a netlify build to `.netlify`, so a project built for either
+    // provider keeps its previous bundle outside every folder the scan already ignores. The walk read it as project
+    // source, its bundled dependencies tripped the construct analyzer, and the second `resux build` in the same tree
+    // failed with a review requirement naming files the project did not write. The identifier walk already left both
+    // alone; the content scan has to agree, or the first build decides whether the second one can run.
+    const root = await mkdtemp(path.join(os.tmpdir(), "resux-halal-deployment-output-"));
+    roots.push(root);
+    await write(root, "package.json", JSON.stringify({ name: "deployment-output-fixture", private: true, type: "module" }));
+    await write(root, "resux.config.ts", "export default defineResuxConfig({ deploy: { target: \"vercel\" } })\n");
+    await write(root, "pages/index.vue", "<template><main>Home</main></template>\n");
+    await write(root, ".vercel/output/functions/[...].func/index.mjs", "const parts = readFromEnvironment();\nexport default parts.join(\", \");\n");
+    await write(root, ".netlify/functions-internal/server.mjs", "const parts = readFromEnvironment();\nexport default parts.join(\", \");\n");
+
+    const scanned = scanProject(root);
+
+    expect(scanned.scanSkips).toEqual([
+      { path: ".netlify", reason: "generated output" },
+      { path: ".vercel", reason: "generated output" },
+    ]);
+    expect(scanned.contentTexts.some((item) => item.file.startsWith(".vercel") || item.file.startsWith(".netlify"))).toBe(false);
+    expect(generateHalalReport(scanned, { projectType: "website" } as never, path.join(root, ".output")).status).toBe("allowed");
+  }, 60000);
+
   posixOnly("does not turn an unreadable folder that is not ignored into a skip", async () => {
     const root = await project();
     await write(root, "readable/.keep", "");

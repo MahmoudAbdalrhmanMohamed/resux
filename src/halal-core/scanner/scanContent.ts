@@ -43,6 +43,12 @@ const IGNORE_DIR_REASONS = new Map<string, ScanSkipReason>([
   [".output", "generated output"],
   ["dist", "generated output"],
   ["build", "generated output"],
+  // A provider's own deployment output: Nitro writes a vercel build to `.vercel/output` and a netlify build to
+  // `.netlify`, so neither is under `.output`. Left in the walk, the previous build's bundle is read as project source,
+  // and its bundled dependencies trip the construct analyzer: a second `resux build` in the same tree failed on the
+  // first build's output. The identifier walk already leaves both alone for the same reason.
+  [".vercel", "generated output"],
+  [".netlify", "generated output"],
   [".git", "version control"],
   [".github", "version control"],
 ]);
@@ -68,6 +74,8 @@ const ALWAYS_IGNORED_DIR_REASONS = new Map<string, ScanSkipReason>([
   [".resux", "generated output"],
   [".nitro", "generated output"],
   [".output", "generated output"],
+  [".vercel", "generated output"],
+  [".netlify", "generated output"],
   [".git", "version control"],
   [".github", "version control"],
 ]);

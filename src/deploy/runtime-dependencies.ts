@@ -967,6 +967,15 @@ function readBuildOnlyDependencies(packageJson: PackageRecord | null): Set<strin
 }
 
 /**
+ * The framework's `deploy.buildOnlyDependencies` list, which the prune treats as an order to delete.
+ *
+ * The list says a package is only used while building, and the prune trusts it over the walk. That is right for a
+ * compiler the build loads and the request path does not, and wrong for a package the request path loads through a
+ * require the walk cannot see: `@vue/compiler-dom` was on this list while `@vue/compiler-ssr` requires it at load, so
+ * every app that renders an island on the server lost it, and the island fell back to the placeholder at 200. An entry
+ * here is a claim about the request path, and it has to be true of it.
+ */
+/**
  * Whether a module graph contains a dynamic import whose specifier is not a literal, which the reachability walk cannot
  * follow. `import(name)` and `require(name)` with a computed name are the two forms that hide a dependency.
  */

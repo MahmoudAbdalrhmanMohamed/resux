@@ -1,6 +1,10 @@
 {
   "nodeServerBytes": 3000000,
   "_note": "The bytes under `.output/server` for a minimal scaffold built from the packed framework: 2,759,067 B at main cb8472d (the #978 prune), measured by scripts/test-deploy-artifact.mjs. The cap sits 8.7% above that, enough for an honest feature and tight enough that shipping the TypeScript compiler again (which was 8.8 MB of the 13 MB artifact) fails loudly. The import time the same script prints has no cap on purpose: a CI runner's clock is not a stable ruler, and a timing gate that flakes gets switched off.",
-  "halalAppServerBytes": 16000000,
-  "_halalNote": "The bytes under `.output/server` for the app that imports `resuxjs/halal`, measured by scripts/test-deploy-artifact-serves.mjs on the same build it serves: 12,054,229 B at this head, of which typescript is 9,123,975 B (the script prints both). The halal API's scanner needs the compiler, and this is what that costs, so a change that quietly adds nine megabytes to every halal app fails here instead of in a user's deploy. The plain app keeps its own 3,000,000 B cap, measured at 2,276,027 B."
+  "halalAppServerBytes": 40000000,
+  "_halalNote": "The bytes under `.output/server` for the app scripts/test-deploy-artifact-serves.mjs serves: it imports `resuxjs/halal`, renders an island and uses the image pipeline, because those are the three things a build has to carry for an app that asks for them. Measured 34,086,628 B: typescript 9,123,975 B for the scanner, the vue and @vue graph 754,517 B for the island renderer, and sharp with this host's platform pair 20,608,751 B for the image route. The ceiling sits above that with room for an honest feature and tight enough that a compiler regression is red. The plain app keeps its own 3,000,000 B cap, and an app that uses none of the three carries none of them.",
+  "typescriptBytes": 9600000,
+  "vueGraphBytes": 800000,
+  "imageOptimizerBytes": 21600000,
+  "_packageCeilingsNote": "Measured by scripts/test-deploy-artifact-serves.mjs on 2026-12-21, on the app that imports `resuxjs/halal`, renders an island and uses the image pipeline: typescript 9,123,975 B, the vue and @vue graph 754,517 B, and sharp with this host's platform pair 20,608,751 B (sharp, @img, detect-libc, semver). Each ceiling sits about five percent above its measurement, so a drift of a few hundred kilobytes names the package that moved instead of hiding inside the artifact's whole size. Re-measure and move the number with the reason when a change is meant to grow one."
 }

@@ -767,14 +767,31 @@ export async function pruneUnreachableRuntimeDependencies(options: {
     // an optionalDependency named nowhere in the artifact and imported by nothing the walk can see, and deleting it
     // leaves the image transform without a binary at run time. Close the keep set over what the packages it keeps say
     // they need, before anything is deleted, and repeat until it stops growing.
+    const installed = await listInstalledPackageNames(nodeModules);
     const keptNames = new Set<string>([...reachable, ...declaredInArtifact]);
-    const closures = await dependencyClosure(nodeModules, keptNames);
+    // A package the artifact names as a string is kept because a `require` the walk could not follow may reach it, and
+    // it is kept the same way the graph-kept packages are: its own dependencies come with it. Without that, the names
+    // the string scan finds are kept while everything they need is deleted - @vue/compiler-ssr stays because the runtime
+    // names it, and @vue/compiler-dom, which it requires at load, goes, and the island falls back to the placeholder.
+    const namedAsString = new Set<string>();
+    for (const name of installed) {
+      if (keptNames.has(name)) continue;
+      if (artifactSource.includes(`"${name}"`) || artifactSource.includes(`'${name}'`)) {
+        namedAsString.add(name);
+      }
+    }
+    if (process.env.RESUX_PRUNE_DEBUG && namedAsString.size > 0) {
+      console.error("[prune-debug] kept because the artifact names them:", [...namedAsString].sort(comparePackageNames).join(","));
+    }
+    const closures = await dependencyClosure(nodeModules, [...keptNames, ...namedAsString]);
     for (const name of closures) {
       keptNames.add(name);
     }
-    for (const name of await listInstalledPackageNames(nodeModules)) {
-      if (keptNames.has(name)) continue;
-      if (artifactSource.includes(`"${name}"`) || artifactSource.includes(`'${name}'`)) continue;
+    if (process.env.RESUX_PRUNE_DEBUG && closures.size > 0) {
+      console.error("[prune-debug] kept through the closure:", [...closures].sort(comparePackageNames).join(","));
+    }
+    for (const name of installed) {
+      if (keptNames.has(name) || namedAsString.has(name)) continue;
       await rm(path.join(nodeModules, ...name.split("/")), { recursive: true, force: true });
       removed.push(name);
     }
@@ -936,7 +953,15 @@ async function appServerCodeHidesDependencies(serverRoot: string): Promise<boole
   return false;
 }
 
-/** The libraries the framework names as build-only in its own package.json. */
+/**
+ * The framework's `deploy.buildOnlyDependencies` list, which the prune treats as an order to delete.
+ *
+ * The list says a package is only used while building, and the prune trusts it over the walk. That is right for a
+ * compiler the build loads and the request path does not, and wrong for a package the request path loads through a
+ * require the walk cannot see: `@vue/compiler-dom` was on this list while `@vue/compiler-ssr` requires it at load, so
+ * every app that renders an island on the server lost it, and the island fell back to the placeholder at 200. An entry
+ * here is a claim about the request path, and it has to be true of it.
+ */
 function readBuildOnlyDependencies(packageJson: PackageRecord | null): Set<string> {
   const deploy = packageJson?.deploy;
   if (!isRecord(deploy)) {

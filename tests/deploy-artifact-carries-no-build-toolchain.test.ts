@@ -63,6 +63,41 @@ async function freePort(): Promise<number> {
   return port;
 }
 
+/**
+ * Waits for a killed child to be gone, so the removal that follows is not racing the process that held the files.
+ *
+ * Windows keeps a directory busy for a moment after the process in it is dead, and killing and removing in the same
+ * tick turned this file red on windows-latest once with `EBUSY: resource busy or locked, rmdir ...\.output\server`.
+ */
+function waitForExit(child: { exitCode: number | null; once: (event: "exit", listener: () => void) => unknown }): Promise<void> {
+  if (child.exitCode !== null) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, 10_000);
+    child.once("exit", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
+/** Removes a tree, retrying while the OS still says it is in use. A file that is still locked is not a test failure. */
+async function removeWhenFree(target: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rm(target, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (attempt >= 20 || (code !== "EBUSY" && code !== "EPERM" && code !== "ENOTEMPTY")) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }
+}
+
 /** The first response the server gives, waiting for it to come up rather than sleeping a guessed number of seconds. */
 async function fetchWhenServing(url: string, child: { exitCode: number | null }, stderr: () => string): Promise<Response> {
   const deadline = Date.now() + 30_000;
@@ -164,7 +199,8 @@ describe("the deploy artifact", () => {
       expect(html.toLowerCase()).toContain("resux");
     } finally {
       child.kill("SIGKILL");
-      await rm(path.dirname(app), { recursive: true, force: true });
+      await waitForExit(child);
+      await removeWhenFree(path.dirname(app));
     }
   }, 240_000);
 });

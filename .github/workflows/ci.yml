@@ -493,6 +493,11 @@ jobs:
       # the files a first click fetches. Bytes are asserted; the millisecond figures are printed and never asserted.
       - name: Verify the published size and resume budgets
         run: npm run test:perf
+      # What a deployed node server carries, on the packed framework in a scaffold: the bytes under .output/server
+      # (asserted), the TypeScript compiler's absence (asserted) and the framework import time (printed only, because a
+      # CI runner's clock is not a stable ruler).
+      - name: Verify the deployed artifact budget
+        run: npm run test:artifact
       # The component checks decide whether a component works rather than whether it renders: the player's stylesheet
       # is page-scoped and in place before the first frame of a client navigation, the player decodes, and the loading
       # indicator draws through a real transition. They live in the repo because they were written once in /tmp and

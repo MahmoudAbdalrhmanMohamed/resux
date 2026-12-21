@@ -45,12 +45,29 @@ const GAMBLING_SIGNAL = new RegExp(
 );
 const CONTEXT_WINDOW = 80;
 
+// The window around a match is a neighbourhood, and a neighbourhood that stops in the middle of a word is not one: the
+// benign-neighbour test then reads "perfum" instead of "perfume", and a page that says what it means is blocked
+// because of where a character count landed. Both edges move out to the nearest word boundary, so the same text
+// always judges the same way and a word is never half-read.
+function neighbourhood(text: string, start: number, end: number, radius: number): string {
+  let from = Math.max(0, start - radius);
+  let to = Math.min(text.length, end + radius);
+  const isWordChar = (index: number): boolean => index >= 0 && index < text.length && !/\s/.test(text[index]!);
+  while (from > 0 && isWordChar(from - 1) && isWordChar(from)) {
+    from -= 1;
+  }
+  while (to < text.length && isWordChar(to) && isWordChar(to - 1)) {
+    to += 1;
+  }
+  return text.slice(from, to);
+}
+
 function baccaratMatches(text: string): string[] {
   const found: string[] = [];
   const hasSignal = GAMBLING_SIGNAL.test(text);
   for (const match of text.matchAll(BACCARAT)) {
     const start = match.index ?? 0;
-    const windowText = text.slice(Math.max(0, start - CONTEXT_WINDOW), start + match[0].length + CONTEXT_WINDOW);
+    const windowText = neighbourhood(text, start, start + match[0].length, CONTEXT_WINDOW);
     if (hasSignal || !BACCARAT_BENIGN_NEIGHBOUR.test(windowText)) {
       found.push(match[0]);
     }

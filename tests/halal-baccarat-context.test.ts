@@ -25,6 +25,14 @@ describe("baccarat is judged by meaning", () => {
     });
   }
 
+  it("allows a benign neighbour the window would otherwise cut in half", () => {
+    // "Baccarat" is 8 characters and the window reaches 80 past it, so a word starting at 85 is read as "perfum" and
+    // the page is blocked for saying what it means. The window now stops at a word boundary.
+    const filler = " x".repeat(38) + " ";
+    const text = `Baccarat${filler}perfume collection, hand blown`;
+    expect(scan(text).status).toBe("allowed");
+  });
+
   const violations = [
     "Play baccarat online and win real money",
     "Baccarat tables, deposit and play",

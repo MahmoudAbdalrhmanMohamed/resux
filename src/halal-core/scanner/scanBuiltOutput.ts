@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 import { scanContentFiles, type ScanResult, type ScanSkip } from "./scanContent.js";
@@ -397,6 +397,11 @@ export function withoutFrameworkGeneratedFindings<T extends { file: string }>(fi
 }
 
 export interface BuiltOutputScan {
+  /**
+   * Where this build put its artefact, and whether the pass could read it. A pass that could not run is not a pass
+   * that found nothing: the caller reports this instead of a clean verdict.
+   */
+  artefact: { root: string | null; reason: string };
   /** Output the project owns, plus any file whose origin is not recorded. Every keyword rule runs on these. */
   appTexts: ScanResult[];
   /** Chunks the bundler built only from installed packages. The keyword rules do not run on these. */
@@ -507,14 +512,43 @@ export function decodedPayloadTexts(html: string): string[] {
   return texts;
 }
 
+/**
+ * Where this build put its artefact. The deploy target decides it, and it is not always `.output`: a node build writes
+ * `.output`, a vercel build `.vercel/output`, and a netlify build its publish directory `dist`. The built-output pass
+ * used to require `.output` and return an empty result without it, so on both providers it scanned nothing and its
+ * silence read as clean.
+ */
+const ARTEFACT_CANDIDATES = [".output", path.join(".vercel", "output"), "dist"] as const;
+
+export function resolveArtefactRoot(appRoot: string): { root: string | null; reason: string } {
+  const candidates: readonly string[] = ARTEFACT_CANDIDATES;
+  const tried: string[] = [];
+  for (const candidate of candidates) {
+    const absolute = path.resolve(appRoot, candidate);
+    if (tried.includes(absolute)) {
+      continue;
+    }
+    tried.push(absolute);
+    if (existsSync(absolute) && statSync(absolute).isDirectory()) {
+      return { root: absolute, reason: "" };
+    }
+  }
+  return {
+    root: null,
+    reason: `no artefact directory for this build (looked for ${tried.map((entry) => path.relative(appRoot, entry) || ".").join(", ")})`,
+  };
+}
+
 export function scanBuiltOutputParts(
   appRoot: string,
   outDir?: string,
   identifierWalkLimits?: IdentifierWalkLimits,
 ): BuiltOutputScan {
-  // A project that has not been built has no output to scan, which is not a failure: the source scan already ran.
-  if (!existsSync(path.join(appRoot, ".output"))) {
-    return { appTexts: [], dependencyTexts: [], analyzerFindings: [], scanSkips: [], identifierWalk: emptyWalk() };
+  // A build with no artefact to read is reported as a pass that did not run, never as a pass that found nothing.
+  const artefact = resolveArtefactRoot(appRoot);
+  if (artefact.root === null) {
+    const scanSkips: ScanSkip[] = [{ path: ".", reason: `built-output pass did not run: ${artefact.reason}` }];
+    return { artefact, appTexts: [], dependencyTexts: [], analyzerFindings: [], scanSkips, identifierWalk: emptyWalk() };
   }
   const dependencyChunks = readDependencyChunks(outDir);
   const dependencyTexts: ScanResult[] = [];
@@ -554,7 +588,7 @@ export function scanBuiltOutputParts(
     return record;
   };
   const all = scanContentFiles(
-    path.join(appRoot, ".output"),
+    artefact.root,
     appRoot,
     new Set(),
     undefined,
@@ -602,7 +636,7 @@ export function scanBuiltOutputParts(
   // out the framework's own literals; the construct analyzer has to leave out its files, or every app ships a review
   // requirement nobody can satisfy.
   const appFindings = withoutFrameworkGeneratedFindings(analyzerFindings);
-  return { appTexts: all, dependencyTexts, analyzerFindings: appFindings, scanSkips, identifierWalk: appSources.walk };
+  return { artefact, appTexts: all, dependencyTexts, analyzerFindings: appFindings, scanSkips, identifierWalk: appSources.walk };
 }
 
 export function scanBuiltOutput(appRoot: string, outDir?: string): ScanResult[] {

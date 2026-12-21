@@ -28,7 +28,10 @@ export type ScanSkipReason = "gitignored" | "generated output" | "node_modules" 
   // walk that stopped at one. The text was scanned, but not with the exclusion the record would have allowed - which is
   // a different statement from "this path was skipped", and the report has to be able to say it.
   | `source map not used: ${string}`
-  | `identifier record not used: ${string}`;
+  | `identifier record not used: ${string}`
+  // The built-output pass with no artefact to read. Not a path that was skipped: a pass that could not run, which the
+  // report has to say instead of letting its silence read as clean.
+  | `built-output pass did not run: ${string}`;
 
 export interface ScanSkip {
   /** Path relative to the project root, with forward slashes. */

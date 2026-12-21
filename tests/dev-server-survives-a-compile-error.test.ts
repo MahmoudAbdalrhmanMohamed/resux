@@ -57,7 +57,7 @@ it("serves the compile error instead of refusing, and recovers when the build su
     const body = await failing.text();
     expect(body).toContain("The build failed");
     expect(body).toContain("captures &quot;Error&quot;");
-    expect(body).toContain("pages/contact.vue:14:1");
+    expect(body).toMatch(/pages[\\/]contact\.vue:14:1/);
 
     // Clearing the state is what a successful rebuild does, and the error page must stop being served when it does.
     // What the route answers afterwards depends on the rest of a dev startup this harness does not run; the recovery

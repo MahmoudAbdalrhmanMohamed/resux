@@ -1902,6 +1902,18 @@ async function assertResuxProject(command: string, appRoot: string): Promise<voi
       { hint: "Fix the JSON and run the command again." },
     );
   }
+  // A directory can carry a config and a pages tree and still not be an app root: without a package.json nothing here
+  // is installed, and the dev server used to spend forever self-hosting fonts and never answer a request. Say it in one
+  // sentence instead of looping.
+  if (!project.packageJsonPresent) {
+    throw new ResuxCliError(
+      `resux ${command} runs inside a Resux project, and ${appRoot} has no package.json.\n`
+      + "Nothing was written.",
+      {
+        hint: "Run the command from your app's directory, or create a new app with \"npm create resuxjs@latest\".",
+      },
+    );
+  }
   if (project.declaresResuxjs || project.resolvesResuxjs || project.configFile !== null || project.hasBuiltOutput) {
     return;
   }

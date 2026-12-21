@@ -102,4 +102,40 @@ describe("the runtime dependency prune", () => {
     expect(removed).not.toContain("resuxjs");
     expect(await exists(path.join(serverRoot, "node_modules", "some-lib", "package.json"))).toBe(true);
   });
+
+  // The defect these three cover: deletion used to consider only the framework's build-only list, so a package that
+  // arrived with the install and was named by nothing was never looked at. It stayed in the artifact, and the artifact's
+  // dependency list did not even mention it.
+  it("removes a package the artifact neither declares nor imports", async () => {
+    const { appRoot, serverRoot, entry } = await fixture({});
+    await writeJson(path.join(serverRoot, "node_modules", "stray", "package.json"), { name: "stray", version: "1.0.0" });
+    const removed = await pruneUnreachableRuntimeDependencies({ appRoot, serverRoot, entryFiles: [entry] });
+    expect(removed).toContain("stray");
+    expect(await exists(path.join(serverRoot, "node_modules", "stray", "package.json"))).toBe(false);
+  });
+
+  it("keeps a package the artifact names as a string, which a require can reach", async () => {
+    const { appRoot, serverRoot, entry } = await fixture({});
+    await writeJson(path.join(serverRoot, "node_modules", "stray", "package.json"), { name: "stray", version: "1.0.0" });
+    // Not an import and not a declaration: a name the server builds at run time. The walk cannot follow it, so the
+    // package has to survive on the strength of its name appearing in the artifact.
+    await writeFile(entry, "export const start = () => 1;\nexport const pluginName = \"stray\";\n", "utf8");
+    const removed = await pruneUnreachableRuntimeDependencies({ appRoot, serverRoot, entryFiles: [entry] });
+    expect(removed).not.toContain("stray");
+    expect(await exists(path.join(serverRoot, "node_modules", "stray", "package.json"))).toBe(true);
+  });
+
+  it("leaves every undeclared package alone when the entry graph hides what it needs", async () => {
+    const { appRoot, serverRoot, entry } = await fixture({});
+    await writeJson(path.join(serverRoot, "node_modules", "stray", "package.json"), { name: "stray", version: "1.0.0" });
+    // A computed require: nothing in the artifact says which package this loads, so the second pass cannot know either.
+    await writeFile(
+      entry,
+      "export const start = () => 1;\nexport const load = (name) => require(name);\n",
+      "utf8",
+    );
+    const removed = await pruneUnreachableRuntimeDependencies({ appRoot, serverRoot, entryFiles: [entry] });
+    expect(removed).not.toContain("stray");
+    expect(await exists(path.join(serverRoot, "node_modules", "stray", "package.json"))).toBe(true);
+  });
 });

@@ -73,7 +73,6 @@ import {
 import {
   enforceDevGuard,
   enforceBuildGuard,
-  enforceBuiltOutputGuard,
   enforceBuildReportGuard,
   enforcePreviewGuard,
   enforceProductionServerGuard,
@@ -91,6 +90,7 @@ import {
   runHalalVerifyReview,
   resolveScanBuildDir
 } from "./halal-core/index.js";
+import { enforceBuiltOutputGuard } from "./halal-core/build-output-guard.js";
 import {
   findApplicationRootFromModule,
   ownModuleDir,

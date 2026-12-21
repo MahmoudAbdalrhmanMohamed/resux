@@ -59,6 +59,10 @@ describe("an array joined with a value the scanner cannot compute", () => {
     // directory nobody could name. Asserting "builder.ts" here would pin that defect as the expected value.
     expect(findings[0]!.file).toBe("pages/builder.ts");
     expect(findings[0]!.construct).toContain("joined into text");
+    // The message has to name the element and the way out: a developer reading the build failure is being asked to
+    // change a line of their code, and "there is a value I cannot compute" does not say which one or what to do.
+    expect(findings[0]!.construct).toContain("is not a build-time constant");
+    expect(findings[0]!.construct).toContain("clears this finding without a review approval");
     expect(report.status).toBe("review_required");
     expect(JSON.stringify(report)).toContain("pages/builder.ts");
   }, 30_000);

@@ -259,14 +259,22 @@ function findInSource(file: string, code: string, kind: ts.ScriptKind): DynamicC
           : ts.isIdentifier(receiver) && consts.has(receiver.text) && !ambiguous.has(receiver.text)
             ? consts.get(receiver.text)
             : undefined;
-        if (
-          array &&
-          ts.isArrayLiteralExpression(array) &&
-          array.elements.some((element) => ts.isExpression(element)
+        const unfoldableElement = array && ts.isArrayLiteralExpression(array)
+          ? array.elements.find((element) => (ts.isExpression(element)
             ? !isFoldable(element, 0) && !isProvablyNumeric(element, 0)
-            : true)
-        ) {
-          add(node, "an array joined into text with a value the scanner cannot compute");
+            : true))
+          : undefined;
+        if (unfoldableElement) {
+          // Name the element and the way out. "There is a value I cannot compute" tells a developer nothing they can
+          // act on, and the answer is almost always to write the joined text as build-time constants, not to sign a
+          // review approval for a line that could simply be a literal.
+          const elementText = unfoldableElement.getText(sourceFile).replace(/\s+/g, " ").slice(0, MAX_SNIPPET_CHARS);
+          add(
+            node,
+            "an array joined into text with a value the scanner cannot compute: "
+            + `\`${elementText}\` is not a build-time constant. Make every element one (a literal, or a const built `
+            + "from literals) and the join is folded and scanned, which clears this finding without a review approval"
+          );
         }
       }
       if (ts.isIdentifier(expression) && expression.text === "atob" && isRunTimeDecode(node.arguments[0])) {

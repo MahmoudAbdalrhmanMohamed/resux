@@ -68,3 +68,31 @@ describe("the recut workflow's payload fields", () => {
     expect(workflow).toContain("ref: ${{ github.event.workflow_run.head_sha || github.event.inputs.branch }}");
   });
 });
+
+describe("the recut workflow's no-op paths", () => {
+  it("finds a pull request that merged before this run started, and says there is nothing to recut", () => {
+    // The queue merges a bump the moment its CI is green, which is the same second this workflow fires off that CI run.
+    // With `state=open` the lookup answered nothing and the step exited 1: a red run for a bump that merged correctly,
+    // on the workflow whose whole purpose is that a red means something. The lookup has to see a merged pull request,
+    // and a merged or closed one has to be reported as the no-op it is rather than as a failure.
+    expect(workflow).toContain("pulls?state=all&head=$GITHUB_REPOSITORY_OWNER:$PAYLOAD_BRANCH");
+    expect(workflow).not.toContain("pulls?state=open&head=");
+    expect(workflow).toContain('if [ "$state" != "open" ] || [ -n "$merged_at" ]; then');
+  });
+
+  it("treats a superseded run as nothing to recut rather than as a failure", () => {
+    // A newer push to the branch gets its own run, and that run is the one that recuts. A superseded run reported as a
+    // failure buries the failures that matter, which is the thing this file exists to prevent.
+    expect(workflow).not.toContain("::error::The pull request head has moved");
+    const moved = workflow.slice(workflow.indexOf("The pull request head has moved"));
+    expect(moved.slice(0, 400)).toContain("exit 0");
+  });
+
+  it("keeps the refusals that are not no-ops", () => {
+    // The no-op paths must not swallow the answers that mean something: no pull request at all, a pull request opened
+    // by anyone but Dependabot, and a head that lives in another repository.
+    expect(workflow).toContain("::error::No pull request from $PAYLOAD_BRANCH in this repository, open or closed");
+    expect(workflow).toContain('if [ "$author" != "dependabot[bot]" ]; then');
+    expect(workflow).toContain('if [ "$head_repo" != "$GITHUB_REPOSITORY" ]; then');
+  });
+});

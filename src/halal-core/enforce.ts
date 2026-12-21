@@ -23,6 +23,10 @@ import { readUnscannedMarker, UNSCANNED_MARKER_FILE, type UnscannedMarker } from
  * loadProjectPolicy, and the gate refuses here: running on the defaults would drop every category the project
  * hardened, which is the hole this closes. A project with no config file at all still gets the defaults.
  */
+/**
+ * Reads the project's halal policy or exits.
+ * @internal
+ */
 export async function loadPolicyOrExit(
   appRoot: string,
   gate: string,
@@ -43,6 +47,10 @@ export async function loadPolicyOrExit(
  * A deployment resolves its halal policy from the compiled config the build ships, because it has no source config.
  * When this project's policy is not in that shipped copy, the deployed site would scan on defaults or refuse
  * everything, so the build stops here and names the file it looked in.
+ */
+/**
+ * Fails when the shipped policy does not match the build.
+ * @internal
  */
 export function verifyShippedPolicyOrExit(appRoot: string, outDir: string | undefined, policy: ResuxHalalPolicy): void {
   const hasPolicy = policy.halalAI !== undefined || policy.projectType !== undefined;

@@ -22,6 +22,10 @@ export default defineNitroConfig({
   },
   // Writes .br and .gz copies of compressible public files, the runtime client included, at build time.
   compressPublicAssets: true,
+  // The framework modules this app's own bundle imports, named for Nitro's trace so it copies the graph they reach.
+  externals: {
+    traceInclude: []
+  },
   // Same "@/" and "~/" app-root aliases the Vite client build and resux start use,
   // so server handlers can import them in the built Nitro output too.
   alias: {

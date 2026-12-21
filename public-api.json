@@ -775,6 +775,7 @@
     "formatHalalRefusal",
     "getHalalResponseScanner",
     "i18nMessageSourcesFromConfig",
+    "loadPolicyOrExit",
     "loadProjectDotEnv",
     "mirrorFoldedPolicyIntoBuiltOutput",
     "ownModuleDir",
@@ -785,6 +786,7 @@
     "recordBuildPolicyProvenance",
     "resolveBuildDirFromShippedConfig",
     "resolveScanBuildDir",
+    "verifyShippedPolicyOrExit",
     "withBuiltOutputReviewPolicy"
    ]
   }

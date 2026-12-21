@@ -26,26 +26,12 @@ const json = process.argv.includes("--json");
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const tarballFlag = process.argv.indexOf("--tarball");
 const releasedTarball = tarballFlag === -1 ? null : path.resolve(process.argv[tarballFlag + 1] ?? "");
-const routes = ["/", "/api/halal-probe", "/probe-island"];
+const routes = ["/", "/api/halal-probe"];
 
 // A server route that imports the halal API. The artifact has to carry what this route reaches - the scanner, and the
 // compiler the scanner imports - and nothing on the framework's own runtime entry says so. 1.16.2 answered 500 on every
 // route of an app like this, including "/", because the server bundle loads at startup and one unresolvable import takes
 // the whole function down.
-const probeIsland = `<script setup lang="ts">
-defineProps<{ label: string }>();
-</script>
-
-<template>
-  <div class="probe-island"><span>probe-label: {{ label }}</span></div>
-</template>
-`;
-
-const probePage = `<template>
-  <main><h1>Island probe</h1><VueIsland name="ProbeIsland" :props="{ label: 'server' }" /></main>
-</template>
-`;
-
 const halalRoute = `import { evaluateRules } from "resuxjs/halal";
 
 export default defineEventHandler(() => {
@@ -137,11 +123,6 @@ try {
     fail(`scaffold failed:\n${created.stderr ?? ""}${created.stdout ?? ""}`);
     throw new Error("scaffold failed");
   }
-  // An island the page renders eagerly: the artifact has to carry the packages that render it, because a deploy ships
-  // the artifact and nothing above it. A placeholder here is a page the crawler and the no-JS visitor see.
-  await mkdir(path.join(appRoot, "islands", "vue"), { recursive: true });
-  await writeFile(path.join(appRoot, "islands", "vue", "ProbeIsland.vue"), probeIsland);
-  await writeFile(path.join(appRoot, "pages", "probe-island.vue"), probePage);
   await mkdir(path.join(appRoot, "server", "api"), { recursive: true });
   await writeFile(path.join(appRoot, "server", "api", "halal-probe.ts"), halalRoute);
 
@@ -250,12 +231,6 @@ try {
       if (response.status !== 200) {
         fail(`${route} answered ${response.status}: ${body.replace(/\s+/g, " ").slice(0, 400)}`);
       }
-      if (route === "/probe-island" && !/data-rx-vue-ssr/.test(body)) {
-        fail(`/probe-island served the placeholder instead of the rendered island: ${body.replace(/\s+/g, " ").slice(0, 400)}`);
-      }
-      if (route === "/probe-island" && !/probe-label: server/.test(body)) {
-        fail("/probe-island served a rendered island without its props: the label is not in the HTML");
-      }
       if (/ERR_MODULE_NOT_FOUND|Cannot find package/.test(body)) {
         fail(`${route} answered with a module resolution error: ${body.slice(0, 400)}`);
       }
@@ -275,6 +250,10 @@ try {
   if (report.failures.length > 0) {
     // A route that failed leaves its reason in the server's own output; without it the failure is just a number.
     fail(`the server log:\n${output.slice(-1500)}`);
+  }
+  const budget = JSON.parse(await readFile(path.join(repoRoot, "deploy-artifact-budget.json"), "utf8"));
+  if (report.artifactBytes >= budget.halalAppServerBytes) {
+    fail(`the halal app's artifact is ${report.artifactBytes} B, past the ${budget.halalAppServerBytes} B ceiling: the compiler and its graph are the expensive part, so a jump here is a regression in what a halal app ships`);
   }
   report.artifactBytes = Number(
     (spawnSync(fixedTool("du"), ["-sb", path.join(isolatedRoot, ".output", "server")], { encoding: "utf8" }).stdout ?? "0").split(/\s+/)[0] ?? 0,

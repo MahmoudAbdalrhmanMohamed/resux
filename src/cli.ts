@@ -2920,9 +2920,18 @@ async function resolveResuxTraceIncludes(appRoot: string): Promise<string[]> {
     }
   };
   await walk(bundleRoot);
+  // The framework's own runtime and the vue entries are imported by every app that renders anything, and their graphs
+  // are the framework's own packages. Naming them copies vue and its build-time compiler into every app's artifact
+  // without making an island render in the isolated artifact - the prune removes what the walk cannot see, and
+  // @vue/compiler-ssr reaches @vue/compiler-dom through a bare require it does not follow. The halal subpath is the case
+  // this exists for: its graph imports typescript, which the artifact does not carry, and the route fails without it.
+  const ownRuntimeSubpaths = new Set(["runtime/index", "vue-runtime", "vue-server-renderer"]);
   const includes: string[] = [];
-  for (const specifier of [...found].sort()) {
+  for (const specifier of [...found].sort((a, b) => a.localeCompare(b))) {
     const subpath = specifier.slice("resuxjs/".length);
+    if (ownRuntimeSubpaths.has(subpath)) {
+      continue;
+    }
     for (const candidate of [`${subpath}.js`, `${subpath}/index.js`]) {
       const relative = path.posix.join("node_modules", "resuxjs", "dist", candidate);
       if (await exists(path.join(appRoot, relative))) {
@@ -2930,13 +2939,6 @@ async function resolveResuxTraceIncludes(appRoot: string): Promise<string[]> {
         break;
       }
     }
-  }
-  // @vue/compiler-dom is reached through the CommonJS require at the top of @vue/compiler-ssr's single build file,
-  // and the trace does not copy it from there: an island in the isolated artifact then serves the placeholder with
-  // "Cannot find package '@vue/compiler-dom'". Name the package entry so the trace starts at it and copies its graph.
-  const compilerDomEntry = path.posix.join("node_modules", "@vue", "compiler-dom", "index.js");
-  if (await exists(path.join(appRoot, compilerDomEntry)) && !includes.includes(compilerDomEntry)) {
-    includes.push(compilerDomEntry);
   }
   return includes;
 }
@@ -2954,11 +2956,17 @@ async function upgradeNitroConfigForResux(configFile: string, traceIncludes: str
   // Every existing project takes this path - createNitroConfig only writes a config the project does not have - so the
   // trace has to be told here too. JSON, interpolated once: the block cannot be mis-escaped, and the generated file can
   // be read and asserted before a build runs.
-  if (traceIncludes.length > 0 && !updated.includes("traceInclude")) {
-    updated = updated.replace(
-      /export default defineNitroConfig\(\{/,
-      `export default defineNitroConfig({\n  externals: {\n    traceInclude: ${JSON.stringify(traceIncludes)}\n  },`,
-    );
+  if (traceIncludes.length > 0) {
+    // The scaffold ships the block with an empty list, so an app that has not built yet carries the key: fill it rather
+    // than treating its presence as "already handled", which would leave every app with an empty trace.
+    if (/traceInclude:\s*\[\s*\]/.test(updated)) {
+      updated = updated.replace(/traceInclude:\s*\[\s*\]/, `traceInclude: ${JSON.stringify(traceIncludes)}`);
+    } else if (!updated.includes("traceInclude")) {
+      updated = updated.replace(
+        /export default defineNitroConfig\(\{/,
+        `export default defineNitroConfig({\n  externals: {\n    traceInclude: ${JSON.stringify(traceIncludes)}\n  },`,
+      );
+    }
   }
 
   const resuxClientAssetBlock =
@@ -3437,7 +3445,7 @@ export function createNitroConfig(
 `
     : "";
   return `${NITRO_CONFIG_IMPORT}
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 
 function getServerPlugins(): string[] {
@@ -3446,32 +3454,6 @@ function getServerPlugins(): string[] {
   return readdirSync(dir)
     .filter((f) => /\\.(ts|js|mjs)$/.test(f) && !f.endsWith(".d.ts"))
     .map((f) => path.join(dir, f));
-}
-
-// The framework subpaths the app's own server code imports. The bundle carrying them is loaded at request time by a
-// computed path, so Nitro's trace never sees these imports and never copies the graph they reach - which is how an app
-// whose route imports resuxjs/halal shipped without the compiler its scanner needs. Naming them here hands the trace the
-// specifiers; the cost, 8.9 MB, is paid only by apps that import the halal API.
-function getResuxSubpathImports(): string[] {
-  const root = path.resolve(".resux", "server-bundle");
-  if (!existsSync(root)) return [];
-  const found = new Set<string>();
-  const walk = (dir: string) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        walk(full);
-        continue;
-      }
-      if (!/\.(mjs|js)$/.test(entry.name)) continue;
-      const text = readFileSync(full, "utf8");
-      for (const match of text.matchAll(/(?:from|import\()\s*["'](resuxjs\/[A-Za-z0-9._/-]+)["']/g)) {
-        found.add(match[1]);
-      }
-    }
-  };
-  walk(root);
-  return [...found].sort();
 }
 
 function getResuxGeneratedPlugins(): string[] {
@@ -3489,10 +3471,6 @@ export default defineNitroConfig({
   // The framework modules this app's own bundle imports, named for Nitro's trace so it copies the graph they reach.
   externals: {
     traceInclude: ${JSON.stringify(traceIncludes)}
-  },
-  // The framework modules the app's own bundle imports, handed to Nitro's trace so it copies the graph they reach.
-  externals: {
-    traceInclude: getResuxSubpathImports()
   },
   // Same "@/" and "~/" app-root aliases the Vite client build and resux start use,
   // so server handlers can import them in the built Nitro output too.

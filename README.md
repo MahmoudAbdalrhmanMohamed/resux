@@ -6,6 +6,8 @@ Resux is an HTML-first web framework with a custom resumable runtime. It uses fa
 
 **Status:** Stable. Resux follows Semantic Versioning, and changes are documented in the [changelog](https://github.com/MahmoudAbdalrhmanMohamed/resux/blob/main/CHANGELOG.md).
 
+**Working on the framework?** [AGENTS.md](https://github.com/MahmoudAbdalrhmanMohamed/resux/blob/main/AGENTS.md) states the rules a change has to follow.
+
 📖 **Documentation:** https://mahmoudabdalrhmanmohamed.github.io/resux-docs/
 
 ## Why Resux

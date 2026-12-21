@@ -32,6 +32,26 @@ async function builtPage(payloadJson: string): Promise<string> {
   return root;
 }
 
+// A provider build writes its prerendered pages into its own artefact directory, and a tree that also holds an earlier
+// node build keeps `.output` beside it. The payload is only judged if the pass reads the page that ships, so this case
+// pins both halves together: the artefact the target wrote, and the decoded payload inside the page in it.
+async function providerPage(payloadJson: string): Promise<string> {
+  const root = await mkdtemp(path.join(os.tmpdir(), "resux-payload-provider-"));
+  roots.push(root);
+  const staticDir = path.join(root, ".vercel", "output", "static");
+  await mkdir(staticDir, { recursive: true });
+  await writeFile(
+    path.join(staticDir, "index.html"),
+    `<!doctype html><html><body><div id="__resux"><h1>page</h1></div>`
+    + `<script type="application/json" id="__rx_payload">${payloadJson}</script></body></html>`,
+    "utf8",
+  );
+  const staleDir = path.join(root, ".output", "server");
+  await mkdir(staleDir, { recursive: true });
+  await writeFile(path.join(staleDir, "index.mjs"), "export const fromEarlierBuild = 1;\n", "utf8");
+  return root;
+}
+
 describe("the prerendered payload is judged decoded and in order", () => {
   it("decodes the values in document order", () => {
     const html = `<script type="application/json" id="__rx_payload">{"a":"first","b":["second",{"c":"third"}]}</script>`;
@@ -51,6 +71,16 @@ describe("the prerendered payload is judged decoded and in order", () => {
     expect(onDisk).not.toContain("\u0642\u0645\u0627\u0631");
     const scanned = scanBuiltOutput(root).find((finding) => finding.file.endsWith("index.html"));
     expect(scanned?.text).toContain("\u0642\u0645\u0627\u0631");
+  });
+
+  it("judges the payload in the page the deploy target wrote, beside an earlier build's artefact", async () => {
+    const root = await providerPage('{"title":"\\u0642\\u0645\\u0627\\u0631","body":"welcome"}');
+    const scanned = scanBuiltOutput(root, undefined, "vercel");
+    const page = scanned.find((finding) => finding.file === ".vercel/output/static/index.html");
+    expect(page?.text).toContain("\u0642\u0645\u0627\u0631");
+    // Without the target the pass probes, takes the stale .output, and never reads the page that ships - the behaviour
+    // this test exists to keep from coming back.
+    expect(scanBuiltOutput(root).map((finding) => finding.file)).not.toContain(".vercel/output/static/index.html");
   });
 
   it("adds nothing when the payload has no strings to judge", () => {

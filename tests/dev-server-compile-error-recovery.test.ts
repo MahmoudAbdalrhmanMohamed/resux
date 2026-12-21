@@ -1,6 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -89,16 +88,21 @@ beforeAll(async () => {
     throw new Error(`create-resuxjs failed: ${create.stdout}\n${create.stderr}`);
   }
   appRoot = path.join(tempRoot, "app");
-  // The app runs against this checkout's dependencies instead of a second install: an install of the template's whole
+  // The app runs against this checkout's dependencies instead of a second install: installing the template's whole
   // dependency tree inside a test costs a minute and, on a small machine, gets killed for memory before it finishes.
-  // node_modules is linked, and resuxjs with it, so `import "resuxjs"` from the app is this build.
+  // Every entry is linked into the app's own node_modules, with resuxjs pointing at this checkout. Nothing is written
+  // into the repository's node_modules: a link created there outlives the test and changes what every later step of
+  // the job resolves, which is how this test first broke the deploy-artifact tests.
   const repoModules = path.join(repoRoot, "node_modules");
   const appModules = path.join(appRoot, "node_modules");
-  const frameworkLink = path.join(repoModules, "resuxjs");
-  if (!existsSync(frameworkLink)) {
-    await symlink(repoRoot, frameworkLink, "junction");
+  await mkdir(appModules, { recursive: true });
+  for (const entry of await readdir(repoModules)) {
+    if (entry === "resuxjs") {
+      continue;
+    }
+    await symlink(path.join(repoModules, entry), path.join(appModules, entry), "junction");
   }
-  await symlink(repoModules, appModules, "junction");
+  await symlink(repoRoot, path.join(appModules, "resuxjs"), "junction");
   await writeFile(path.join(appRoot, "pages", "index.vue"), WORKING_PAGE, "utf8");
   const port = await freePort();
   baseUrl = `http://127.0.0.1:${port}`;

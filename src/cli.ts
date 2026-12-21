@@ -26,7 +26,7 @@ import {
   resolveRequestPathWithinBoundary,
 } from "./security/path-boundary.js";
 import type { ViteDevServer } from "vite";
-import { ResuxCompileError, type BuildOptions } from "./compiler/index.js";
+import type { BuildOptions } from "./compiler/index.js";
 import { createDevHalalInlinedModuleGuard } from "./compiler/halalInlinedModuleGuard.js";
 import { vueRuntimeEntry } from "./compiler/vueRuntimeEntry.js";
 import type { ResuxModuleContributions } from "./core/module-container.js";
@@ -836,7 +836,7 @@ async function runResuxCliCommand(args: string[]): Promise<void> {
       try {
         devBuildResult = await runCompilerBuild(appRoot, outDir, { ...buildOptions, vite: "dev" });
       } catch (error) {
-        if (!(error instanceof ResuxCompileError)) {
+        if (!isResuxCompileError(error)) {
           throw error;
         }
         devBuildState.error = (error as Error).message;
@@ -3919,7 +3919,7 @@ function startDevWatcher(
         }
       })
       .catch((error) => {
-        if (error instanceof ResuxCompileError) {
+        if (isResuxCompileError(error)) {
           devBuildState.error = error.message;
         }
         void buildOptions.hooks?.callHook("dev:error", { appRoot, error });
@@ -4025,6 +4025,13 @@ function latestSourceMtime(root: string, outDir: string): number {
  * escaped and rendered as text, because the message contains the author's own source and must not be interpreted as
  * markup. Nothing here runs for a server that started from a good build, and a crash after a good build is untouched.
  */
+// The compiler is a build-time dependency: importing it here for its error class would drag the whole compiler, and
+// the toolchain behind it, into everything that loads the CLI, which is not what a server runs. The class names
+// itself, so the check is on the name and the module graph stays as it was.
+function isResuxCompileError(error: unknown): error is Error {
+  return error instanceof Error && error.name === "ResuxCompileError";
+}
+
 export function writeDevBuildErrorPage(response: ServerResponse, message: string): void {
   const escape = (value: string) => value
     .replace(/&/g, "&amp;")

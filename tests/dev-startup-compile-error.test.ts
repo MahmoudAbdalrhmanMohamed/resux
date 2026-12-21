@@ -122,28 +122,39 @@ beforeAll(async () => {
   }, 180_000, "the dev server to come up serving the startup compile error");
 }, 300_000);
 
+// Windows has no POSIX process groups: kill(-pid) throws there and the dev server keeps running, which leaves the
+// scaffold busy and turns a passing run red on cleanup. taskkill ends the tree on Windows, and /F is what a test
+// teardown wants anyway.
+function endProcessTree(pid: number, force: boolean): void {
+  if (process.platform === "win32") {
+    spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore" });
+    return;
+  }
+  try {
+    process.kill(-pid, force ? "SIGKILL" : "SIGTERM");
+  } catch {
+    // The tree is already gone.
+  }
+}
+
+async function waitForExit(deadlineMs: number): Promise<boolean> {
+  if (!child || child.exitCode !== null || child.signalCode !== null) {
+    return true;
+  }
+  return new Promise<boolean>((resolve) => {
+    child?.once("exit", () => resolve(true));
+    setTimeout(() => resolve(false), deadlineMs);
+  });
+}
+
 afterAll(async () => {
-  let exited = true;
-  if (child?.pid) {
-    const closed = new Promise<boolean>((resolve) => {
-      if (child.exitCode !== null || child.signalCode !== null) {
-        resolve(true);
-        return;
-      }
-      child.once("exit", () => resolve(true));
-      setTimeout(() => resolve(false), 15_000);
-    });
-    try {
-      process.kill(-child.pid, "SIGTERM");
-    } catch {
-      // already gone
-    }
-    exited = await closed;
-    if (!exited && child.pid) {
-      try {
-        process.kill(-child.pid, "SIGKILL");
-      } catch {
-        // already gone
+  const pid = child?.pid;
+  if (pid) {
+    endProcessTree(pid, false);
+    if (!(await waitForExit(15_000))) {
+      endProcessTree(pid, true);
+      if (!(await waitForExit(15_000))) {
+        throw new Error(`the dev server (pid ${pid}) survived teardown, so its scaffold cannot be removed cleanly`);
       }
     }
   }

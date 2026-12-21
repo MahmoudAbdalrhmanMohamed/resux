@@ -451,7 +451,11 @@ async function runResuxCliCommand(args: string[]): Promise<void> {
   const resuxCore = createResux({ rootDir: appRoot, buildDir: outDir, config: {} });
   buildOptions.hooks = resuxCore.hooks;
   const securityHeaders = resolveSecurityHeaders(command, cliOptions.securityHeaders);
-  const port = readPort(cliOptions.port ?? process.env.PORT, 3000);
+  // A port someone named is a decision, not a suggestion: --port or PORT pins the socket, and a busy port is then an
+  // error rather than a move to the next one. Only the default port is allowed to walk.
+  const requestedPort = cliOptions.port ?? (process.env.PORT || undefined);
+  const port = readPort(requestedPort, 3000);
+  const portExplicit = requestedPort !== undefined;
   const tailwind = await resolveTailwindPipeline(appRoot);
 
   if (cliOptions.traceBuild) {
@@ -657,7 +661,6 @@ async function runResuxCliCommand(args: string[]): Promise<void> {
       await enforceDevGuard(appRoot, outDir);
       setDevHalalOverlayScript((await resolveDevHalalOverlay(appRoot, outDir)) ?? "");
       await runTailwindBuild(appRoot, tailwind, false);
-      startTailwindWatch(appRoot, tailwind);
       // A compile error in one file used to end the process here, before anything listened: the person saw
       // "connection refused" in the browser and the reason only in a terminal they were not watching. The server
       // comes up either way and serves the compiler's message until the file is fixed and the watcher rebuilds.
@@ -676,20 +679,30 @@ async function runResuxCliCommand(args: string[]): Promise<void> {
       await ensureGeneratedPlaceholders(appRoot, outDir);
       await ensureNitroBuildFiles(appRoot, { updatePrerender: true });
       const vite = await startViteDevServer(outDir, buildOptions, cliOptions, devBuildResult?.contributions);
+      try {
+        await startServer({
+          appRoot,
+          outDir,
+          port,
+          portExplicit,
+          host: cliOptions.host,
+          open: cliOptions.open === true,
+          https: cliOptions.https === true,
+          dev: true,
+          buildOptions,
+          vite,
+          securityHeaders,
+          devBuildState,
+        });
+      } catch (error) {
+        // The watchers start only once the socket is ours. A port that cannot be bound has to end the process with the
+        // reason on screen, and a Vite dev server or a Tailwind watcher left holding the event loop would print the
+        // error and then sit there, which reads as a hang rather than a failure.
+        await vite.close();
+        throw error;
+      }
+      startTailwindWatch(appRoot, tailwind);
       startDevWatcher(vite, appRoot, outDir, buildOptions, devBuildState);
-      await startServer({
-        appRoot,
-        outDir,
-        port,
-        host: cliOptions.host,
-        open: cliOptions.open === true,
-        https: cliOptions.https === true,
-        dev: true,
-        buildOptions,
-        vite,
-        securityHeaders,
-        devBuildState,
-      });
     } else if (command === "preview" || command === "start") {
       warnOnSymlinkedFramework(appRoot);
       // Only an explicit loopback --host serves nothing beyond this machine: with no --host the server listens on
@@ -707,6 +720,7 @@ async function runResuxCliCommand(args: string[]): Promise<void> {
         appRoot,
         outDir,
         port,
+        portExplicit,
         host: cliOptions.host,
         open: cliOptions.open === true,
         https: cliOptions.https === true,
@@ -3749,6 +3763,12 @@ export async function startServer(options: {
   appRoot: string;
   outDir: string;
   port: number;
+  /**
+   * True when the port came from `--port` or `PORT` rather than the default. A named port binds exactly or fails: the
+   * caller pinned it, and quietly moving to the next free one breaks whatever the pin was for - a container's port
+   * mapping, a script, a test, a browser tab already open on that address.
+   */
+  portExplicit?: boolean;
   host?: string;
   open?: boolean;
   https?: boolean;
@@ -3772,14 +3792,26 @@ export async function startServer(options: {
     void handleRequest(request, response, options);
   });
 
-  const boundPort = await listenOnAvailablePort(
-    server,
-    options.port,
-    options.host,
-  );
-
-  if (boundPort !== options.port) {
-    console.log(`Port ${options.port} is busy, using ${boundPort} instead.`);
+  let boundPort: number;
+  if (options.portExplicit === true) {
+    try {
+      await listen(server, options.port, options.host);
+      boundPort = options.port;
+    } catch (error) {
+      if (!isAddressInUse(error)) {
+        throw error;
+      }
+      throw new ResuxCliError(
+        `Port ${options.port} is already in use. Stop what is listening there, or pass a different --port.`,
+      );
+    }
+  } else {
+    // The default port is a starting point, not a promise: walking forward from it is what lets `resux dev` start on a
+    // machine that already has something on 3000.
+    boundPort = await listenOnAvailablePort(server, options.port, options.host);
+    if (boundPort !== options.port) {
+      console.log(`Port ${options.port} is busy, using ${boundPort} instead.`);
+    }
   }
 
   // The address the socket actually took, not the one the flag asked for: with no host the server binds every

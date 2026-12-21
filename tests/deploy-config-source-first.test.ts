@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadResuxDeployConfig } from "../src/deploy/common.js";
+import { resolveDeployment } from "../src/deploy/index.js";
 
 // Which deploy config decides the build being made.
 //
@@ -24,6 +25,7 @@ async function project(options: {
   sourceTarget?: string;
   sourceBody?: string;
   compiledTarget?: string;
+  compiledPreset?: string;
 }): Promise<{ appRoot: string; outDir: string }> {
   const root = await mkdtemp(path.join(os.tmpdir(), "resux-deploy-config-"));
   roots.push(root);
@@ -42,9 +44,10 @@ async function project(options: {
 
   if (options.compiledTarget !== undefined) {
     await mkdir(path.join(outDir, "server"), { recursive: true });
+    const preset = options.compiledPreset !== undefined ? `, nitroPreset: "${options.compiledPreset}"` : "";
     await writeFile(
       path.join(outDir, "server", "config.mjs"),
-      `export default { deploy: { target: "${options.compiledTarget}" } };\n`,
+      `export default { deploy: { target: "${options.compiledTarget}"${preset} } };\n`,
     );
   }
 
@@ -60,6 +63,34 @@ describe("the source config decides the build being made", () => {
   it("source auto wins over a compiled vercel, so a target the project dropped stops arming the guard", async () => {
     const { appRoot, outDir } = await project({ sourceTarget: "auto", compiledTarget: "vercel" });
     expect(await loadResuxDeployConfig(appRoot, outDir)).toEqual({ target: "auto" });
+  });
+
+  it("source auto does not inherit the previous build's preset, so check does not arm a provider's guard", async () => {
+    // The shape that was still broken: built once as vercel with its preset, then the source switched back to auto
+    // with nothing rebuilt in between. The compiled preset survived the merge, readExplicitNitroPreset called it
+    // explicit, and `resux check` warned that the project deploys to vercel and needs a signing secret.
+    const { appRoot, outDir } = await project({
+      sourceTarget: "auto",
+      compiledTarget: "vercel",
+      compiledPreset: "vercel",
+    });
+    expect(await loadResuxDeployConfig(appRoot, outDir)).toEqual({ target: "auto" });
+    const deployment = await resolveDeployment(appRoot, outDir, {} as NodeJS.ProcessEnv);
+    expect(deployment.target).not.toBe("vercel");
+    expect(deployment.isProductionDeployment).toBe(false);
+    expect(deployment.reason).not.toContain("explicit Nitro preset");
+  });
+
+  it("a preset that came from the previous build says so instead of calling itself explicit", async () => {
+    // A source that names no target leaves the compiled copy to answer, which is allowed; what it must not do is let
+    // the answer read as something the project asked for.
+    const { appRoot, outDir } = await project({
+      sourceBody: "export default defineResuxConfig({\n  deploy: {}\n})\n",
+      compiledTarget: "vercel",
+      compiledPreset: "vercel",
+    });
+    const deployment = await resolveDeployment(appRoot, outDir, {} as NodeJS.ProcessEnv);
+    expect(deployment.reason).toBe("the previous build's compiled config deploy.nitroPreset");
   });
 
   it("an unchanged project reads the same target either way", async () => {

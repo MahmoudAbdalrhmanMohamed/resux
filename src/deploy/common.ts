@@ -210,6 +210,8 @@ export interface ResuxDeployConfigResolution {
   config: ResuxDeployConfig;
   /** Where the values came from, so a diagnostic can name the real source instead of guessing. */
   from: DeployConfigSource;
+  /** Where the preset came from specifically: a preset the source does not write is the previous build's answer. */
+  presetFrom: "source" | "compiled" | "none";
 }
 
 /**
@@ -228,16 +230,29 @@ export async function resolveResuxDeployConfig(
   const source = await readDeployConfigFromSource(appRoot);
   if (source.kind === "names") {
     const fromCompiled = await readDeployConfigFromCompiled(outDir);
-    // The source wins on what it names; anything it does not name keeps the compiled value.
-    return { config: { ...fromCompiled, ...source.config }, from: "source" };
+    // The source wins on what it names; anything it does not name keeps the compiled value - except the preset. A
+    // preset is the previous build's answer for its own target, so a source that names a target is choosing the target
+    // now and must not inherit the old build's preset: a project switched back to "auto" kept deploying to the provider
+    // its last build used, and `resux check` armed the signing-secret guard for a target the config no longer named.
+    if (source.config.target !== undefined) {
+      delete fromCompiled.nitroPreset;
+    }
+    const presetFrom = source.config.nitroPreset !== undefined
+      ? "source"
+      : (fromCompiled.nitroPreset !== undefined ? "compiled" : "none");
+    return { config: { ...fromCompiled, ...source.config }, from: "source", presetFrom };
   }
   if (source.kind === "silent") {
     // The project configures no deploy block at all. The previous build does not get to give it one.
-    return { config: {}, from: "none" };
+    return { config: {}, from: "none", presetFrom: "none" };
   }
   const fromCompiled = await readDeployConfigFromCompiled(outDir);
   const hasCompiled = Boolean(fromCompiled.target || fromCompiled.nitroPreset);
-  return { config: fromCompiled, from: hasCompiled ? "compiled" : "none" };
+  return {
+    config: fromCompiled,
+    from: hasCompiled ? "compiled" : "none",
+    presetFrom: fromCompiled.nitroPreset !== undefined ? "compiled" : "none"
+  };
 }
 
 export async function loadResuxDeployConfig(

@@ -138,10 +138,14 @@ export async function resolveDeployment(
   if (explicitNitroPreset) {
     const presetModule = moduleFromPreset(explicitNitroPreset);
     if (presetModule) {
+      // The same provenance rule as the target branch below: a preset the project did not write is the previous
+      // build's, and the message says so instead of calling it explicit.
       return createResolution(
         presetModule,
         explicitNitroPreset,
-        "explicit Nitro preset",
+        deployResolution.presetFrom === "compiled"
+          ? "the previous build's compiled config deploy.nitroPreset"
+          : "explicit Nitro preset",
         productionDeployment,
       );
     }

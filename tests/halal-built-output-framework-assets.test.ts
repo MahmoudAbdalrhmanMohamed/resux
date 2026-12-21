@@ -50,6 +50,17 @@ describe("the built-output pass and the framework's own runtime", () => {
     expect(isFrameworkGeneratedAsset(".output/public/__resux/runtime/runtime-client.0a1b2c3d4e.mjs")).toBe(true);
     expect(isFrameworkGeneratedAsset(".output/public/__resux/runtime/index.aB3dK9mQ.mjs")).toBe(true);
     expect(isFrameworkGeneratedAsset(".output/public/__resux/runtime-client-DFf6zzdI.mjs")).toBe(true);
+    // The deploy target decides the directory above `__resux/`: vercel copies the same files to
+    // `.vercel/output/static/__resux/` and netlify to `dist/__resux/`, so a recogniser keyed on `public/` went blind on
+    // both providers and reviewed the framework's own runtime as if the project had written it.
+    expect(isFrameworkGeneratedAsset(".vercel/output/static/__resux/chunks/runtime-client-DFf6zzdI.mjs")).toBe(true);
+    expect(isFrameworkGeneratedAsset(".vercel/output/static/__resux/runtime/runtime-client.0a1b2c3d4e.mjs")).toBe(true);
+    expect(isFrameworkGeneratedAsset("dist/__resux/chunks/runtime-client-DFf6zzdI.mjs")).toBe(true);
+    expect(isFrameworkGeneratedAsset("dist/__resux/runtime/index.aB3dK9mQ.mjs")).toBe(true);
+    // A project's own file beside them is still app code, on every layout.
+    expect(isFrameworkGeneratedAsset(".vercel/output/static/__resux/plugins/checkout.mjs")).toBe(false);
+    expect(isFrameworkGeneratedAsset("dist/__resux/island.css")).toBe(false);
+    expect(isFrameworkGeneratedAsset("dist/app.js")).toBe(false);
     // The project's own files under the same root stay app code.
     expect(isFrameworkGeneratedAsset(".output/public/__resux/plugins/checkout.mjs")).toBe(false);
     expect(isFrameworkGeneratedAsset(".output/public/__resux/island.css")).toBe(false);

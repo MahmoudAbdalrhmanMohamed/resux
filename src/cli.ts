@@ -2931,6 +2931,13 @@ async function resolveResuxTraceIncludes(appRoot: string): Promise<string[]> {
       }
     }
   }
+  // @vue/compiler-dom is reached through the CommonJS require at the top of @vue/compiler-ssr's single build file,
+  // and the trace does not copy it from there: an island in the isolated artifact then serves the placeholder with
+  // "Cannot find package '@vue/compiler-dom'". Name the package entry so the trace starts at it and copies its graph.
+  const compilerDomEntry = path.posix.join("node_modules", "@vue", "compiler-dom", "index.js");
+  if (await exists(path.join(appRoot, compilerDomEntry)) && !includes.includes(compilerDomEntry)) {
+    includes.push(compilerDomEntry);
+  }
   return includes;
 }
 

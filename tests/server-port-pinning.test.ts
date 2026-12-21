@@ -144,10 +144,12 @@ describe("resux dev with an explicit port", () => {
       const blocker = await occupy(port);
       let result: ReturnType<typeof spawnSync>;
       try {
-        result = spawnSync(process.execPath, [cliBin, "dev", ".", "--port", String(port)], {
+        // --host pins the same address the blocker holds. Without it the server binds every interface, and on Windows a
+        // 127.0.0.1 listener and an all-interfaces one can share a port number, so the port would look free.
+        result = spawnSync(process.execPath, [cliBin, "dev", ".", "--host", "127.0.0.1", "--port", String(port)], {
           cwd: appRoot,
           encoding: "utf8",
-          timeout: 120_000,
+          timeout: 90_000,
           env: {
             ...process.env,
             NODE_ENV: "development",

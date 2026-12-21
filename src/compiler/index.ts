@@ -1196,6 +1196,31 @@ export function isIslandServerBuildFailure(error: unknown, islands: VueIslandRec
   return places.some((place) => needles.some((needle) => place.includes(needle)));
 }
 
+/**
+ * A `resuxjs/<subpath>` import is left out of the server bundle and resolved from the app's framework install when the
+ * route runs. When the subpath is not in that install's dist, the route fails at request time with an error that names
+ * the import, not the externalisation that dropped it. Say it while the bundle is built, once per subpath.
+ */
+const warnedMissingFrameworkSubpaths = new Set<string>();
+
+function warnIfFrameworkSubpathIsNotInDist(specifier: string, root: string): void {
+  if (specifier === "resuxjs" || warnedMissingFrameworkSubpaths.has(specifier)) return;
+  const subpath = specifier.slice("resuxjs/".length);
+  // A path into dist names the file it wants; it is not a package subpath this check can resolve.
+  if (subpath.startsWith("dist/") || subpath.startsWith(".") || path.isAbsolute(subpath)) return;
+  const distRoot = path.join(root, "node_modules", "resuxjs", "dist");
+  const found = [`${subpath}.js`, `${subpath}/index.js`, `${subpath}.mjs`].some((candidate) =>
+    existsSync(path.join(distRoot, candidate)),
+  );
+  if (found) return;
+  warnedMissingFrameworkSubpaths.add(specifier);
+  console.warn(
+    `[resux] "${specifier}" is external to the server bundle, but ${path.relative(root, distRoot) || distRoot} has no ` +
+      `${subpath}.js and no ${subpath}/index.js: the route that imports it fails at request time. Import a subpath the ` +
+      "framework ships.",
+  );
+}
+
 async function buildServerBundle(root: string, outDir: string, compilesVueIslands = false): Promise<void> {
   const serverInlinedModuleViolations: string[] = [];
   try {
@@ -1230,7 +1255,10 @@ async function buildServerBundle(root: string, outDir: string, compilesVueIsland
             // "does not provide an export named 'default'". Other Vite suffixes are not covered here; ?raw and
             // ?inline on CSS are externalised by Vite's own SSR CSS handling and still fail at request time.
             if (VITE_ASSET_QUERY.test(id)) return false;
-            if (id === "resuxjs" || id.startsWith("resuxjs/")) return true;
+            if (id === "resuxjs" || id.startsWith("resuxjs/")) {
+              warnIfFrameworkSubpathIsNotInDist(id, root);
+              return true;
+            }
             if (id.includes("node_modules") || (!id.startsWith(".") && !path.isAbsolute(id))) return true;
             return false;
           },

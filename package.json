@@ -241,6 +241,7 @@
     "test:perf": "node scripts/test-perf-budgets.mjs",
     "map": "node scripts/build-framework-map.mjs",
     "test:artifact": "node scripts/test-deploy-artifact.mjs",
+    "test:artifact:serves": "node scripts/test-deploy-artifact-serves.mjs",
     "test:modes": "node scripts/test-boot-modes.mjs"
   },
   "engines": {

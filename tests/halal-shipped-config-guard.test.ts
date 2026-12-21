@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { enforceBuiltOutputGuard } from "../src/halal-core/enforce.js";
+import { enforceBuiltOutputGuard } from "../src/halal-core/build-output-guard.js";
 
 // A deployment reads its halal policy from the compiled config the build shipped. A build that drops the policy would
 // deploy a site that scans on defaults or refuses everything, so the build stops and names the file it looked in.

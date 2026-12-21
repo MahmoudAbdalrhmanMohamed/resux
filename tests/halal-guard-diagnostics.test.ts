@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { printBuiltOutputHitLocations } from "../src/halal-core/enforce.js";
+import { printBuiltOutputHitLocations } from "../src/halal-core/build-output-guard.js";
 import { resolveProjectName } from "../src/halal-core/review/projectName.js";
 import { describeReportSigningSecretProblem } from "../src/halal-core/report/signReport.js";
 import { createReviewRequest } from "../src/halal-core/review/createReviewRequest.js";

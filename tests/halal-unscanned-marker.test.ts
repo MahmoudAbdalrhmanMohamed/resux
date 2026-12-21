@@ -4,7 +4,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { buildProject } from "resuxjs/compiler";
-import { enforceBuildGuard, enforcePreviewGuard } from "../src/halal-core/enforce.js";
+import { enforceBuildGuard } from "../src/halal-core/build-guards.js";
+import { enforcePreviewGuard } from "../src/halal-core/enforce.js";
 import {
   UNSCANNED_MARKER_FILE,
   readUnscannedMarker,

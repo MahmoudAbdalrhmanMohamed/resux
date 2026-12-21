@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import os from "node:os";
 import path from "node:path";
 import { loadMainResuxConfig, loadProjectPolicy } from "../src/halal-core/config.js";
-import { enforceBuildGuard } from "../src/halal-core/enforce.js";
+import { enforceBuildGuard } from "../src/halal-core/build-guards.js";
 
 // The halal gate's config load used to swallow every failure and return {}, so a project whose config could not be
 // loaded was scanned on the defaults. The defaults are strict for content, but they are not the project's policy: a

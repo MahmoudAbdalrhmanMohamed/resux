@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createResuxNodeHandler } from "../src/cli.ts";
-import { enforceBuildGuard } from "../src/halal-core/enforce.js";
+import { enforceBuildGuard } from "../src/halal-core/build-guards.js";
 
 // A production server started from anywhere but the app root refused to start: `createResuxNodeHandler` derived the app
 // root and the build directory from `process.cwd()`, so a host that starts `.output/server/index.mjs` by absolute path,

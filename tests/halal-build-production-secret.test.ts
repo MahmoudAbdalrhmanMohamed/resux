@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { resolveDeployment } from "../src/deploy/index.js";
-import { enforceBuildGuard } from "../src/halal-core/enforce.js";
+import { enforceBuildGuard } from "../src/halal-core/build-guards.js";
 
 // A Halal report served in production has to be signed with a secret. Without one the artifact carries an unkeyed
 // checksum, which anyone who can write to the deployed output can edit and recompute, so a build that targets a real

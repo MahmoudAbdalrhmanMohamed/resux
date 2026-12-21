@@ -2,6 +2,8 @@ export * from "./status.js";
 export * from "./config.js";
 export * from "./policy.js";
 export * from "./enforce.js";
+export * from "./build-output-guard.js";
+export * from "./build-guards.js";
 export * from "./lifecycle.js";
 export * from "./runtime/index.js";
 export { classifyRuntimeContentWithAi } from "./ai/classifyRuntimeContent.js";

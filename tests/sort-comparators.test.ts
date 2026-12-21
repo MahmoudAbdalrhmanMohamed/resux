@@ -63,7 +63,7 @@ function readSource(relative: string): string {
 }
 
 describe("every flagged sort states its comparator", () => {
-  it("leaves no bare sort() in the five files, and keeps all thirteen comparator sites", () => {
+  it("leaves no bare sort() in the five files, and keeps all fifteen comparator sites", () => {
     let total = 0;
     for (const relative of filesThatSort) {
       const source = readSource(relative);
@@ -78,7 +78,10 @@ describe("every flagged sort states its comparator", () => {
         `${relative} does not carry the code-unit comparator verbatim`,
       ).toBe(true);
     }
-    expect(total, "the thirteen comparator sites").toBe(13);
+    // Thirteen when this test was written. Two more arrived with the deploy walk that follows a framework subpath's
+    // imports (src/deploy/runtime-dependencies.ts): the subpath list and the package list it keeps are both sorted with
+    // the same comparator, so the count moves with a change that sorts a new list.
+    expect(total, "the fifteen comparator sites").toBe(15);
   });
 
   it("sorts the pruned package list with a named locale", () => {

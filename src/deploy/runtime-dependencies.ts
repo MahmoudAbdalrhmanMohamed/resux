@@ -165,6 +165,27 @@ function isFrameworkPackageFile(serverRoot: string, file: string): boolean {
   return false;
 }
 
+/** The specifiers a module loads lazily, through `import("...")` with a literal argument. */
+function collectLazyModuleSpecifiers(sourceFile: ts.SourceFile): string[] {
+  const specifiers: string[] = [];
+
+  function visit(node: ts.Node): void {
+    if (
+      ts.isCallExpression(node)
+      && node.expression.kind === ts.SyntaxKind.ImportKeyword
+      && node.arguments.length === 1
+      && ts.isStringLiteralLike(node.arguments[0])
+    ) {
+      specifiers.push(node.arguments[0].text);
+    }
+
+    ts.forEachChild(node, visit);
+  }
+
+  visit(sourceFile);
+  return specifiers;
+}
+
 function collectStaticModuleSpecifiers(sourceFile: ts.SourceFile): string[] {
   const specifiers: string[] = [];
 
@@ -217,12 +238,15 @@ async function resolveRelativeModuleFile(
 }
 
 /**
- * Collects the packages one entry module reaches through static imports only.
+ * Collects the packages one entry module reaches through its imports.
  *
  * Deployment packaging uses this to copy the framework's own request-time dependencies: the runtime entry
  * imports "h3", whose package dependencies (uncrypto, radix3, ...) come with it through
- * copyRuntimeDependencyTree. Relative imports are followed inside the package; lazy `import()` calls are not,
- * because the framework loads build-time libraries that way and they must not be shipped to a function.
+ * copyRuntimeDependencyTree. Relative imports are followed inside the package, and that includes lazy ones: the
+ * framework's own modules are not build-time libraries, and enforce.ts reaches the halal scanner through
+ * `await import("./scanner/scanBuiltOutput.js")`, which imports typescript statically. Skipping lazy edges shipped
+ * 1.16.2 without typescript and every route of a deployed app answered 500 with ERR_MODULE_NOT_FOUND. A lazy import
+ * of a bare package is still not followed - those are the build-time libraries this walk keeps out of a function.
  */
 export async function collectRuntimeEntryDependencyNames(
   entryFile: string,
@@ -283,6 +307,13 @@ async function readStaticSpecifierTargets(
     const packageName = packageNameFromSpecifier(specifier);
     if (packageName && packageName !== "resuxjs" && packageName !== "resux") {
       packages.push(packageName);
+    }
+  }
+  // Lazy edges inside the package only. A lazy import of a bare package is a build-time library the artifact must not
+  // carry; a lazy import of the framework's own module is the framework's request-time code, however it is reached.
+  for (const specifier of collectLazyModuleSpecifiers(sourceFile)) {
+    if (specifier.startsWith(".")) {
+      relative.push(specifier);
     }
   }
   return { packages, relative };
@@ -523,6 +554,32 @@ export async function ensureServerRuntimeDependencyTrees(
   consumerLabel: string,
 ): Promise<string[]> {
   const dependencies = await collectServerRuntimeDependencyNames(serverRoot);
+  // And what the framework modules the app's own code imports reach. The scan above skips the framework's files on
+  // purpose, so a package only the framework's own code needs - the compiler, behind the halal scanner - was never
+  // copied, and an app whose server route imports `resuxjs/halal` shipped an artifact that died on its first request.
+  const subpathRoots = [serverRoot, path.join(appRoot, ".resux")];
+  for (const root of subpathRoots) {
+    if (!(await pathExists(root))) {
+      continue;
+    }
+    for (const subpath of await collectFrameworkSubpathImports(root)) {
+      const modulePath = await resolveFrameworkSubpathModule(
+        path.join(serverRoot, "node_modules"),
+        subpath,
+      ) ?? await resolveFrameworkSubpathModuleIn(
+        path.join(appRoot, "node_modules", "resuxjs", "dist"),
+        subpath,
+      );
+      if (!modulePath) {
+        continue;
+      }
+      for (const name of await collectRuntimeEntryDependencyNames(modulePath)) {
+        if (!dependencies.includes(name)) {
+          dependencies.push(name);
+        }
+      }
+    }
+  }
   for (const dependency of dependencies) {
     await ensureRuntimeDependencyTrees(
       appRoot,
@@ -581,6 +638,33 @@ export async function pruneUnreachableRuntimeDependencies(options: {
   for (const name of await collectServerRuntimeDependencyNames(options.serverRoot)) {
     reachable.add(name);
   }
+  // And what the framework modules the app itself imports reach. A server route that imports `resuxjs/halal` runs the
+  // scanner, the scanner imports typescript, and nothing on the `resuxjs/node` graph says so. These names are held
+  // separately because they outrank the build-only list below: the app has stated the dependency by importing the module
+  // that needs it, which is a stronger statement than a list about what a typical app uses.
+  const appReachedFrameworkDependencies = new Set<string>();
+  // The app's own server code is bundled into `.resux/server-bundle`, which is not under the server root the artifact
+  // scan walks - and that is where a route that imports `resuxjs/halal` puts the specifier. Both roots are asked.
+  const frameworkSubpathRoots = [options.serverRoot, path.join(options.appRoot, ".resux")];
+  const frameworkSubpaths = new Set<string>();
+  for (const root of frameworkSubpathRoots) {
+    if (!(await pathExists(root))) {
+      continue;
+    }
+    for (const subpath of await collectFrameworkSubpathImports(root)) {
+      frameworkSubpaths.add(subpath);
+    }
+  }
+  for (const subpath of [...frameworkSubpaths].sort(compareStrings)) {
+    const modulePath = await resolveFrameworkSubpathModule(nodeModules, subpath);
+    if (!modulePath) {
+      continue;
+    }
+    for (const name of await collectRuntimeEntryDependencyNames(modulePath)) {
+      reachable.add(name);
+      appReachedFrameworkDependencies.add(name);
+    }
+  }
 
   // The app's own dependencies are runtime dependencies by declaration: a function that carries the app must carry the
   // packages its package.json names, whether or not the framework's scan can see the import. They are also kept against
@@ -612,7 +696,7 @@ export async function pruneUnreachableRuntimeDependencies(options: {
   // dependency of itself. So the rule is "build-only loses, unless the app asked for it by name".
   const buildOnly = readBuildOnlyDependencies(frameworkPackageJson);
   for (const name of [...reachable]) {
-    if (buildOnly.has(name) && !appDeclared.has(name)) {
+    if (buildOnly.has(name) && !appDeclared.has(name) && !appReachedFrameworkDependencies.has(name)) {
       reachable.delete(name);
     }
   }
@@ -664,6 +748,61 @@ export async function pruneUnreachableRuntimeDependencies(options: {
 
   if (process.env.RESUX_PRUNE_DEBUG) console.error("[prune-debug]", options.serverRoot, "removed:", removed.join(","), "reachable:", [...reachable].sort(comparePackageNames).join(","));
   return removed.sort(comparePackageNames);
+}
+
+
+/**
+ * The framework subpaths the app's own server code imports, as `resuxjs/halal` spells them.
+ *
+ * The runtime entry walk asks what `resuxjs/node` reaches, and that is the right question for the framework's own
+ * request path. It is the wrong question for an app that imports the halal API from a server route: the module the app
+ * names is not on that entry's graph, so the packages it needs - typescript, through the scanner - never entered the
+ * walk, and 1.16.2 shipped an artifact whose first request died with ERR_MODULE_NOT_FOUND. The artifact carries what a
+ * request actually reaches, so the app's own imports are part of the question.
+ */
+export async function collectFrameworkSubpathImports(serverRoot: string): Promise<string[]> {
+  const subpaths = new Set<string>();
+  for (const file of await walkRuntimeModuleFiles(serverRoot)) {
+    if (isFrameworkPackageFile(serverRoot, file)) {
+      continue;
+    }
+    const source = await readFile(file, "utf8").catch(() => null);
+    if (source === null) {
+      continue;
+    }
+    const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
+    for (const specifier of collectModuleSpecifiers(sourceFile)) {
+      const match = /^(?:resuxjs|resux)\/([A-Za-z0-9._/-]+)$/.exec(specifier);
+      if (match) {
+        subpaths.add(match[1]);
+      }
+    }
+  }
+  return [...subpaths].sort(compareStrings);
+}
+
+
+/** The file a framework subpath resolves to inside a given dist root, or null when it ships nothing there. */
+export async function resolveFrameworkSubpathModuleIn(distRoot: string, subpath: string): Promise<string | null> {
+  for (const candidate of [`${subpath}.js`, `${subpath}/index.js`]) {
+    const full = path.join(distRoot, candidate);
+    if (await pathExists(full)) {
+      return full;
+    }
+  }
+  return null;
+}
+
+/** The file a framework subpath resolves to inside the copied package, or null when it ships nothing there. */
+export async function resolveFrameworkSubpathModule(nodeModules: string, subpath: string): Promise<string | null> {
+  const distRoot = path.join(nodeModules, "resuxjs", "dist");
+  for (const candidate of [`${subpath}.js`, `${subpath}/index.js`]) {
+    const full = path.join(distRoot, candidate);
+    if (await pathExists(full)) {
+      return full;
+    }
+  }
+  return null;
 }
 
 /** The libraries the framework names as build-only in its own package.json. */

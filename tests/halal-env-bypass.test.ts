@@ -2,13 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import {
-  enforceBuildGuard,
-  enforceDeploymentGuard,
-  enforceDevGuard,
-  enforcePreviewGuard,
-  enforceProductionServerGuard,
-} from "../src/halal-core/enforce.js";
+import { enforceBuildGuard, enforceDevGuard } from "../src/halal-core/build-guards.js";
+import { enforceDeploymentGuard, enforcePreviewGuard, enforceProductionServerGuard } from "../src/halal-core/enforce.js";
 
 class ExitCalled extends Error {
   constructor(public code: unknown) {

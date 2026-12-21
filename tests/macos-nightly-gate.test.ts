@@ -65,7 +65,10 @@ describe("the gate passes when a green landed above the failure", () => {
   it("passes, and says the failed run below the green does not block this release", () => {
     const decision = decideReleaseGate(
       [run("success", "2026-12-14T19:00:00Z", { id: 10 }), run("failure", "2026-12-14T03:00:00Z", { id: 11 })],
-      {},
+      // The fixtures are dated 14 December. Without a fixed now the gate reads the real clock, and once the fixtures are
+      // older than its freshness window this case turns red on the calendar rather than on the gate: every assertion
+      // below is unchanged, and it now says the same thing on any day.
+      { now: NOW },
     );
     expect(decision.proceed).toBe(true);
     expect(decision.warning).toMatch(/The 1 failed run sits below that green \(#11 on 14 December 2026\)/);
@@ -79,7 +82,7 @@ describe("the gate passes when a green landed above the failure", () => {
         run("failure", "2026-12-13T03:00:00Z", { id: 32 }),
         run("failure", "2026-12-12T03:00:00Z", { id: 33 }),
       ],
-      {},
+      { now: NOW },
     );
     expect(decision.proceed).toBe(true);
     expect(decision.message).toMatch(/newest 4 runs/);

@@ -2,7 +2,7 @@ import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { mkdtemp, rm, readFile, writeFile, mkdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { enforceBuildGuard } from "../src/halal-core/enforce.js";
+import { enforceBuildGuard } from "../src/halal-core/build-guards.js";
 import { checkOnDiskReportSignature } from "../src/halal-core/tamper/verifyReportSignature.js";
 
 describe("Bug 6: Halal report signing secret in local builds", () => {

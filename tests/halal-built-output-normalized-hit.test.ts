@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { printBuiltOutputHitLocations } from "../src/halal-core/enforce.js";
+import { printBuiltOutputHitLocations } from "../src/halal-core/build-output-guard.js";
 
 const roots: string[] = [];
 afterEach(async () => {

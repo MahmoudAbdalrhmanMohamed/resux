@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { enforceBuiltOutputGuard } from "../src/halal-core/enforce.js";
+import { enforceBuiltOutputGuard } from "../src/halal-core/build-output-guard.js";
 
 // Changed deliberately. This file used to pin the opposite: a hit that sat inside a generated name was reported and the
 // build continued. That excuse is gone, for the reason the reviewer gave about the variant path and the owner applied to

@@ -554,6 +554,32 @@ export async function ensureServerRuntimeDependencyTrees(
   consumerLabel: string,
 ): Promise<string[]> {
   const dependencies = await collectServerRuntimeDependencyNames(serverRoot);
+  // And what the framework modules the app's own code imports reach. The scan above skips the framework's files on
+  // purpose, so a package only the framework's own code needs - the compiler, behind the halal scanner - was never
+  // copied, and an app whose server route imports `resuxjs/halal` shipped an artifact that died on its first request.
+  const subpathRoots = [serverRoot, path.join(appRoot, ".resux")];
+  for (const root of subpathRoots) {
+    if (!(await pathExists(root))) {
+      continue;
+    }
+    for (const subpath of await collectFrameworkSubpathImports(root)) {
+      const modulePath = await resolveFrameworkSubpathModule(
+        path.join(serverRoot, "node_modules"),
+        subpath,
+      ) ?? await resolveFrameworkSubpathModuleIn(
+        path.join(appRoot, "node_modules", "resuxjs", "dist"),
+        subpath,
+      );
+      if (!modulePath) {
+        continue;
+      }
+      for (const name of await collectRuntimeEntryDependencyNames(modulePath)) {
+        if (!dependencies.includes(name)) {
+          dependencies.push(name);
+        }
+      }
+    }
+  }
   for (const dependency of dependencies) {
     await ensureRuntimeDependencyTrees(
       appRoot,

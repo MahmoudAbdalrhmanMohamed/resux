@@ -71,8 +71,6 @@ import {
 } from "./dev-watch.js";
 
 import {
-  enforceDevGuard,
-  enforceBuildGuard,
   enforceBuildReportGuard,
   enforcePreviewGuard,
   enforceProductionServerGuard,
@@ -91,6 +89,7 @@ import {
   resolveScanBuildDir
 } from "./halal-core/index.js";
 import { enforceBuiltOutputGuard } from "./halal-core/build-output-guard.js";
+import { enforceDevGuard, enforceBuildGuard } from "./halal-core/build-guards.js";
 import {
   findApplicationRootFromModule,
   ownModuleDir,

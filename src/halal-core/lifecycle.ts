@@ -1,4 +1,4 @@
-import { enforceDevGuard, enforceBuildGuard } from "./enforce.js";
+import { enforceDevGuard, enforceBuildGuard } from "./build-guards.js";
 import { resolveDeployment } from "../deploy/index.js";
 
 export function registerHalalCoreHooks(hooks: any, appRoot: string, outDir: string) {

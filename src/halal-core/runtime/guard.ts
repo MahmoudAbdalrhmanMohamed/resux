@@ -3,6 +3,7 @@ import { evaluateRules } from "../rules/defaultBlockedRules.js";
 import { scanDomains } from "../scanner/scanDomains.js";
 import { blankGeneratedRuns } from "../scanner/neutralizeBlobs.js";
 import type { HalalCheckResult, HalalGuardStatus } from "../status.js";
+import { withoutAssetEtags, withoutGeneratedNames } from "./generatedShapes.js";
 import {
   createRuntimeContentFingerprint,
   findReviewedRuntimeDecision,
@@ -100,9 +101,8 @@ export async function evaluateHalalRuntimeContent(
   // letters are not words anyone wrote. The built-output pass already blanks exactly these shapes for the same reason;
   // without it a module hash whose letters spell a short rule term refuses a clean page. Only generated shapes are
   // blanked, in place and at the same length, so every other byte is matched as before.
-  // Loaded here rather than at module scope: the built-output scanner imports typescript, and this module is on the
-  // boot path of every deployed function. Only a response that is actually scanned pays for the compiler.
-  const { withoutAssetEtags, withoutGeneratedNames } = await import("../scanner/scanBuiltOutput.js");
+  // These are text functions and nothing else; they live in runtime/generatedShapes.ts precisely so this module can
+  // import them without loading the built-output scanner, which imports typescript at module scope.
   serialized.localText = withoutGeneratedNames(withoutAssetEtags(serialized.localText));
   serialized.localText = blankGeneratedRuns(serialized.localText);
   const fingerprint = createRuntimeContentFingerprint(content);

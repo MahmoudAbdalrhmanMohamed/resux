@@ -165,6 +165,27 @@ function isFrameworkPackageFile(serverRoot: string, file: string): boolean {
   return false;
 }
 
+/** The specifiers a module loads lazily, through `import("...")` with a literal argument. */
+function collectLazyModuleSpecifiers(sourceFile: ts.SourceFile): string[] {
+  const specifiers: string[] = [];
+
+  function visit(node: ts.Node): void {
+    if (
+      ts.isCallExpression(node)
+      && node.expression.kind === ts.SyntaxKind.ImportKeyword
+      && node.arguments.length === 1
+      && ts.isStringLiteralLike(node.arguments[0])
+    ) {
+      specifiers.push(node.arguments[0].text);
+    }
+
+    ts.forEachChild(node, visit);
+  }
+
+  visit(sourceFile);
+  return specifiers;
+}
+
 function collectStaticModuleSpecifiers(sourceFile: ts.SourceFile): string[] {
   const specifiers: string[] = [];
 
@@ -217,12 +238,15 @@ async function resolveRelativeModuleFile(
 }
 
 /**
- * Collects the packages one entry module reaches through static imports only.
+ * Collects the packages one entry module reaches through its imports.
  *
  * Deployment packaging uses this to copy the framework's own request-time dependencies: the runtime entry
  * imports "h3", whose package dependencies (uncrypto, radix3, ...) come with it through
- * copyRuntimeDependencyTree. Relative imports are followed inside the package; lazy `import()` calls are not,
- * because the framework loads build-time libraries that way and they must not be shipped to a function.
+ * copyRuntimeDependencyTree. Relative imports are followed inside the package, and that includes lazy ones: the
+ * framework's own modules are not build-time libraries, and enforce.ts reaches the halal scanner through
+ * `await import("./scanner/scanBuiltOutput.js")`, which imports typescript statically. Skipping lazy edges shipped
+ * 1.16.2 without typescript and every route of a deployed app answered 500 with ERR_MODULE_NOT_FOUND. A lazy import
+ * of a bare package is still not followed - those are the build-time libraries this walk keeps out of a function.
  */
 export async function collectRuntimeEntryDependencyNames(
   entryFile: string,
@@ -283,6 +307,13 @@ async function readStaticSpecifierTargets(
     const packageName = packageNameFromSpecifier(specifier);
     if (packageName && packageName !== "resuxjs" && packageName !== "resux") {
       packages.push(packageName);
+    }
+  }
+  // Lazy edges inside the package only. A lazy import of a bare package is a build-time library the artifact must not
+  // carry; a lazy import of the framework's own module is the framework's request-time code, however it is reached.
+  for (const specifier of collectLazyModuleSpecifiers(sourceFile)) {
+    if (specifier.startsWith(".")) {
+      relative.push(specifier);
     }
   }
   return { packages, relative };

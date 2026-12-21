@@ -28,6 +28,8 @@ async function runSetup(rootDir: string, messages: Record<string, string>): Prom
     rootDir,
     options: { i18n: { locales: [{ code: "en", language: "en-US" }], messages } },
     extendRuntimeConfig: () => {},
+    // The module registers its locale switcher, so a hand-built context has to offer the method a real one has.
+    addComponent: () => {},
   } as unknown as Parameters<typeof i18nModule.setup>[1];
   await i18nModule.setup({ locales: [{ code: "en", language: "en-US" }], messages } as never, context);
 }

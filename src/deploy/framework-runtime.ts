@@ -4,6 +4,8 @@ import path from "node:path";
 import { pathExists, readJsonRecord } from "./common.js";
 import {
   collectRuntimeEntryDependencyNames,
+  collectFrameworkSubpathImports,
+  resolveFrameworkSubpathModuleIn,
   collectServerRuntimeDependencyNames,
   ensureRuntimeDependencyTrees,
 } from "./runtime-dependencies.js";
@@ -81,8 +83,24 @@ export async function ensureResuxFrameworkRuntime(
   const buildOnlyDependencies = readBuildOnlyDependencies(
     (await readJsonRecord(packageJsonPath)) as PackageRecord | null,
   );
-  const frameworkRuntimeDependencies = [...new Set([...distDependencyNames, ...reachableDependencies])]
-    .filter((dependency) => !buildOnlyDependencies.has(dependency))
+
+  // What the framework modules the app itself imports reach. A server route that imports `resuxjs/halal` runs the
+  // scanner, the scanner imports typescript, and nothing on the `resuxjs/node` graph says so - so 1.16.2 shipped an
+  // artifact whose first request died with ERR_MODULE_NOT_FOUND, and every check in the repo stayed green because the
+  // checkout has the compiler. The app's own import is the statement that decides it.
+  const appReachedDependencies = new Set<string>();
+  for (const subpath of await collectFrameworkSubpathImports(path.join(appRoot, ".resux"))) {
+    const modulePath = await resolveFrameworkSubpathModuleIn(distRoot, subpath);
+    if (!modulePath) {
+      continue;
+    }
+    for (const name of await collectRuntimeEntryDependencyNames(modulePath)) {
+      appReachedDependencies.add(name);
+    }
+  }
+
+  const frameworkRuntimeDependencies = [...new Set([...distDependencyNames, ...reachableDependencies, ...appReachedDependencies])]
+    .filter((dependency) => !buildOnlyDependencies.has(dependency) || appReachedDependencies.has(dependency))
     .sort((left, right) => left.localeCompare(right));
 
   for (const runtimeRoot of runtimeRoots) {

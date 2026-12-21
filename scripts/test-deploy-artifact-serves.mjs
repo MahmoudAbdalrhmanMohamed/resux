@@ -26,7 +26,19 @@ const json = process.argv.includes("--json");
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const tarballFlag = process.argv.indexOf("--tarball");
 const releasedTarball = tarballFlag === -1 ? null : path.resolve(process.argv[tarballFlag + 1] ?? "");
-const routes = ["/"];
+const routes = ["/", "/api/halal-probe"];
+
+// A server route that imports the halal API. The artifact has to carry what this route reaches - the scanner, and the
+// compiler the scanner imports - and nothing on the framework's own runtime entry says so. 1.16.2 answered 500 on every
+// route of an app like this, including "/", because the server bundle loads at startup and one unresolvable import takes
+// the whole function down.
+const halalRoute = `import { evaluateRules } from "resuxjs/halal";
+
+export default defineEventHandler(() => {
+  const report = evaluateRules({ routes: [], pages: [], components: [], metadata: { title: "probe", description: "probe" }, envNames: [] }, {});
+  return { ok: true, blocked: Boolean(report?.blocked) };
+});
+`;
 const signingSecret = "resux-artifact-serves-secret-0123456789";
 
 const report = { routes: [], failures: [], artifactBytes: 0 };
@@ -61,6 +73,10 @@ const appRoot = path.join(temp, "app");
 const isolatedRoot = path.join(temp, "deployed");
 let tarball = releasedTarball;
 const cleanUp = async () => {
+  if (process.env.RESUX_KEEP) {
+    console.error(`[serves] kept ${temp}`);
+    return;
+  }
   await rm(temp, { recursive: true, force: true });
   if (tarball && !releasedTarball) await rm(tarball, { force: true });
 };
@@ -92,6 +108,9 @@ try {
     fail(`scaffold failed:\n${created.stderr ?? ""}${created.stdout ?? ""}`);
     throw new Error("scaffold failed");
   }
+  await mkdir(path.join(appRoot, "server", "api"), { recursive: true });
+  await writeFile(path.join(appRoot, "server", "api", "halal-probe.ts"), halalRoute);
+
   const manifestPath = path.join(appRoot, "package.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
   manifest.dependencies = { ...(manifest.dependencies ?? {}), resuxjs: `file:${tarball}` };

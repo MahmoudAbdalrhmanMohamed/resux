@@ -3372,7 +3372,7 @@ export function createNitroConfig(
 `
     : "";
   return `${NITRO_CONFIG_IMPORT}
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 
 function getServerPlugins(): string[] {
@@ -3381,6 +3381,32 @@ function getServerPlugins(): string[] {
   return readdirSync(dir)
     .filter((f) => /\\.(ts|js|mjs)$/.test(f) && !f.endsWith(".d.ts"))
     .map((f) => path.join(dir, f));
+}
+
+// The framework subpaths the app's own server code imports. The bundle carrying them is loaded at request time by a
+// computed path, so Nitro's trace never sees these imports and never copies the graph they reach - which is how an app
+// whose route imports resuxjs/halal shipped without the compiler its scanner needs. Naming them here hands the trace the
+// specifiers; the cost, 8.9 MB, is paid only by apps that import the halal API.
+function getResuxSubpathImports(): string[] {
+  const root = path.resolve(".resux", "server-bundle");
+  if (!existsSync(root)) return [];
+  const found = new Set<string>();
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+        continue;
+      }
+      if (!/\.(mjs|js)$/.test(entry.name)) continue;
+      const text = readFileSync(full, "utf8");
+      for (const match of text.matchAll(/(?:from|import\()\s*["'](resuxjs\/[A-Za-z0-9._/-]+)["']/g)) {
+        found.add(match[1]);
+      }
+    }
+  };
+  walk(root);
+  return [...found].sort();
 }
 
 function getResuxGeneratedPlugins(): string[] {
@@ -3395,6 +3421,10 @@ export default defineNitroConfig({
   },
   // Writes .br and .gz copies of compressible public files, the runtime client included, at build time.
   compressPublicAssets: true,
+  // The framework modules the app's own bundle imports, handed to Nitro's trace so it copies the graph they reach.
+  externals: {
+    traceInclude: getResuxSubpathImports()
+  },
   // Same "@/" and "~/" app-root aliases the Vite client build and resux start use,
   // so server handlers can import them in the built Nitro output too.
   alias: {

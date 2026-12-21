@@ -240,7 +240,8 @@
     "test:reproducible": "node scripts/check-build-reproducible.mjs",
     "test:perf": "node scripts/test-perf-budgets.mjs",
     "map": "node scripts/build-framework-map.mjs",
-    "test:artifact": "node scripts/test-deploy-artifact.mjs"
+    "test:artifact": "node scripts/test-deploy-artifact.mjs",
+    "test:modes": "node scripts/test-boot-modes.mjs"
   },
   "engines": {
     "node": ">=22.19.0"

@@ -4404,6 +4404,8 @@ function hashImageSignature(value: string): string {
   return (hash >>> 0).toString(16).padStart(8, "0");
 }
 
+// Deliberately duplicated from src/server/runtime.ts: 20 lines of pure string parsing, and sharing them would put a
+// module on this file's import path, which is the browser bundle. A deliberate choice for bundle size.
 function inferImageExtensionFromSource(value: string | undefined): string | undefined {
   if (!value) {
     return undefined;

@@ -2345,6 +2345,9 @@ export function parseImageCacheMaxAgeSeconds(value: string | null): number | und
   return Math.max(1, Math.round(amount * multiplier));
 }
 
+// Deliberately duplicated in src/runtime/index.ts: this is 20 lines of pure string parsing, and sharing it would put
+// a module on the client runtime's import path - the browser bundle. A deliberate choice for bundle size; do not
+// "fix" it by moving it into a shared module.
 export function inferImageExtensionFromSource(value: string | undefined): string | undefined {
   if (!value) {
     return undefined;
@@ -2659,14 +2662,26 @@ export async function serveGeneratedMediaCacheOrSource<TMetadata extends { expir
   );
 }
 
-export async function readGeneratedImageMetadata(
+/**
+ * The fields a generated-media cache entry has to carry to be usable, whichever media it describes. Image and video
+ * entries hold the same header and the same source fingerprint, so both are read and checked here once.
+ */
+interface GeneratedMediaCacheMetadataFields {
+  version: number;
+  key: string;
+  expiresAt: number;
+  sourceMtimeMs?: number;
+  sourceSize?: number;
+}
+
+async function readGeneratedMediaMetadata<T extends GeneratedMediaCacheMetadataFields>(
   metadataPath: string,
-): Promise<ResuxGeneratedImageCacheMetadata | null> {
+): Promise<T | null> {
   if (!(await exists(metadataPath))) {
     return null;
   }
   try {
-    const payload = JSON.parse(await readFile(metadataPath, "utf8")) as ResuxGeneratedImageCacheMetadata;
+    const payload = JSON.parse(await readFile(metadataPath, "utf8")) as T;
     if (!payload || payload.version !== 1) {
       return null;
     }
@@ -2676,21 +2691,42 @@ export async function readGeneratedImageMetadata(
   }
 }
 
+function generatedMediaMetadataValid(
+  metadata: GeneratedMediaCacheMetadataFields,
+  key: string,
+  now: number,
+  sourceInfo: { mtimeMs: number; size: number } | null,
+): boolean {
+  if (!metadata || metadata.version !== 1) {
+    return false;
+  }
+  if (metadata.key !== key) {
+    return false;
+  }
+  if (!Number.isFinite(metadata.expiresAt) || metadata.expiresAt <= now) {
+    return false;
+  }
+  if (sourceInfo) {
+    if (metadata.sourceMtimeMs !== sourceInfo.mtimeMs) {
+      return false;
+    }
+    if (metadata.sourceSize !== sourceInfo.size) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export async function readGeneratedImageMetadata(
+  metadataPath: string,
+): Promise<ResuxGeneratedImageCacheMetadata | null> {
+  return readGeneratedMediaMetadata<ResuxGeneratedImageCacheMetadata>(metadataPath);
+}
+
 export async function readGeneratedVideoMetadata(
   metadataPath: string,
 ): Promise<ResuxGeneratedVideoCacheMetadata | null> {
-  if (!(await exists(metadataPath))) {
-    return null;
-  }
-  try {
-    const payload = JSON.parse(await readFile(metadataPath, "utf8")) as ResuxGeneratedVideoCacheMetadata;
-    if (!payload || payload.version !== 1) {
-      return null;
-    }
-    return payload;
-  } catch {
-    return null;
-  }
+  return readGeneratedMediaMetadata<ResuxGeneratedVideoCacheMetadata>(metadataPath);
 }
 
 export function generatedImageMetadataValid(
@@ -2699,24 +2735,7 @@ export function generatedImageMetadataValid(
   now: number,
   sourceInfo: { mtimeMs: number; size: number } | null,
 ): boolean {
-  if (!metadata || metadata.version !== 1) {
-    return false;
-  }
-  if (metadata.key !== key) {
-    return false;
-  }
-  if (!Number.isFinite(metadata.expiresAt) || metadata.expiresAt <= now) {
-    return false;
-  }
-  if (sourceInfo) {
-    if (metadata.sourceMtimeMs !== sourceInfo.mtimeMs) {
-      return false;
-    }
-    if (metadata.sourceSize !== sourceInfo.size) {
-      return false;
-    }
-  }
-  return true;
+  return generatedMediaMetadataValid(metadata, key, now, sourceInfo);
 }
 
 export function generatedVideoMetadataValid(
@@ -2725,24 +2744,7 @@ export function generatedVideoMetadataValid(
   now: number,
   sourceInfo: { mtimeMs: number; size: number } | null,
 ): boolean {
-  if (!metadata || metadata.version !== 1) {
-    return false;
-  }
-  if (metadata.key !== key) {
-    return false;
-  }
-  if (!Number.isFinite(metadata.expiresAt) || metadata.expiresAt <= now) {
-    return false;
-  }
-  if (sourceInfo) {
-    if (metadata.sourceMtimeMs !== sourceInfo.mtimeMs) {
-      return false;
-    }
-    if (metadata.sourceSize !== sourceInfo.size) {
-      return false;
-    }
-  }
-  return true;
+  return generatedMediaMetadataValid(metadata, key, now, sourceInfo);
 }
 
 export async function resolveLocalSourceFileInfo(
@@ -2773,6 +2775,74 @@ export async function resolveLocalSourceFileInfo(
   };
 }
 
+/**
+ * The 405 for a media request that is neither GET nor HEAD, answered here because all four media entry points refuse the
+ * same way. Returns true when it answered.
+ */
+function rejectNonReadMethod(request: IncomingMessage, response: ServerResponse): boolean {
+  const method = request.method ?? "GET";
+  if (method === "GET" || method === "HEAD") {
+    return false;
+  }
+  response.writeHead(405, {
+    "content-type": "text/plain; charset=utf-8",
+    allow: "GET, HEAD",
+  });
+  response.end("Method Not Allowed");
+  return true;
+}
+
+/** The src or url a media request named, or the empty string when it named neither. */
+function readMediaSourceParam(requestUrl: URL): string {
+  return requestUrl.searchParams.get("src") ?? requestUrl.searchParams.get("url") ?? "";
+}
+
+/** The 404 for a generated media path this app never wrote, which is what a made-up path gets. */
+function respondMediaNotFound(response: ServerResponse): void {
+  response.writeHead(404, {
+    "content-type": "text/plain; charset=utf-8",
+    "cache-control": "no-store",
+  });
+  response.end("Not found");
+}
+
+/**
+ * The stored copy of a generated file, for a request that asked for no transform: 404 when it was never generated,
+ * otherwise its bytes with the day-long cache a generated file gets.
+ */
+async function serveStoredMediaFile(
+  response: ServerResponse,
+  filePath: string,
+  method: string,
+): Promise<void> {
+  if (!(await exists(filePath))) {
+    respondMediaNotFound(response);
+    return;
+  }
+  response.writeHead(200, {
+    "content-type": mimeType(filePath),
+    "cache-control": "public, max-age=86400",
+  });
+  if (method === "HEAD") {
+    response.end();
+    return;
+  }
+  response.end(await readFile(filePath));
+}
+
+/** The 400 for a src/url that is missing or is not an absolute path or http(s) URL. */
+function respondMediaSourceError(response: ServerResponse, kind: "image" | "video"): void {
+  response.writeHead(400, {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+  });
+  response.end(
+    JSON.stringify({
+      error: `Generated ${kind} requests require "src" (or "url") with an absolute path or http(s) URL.`,
+    }),
+  );
+}
+
 export async function serveResuxImage(
   request: IncomingMessage,
   response: ServerResponse,
@@ -2780,20 +2850,12 @@ export async function serveResuxImage(
   requestOrigin: string,
   serverOptions: { outDir: string; dev?: boolean },
 ): Promise<void> {
-  const method = request.method ?? "GET";
-  if (method !== "GET" && method !== "HEAD") {
-    response.writeHead(405, {
-      "content-type": "text/plain; charset=utf-8",
-      allow: "GET, HEAD",
-    });
-    response.end("Method Not Allowed");
+  if (rejectNonReadMethod(request, response)) {
     return;
   }
+  const method = request.method ?? "GET";
 
-  const sourceParam =
-    requestUrl.searchParams.get("src")
-    ?? requestUrl.searchParams.get("url")
-    ?? "";
+  const sourceParam = readMediaSourceParam(requestUrl);
   const originalSourceParam = requestUrl.searchParams.get("original") ?? "";
   const sourceCandidate = originalSourceParam.trim() || sourceParam;
   const sourceUrl = resolveResuxImageSource(sourceCandidate, requestOrigin);
@@ -2852,71 +2914,33 @@ export async function serveGeneratedResuxImage(
   requestOrigin: string,
   appRoot: string,
 ): Promise<void> {
-  const method = request.method ?? "GET";
-  if (method !== "GET" && method !== "HEAD") {
-    response.writeHead(405, {
-      "content-type": "text/plain; charset=utf-8",
-      allow: "GET, HEAD",
-    });
-    response.end("Method Not Allowed");
+  if (rejectNonReadMethod(request, response)) {
     return;
   }
+  const method = request.method ?? "GET";
 
   const resolvedDiskPath = resolveGeneratedImageDiskPath(appRoot, requestUrl.pathname);
   if (!resolvedDiskPath) {
-    response.writeHead(404, {
-      "content-type": "text/plain; charset=utf-8",
-      "cache-control": "no-store",
-    });
-    response.end("Not found");
+    respondMediaNotFound(response);
     return;
   }
   const { filePath, relativePath } = resolvedDiskPath;
   const metadataPath = `${filePath}.meta.json`;
 
-  const sourceParam =
-    requestUrl.searchParams.get("src")
-    ?? requestUrl.searchParams.get("url")
-    ?? "";
+  const sourceParam = readMediaSourceParam(requestUrl);
   const originalSourceParam = requestUrl.searchParams.get("original") ?? "";
   const sourceCandidate = originalSourceParam.trim() || sourceParam;
   const cacheRaw = requestUrl.searchParams.get("cache") ?? requestUrl.searchParams.get("c");
   const cacheMaxAgeSeconds = parseImageCacheMaxAgeSeconds(cacheRaw);
 
   if (!sourceCandidate) {
-    if (!(await exists(filePath))) {
-      response.writeHead(404, {
-        "content-type": "text/plain; charset=utf-8",
-        "cache-control": "no-store",
-      });
-      response.end("Not found");
-      return;
-    }
-
-    response.writeHead(200, {
-      "content-type": mimeType(filePath),
-      "cache-control": "public, max-age=86400",
-    });
-    if (method === "HEAD") {
-      response.end();
-      return;
-    }
-    response.end(await readFile(filePath));
+    await serveStoredMediaFile(response, filePath, method);
     return;
   }
 
   const sourceUrl = resolveResuxImageSource(sourceCandidate, requestOrigin);
   if (!sourceUrl) {
-    response.writeHead(400, {
-      "content-type": "application/json; charset=utf-8",
-      "cache-control": "no-store",
-    });
-    response.end(
-      JSON.stringify({
-        error:
-          'Generated image requests require "src" (or "url") with an absolute path or http(s) URL.',
-      }),
-    );
+    respondMediaSourceError(response, "image");
     return;
   }
 
@@ -3000,20 +3024,12 @@ export async function serveResuxVideo(
   requestOrigin: string,
   serverOptions: { outDir: string; dev?: boolean },
 ): Promise<void> {
-  const method = request.method ?? "GET";
-  if (method !== "GET" && method !== "HEAD") {
-    response.writeHead(405, {
-      "content-type": "text/plain; charset=utf-8",
-      allow: "GET, HEAD",
-    });
-    response.end("Method Not Allowed");
+  if (rejectNonReadMethod(request, response)) {
     return;
   }
+  const method = request.method ?? "GET";
 
-  const sourceParam =
-    requestUrl.searchParams.get("src")
-    ?? requestUrl.searchParams.get("url")
-    ?? "";
+  const sourceParam = readMediaSourceParam(requestUrl);
   const sourceUrl = resolveResuxImageSource(sourceParam, requestOrigin);
   if (!sourceUrl) {
     respondMediaJsonError(
@@ -3068,69 +3084,32 @@ export async function serveGeneratedResuxVideo(
   requestOrigin: string,
   appRoot: string,
 ): Promise<void> {
-  const method = request.method ?? "GET";
-  if (method !== "GET" && method !== "HEAD") {
-    response.writeHead(405, {
-      "content-type": "text/plain; charset=utf-8",
-      allow: "GET, HEAD",
-    });
-    response.end("Method Not Allowed");
+  if (rejectNonReadMethod(request, response)) {
     return;
   }
+  const method = request.method ?? "GET";
 
   const resolvedDiskPath = resolveGeneratedVideoDiskPath(appRoot, requestUrl.pathname);
   if (!resolvedDiskPath) {
-    response.writeHead(404, {
-      "content-type": "text/plain; charset=utf-8",
-      "cache-control": "no-store",
-    });
-    response.end("Not found");
+    respondMediaNotFound(response);
     return;
   }
   const { filePath, relativePath } = resolvedDiskPath;
   const metadataPath = `${filePath}.meta.json`;
 
-  const sourceParam =
-    requestUrl.searchParams.get("src")
-    ?? requestUrl.searchParams.get("url")
-    ?? "";
+  const sourceParam = readMediaSourceParam(requestUrl);
   const sourceCandidate = sourceParam.trim();
   const cacheRaw = requestUrl.searchParams.get("cache") ?? requestUrl.searchParams.get("c");
   const cacheMaxAgeSeconds = parseImageCacheMaxAgeSeconds(cacheRaw);
 
   if (!sourceCandidate) {
-    if (!(await exists(filePath))) {
-      response.writeHead(404, {
-        "content-type": "text/plain; charset=utf-8",
-        "cache-control": "no-store",
-      });
-      response.end("Not found");
-      return;
-    }
-    response.writeHead(200, {
-      "content-type": mimeType(filePath),
-      "cache-control": "public, max-age=86400",
-    });
-    if (method === "HEAD") {
-      response.end();
-      return;
-    }
-    response.end(await readFile(filePath));
+    await serveStoredMediaFile(response, filePath, method);
     return;
   }
 
   const sourceUrl = resolveResuxImageSource(sourceCandidate, requestOrigin);
   if (!sourceUrl) {
-    response.writeHead(400, {
-      "content-type": "application/json; charset=utf-8",
-      "cache-control": "no-store",
-    });
-    response.end(
-      JSON.stringify({
-        error:
-          'Generated video requests require "src" (or "url") with an absolute path or http(s) URL.',
-      }),
-    );
+    respondMediaSourceError(response, "video");
     return;
   }
 

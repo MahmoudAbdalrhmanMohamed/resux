@@ -115,11 +115,9 @@ import {
   exists,
   fileContents,
   handleRequest,
-  importManifest,
   importRuntimeModule,
   latestSourceMtime,
   parseAcceptEncoding,
-  parseImageCacheMaxAgeSeconds,
   runCompilerBuild,
   shouldSkipDevWatch,
   version,
@@ -2547,73 +2545,6 @@ function rewritePrerenderBlock(
     block = block.replace(/routes\s*:/, `${markerLine}    routes:`);
   }
   return source.replace(match[0], block);
-}
-
-const MEDIA_CACHE_OFF_VALUES = new Set(["false", "0", "off", "no"]);
-
-/**
- * The `cache-control` header for a media response. A value the caller supplied explicitly is honoured: `false`, `0`,
- * `off` and `no` mean do not cache, a positive number or a duration sets the max-age. Absent keeps the path default.
- * The generated-image path parses the same values with parseImageCacheMaxAgeSeconds, so the two cannot drift.
- */
-/**
- * The assetMaxAge the performance module was given, or null when the option was not set. A configured value applies to
- * every media response; without one, each case keeps its own default below.
- */
-async function readConfiguredMediaAssetMaxAge(options: {
-  outDir: string;
-  dev?: boolean;
-}): Promise<number | null> {
-  try {
-    const manifest = await importManifest(options.outDir, options.dev === true);
-    const performanceModule = manifest.runtimeConfig?.public?.performanceModule;
-    if (!performanceModule || typeof performanceModule !== "object" || Array.isArray(performanceModule)) {
-      return null;
-    }
-    const moduleConfig = performanceModule as Record<string, unknown>;
-    const configured = moduleConfig.assetMaxAgeConfigured === true;
-    const maxAge = moduleConfig.assetMaxAge;
-    return configured && typeof maxAge === "number" && Number.isFinite(maxAge) && maxAge >= 0
-      ? Math.floor(maxAge)
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-function resolveMediaCacheControlHeader(
-  raw: string | null,
-  transformed: boolean,
-  assetMaxAge: number | null = null,
-): string {
-  const normalized = raw?.trim().toLowerCase();
-  if (normalized) {
-    if (MEDIA_CACHE_OFF_VALUES.has(normalized)) {
-      return "no-store";
-    }
-    const seconds = parseImageCacheMaxAgeSeconds(normalized);
-    if (seconds) {
-      return `public, max-age=${seconds}`;
-    }
-  }
-  if (assetMaxAge !== null) {
-    return `public, max-age=${assetMaxAge}, immutable`;
-  }
-  return transformed ? IMMUTABLE_CACHE_CONTROL : "public, max-age=86400";
-}
-
-/**
- * The header a request asked for, or undefined when it asked for nothing. A cache hit answers this value exactly: the
- * request is the client's statement about how long it will keep the bytes, and the stored entry's remaining lifetime
- * says nothing about that. The stored metadata keeps its own expiry, so the file can be regenerated before the client's
- * max-age is up; the URL is keyed by the transform, so a regenerated file is the same transform.
- */
-function resolveRequestedMediaCacheHeader(raw: string | null | undefined): string | undefined {
-  const trimmed = raw?.trim();
-  if (!trimmed) {
-    return undefined;
-  }
-  return resolveMediaCacheControlHeader(trimmed, true);
 }
 
 /**

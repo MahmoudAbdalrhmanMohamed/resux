@@ -555,7 +555,7 @@ export async function fetchAndTransformMediaSource(
     sourceBuffer: Buffer,
     sourceContentType: string | null,
   ) => Promise<ResuxMediaTransformResult | null>,
-  transformFailureMessage: string,
+  transformFailureMessage: string | (() => string),
   fallbackContentType: string,
   fallbackUrl: URL | null = null,
 ): Promise<{ body: Buffer; contentType: string } | null> {
@@ -588,7 +588,11 @@ export async function fetchAndTransformMediaSource(
     if (fallbackUrl && await serveResuxImageFallback(request, response, fallbackUrl, requestOrigin)) {
       return null;
     }
-    respondMediaJsonError(response, 501, transformFailureMessage);
+    respondMediaJsonError(
+      response,
+      501,
+      typeof transformFailureMessage === "function" ? transformFailureMessage() : transformFailureMessage,
+    );
     return null;
   }
 
@@ -615,8 +619,8 @@ export function fetchAndTransformImageSource(
     shouldTransformImage(options),
     (sourceBuffer, sourceContentType) =>
       transformResuxImage(sourceBuffer, sourceContentType, options),
-    sharpFactoryLoadError
-      ?? "Image transform failed. Verify source format and requested modifiers.",
+    // Read at failure time: sharp is loaded inside the transform, so before that runs there is no reason to report.
+    () => sharpFactoryLoadError ?? "Image transform failed. Verify source format and requested modifiers.",
     "application/octet-stream",
     fallbackUrl,
   );
@@ -2266,7 +2270,11 @@ export async function transformResuxImage(
       buffer: transformed,
       contentType: contentTypeFromImageBytes(transformed) ?? declaredType,
     };
-  } catch {
+  } catch (error) {
+    // The caller turns a null into one sentence for the user; this is how to find out which step produced it.
+    if (process.env.RESUX_IMAGE_DEBUG) {
+      console.error("[image-debug] transform failed:", error instanceof Error ? error.message : String(error));
+    }
     return null;
   }
 }

@@ -2,6 +2,8 @@
 
 Thanks for helping improve Resux.
 
+If you are an AI agent, [AGENTS.md](AGENTS.md) states the rules that apply to you; this file explains the checks behind them.
+
 ## Before you start
 
 For substantial changes, open an issue or discussion first so the intended behavior, public API, and compatibility impact can be agreed before implementation.

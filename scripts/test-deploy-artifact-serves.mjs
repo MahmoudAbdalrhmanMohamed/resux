@@ -1,0 +1,236 @@
+// Serves a built node artifact the way a host does, and fails when a route answers 500 because a package the artifact
+// imports was never shipped.
+//
+// 1.16.2 shipped exactly that: every route of a deployed app answered 500 with
+//
+//   Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'typescript'
+//
+// The artifact's package.json did not declare it, and the packaging walk did not copy it, because the module that
+// imports it sat behind a lazy import on the runtime entry's graph. Every check in this repo stayed green: the tests
+// run against the checkout, and the checkout has typescript in node_modules, so the failure only existed in a
+// deployment. This check is the deployment.
+//
+//   node scripts/test-deploy-artifact-serves.mjs            # report and check
+//   node scripts/test-deploy-artifact-serves.mjs --json
+//   node scripts/test-deploy-artifact-serves.mjs --tarball <path>   # check a released tarball instead of this tree
+//
+// Needs a build (`npm run build`) unless --tarball names a released package, and needs the registry for the app's other
+// dependencies. No browser.
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+
+const json = process.argv.includes("--json");
+const repoRoot = path.resolve(import.meta.dirname, "..");
+const tarballFlag = process.argv.indexOf("--tarball");
+const releasedTarball = tarballFlag === -1 ? null : path.resolve(process.argv[tarballFlag + 1] ?? "");
+const routes = ["/"];
+const signingSecret = "resux-artifact-serves-secret-0123456789";
+
+const report = { routes: [], failures: [], artifactBytes: 0 };
+const fail = (message) => {
+  report.failures.push(message);
+};
+
+/** A tool by absolute path, from a fixed set of directories - the same rule scripts/test-deploy-artifact.mjs follows. */
+function fixedTool(name) {
+  const dirs = [path.dirname(process.execPath)];
+  if (process.platform === "win32") {
+    const programFiles = process.env.ProgramFiles ?? "C:\\Program Files";
+    dirs.push(path.join(process.env.SystemRoot ?? "C:\\Windows", "System32"), path.join(programFiles, "Git", "usr", "bin"));
+  } else {
+    dirs.push("/usr/local/bin", "/usr/bin", "/bin");
+  }
+  const names = process.platform === "win32" ? [`${name}.cmd`, `${name}.exe`] : [name];
+  for (const dir of dirs) {
+    for (const candidate of names) {
+      const full = path.join(dir, candidate);
+      if (existsSync(full)) {
+        return full;
+      }
+    }
+  }
+  console.error(`[serves] ${name} was not found in a fixed directory (${dirs.join(", ")}); this check does not search PATH.`);
+  process.exit(1);
+}
+
+const temp = await mkdtemp(path.join(os.tmpdir(), "resux-serves-"));
+const appRoot = path.join(temp, "app");
+const isolatedRoot = path.join(temp, "deployed");
+let tarball = releasedTarball;
+const cleanUp = async () => {
+  await rm(temp, { recursive: true, force: true });
+  if (tarball && !releasedTarball) await rm(tarball, { force: true });
+};
+
+try {
+  if (!tarball) {
+    if (!existsSync(path.join(repoRoot, "dist", "create.js"))) {
+      fail("missing dist/create.js. Run `npm run build` first.");
+      throw new Error("no build");
+    }
+    const packed = spawnSync(fixedTool("npm"), ["pack", "--silent"], { cwd: repoRoot, encoding: "utf8" });
+    if (packed.status !== 0) {
+      fail(`npm pack failed:\n${packed.stderr ?? ""}${packed.stdout ?? ""}`);
+      throw new Error("pack failed");
+    }
+    const name = (packed.stdout ?? "").split(/\r?\n/).map((line) => line.trim()).findLast(Boolean);
+    tarball = path.resolve(repoRoot, name);
+    if (!name || !existsSync(tarball)) {
+      fail(`npm pack wrote no tarball (read "${name ?? ""}")`);
+      throw new Error("no tarball");
+    }
+  }
+
+  // A default-template app, installed the way a project installs: the framework from the tarball, every other
+  // dependency from the registry. No symlink into this repo's node_modules - that is the false green this check exists
+  // to refuse, because the checkout has packages the artifact does not.
+  const created = spawnSync(process.execPath, [path.join(repoRoot, "dist", "create.js"), "app", "--template", "default", "--yes", "--no-install"], { cwd: temp, encoding: "utf8" });
+  if (created.status !== 0) {
+    fail(`scaffold failed:\n${created.stderr ?? ""}${created.stdout ?? ""}`);
+    throw new Error("scaffold failed");
+  }
+  const manifestPath = path.join(appRoot, "package.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  manifest.dependencies = { ...(manifest.dependencies ?? {}), resuxjs: `file:${tarball}` };
+  await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+  const installed = spawnSync(fixedTool("npm"), ["install", "--no-audit", "--no-fund"], { cwd: appRoot, encoding: "utf8" });
+  if (installed.status !== 0) {
+    fail(`installing the app failed:\n${installed.stderr ?? ""}${installed.stdout ?? ""}`);
+    throw new Error("install failed");
+  }
+
+  const built = spawnSync(process.execPath, [path.join(appRoot, "node_modules", "resuxjs", "dist", "bin.js"), "build"], {
+    cwd: appRoot,
+    encoding: "utf8",
+    env: { ...process.env, RESUX_HALAL_REPORT_SIGNING_SECRET: signingSecret },
+  });
+  if (built.status !== 0) {
+    fail(`the build failed:\n${built.stderr ?? ""}${built.stdout ?? ""}`);
+    throw new Error("build failed");
+  }
+
+  // The deployment shape: the artifact, the build's own records, and the app's own install. Nothing above it has a
+  // node_modules, so a package the artifact forgot cannot be found by walking up from here.
+  await mkdir(isolatedRoot, { recursive: true });
+  await cp(path.join(appRoot, ".output"), path.join(isolatedRoot, ".output"), { recursive: true });
+  await cp(path.join(appRoot, ".resux"), path.join(isolatedRoot, ".resux"), { recursive: true });
+  await cp(path.join(appRoot, "package.json"), path.join(isolatedRoot, "package.json"));
+  // Only the framework is copied beside the artifact, because that is what a host ships: the function bundle and the
+  // framework it was built from. Copying the whole app install would let the artifact resolve a package it forgot from
+  // the app's own node_modules - the false green this check exists to refuse, one directory further out.
+  // The host merges the artifact's own packages and the framework into one node_modules beside the bundle; the app's
+  // other dependencies are not shipped at all. That merge is what makes this the deployment rather than a checkout.
+  const isolatedModules = path.join(isolatedRoot, "node_modules");
+  await mkdir(isolatedModules, { recursive: true });
+  const artifactModules = path.join(appRoot, ".output", "server", "node_modules");
+  if (existsSync(artifactModules)) {
+    for (const entry of await readdir(artifactModules)) {
+      await cp(path.join(artifactModules, entry), path.join(isolatedModules, entry), { recursive: true });
+    }
+  }
+  await cp(path.join(appRoot, "node_modules", "resuxjs"), path.join(isolatedModules, "resuxjs"), { recursive: true });
+  // Everything the app installed is shipped except its devDependencies, which a host does not ship and which are
+  // exactly where the compiler used to hide: a copy that kept them served 200 on 1.16.2 and hid the bug.
+  for (const entry of await readdir(path.join(appRoot, "node_modules"))) {
+    if (entry.startsWith(".") || entry === "resuxjs") continue;
+    const topLevel = entry.startsWith("@") ? null : entry;
+    if (topLevel && Object.hasOwn(manifest.devDependencies ?? {}, topLevel)) continue;
+    if (!existsSync(path.join(isolatedModules, entry))) {
+      await cp(path.join(appRoot, "node_modules", entry), path.join(isolatedModules, entry), { recursive: true });
+    }
+  }
+  for (const scoped of await readdir(path.join(appRoot, "node_modules")).catch(() => [])) {
+    if (!scoped.startsWith("@")) continue;
+    for (const entry of await readdir(path.join(appRoot, "node_modules", scoped)).catch(() => [])) {
+      const name = `${scoped}/${entry}`;
+      if (Object.hasOwn(manifest.devDependencies ?? {}, name)) continue;
+      const destination = path.join(isolatedModules, scoped, entry);
+      if (!existsSync(destination)) await cp(path.join(appRoot, "node_modules", scoped, entry), destination, { recursive: true });
+    }
+  }
+
+  const serverEntry = path.join(isolatedRoot, ".output", "server", "index.mjs");
+  if (!existsSync(serverEntry)) {
+    fail("the build wrote no .output/server/index.mjs");
+    throw new Error("no server entry");
+  }
+
+  const log = [];
+  const child = spawn(process.execPath, [serverEntry], {
+    cwd: isolatedRoot,
+    env: { ...process.env, RESUX_HALAL_REPORT_SIGNING_SECRET: signingSecret, PORT: "0", HOST: "127.0.0.1" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let port = 0;
+  const started = new Promise((resolve) => {
+    const onData = (chunk) => {
+      const text = String(chunk);
+      log.push(text);
+      const match = text.match(/Listening on http:\/\/(?:[^:]+|\[[^\]]+\]):(\d+)/);
+      if (match) {
+        port = Number(match[1]);
+        resolve(true);
+      }
+    };
+    child.stdout.on("data", onData);
+    child.stderr.on("data", (chunk) => {
+      log.push(String(chunk));
+    });
+    child.on("exit", (code) => {
+      log.push(`[exit ${code}]`);
+      resolve(false);
+    });
+    setTimeout(() => resolve(port > 0), 60000);
+  });
+  const listening = await started;
+
+  if (!listening || port === 0) {
+    fail(`the server did not start listening:\n${log.join("")}`);
+  } else {
+    for (const route of routes) {
+      const response = await fetch(`http://127.0.0.1:${port}${route}`).catch((error) => ({ status: 0, text: async () => String(error) }));
+      const body = await response.text();
+      report.routes.push({ route, status: response.status });
+      if (response.status !== 200) {
+        fail(`${route} answered ${response.status}`);
+      }
+      if (/ERR_MODULE_NOT_FOUND|Cannot find package/.test(body)) {
+        fail(`${route} answered with a module resolution error: ${body.slice(0, 400)}`);
+      }
+    }
+  }
+
+  child.kill("SIGTERM");
+  await new Promise((resolve) => {
+    child.on("exit", resolve);
+    setTimeout(resolve, 5000);
+  });
+
+  const output = log.join("");
+  if (/ERR_MODULE_NOT_FOUND|Cannot find package/.test(output)) {
+    fail(`the server log carries a module resolution error:\n${output.slice(0, 2000)}`);
+  }
+  report.artifactBytes = Number(
+    (spawnSync(fixedTool("du"), ["-sb", path.join(isolatedRoot, ".output", "server")], { encoding: "utf8" }).stdout ?? "0").split(/\s+/)[0] ?? 0,
+  );
+} catch {
+  // A failure already recorded a sentence; the reporting below turns it into the exit code.
+} finally {
+  await cleanUp();
+}
+
+if (json) {
+  console.log(JSON.stringify(report, null, 2));
+} else {
+  console.log("\ndeployed artifact: routes served from an isolated copy\n");
+  for (const route of report.routes) console.log(`${route.route.padEnd(12)} ${route.status}`);
+  console.log(`\nartifact          ${report.artifactBytes} B under .output/server`);
+}
+if (report.failures.length > 0) {
+  console.error(`\n${report.failures.length} deploy-artifact failure(s):`);
+  for (const failure of report.failures) console.error(`  - ${failure}`);
+  process.exitCode = 1;
+}

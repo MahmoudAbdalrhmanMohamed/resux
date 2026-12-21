@@ -457,6 +457,44 @@ function readDependencyChunks(outDir: string | undefined): Map<string, string> {
  * the library's vocabulary, not text the project wrote. A chunk that holds even one module the
  * project wrote stays in `appTexts`.
  */
+/**
+ * The prerendered payload is JSON inside the HTML. Parsing it recovers the text the browser will show where the file
+ * does not say it plainly: the framework escapes `&`, `<` and `>` for the HTML context (escapeJsonForHtml over
+ * JSON.stringify), so those come back as the characters they stand for, and anything a project escaped itself - a
+ * `\u` sequence in its own data, for instance - comes back decoded too.
+ *
+ * Values are taken one per line and never glued together, so a rule cannot match a word the page did not write. The
+ * order is the payload's own: array elements and ordinary keys keep their order, while integer-like keys come first
+ * because that is the order JavaScript enumerates an object's keys in. Every line is judged, but the window a rule reads
+ * spans lines, so the order decides which values sit next to each other in that window - and so it can decide a verdict.
+ */
+export function decodedPayloadTexts(html: string): string[] {
+  const texts: string[] = [];
+  for (const match of html.matchAll(/<script[^>]*\bid="__rx_payload"[^>]*>([\s\S]*?)<\/script>/g)) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(match[1] ?? "");
+    } catch {
+      continue;
+    }
+    const walk = (value: unknown): void => {
+      if (typeof value === "string") {
+        texts.push(value);
+        return;
+      }
+      if (Array.isArray(value)) {
+        for (const item of value) walk(item);
+        return;
+      }
+      if (value && typeof value === "object") {
+        for (const item of Object.values(value as Record<string, unknown>)) walk(item);
+      }
+    };
+    walk(parsed);
+  }
+  return texts;
+}
+
 export function scanBuiltOutputParts(
   appRoot: string,
   outDir?: string,
@@ -538,7 +576,10 @@ export function scanBuiltOutputParts(
       }
       const scannedText = withoutMangledIdentifiers(projectText, appSources.names, inputs.kind === "names" ? inputs.names : null);
       if (scannedText !== projectText) scanSkips.push({ path: relativePath, reason: "minifier-generated identifiers" });
-      return scannedText;
+      // A prerendered page carries the payload the browser will read. Its values are judged too, decoded and in
+      // document order, so text hidden behind JSON escapes is scanned and nothing is invented by joining values.
+      const payloadTexts = relativePath.endsWith(".html") ? decodedPayloadTexts(text) : [];
+      return payloadTexts.length > 0 ? `${scannedText}\n${payloadTexts.join("\n")}` : scannedText;
     },
     analyzerFindings,
     { skips: scanSkips },

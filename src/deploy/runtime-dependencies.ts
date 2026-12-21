@@ -746,6 +746,40 @@ export async function pruneUnreachableRuntimeDependencies(options: {
     await writeFile(packageJsonPath, `${JSON.stringify(packageJson, null, 2)}\n`, "utf8");
   }
 
+  // A package can arrive with the install and be named by nothing: the copy step brings a tree, the dependency list
+  // above drops a name it cannot reach, and the directory stays behind. Deletion used to consider only the framework's
+  // build-only list, so such a package was never looked at. The artifact's own statements decide this pass: a package
+  // its package.json does not declare and nothing inside it imports is not part of it.
+  //
+  // The guard: server code can reach a package without an import the walk can see, through a computed require or a
+  // specifier built at run time. When any entry graph carries one of those, nothing here can know what it needs, so
+  // this pass does not run. A package named as a string literal anywhere in the artifact is kept too, which covers the
+  // `require("pkg")` form the walk cannot follow.
+  if (!(await appServerCodeHidesDependencies(options.serverRoot))) {
+    const artifactPackageJson = (await readJsonRecord(packageJsonPath)) as PackageRecord | null;
+    const declaredInArtifact = new Set<string>([
+      ...runtimeDependencyNames(artifactPackageJson?.dependencies),
+      ...runtimeDependencyNames(artifactPackageJson?.optionalDependencies),
+      ...runtimeDependencyNames(artifactPackageJson?.peerDependencies),
+    ]);
+    const artifactSource = await readArtifactSourceText(options.serverRoot);
+    // A package that is kept brings its own dependencies and optional dependencies with it: sharp's platform binary is
+    // an optionalDependency named nowhere in the artifact and imported by nothing the walk can see, and deleting it
+    // leaves the image transform without a binary at run time. Close the keep set over what the packages it keeps say
+    // they need, before anything is deleted, and repeat until it stops growing.
+    const keptNames = new Set<string>([...reachable, ...declaredInArtifact]);
+    const closures = await dependencyClosure(nodeModules, keptNames);
+    for (const name of closures) {
+      keptNames.add(name);
+    }
+    for (const name of await listInstalledPackageNames(nodeModules)) {
+      if (keptNames.has(name)) continue;
+      if (artifactSource.includes(`"${name}"`) || artifactSource.includes(`'${name}'`)) continue;
+      await rm(path.join(nodeModules, ...name.split("/")), { recursive: true, force: true });
+      removed.push(name);
+    }
+  }
+
   if (process.env.RESUX_PRUNE_DEBUG) console.error("[prune-debug]", options.serverRoot, "removed:", removed.join(","), "reachable:", [...reachable].sort(comparePackageNames).join(","));
   return removed.sort(comparePackageNames);
 }
@@ -803,6 +837,102 @@ export async function resolveFrameworkSubpathModule(nodeModules: string, subpath
     }
   }
   return null;
+
+/**
+ * What the packages already kept say they need, followed until it stops growing: dependencies and optionalDependencies
+ * of every package in the set, read from the package.json the artifact carries for it. Optional dependencies are the
+ * point - a platform binary such as `@img/sharp-linux-x64` is named only there, never by an import.
+ */
+async function dependencyClosure(nodeModules: string, seed: Iterable<string>): Promise<Set<string>> {
+  const closed = new Set<string>();
+  let frontier = [...seed];
+  const seen = new Set(frontier);
+  while (frontier.length > 0) {
+    const next: string[] = [];
+    for (const name of frontier) {
+      const manifest = (await readJsonRecord(path.join(nodeModules, ...name.split("/"), "package.json"))) as PackageRecord | null;
+      if (!manifest) continue;
+      for (const dependency of [
+        ...runtimeDependencyNames(manifest.dependencies),
+        ...runtimeDependencyNames(manifest.optionalDependencies),
+      ]) {
+        if (seen.has(dependency)) continue;
+        seen.add(dependency);
+        closed.add(dependency);
+        next.push(dependency);
+      }
+    }
+    frontier = next;
+  }
+  return closed;
+}
+
+/** Every package directory the artifact carries, scopes expanded to `@scope/name`. */
+async function listInstalledPackageNames(nodeModules: string): Promise<string[]> {
+  const names: string[] = [];
+  for (const entry of await readdir(nodeModules, { withFileTypes: true }).catch(() => [])) {
+    if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+    if (entry.name.startsWith(".")) continue;
+    if (entry.name.startsWith("@")) {
+      for (const scoped of await readdir(path.join(nodeModules, entry.name), { withFileTypes: true }).catch(() => [])) {
+        names.push(`${entry.name}/${scoped.name}`);
+      }
+      continue;
+    }
+    names.push(entry.name);
+  }
+  return names;
+}
+
+/**
+ * The artifact's own JavaScript, joined, so a package name that appears in it as a string literal can be found. This is
+ * how `require("pkg")` shows up when the walk could not follow it. Files under node_modules are skipped: every package
+ * names itself in there, so reading them would keep everything.
+ */
+async function readArtifactSourceText(serverRoot: string): Promise<string> {
+  const pieces: string[] = [];
+  let budget = 64 * 1024 * 1024;
+  const pending = [serverRoot];
+  while (pending.length > 0 && budget > 0) {
+    const directory = pending.pop()!;
+    for (const entry of await readdir(directory, { withFileTypes: true }).catch(() => [])) {
+      const file = path.join(directory, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name !== "node_modules") pending.push(file);
+        continue;
+      }
+      if (!/\.(mjs|cjs|js)$/.test(entry.name)) continue;
+      const source = await readFile(file, "utf8").catch(() => null);
+      if (source === null) continue;
+      budget -= source.length;
+      pieces.push(source);
+    }
+  }
+  return pieces.join("\n");
+}
+
+
+/**
+ * Whether the app's own server code hides a dependency behind a computed require or a specifier built at run time. The
+ * framework's own package is not consulted: what it loads that way is not only the compiler - sharp's platform binary
+ * arrives the same way, and the Vercel path copies it on purpose - but that graph is the framework's own, and this
+ * function is the guard for a user's handler, which is the code nothing here can read.
+ */
+async function appServerCodeHidesDependencies(serverRoot: string): Promise<boolean> {
+  const pending = [serverRoot];
+  while (pending.length > 0) {
+    const directory = pending.pop()!;
+    for (const entry of await readdir(directory, { withFileTypes: true }).catch(() => [])) {
+      const file = path.join(directory, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name !== "node_modules") pending.push(file);
+        continue;
+      }
+      if (!/\.(mjs|cjs|js)$/.test(entry.name)) continue;
+      if (await hasOpaqueDynamicImport(file)) return true;
+    }
+  }
+  return false;
 }
 
 /** The libraries the framework names as build-only in its own package.json. */

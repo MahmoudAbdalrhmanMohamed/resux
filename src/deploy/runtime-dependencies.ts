@@ -255,7 +255,7 @@ export async function collectRuntimeEntryDependencyNames(
     }
   }
 
-  return [...dependencyNames].sort((left, right) => left.localeCompare(right));
+  return [...dependencyNames].sort(comparePackageNames);
 }
 
 async function readStaticSpecifierTargets(
@@ -544,6 +544,14 @@ export async function ensureServerRuntimeDependencyTrees(
  *
  * Returns the package names it removed, so a caller can report them and a test can assert on them.
  */
+/**
+ * Package names, ordered by an explicit English locale. Sonar asks for a comparator that depends on localeCompare rather
+ * than on code-unit order, and the locale is named so the order cannot change with the machine the build runs on.
+ */
+function comparePackageNames(left: string, right: string): number {
+  return left.localeCompare(right, "en");
+}
+
 export async function pruneUnreachableRuntimeDependencies(options: {
   appRoot: string;
   serverRoot: string;
@@ -655,7 +663,7 @@ export async function pruneUnreachableRuntimeDependencies(options: {
   }
 
   if (process.env.RESUX_PRUNE_DEBUG) console.error("[prune-debug]", options.serverRoot, "removed:", removed.join(","), "reachable:", [...reachable].sort().join(","));
-  return removed.sort(compareStrings);
+  return removed.sort(comparePackageNames);
 }
 
 /** The libraries the framework names as build-only in its own package.json. */

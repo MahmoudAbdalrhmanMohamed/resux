@@ -246,17 +246,20 @@ export function getResuxVersion(): string {
 
 export const version = getResuxVersion();
 
-export let activeDevBuild: Promise<void> | null = null;
+// Dev-server state: set from the CLI, which owns the dev server lifecycle, and read by the rebuild loop below. It lives
+// in one const holder rather than in exported `let` bindings, so nothing outside can rebind it and a reader sees the
+// whole state in one place. The setters are the only way in.
+const devState: {
+  activeBuild: Promise<void> | null;
+  dirty: boolean;
+  revision: number;
+  lastBuildSourceMtime: number;
+} = { activeBuild: null, dirty: false, revision: 0, lastBuildSourceMtime: 0 };
 
-export let devBuildDirty = false;
 /** Set from the CLI, which owns the dev server lifecycle. */
 export function setDevBuildDirty(value: boolean): void {
-  devBuildDirty = value;
+  devState.dirty = value;
 }
-
-export let devBuildRevision = 0;
-
-export let devLastBuildSourceMtime = 0;
 
 export const devReloadClients = new Set<ServerResponse>();
 
@@ -851,8 +854,8 @@ export async function handleRequest(
     }
 
     if (requestUrl.pathname.startsWith("/__resux/")) {
-      if (activeDevBuild) {
-        await activeDevBuild;
+      if (devState.activeBuild) {
+        await devState.activeBuild;
       }
       if (
         options.dev &&
@@ -4173,34 +4176,34 @@ export async function ensureDevBuild(
   buildOptions: BuildOptions,
   vite?: ViteDevServer,
 ): Promise<boolean> {
-  const startedAtRevision = devBuildRevision;
+  const startedAtRevision = devState.revision;
   const sourceMtime = latestSourceMtime(appRoot, outDir);
-  if (sourceMtime > devLastBuildSourceMtime) {
-    devLastBuildSourceMtime = sourceMtime;
-    devBuildDirty = true;
+  if (sourceMtime > devState.lastBuildSourceMtime) {
+    devState.lastBuildSourceMtime = sourceMtime;
+    devState.dirty = true;
   }
 
-  while (devBuildDirty || activeDevBuild) {
-    if (!activeDevBuild) {
-      devBuildDirty = false;
-      activeDevBuild = runCompilerBuild(appRoot, outDir, {
+  while (devState.dirty || devState.activeBuild) {
+    if (!devState.activeBuild) {
+      devState.dirty = false;
+      devState.activeBuild = runCompilerBuild(appRoot, outDir, {
         ...buildOptions,
         vite: "dev",
       })
         .then(async (buildResult) => {
-          devBuildRevision++;
+          devState.revision++;
           vite?.moduleGraph.invalidateAll();
           await syncDevContributedVitePlugins(vite, buildResult);
         })
         .finally(() => {
-          activeDevBuild = null;
+          devState.activeBuild = null;
         });
     }
 
-    await activeDevBuild;
+    await devState.activeBuild;
   }
 
-  return devBuildRevision !== startedAtRevision;
+  return devState.revision !== startedAtRevision;
 }
 
 export function mergeContributedVitePlugins(existingPlugins: any[], contributedPlugins: any[]): any[] {

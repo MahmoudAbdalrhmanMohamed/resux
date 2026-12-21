@@ -10,6 +10,7 @@ import {
   writeJson,
 } from "./common.js";
 import { ensureResuxFrameworkRuntime } from "./framework-runtime.js";
+import { collectServerRuntimeDependencyNames, pruneUnreachableRuntimeDependencies } from "./runtime-dependencies.js";
 import { ensureResuxProductionReport } from "./production-report.js";
 import {
   ensureRuntimeDependencyTrees,
@@ -379,6 +380,24 @@ async function postBuild(context: DeployBuildContext): Promise<void> {
     routes,
   };
   await mkdir(path.dirname(outputConfigPath), { recursive: true });
+
+  // Last, after every copy: a function carries what its runtime entry reaches, not what the tree it was copied from
+  // imports. The app's own server imports are kept by name because they live in the compile output, not the function.
+  const appDependencies = await collectServerRuntimeDependencyNames(path.join(context.outDir, "server"));
+  for (const functionName of await listFunctionDirectories(functionsDir)) {
+    const functionRoot = path.join(functionsDir, functionName);
+    await pruneUnreachableRuntimeDependencies({
+      appRoot: context.appRoot,
+      serverRoot: functionRoot,
+      keep: [...appDependencies, "sharp"],
+      entryFiles: [
+        path.join(functionRoot, "index.mjs"),
+        path.join(functionRoot, "node_modules", "resuxjs", "dist", "node.js"),
+        path.join(functionRoot, "node_modules", "resuxjs", "dist", "runtime", "index.js"),
+      ],
+    });
+  }
+
   await writeJson(outputConfigPath, outputConfig);
 }
 

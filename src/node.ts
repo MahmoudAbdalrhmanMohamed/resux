@@ -2,9 +2,9 @@ import type { OutgoingHttpHeaders, ServerResponse } from "node:http";
 import {
   createResuxNodeHandler as createCliResuxNodeHandler,
   type ResuxNodeHandlerOptions,
-} from "./cli.js";
+} from "./server/runtime.js";
 
-export type { ResuxNodeHandlerOptions } from "./cli.js";
+export type { ResuxNodeHandlerOptions } from "./server/runtime.js";
 export { publicAssetRangeResponse, servePublicAssetRange, publicAssetRoots } from "./public-assets/serve.js";
 export type { RangedAssetEvent } from "./public-assets/serve.js";
 

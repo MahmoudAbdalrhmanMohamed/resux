@@ -21,7 +21,7 @@ const repoRoot = path.resolve(import.meta.dirname, "..");
 const SECRET = "resux-deploy-artifact-verification-secret-0123456789";
 
 /** The packages a deploy artifact must never carry: the build toolchain, by the names a reader would recognise. */
-const BUILD_TOOLCHAIN = [/^@esbuild(\/|$)/, /^esbuild$/, /^rollup$/, /^@rollup\//, /^@vercel\/nft$/, /^nitropack$/];
+const BUILD_TOOLCHAIN = [/^@esbuild(\/|$)/, /^esbuild$/, /^rollup$/, /^@rollup\//, /^@vercel\/nft$/, /^nitropack$/, /^typescript$/];
 
 /**
  * An app installed the way npm leaves one: the framework in its own node_modules as a real directory, and every other
@@ -71,6 +71,20 @@ describe("the deploy artifact", () => {
 
       // Not a magic total: a count small enough that a package the server does not import cannot hide in it.
       expect(packages.length, `the deploy artifact carries ${packages.length} packages: ${packages.join(", ")}`).toBeLessThan(20);
+
+      // typescript is the case that proves the rule, because it is the one that shipped for months while the named
+      // list above passed. A compiler in a function that never compiles is the exact failure this guard is for.
+      expect(packages, "the deploy artifact carries the TypeScript compiler").not.toContain("typescript");
+
+      // And the artifact still runs. This is the served-page check in its smallest honest form: the module the server
+      // starts from has to import and build its handler with nothing else on disk.
+      const boots = spawnSync(
+        process.execPath,
+        ["--input-type=module", "-e", "await import('resuxjs/node'); process.stdout.write('ok')"],
+        { cwd: path.join(app, ".output", "server"), encoding: "utf8", env: { ...process.env } },
+      );
+      expect(boots.status, `the pruned artifact could not import its runtime: ${boots.stderr.slice(-2000)}`).toBe(0);
+      expect(boots.stdout.trim()).toBe("ok");
     } finally {
       await rm(path.dirname(app), { recursive: true, force: true });
     }

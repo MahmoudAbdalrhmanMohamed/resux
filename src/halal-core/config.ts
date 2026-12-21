@@ -3,7 +3,17 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import ts from "typescript";
+import { createRequire } from "node:module";
+
+// TypeScript is only needed to transpile a project's `resux.config.ts`. Loading it lazily keeps it out of the import
+// graph a deployed function starts from: the packaging step copies the packages a runtime entry imports, and a static
+// import here put 23 MB of compiler in every serverless function.
+type TypeScriptModule = typeof import("typescript");
+let typeScriptModule: TypeScriptModule | null = null;
+function loadTypeScript(): TypeScriptModule {
+  typeScriptModule ??= createRequire(import.meta.url)("typescript") as TypeScriptModule;
+  return typeScriptModule;
+}
 
 export interface ReviewContact {
   name: string;
@@ -288,7 +298,8 @@ export async function loadMainResuxConfig(appRoot: string): Promise<Record<strin
     }
     try {
       const source = readFileSync(configPath, "utf8");
-      const compiledSource = configPath.endsWith(".ts")
+      const ts = configPath.endsWith(".ts") ? loadTypeScript() : null;
+      const compiledSource = ts
         ? ts.transpileModule(source.replace(/\bdefineResuxConfig\s*\(/g, "("), {
             compilerOptions: {
               target: ts.ScriptTarget.ES2022,

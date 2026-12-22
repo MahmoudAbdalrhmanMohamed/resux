@@ -59,7 +59,42 @@ function showError(input) {
   const error = createError(input);
   useActiveResuxError().value = error;
   dispatchRuntimeErrorEvent("resux:app-error", error);
+  // A live page shows the error page in place, on the URL it is already on. The throw still happens: a caller that
+  // awaits a promise gets the error, and the render is a consequence, not a replacement for it.
+  if (typeof document !== "undefined" && typeof fetch === "function") void errorPage(error);
   throw error;
+}
+
+// The error page is rendered by the server, from the app's own error.vue, and swapped in where the reader already is.
+// The fields are sent one by one rather than as JSON.stringify(error): an Error's message and statusMessage are not
+// enumerable, so stringifying it sends {} and the page renders "Something went wrong" for an error that said what went
+// wrong.
+async function errorPage(error) {
+  try {
+    const response = await fetch("/__resux/error", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        statusCode: typeof error?.statusCode === "number" ? error.statusCode : 500,
+        statusMessage: typeof error?.statusMessage === "string" ? error.statusMessage : undefined,
+        message: typeof error?.message === "string" ? error.message : undefined
+      })
+    });
+    if (!response.ok) return;
+    const result = await response.json();
+    const root = document.getElementById("__resux");
+    if (!root || !result || typeof result.html !== "string") return;
+    const preserved = replaceRouteHtml(root, result.html, false);
+    globalThis.__RESUX__ = mergeClientGlobalState(result.payload);
+    applyHead(result.head);
+    // The page that was on screen is gone: its scope records describe components that no longer exist, and leaving them
+    // cached means the next page that reuses a scope id adopts the discarded page's state.
+    clearScopeCacheExcept(preserved.scopeIds);
+    // The swapped-in markup is new DOM: without this the error page's own delegated handlers never register, so its
+    // "Try again" button does nothing.
+    mountManagedTeleports(document, { deferMissingTarget: true });
+    initializeManagedRuntimeContent(document);
+  } catch {}
 }
 
 function clearError(redirect) {

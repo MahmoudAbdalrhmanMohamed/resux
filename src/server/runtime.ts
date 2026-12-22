@@ -825,6 +825,11 @@ export async function handleRequest(
       return;
     }
 
+    if (requestUrl.pathname === "/__resux/error") {
+      await serveErrorPayload(request, response, requestOrigin, options);
+      return;
+    }
+
     if (requestUrl.pathname === "/__resux/image") {
       await serveResuxImage(request, response, requestUrl, requestOrigin, options);
       return;
@@ -1096,6 +1101,144 @@ export function serveResuxPlaceholderAsset(response: ServerResponse): void {
   response.end(RESUX_PLACEHOLDER_SVG);
 }
 
+/**
+ * The app's error component, rendered with the error it was given. The document answer and the in-place payload answer
+ * are the same render: a page that raises an error while the reader is looking at it asks for this and swaps the result
+ * in, so the two can never drift apart.
+ */
+async function renderErrorComponent(
+  options: {
+    dev: boolean;
+    buildOptions: BuildOptions;
+  },
+  manifest: LoadedManifest,
+  errorComponent: ComponentDefinition,
+  errorPayload: ResuxError & { statusCode: number; statusMessage: string; message: string },
+  statusCode: number,
+  requestHeaders?: Record<string, string>,
+) {
+  return renderApp({
+    app: manifest.app,
+    page: errorComponent,
+    pageProps: {
+      error: errorPayload,
+    },
+    error: errorPayload,
+    dev: options.dev,
+    route: {
+      path: statusCode === 404 ? "/404" : "/500",
+      params: {},
+      query: {},
+    },
+    components: manifest.components,
+    layouts: manifest.layouts,
+    modules: manifest.modules,
+    vueIslands: manifest.vueIslands,
+    vueIslandRenderers: manifest.vueIslandRenderers,
+    vueIslandCss: manifest.vueIslandCss,
+    runtimeConfig: manifest.runtimeConfig,
+    appHead: manifest.appHead,
+    plugins: resolveManifestPlugins(manifest),
+    requestHeaders,
+  });
+}
+
+/** A page's error object is small. Anything past this is refused rather than buffered, so a POST cannot grow a server's
+ * memory by asking it to render an error page. */
+const ERROR_PAYLOAD_MAX_BYTES = 8 * 1024;
+
+async function readBoundedErrorPayload(
+  request: IncomingMessage,
+): Promise<Record<string, unknown> | "too-large"> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request) {
+    const buffer = Buffer.from(chunk as Buffer);
+    size += buffer.length;
+    if (size > ERROR_PAYLOAD_MAX_BYTES) {
+      return "too-large";
+    }
+    chunks.push(buffer);
+  }
+  if (!chunks.length) {
+    return {};
+  }
+  try {
+    const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * The app's error page as a payload, for a page that raises an error while the reader is looking at it. The browser
+ * asks for this and swaps the result in, so the URL does not change and the reader is not sent to a page they did not
+ * navigate to. A failed navigation is different: that one moves the URL to the page that failed to load.
+ */
+export async function serveErrorPayload(
+  request: IncomingMessage,
+  response: ServerResponse,
+  requestOrigin: string,
+  options: {
+    appRoot: string;
+    outDir: string;
+    dev: boolean;
+    buildOptions: BuildOptions;
+    vite?: ViteDevServer;
+    securityHeaders: boolean;
+    hooks?: any;
+  },
+): Promise<void> {
+  if (request.method !== "POST") {
+    response.writeHead(405, { "content-type": "application/json; charset=utf-8", allow: "POST" });
+    response.end(JSON.stringify({ error: "An error payload is asked for with POST." }));
+    return;
+  }
+  const record = await readBoundedErrorPayload(request);
+  if (record === "too-large") {
+    response.writeHead(413, { "content-type": "application/json; charset=utf-8" });
+    response.end(JSON.stringify({ error: "The error payload is too large." }));
+    return;
+  }
+  const statusCode = Number(record.statusCode) || 500;
+  // The page's own reason phrase wins over the status code's: a 404 that says "This product has moved" must not
+  // render the generic "Not Found" the reason phrase would give it.
+  const statusMessage = typeof record.statusMessage === "string" && record.statusMessage.trim()
+    ? record.statusMessage.trim()
+    : resolveErrorStatusMessage(statusCode);
+  const message = typeof record.message === "string" ? record.message : "";
+  // The same headers the request carried, so a page rendered for a client that asked for JSON is rendered the same way
+  // it would have been on the server.
+  const requestHeaders = normalizeRequestHeaders(request.headers);
+  const error = Object.assign(new Error(message || statusMessage), { statusMessage });
+  const errorPayload = createErrorPayload(error, statusCode, statusMessage, options.dev);
+
+  try {
+    const manifest = await importManifest(options.outDir, options.dev);
+    if (!manifest.errorComponent) {
+      response.writeHead(404, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+      response.end(JSON.stringify({ error: "This app has no error page." }));
+      return;
+    }
+    const rendered = await renderErrorComponent(options, manifest, manifest.errorComponent, errorPayload, statusCode, requestHeaders);
+    response.writeHead(200, {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+    });
+    response.end(JSON.stringify({
+      html: rendered.html,
+      head: rendered.head,
+      payload: rendered.payload,
+      statusCode,
+      statusMessage,
+    }));
+  } catch {
+    response.writeHead(500, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+    response.end(JSON.stringify({ error: "The error page could not be rendered." }));
+  }
+}
+
 export async function serveErrorDocument(
   response: ServerResponse,
   options: {
@@ -1151,30 +1294,7 @@ export async function serveErrorDocument(
     const manifest =
       loadedManifest ?? (await importManifest(options.outDir, options.dev));
     if (manifest.errorComponent) {
-      const rendered = await renderApp({
-        app: manifest.app,
-        page: manifest.errorComponent,
-        pageProps: {
-          error: errorPayload,
-        },
-        error: errorPayload,
-        dev: options.dev,
-        route: {
-          path: statusCode === 404 ? "/404" : "/500",
-          params: {},
-          query: {},
-        },
-        components: manifest.components,
-        layouts: manifest.layouts,
-        modules: manifest.modules,
-        vueIslands: manifest.vueIslands,
-        vueIslandRenderers: manifest.vueIslandRenderers,
-        vueIslandCss: manifest.vueIslandCss,
-        runtimeConfig: manifest.runtimeConfig,
-        appHead: manifest.appHead,
-        plugins: resolveManifestPlugins(manifest),
-        requestHeaders,
-      });
+      const rendered = await renderErrorComponent(options, manifest, manifest.errorComponent, errorPayload, statusCode, requestHeaders);
       response.writeHead(statusCode, {
         "content-type": "text/html; charset=utf-8",
         "cache-control": "no-store, no-cache, must-revalidate",

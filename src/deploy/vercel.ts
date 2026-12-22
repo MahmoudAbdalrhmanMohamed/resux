@@ -4,6 +4,7 @@ import path from "node:path";
 import {
   assertRuntimeClientAsset,
   ensureResuxClientAssets,
+  ensureResuxServerBundle,
   ensureResuxServerPayload,
   pathExists,
   readJsonRecord,
@@ -302,6 +303,11 @@ async function postBuild(context: DeployBuildContext): Promise<void> {
   await ensureResuxServerPayload(
     context.appRoot,
     functionRoots.map((root) => path.join(root, ".resux", "server")),
+    context.outDir,
+  );
+  await ensureResuxServerBundle(
+    context.appRoot,
+    functionRoots.map((root) => path.join(root, ".resux", "server-bundle")),
     context.outDir,
   );
   await ensureResuxClientAssets(

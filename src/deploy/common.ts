@@ -454,6 +454,35 @@ export async function ensureResuxServerPayload(
   }
 }
 
+/**
+ * The compiled SSR bundle (outDir/server-bundle/index.mjs). It is what carries a Vue island's renderer into a server:
+ * the manifest names the island's .vue source and only a bundler can compile that, so the plain manifest keeps a dynamic
+ * import of a module the bundler never saw. Shipping the bundle is what makes the island renderable on a bundled-server
+ * target the way it already is on the node target, which imports this same file.
+ */
+export async function ensureResuxServerBundle(
+  appRoot: string,
+  targets: string[],
+  outDir?: string,
+): Promise<void> {
+  if (!targets.length) {
+    return;
+  }
+
+  const source = path.join(buildOutputDir(appRoot, outDir), "server-bundle");
+  if (!(await pathExists(source))) {
+    return;
+  }
+
+  for (const target of targets) {
+    await mkdir(path.dirname(target), { recursive: true });
+    await cp(source, target, {
+      recursive: true,
+      force: true,
+    });
+  }
+}
+
 export async function assertResuxServerManifest(
   appRoot: string,
   outDir?: string,

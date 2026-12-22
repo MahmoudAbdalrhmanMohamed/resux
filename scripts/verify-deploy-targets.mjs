@@ -467,7 +467,12 @@ async function assertVercelOutput(appRoot) {
   // The catch-all route is the one that answers every page, so its destination has to name a function that exists. A
   // route pointing at a directory the build did not write answers every page with the platform's 404.
   const catchAllDestination = String(catchAllRoute.dest ?? "").split("?")[0].replace(/^\//, "");
-  if (catchAllDestination && !emittedFunctions.some((entry) => entry.name === `${catchAllDestination}.func`)) {
+  // A catch-all route with no destination answers every page with nothing. The old script failed on this case and the
+  // port must not lose it: Nitro writes a dest today, which is why this is future coverage rather than a live defect.
+  if (!catchAllDestination) {
+    fail("vercel config.json catch-all route has no destination.");
+  }
+  if (!emittedFunctions.some((entry) => entry.name === `${catchAllDestination}.func`)) {
     fail(`vercel config.json catch-all destination "/${catchAllDestination}" has no matching function directory.`);
   }
 

@@ -1076,7 +1076,7 @@ export function readDeployPreset(value: string): DeployPreset {
   );
 }
 
-async function previewNeedsBuild(
+export async function previewNeedsBuild(
   outDir: string,
   buildOptions: BuildOptions,
 ): Promise<boolean> {
@@ -1084,9 +1084,21 @@ async function previewNeedsBuild(
     return true;
   }
 
+  // A deploy artifact carries the server without the build directory: manifest.json is written beside it and is not
+  // shipped. Rebuilding is the safe answer, but doing it in silence reads as a slow start and leaves the person
+  // guessing, so say what was missing and what would avoid it.
+  const manifestFile = path.join(outDir, "manifest.json");
+  if (!(await exists(manifestFile))) {
+    console.warn(
+      `[resux] ${outDir} has no manifest.json, so the client assets cannot be checked and the project is being rebuilt. `
+      + `Ship the build directory beside the server to serve the artifact exactly as it was built.`,
+    );
+    return true;
+  }
+
   try {
     const manifest = JSON.parse(
-      await readFile(path.join(outDir, "manifest.json"), "utf8"),
+      await readFile(manifestFile, "utf8"),
     ) as {
       features?: BuildOptions;
       components?: Array<{ id?: string }>;
@@ -1112,7 +1124,11 @@ async function previewNeedsBuild(
       }
     }
     return false;
-  } catch {
+  } catch (error) {
+    console.warn(
+      `[resux] ${manifestFile} could not be read (${error instanceof Error ? error.message : String(error)}), `
+      + `so the project is being rebuilt.`,
+    );
     return true;
   }
 }

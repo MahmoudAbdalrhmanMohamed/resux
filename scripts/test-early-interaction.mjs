@@ -77,6 +77,23 @@ try {
   }));
   check("the island starts below the fold", before.inView === false, "the island was on screen, so the visible trigger would have fired");
 
+  // Record the timers the page arms, so the ceiling can be shown cleared rather than assumed: a five second timer left
+  // armed after the load wins holds a closure for no reason, and nothing in the page shows it.
+  await page.evaluate(() => {
+    window.__timers = { created: [], cleared: [] };
+    const setTimeoutOriginal = window.setTimeout.bind(window);
+    const clearTimeoutOriginal = window.clearTimeout.bind(window);
+    window.setTimeout = (callback, delay, ...rest) => {
+      const id = setTimeoutOriginal(callback, delay, ...rest);
+      window.__timers.created.push({ id, delay });
+      return id;
+    };
+    window.clearTimeout = (id) => {
+      window.__timers.cleared.push(id);
+      return clearTimeoutOriginal(id);
+    };
+  });
+
   const scriptsBefore = scripts.length;
   const started = Date.now();
   // Tab to the island's button and press Enter, before anything has scrolled or fetched the runtime.
@@ -97,11 +114,19 @@ try {
     clicked: window.__earlyClicked ?? null,
     label: document.querySelector("#early")?.textContent ?? "",
   }));
+  const ceiling = await page.evaluate(() => {
+    const armed = window.__timers.created.filter((timer) => timer.delay === 5000);
+    return {
+      armed: armed.length,
+      cleared: armed.filter((timer) => window.__timers.cleared.includes(timer.id)).length,
+    };
+  });
   const fetched = (await Promise.all(scripts.slice(scriptsBefore).map(async (entry) => ({ url: entry.url, bytes: (await entry.body).length }))))
     .reduce((total, entry) => ({ bytes: total.bytes + entry.bytes, files: total.files + 1 }), { bytes: 0, files: 0 });
   await context.close();
 
   check("the press landed before the island mounted", statusAtPress === "loading", `island status at the press was "${statusAtPress}", so the race was missed and this run proves nothing`);
+  check("the ceiling timer is cleared when the load wins", ceiling.armed === 1 && ceiling.cleared === 1, `${ceiling.armed} five-second timer(s) armed, ${ceiling.cleared} cleared`);
   check("the key press reaches the island handler", after.clicked !== null, `__earlyClicked is ${after.clicked}`);
   check("the island re-rendered after the press", /early 1/.test(after.label), `button label is "${after.label}"`);
 
@@ -148,6 +173,7 @@ try {
   console.log(`island status at press ${statusAtPress || "-"}`);
   console.log(`scripts fetched      ${scripts.map((entry) => entry.url).join(" ")}`);
   console.log(`hung mount           status "${afterHang.status}", document saw ${afterHang.docKey} keydown(s), press replayed ${afterHang.clicked !== null ? "yes" : "no"}`);
+  console.log(`ceiling timer        ${ceiling.armed} armed, ${ceiling.cleared} cleared`);
   console.log(`focus -> handler     ${elapsed} ms`);
   console.log(`fetched on the first focus inside the island: ${fetched.files} script file(s), ${fetched.bytes} B`);
   if (failures.length > 0) {

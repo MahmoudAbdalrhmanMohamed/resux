@@ -438,11 +438,13 @@ function __rxScheduleTarget(target,trigger){
     if(disposed || !__rxActive || !target.isConnected || activating) return;
     activating=true;
     if(!interaction) setCancel();
+    let bound=0;
     void Promise.race([
       __rxLoad().then(()=>__rxActivateTarget(target)),
-      new Promise((resolve)=>{ window.setTimeout(resolve,5000); })
+      new Promise((resolve)=>{ bound=window.setTimeout(resolve,5000); })
     ])
       .then(()=>{
+        window.clearTimeout(bound);
         // The ceiling covers the load and the mount: one that never finishes must not leave these armed, eating every
         // later key press. The press is lost when it expires; the page is not held hostage.
         earlyCancel();
@@ -459,6 +461,7 @@ function __rxScheduleTarget(target,trigger){
         activating=false;
         interactions=[];
         earlyCancel();
+        window.clearTimeout(bound);
         if(disposed || !__rxActive || !target.isConnected) return;
         const retryId=window.setTimeout(()=>{
           if(!disposed && __rxActive && target.isConnected) arm();

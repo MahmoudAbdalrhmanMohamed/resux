@@ -47,7 +47,9 @@ describe("the runtime budget measures what ships", () => {
   it("holds the caps at their real values, not the temporary raises", async () => {
     const budgets = await readRuntimeBudgets();
     expect(budgets.generatedClientRuntimeGzipBytes).toBe(63000);
-    expect(budgets.generatedResumeBootstrapBytes).toBe(14720);
+    // 14,900 since 2026-12-22: clearing the early-interaction ceiling timer on both paths costs 95 B, measured at
+    // 14,786 B. A raise is a decision with a measurement behind it, so it lands in the change that needs it.
+    expect(budgets.generatedResumeBootstrapBytes).toBe(14900);
     expect(budgets.generatedResumeBootstrapGzipBytes).toBe(5280);
   });
 

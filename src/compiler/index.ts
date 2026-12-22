@@ -594,7 +594,8 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
         name: inferComponentName(absoluteRoot, file, componentDirs),
         outDir: absoluteOut,
         autoImports: componentAutoImports,
-        componentModules
+        componentModules,
+        islandNames: vueIslands.map((island) => island.name)
       });
       compiledByFile.set(file, component);
       // A package listed in packages.clientOnly must never execute while the server renders, so the server module does
@@ -1901,7 +1902,7 @@ async function writeClientEnhancementManifests(
   }
 }
 
-export async function compileVueFile(file: string, options: { id: string; name?: string; outDir?: string; autoImports?: Array<{ from: string; name: string }>; componentModules?: Map<string, string> }): Promise<CompiledComponent> {
+export async function compileVueFile(file: string, options: { id: string; name?: string; outDir?: string; autoImports?: Array<{ from: string; name: string }>; componentModules?: Map<string, string>; islandNames?: string[] }): Promise<CompiledComponent> {
   const source = await readFile(file, "utf8");
   return compileVueSource(source, {
     file,
@@ -1909,7 +1910,8 @@ export async function compileVueFile(file: string, options: { id: string; name?:
     name: options.name ?? pascalCase(path.basename(file, ".vue")),
     outDir: options.outDir,
     autoImports: options.autoImports,
-    componentModules: options.componentModules
+    componentModules: options.componentModules,
+    islandNames: options.islandNames
   });
 }
 
@@ -1932,7 +1934,7 @@ function assertTranspilableScript(script: string, file: string): void {
   throw new ResuxCompileError(message, locationFromOffset(file, script, error.start ?? 0));
 }
 
-export function compileVueSource(source: string, options: { file: string; id: string; name: string; outDir?: string; autoImports?: Array<{ from: string; name: string }>; componentModules?: Map<string, string> }): CompiledComponent {
+export function compileVueSource(source: string, options: { file: string; id: string; name: string; outDir?: string; autoImports?: Array<{ from: string; name: string }>; componentModules?: Map<string, string>; islandNames?: string[] }): CompiledComponent {
   const parsed = parseSfc(source, { filename: options.file });
   const descriptor = parsed.descriptor;
 
@@ -1946,7 +1948,7 @@ export function compileVueSource(source: string, options: { file: string; id: st
   // The script text is what gets diagnosed; the generated module is not, because it contains syntax of its own.
   assertTranspilableScript(script, options.file);
   const templateBindings = inferTemplateBindings(script, options.file);
-  const template = compileTemplate(descriptor.template.content, options.file, templateBindings.refs, templateBindings.refProperties, templateBindings.plainValues, templateBindings.mutableLocals);
+  const template = compileTemplate(descriptor.template.content, options.file, templateBindings.refs, templateBindings.refProperties, templateBindings.plainValues, templateBindings.mutableLocals, options.islandNames ? new Set(options.islandNames) : undefined);
   const analysis = analyzeScript(script, options.file, template.inlineHandlers, options.componentModules);
   const compiledStyles = compileSfcStyles(descriptor.styles, {
     id: options.id,
@@ -2239,7 +2241,8 @@ function compileTemplate(
   templateRefBindings: Set<string> = new Set(),
   refPropertyBindings: Map<string, readonly string[]> = new Map(),
   plainValues: ReadonlySet<string> = new Set(),
-  mutableLocals: ReadonlySet<string> = new Set()
+  mutableLocals: ReadonlySet<string> = new Set(),
+  islandNames?: ReadonlySet<string>
 ): {
   nodes: TemplateNode[];
   handlers: TemplateEvent[];
@@ -2267,7 +2270,7 @@ function compileTemplate(
   };
 
   const nodes = compileTemplateChildren(ast.children, state);
-  warnUnkeyedForComponents(nodes, file);
+  warnUnkeyedForComponents(nodes, file, false, new Set<string>(), new Set<string>(), new Set<string>(), new Set<string>(), islandNames);
   return {
     nodes,
     handlers: state.handlers,
@@ -2311,6 +2314,28 @@ function warnUnknownIslandTrigger(node: TemplateNode & { type: "element" }, file
   );
 }
 
+// An island is discovered from a file, and the page names it. A name with no island behind it renders a container with
+// the props on it and never mounts: the browser has no module to load, so the island is silently absent while the build
+// looks fine. A name assembled at runtime cannot be checked, so this warns rather than fails.
+function warnUnknownIslandName(
+  node: TemplateNode & { type: "element" },
+  file: string,
+  islandNames: ReadonlySet<string>,
+  seen: Set<string>,
+): void {
+  if (node.tag.toLowerCase() !== "vueisland") return;
+  const nameAttr = node.attrs.find((attr) => attr.name === "name");
+  if (!nameAttr || nameAttr.kind !== "static") return;
+  const name = nameAttr.value.trim();
+  if (!name || islandNames.has(name)) return;
+  const key = `${file}:${name}`;
+  if (seen.has(key)) return;
+  seen.add(key);
+  console.warn(
+    `\x1b[33m[resux] ${file}: <VueIsland name="${name}"> has no island by that name, so the page renders its container and the island never mounts. Resux discovers islands under islands/vue, so islands/vue/${name}.vue would be one, and a file at islands/vue/admin/Counter.vue is named AdminCounter. A name built at runtime cannot be checked, which is why this is a warning.\x1b[0m`,
+  );
+}
+
 // A component inside v-for without :key is matched by position (like Vue without :key), so reordering or
 // removing items moves its state onto the wrong item. Built-in tags are skipped: they hold no state of their own.
 const UNKEYED_FOR_WARNING_SKIP = /^(Resux|Nuxt|Router|Icon$|ClientOnly$|Teleport$|Transition|KeepAlive$|Suspense$)/;
@@ -2323,11 +2348,14 @@ function warnUnkeyedForComponents(
   seenSlots: Set<string> = new Set<string>(),
   seenTeleports: Set<string> = new Set<string>(),
   seenIslandTriggers: Set<string> = new Set<string>(),
+  islandNames?: ReadonlySet<string>,
+  seenIslandNames: Set<string> = new Set<string>(),
 ): void {
   for (const node of nodes) {
     if (!node || node.type !== "element") continue;
     warnClientPlacedTeleport(node, file, seenTeleports);
     warnUnknownIslandTrigger(node, file, seenIslandTriggers);
+    if (islandNames) warnUnknownIslandName(node, file, islandNames, seenIslandNames);
     const nowInsideFor = insideFor || Boolean(node.for);
     const isStatefulComponent =
       nowInsideFor && ((/^[A-Z]/.test(node.tag) && !UNKEYED_FOR_WARNING_SKIP.test(node.tag)) || node.tag === "component");
@@ -2343,10 +2371,10 @@ function warnUnkeyedForComponents(
         `\x1b[33m[resux] ${file}: <${node.tag}> inside v-for has slot content. Its local state restarts when that slot content changes, and always when a scoped slot is used. Keep state that must survive in the parent.\x1b[0m`,
       );
     }
-    if (Array.isArray(node.children)) warnUnkeyedForComponents(node.children, file, nowInsideFor, seen, seenSlots, seenTeleports, seenIslandTriggers);
+    if (Array.isArray(node.children)) warnUnkeyedForComponents(node.children, file, nowInsideFor, seen, seenSlots, seenTeleports, seenIslandTriggers, islandNames, seenIslandNames);
     // Slot content of a component is moved out of children into slots.
     for (const slot of Object.values(node.slots ?? {})) {
-      if (Array.isArray(slot.children)) warnUnkeyedForComponents(slot.children, file, nowInsideFor, seen, seenSlots, seenTeleports, seenIslandTriggers);
+      if (Array.isArray(slot.children)) warnUnkeyedForComponents(slot.children, file, nowInsideFor, seen, seenSlots, seenTeleports, seenIslandTriggers, islandNames, seenIslandNames);
     }
   }
 }

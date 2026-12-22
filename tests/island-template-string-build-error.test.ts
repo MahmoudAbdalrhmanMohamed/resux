@@ -31,11 +31,16 @@ async function buildIslandApp(files: Record<string, string>): Promise<void> {
 
 const TEMPLATE_ISLAND = `export default { template: \`<div>{{ n }}</div>\` };\n`;
 
+// The build names the island with the platform's separator, so the expectation is built the same way: a literal
+// "islands/Tpl.ts" in the pattern is a Windows failure about the test, not about the build.
+const escapeForRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const pathPattern = (...parts: string[]): string => escapeForRegExp(path.join(...parts));
+
 it("fails the build for a template-string island when it is the app's only island", async () => {
   await expect(buildIslandApp({
     "pages/index.vue": `<template><main><VueIsland name="Tpl" /></main></template>`,
     "islands/Tpl.ts": TEMPLATE_ISLAND,
-  })).rejects.toThrow(/islands\/Tpl\.ts.*cannot render anything/);
+  })).rejects.toThrow(new RegExp(`${pathPattern("islands", "Tpl.ts")}.*cannot render anything`));
 });
 
 it("fails the build even when the app also has a .vue island", async () => {
@@ -51,7 +56,7 @@ it("names every offending island in one error", async () => {
     "pages/index.vue": `<template><main><VueIsland name="One" /><VueIsland name="Two" /></main></template>`,
     "islands/One.ts": TEMPLATE_ISLAND,
     "islands/Two.ts": TEMPLATE_ISLAND,
-  })).rejects.toThrow(/islands\/One\.ts, islands\/Two\.ts/);
+  })).rejects.toThrow(new RegExp(`${pathPattern("islands", "One.ts")}, ${pathPattern("islands", "Two.ts")}`));
 });
 
 it("builds an app with no island directory", async () => {

@@ -16,6 +16,7 @@ function reveal() { showVoid.value = true; showElem.value = true }
   <main>
     <div id="void-host"><br v-if="showVoid" class="v-br" /><img v-if="showVoid" class="v-img" src="/__resux/px.svg" alt="i" /></div>
     <div id="elem-host"><div v-if="showElem" class="e-div">d</div><span v-if="showElem" class="e-span">s</span></div>
+    <div id="void-server"><br class="s-br" /><img class="s-img" src="/__resux/px.svg" alt="server" /></div>
     <button id="reveal" @click="reveal">reveal</button>
   </main>
 </template>
@@ -44,11 +45,30 @@ try {
   }
   if (!(await page.locator("br.v-br").count())) throw new Error("the conditional block never rendered");
 
-  check("one br created by the client", await page.locator("br").count(), 1);
-  check("one img created by the client", await page.locator("img").count(), 1);
+  check("one br created by the client", await page.locator("#void-host br").count(), 1);
+  check("one img created by the client", await page.locator("#void-host img").count(), 1);
   check("the control div renders once", await page.locator(".e-div").count(), 1);
   check("the control span renders once", await page.locator(".e-span").count(), 1);
-  check("the void host markup carries no stray closing tag", await page.evaluate(() => document.getElementById("void-host")?.innerHTML ?? ""), '<span data-rx-block="s2:b0"><br class="v-br"></span><span data-rx-block="s2:b1"><img class="v-img" src="/__resux/px.svg" alt="i"></span>');
+  // Two properties, kept apart because they need different subjects.
+  //
+  // The parsed DOM cannot answer "is a void element closed": the parser turns </br> into a second <br> and drops </img>
+  // entirely, so a regex over innerHTML is vacuously true and a snapshot equality only measures which of the client and
+  // the assertion finished first. What the parsed DOM can answer is the count, and that is the guard for a stray
+  // closing tag: a </br> in the template becomes two <br> elements, which the counts above catch.
+  //
+  // The raw response is where a closing tag is still literal, so that is where the shape is asserted - fetched without
+  // running any client script, so nothing has had a chance to rewrite it.
+  // The response has to contain the elements before a claim about their shape means anything: #void-server renders a br
+  // and an img on the server, so this text carries both. Asserting the absence of a closing tag on a response that has no
+  // void element at all is the same vacuous pass this check was rewritten to remove, moved from the DOM to the text.
+  const raw = await fetch(`http://127.0.0.1:${app.port}/rf-void`).then((response) => response.text());
+  check("the served page contains a void br", /<br[\s>]/i.test(raw), true);
+  check("the served page contains a void img", /<img[\s>]/i.test(raw), true);
+  check("the served page closes no void element", /<\/(?:br|img|hr|input|source|area)\s*>/i.test(raw), false);
+  // The hydrated img keeps the attributes it was given. Attributes are readable on the live DOM and this is not a
+  // snapshot of the markup, so the image loader's own state attributes cannot break it.
+  check("the hydrated img keeps its src", await page.locator("img.v-img").getAttribute("src"), "/__resux/px.svg");
+  check("the hydrated img keeps its alt", await page.locator("img.v-img").getAttribute("alt"), "i");
 } catch (error) {
   failed = true;
   console.error(`FAIL harness: ${error?.message ?? error}`);

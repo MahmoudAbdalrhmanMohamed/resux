@@ -508,6 +508,12 @@ jobs:
       # "Cannot find package 'typescript'", so this is the check that would have caught the release.
       - name: Verify every route serves from the deployed artifact
         run: npm run test:artifact:serves
+      # The checks above run against the tree. This one runs against a copy of the built function with no app install
+      # above it, because an island that cannot render from the artifact renders anyway when Node can walk up into the
+      # app's node_modules - the borrowed resolution that hid a real defect on 1.17.0. It also asserts the client bytes a
+      # ui-using page ships, so the runtime entry cannot quietly grow the browser bundle.
+      - name: Verify an island renders from an isolated Vercel artifact
+        run: npm run test:artifact:island
       # The three boot modes the lifecycle page documents, proved on a real built app: the document's markers say which
       # mode it declared and the network says which one the browser applied, for every trigger that can be built in a
       # small app, plus a page at the 32-event-name bound and the two image paths the README promises.

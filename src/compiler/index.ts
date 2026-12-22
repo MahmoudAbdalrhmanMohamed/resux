@@ -1238,7 +1238,7 @@ async function buildServerBundle(root: string, outDir: string, compilesVueIsland
       // between the two: the browser build serves assets under /__resux/ and resolves "vue", "@" and "~" itself, so the
       // server build does the same. Left alone for an app without islands, whose output must not change.
       ...(compilesVueIslands
-        ? { base: "/__resux/", resolve: { alias: { vue: vueRuntimeEntry(), "@": normalizePath(root), "~": normalizePath(root) } } }
+        ? { base: "/__resux/", resolve: { alias: [{ find: /^vue$/, replacement: vueRuntimeEntry() }, { find: "@", replacement: normalizePath(root) }, { find: "~", replacement: normalizePath(root) }] } }
         : {}),
       clearScreen: false,
       logLevel: "warn",
@@ -1603,11 +1603,14 @@ async function buildClientAssets(
         ...(contributions?.vitePlugins ?? [])
       ],
       resolve: {
-        alias: {
-          vue: vueRuntimeEntry(),
-          "@": normalizePath(root),
-          "~": normalizePath(root)
-        }
+        alias: [
+          // Exact match. A string key also matches "vue/..." and rewrites a deep path into
+          // "<vue.runtime.esm-bundler.js>/dist/vue.runtime.esm-bundler.js", which no longer loads: the framework's own
+          // vue-runtime entry names that deep path, and so may a page.
+          { find: /^vue$/, replacement: vueRuntimeEntry() },
+          { find: "@", replacement: normalizePath(root) },
+          { find: "~", replacement: normalizePath(root) }
+        ]
       },
       build: {
         outDir: path.join(outDir, "client"),

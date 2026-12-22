@@ -1,4 +1,4 @@
-import { defineComponent, h, mergeProps, onMounted, ref } from "vue";
+import { defineComponent, h, mergeProps, onMounted, ref } from "vue/dist/vue.runtime.esm-bundler.js";
 import type { ResuxModuleDefinition } from "../kit/index.js";
 import { normalizeIconSize } from "../icons/constants.js";
 import {

@@ -1357,15 +1357,11 @@ export async function serveHealthCheck(
     );
   }
 
-  const manifest = JSON.parse(
-    await readFile(path.join(options.outDir, "manifest.json"), "utf8"),
-  ) as {
-    routes?: unknown[];
-    serverMiddleware?: unknown[];
-    serverHandlers?: unknown[];
-    routeRules?: Record<string, unknown>;
-    features?: BuildOptions;
-  };
+  // The manifest this answers from is the one the handler serves pages from, loaded the same way it loads it. Reading
+  // manifest.json off the disk instead made the health check depend on a build file the deploy does not always ship:
+  // the endpoint whose job is to report whether a deploy is healthy answered 500 with ENOENT on a site whose pages were
+  // serving fine.
+  const manifest = await importManifest(options.outDir, options.dev);
   const body = {
     status: "ok",
     framework: "resux",
@@ -1376,9 +1372,11 @@ export async function serveHealthCheck(
       serverHandlers: manifest.serverHandlers?.length ?? 0,
       routeRules: Object.keys(manifest.routeRules ?? {}).length,
     },
+    // The build options are on the request options, so the same two answers the build recorded come from the process
+    // that is answering rather than from a file.
     features: {
-      vite: manifest.features?.vite ?? (options.dev ? "dev" : "build"),
-      server: manifest.features?.server ?? (options.dev ? "modules" : "bundle"),
+      vite: options.buildOptions.vite ?? (options.dev ? "dev" : "build"),
+      server: options.buildOptions.server ?? (options.dev ? "modules" : "bundle"),
     },
   };
 

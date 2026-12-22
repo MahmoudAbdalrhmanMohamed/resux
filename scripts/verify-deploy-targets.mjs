@@ -452,7 +452,8 @@ async function assertVercelOutput(appRoot) {
   if (!outputConfig.routes.some((route) => route?.handle === "filesystem")) {
     fail("vercel config.json is missing { handle: \"filesystem\" }.");
   }
-  if (!outputConfig.routes.some((route) => route?.src === "/(.*)" || route?.src === "/(?:.*)")) {
+  const catchAllRoute = outputConfig.routes.find((route) => route?.src === "/(.*)" || route?.src === "/(?:.*)");
+  if (!catchAllRoute) {
     fail("vercel config.json is missing a catch-all route.");
   }
 
@@ -463,6 +464,13 @@ async function assertVercelOutput(appRoot) {
     fail("vercel target emitted no function directories.");
   }
 
+  // The catch-all route is the one that answers every page, so its destination has to name a function that exists. A
+  // route pointing at a directory the build did not write answers every page with the platform's 404.
+  const catchAllDestination = String(catchAllRoute.dest ?? "").split("?")[0].replace(/^\//, "");
+  if (catchAllDestination && !emittedFunctions.some((entry) => entry.name === `${catchAllDestination}.func`)) {
+    fail(`vercel config.json catch-all destination "/${catchAllDestination}" has no matching function directory.`);
+  }
+
   for (const fn of emittedFunctions) {
     const functionRoot = path.join(functionsRoot, fn.name);
     await assertPaths(functionRoot, `vercel function ${fn.name}`, [
@@ -471,6 +479,15 @@ async function assertVercelOutput(appRoot) {
       // The same rule as the netlify case: the compiled SSR bundle is what carries an island's renderer.
       ".resux/server-bundle/index.mjs",
     ]);
+    // The function's own contract: a node runtime and the handler file the platform will import. A config that names
+    // anything else starts a function that cannot answer.
+    const functionConfig = JSON.parse(await readFile(path.join(functionRoot, ".vc-config.json"), "utf8"));
+    if (typeof functionConfig.runtime !== "string" || !functionConfig.runtime.startsWith("nodejs")) {
+      fail(`vercel function ${fn.name} declares runtime ${String(functionConfig.runtime)}, not a nodejs runtime.`);
+    }
+    if (functionConfig.handler !== "index.mjs") {
+      fail(`vercel function ${fn.name} declares handler ${String(functionConfig.handler)}, not index.mjs.`);
+    }
     await runIsolatedSharpSmoke(functionRoot, `vercel function ${fn.name}`);
     await assertFunctionRuntimeImports(functionRoot, `vercel function ${fn.name}`);
   }

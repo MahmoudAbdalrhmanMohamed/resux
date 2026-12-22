@@ -50,7 +50,12 @@ interface Fixture {
  * An app whose framework tags have an app component named `SiteResuxLink` to collide with, and nothing else unusual.
  * `pageTemplate` is the page that uses the framework tags, which is the only thing that varies between cases.
  */
-async function startFixture(name: string, pageTemplate: string, collisionPage = "siteresuxlink"): Promise<Fixture> {
+async function startFixture(
+  name: string,
+  pageTemplate: string,
+  collisionPage = "siteresuxlink",
+  extraFiles: Record<string, string> = {},
+): Promise<Fixture> {
   const root = await mkdtemp(path.join(os.tmpdir(), `resux-icon-collision-${name}-`));
   await mkdir(path.join(root, "pages"), { recursive: true });
   // The fixture installs the framework from this checkout, which is what makes the app's nitro.config.ts resolvable.
@@ -60,6 +65,10 @@ async function startFixture(name: string, pageTemplate: string, collisionPage = 
   await writeFile(path.join(root, "app.vue"), "<template><ResuxLayout><ResuxPage /></ResuxLayout></template>");
   await writeFile(path.join(root, "resux.config.ts"), "export default defineResuxConfig({});\n");
   await writeFile(path.join(root, "pages", "index.vue"), pageTemplate);
+  for (const [relative, contents] of Object.entries(extraFiles)) {
+    await mkdir(path.dirname(path.join(root, relative)), { recursive: true });
+    await writeFile(path.join(root, relative), contents);
+  }
   // A page component is registered in the same components map the framework tags resolve against, and this name ends
   // in "ResuxLink", which is what the suffix fallback matched.
   await writeFile(
@@ -147,5 +156,67 @@ describe("a framework tag with a colliding app component", () => {
     expect(response.status, fixture.output().slice(-1000)).toBe(200);
     expect(html).not.toContain("COLLIDING COMPONENT BODY");
     expect(html).not.toContain("must be rendered by renderTemplateNodesAsync");
+  }, 180_000);
+});
+
+describe("<component :is> and the client-block scan", () => {
+  it("accepts a framework tag without an app component standing in for it", async () => {
+    // No component in this app ends in "icon", so the fuzzy fallback has nothing to match and the framework tag has to
+    // be valid on its own. Before this change it answered 500 Unknown component <Icon> in <component :is>.
+    const fixture = await startFixture(
+      "is-icon",
+      `<template><main><component :is="'Icon'" name="hamburger" /><span>page body</span></main></template>`,
+      "unrelated",
+    );
+    const response = await fetch(`${fixture.origin}/`, { signal: AbortSignal.timeout(20_000) });
+    const html = await response.text();
+    expect(response.status, html.slice(0, 400)).toBe(200);
+    expect(html).not.toContain("Unknown component");
+    expect(html).toContain('data-icon-name="hamburger"');
+  }, 180_000);
+
+  it("does not map a framework tag to a colliding component in the client-block ids", async () => {
+    const fixture = await startFixture(
+      "block-ids",
+      `<template><main><div v-if="true"><component :is="'Icon'" name="hamburger" /></div></main></template>`,
+    );
+    const response = await fetch(`${fixture.origin}/`, { signal: AbortSignal.timeout(20_000) });
+    const html = await response.text();
+    expect(response.status, html.slice(0, 400)).toBe(200);
+    expect(html).not.toContain('"Icon":"');
+  }, 180_000);
+});
+
+describe("the collision in other shapes", () => {
+  it("does not reach a colliding component nested inside another component", async () => {
+    const fixture = await startFixture(
+      "nested",
+      `<template><main><Widget /><span>page body</span></main></template>`,
+      "goodicon",
+      {
+        "components/Widget.vue": "<template><section><Icon name=\"hamburger\" /><span>widget</span></section></template>",
+      },
+    );
+    const response = await fetch(`${fixture.origin}/`, { signal: AbortSignal.timeout(20_000) });
+    const html = await response.text();
+    expect(response.status, html.slice(0, 400)).toBe(200);
+    expect(html).toContain('data-icon-name="hamburger"');
+    expect(html).not.toContain("COLLIDING COMPONENT BODY");
+  }, 180_000);
+
+  it("does not pick between two components that both end in the same tag", async () => {
+    const fixture = await startFixture(
+      "twins",
+      `<template><main><Icon name="hamburger" /><span>page body</span></main></template>`,
+      "lefticon",
+      {
+        "components/Righticon.vue": "<template><p>COLLIDING COMPONENT BODY</p></template>",
+      },
+    );
+    const response = await fetch(`${fixture.origin}/`, { signal: AbortSignal.timeout(20_000) });
+    const html = await response.text();
+    expect(response.status, html.slice(0, 400)).toBe(200);
+    expect(html).toContain('data-icon-name="hamburger"');
+    expect(html).not.toContain("COLLIDING COMPONENT BODY");
   }, 180_000);
 });

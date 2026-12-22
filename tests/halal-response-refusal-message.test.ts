@@ -115,4 +115,16 @@ describe("a refusal that is not about size", () => {
     expect(payload.message).toContain("halal policy could not be loaded");
     expect(payload.message).not.toContain("did not pass the Resux halal compliance check");
   });
+
+  it("names the file that carries the policy, and says adding it resolves the withholding", () => {
+    const formatted = formatHalalRefusal("json", { reason: "halal_config_error" });
+    const payload = JSON.parse(formatted.body) as { error: string; message: string };
+    // Still a refusal, with the same code: this change is the words, not the gate.
+    expect(payload.error).toBe("halal_config_error");
+    // Every name the loader reads, not just the .ts one: a project whose policy sits in resux.halal.config.js has to
+    // recognise its own file in the sentence.
+    expect(payload.message).toContain("resux.config.ts/.js/.mjs");
+    expect(payload.message).toContain("resux.halal.config.ts/.js/.mjs");
+    expect(payload.message).toMatch(/adding that file/i);
+  });
 });

@@ -40,6 +40,11 @@ let child: ReturnType<typeof spawn> | undefined;
 let output = "";
 let baseUrl = "";
 
+// What the last request actually did, recorded so a deadline failure names the URL it waited on, what came back and
+// whether anything was listening at all. A bare "timed out" costs a whole run to diagnose; these four fields are what
+// turned the Windows failure into a question with an answer.
+const attempts = { count: 0, url: "", status: 0, body: "", error: "" };
+
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const server = net.createServer();
@@ -52,7 +57,12 @@ function freePort(): Promise<number> {
   });
 }
 
-async function waitFor(check: () => Promise<boolean>, deadlineMs: number, what: string): Promise<void> {
+async function waitFor(
+  check: () => Promise<boolean>,
+  deadlineMs: number,
+  what: string,
+  diagnose?: () => Promise<string>,
+): Promise<void> {
   const start = Date.now();
   let lastError = "";
   while (Date.now() - start < deadlineMs) {
@@ -65,12 +75,41 @@ async function waitFor(check: () => Promise<boolean>, deadlineMs: number, what: 
     }
     await new Promise((resolve) => setTimeout(resolve, 150));
   }
-  throw new Error(`Timed out after ${deadlineMs}ms waiting for ${what}. Child output:\n${output.slice(-4000)}${lastError ? `\nLast error: ${lastError}` : ""}`);
+  const extra = diagnose ? `\n${await diagnose()}` : "";
+  throw new Error(`Timed out after ${deadlineMs}ms waiting for ${what}.${extra}\nChild output:\n${output.slice(-4000)}${lastError ? `\nLast error: ${lastError}` : ""}`);
 }
 
 async function get(pathname: string): Promise<{ status: number; body: string }> {
-  const response = await fetch(`${baseUrl}${pathname}`, { signal: AbortSignal.timeout(10_000) });
-  return { status: response.status, body: await response.text() };
+  const url = `${baseUrl}${pathname}`;
+  attempts.count += 1;
+  attempts.url = url;
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+    const body = await response.text();
+    attempts.status = response.status;
+    attempts.body = body;
+    attempts.error = "";
+    return { status: response.status, body };
+  } catch (error) {
+    const cause = (error as { cause?: { code?: string; message?: string } }).cause;
+    attempts.error = `${error instanceof Error ? error.message : String(error)}${cause?.code ? ` (${cause.code})` : ""}${cause?.message && !cause.code ? ` (${cause.message})` : ""}`;
+    throw error;
+  }
+}
+
+/** Whether anything answers a TCP connection at the URL's host and port, and what the failure was if not. */
+function probeTcp(url: string): Promise<string> {
+  return new Promise((resolve) => {
+    const { hostname, port } = new URL(url);
+    const socket = net.connect({ host: hostname, port: Number(port) });
+    const done = (result: string) => {
+      socket.destroy();
+      resolve(result);
+    };
+    socket.setTimeout(5_000, () => done("timeout"));
+    socket.once("connect", () => done("open"));
+    socket.once("error", (error: NodeJS.ErrnoException) => done(error.code ?? error.message));
+  });
 }
 
 function countOccurrences(haystack: string, needle: string): number {
@@ -128,10 +167,22 @@ beforeAll(async () => {
   // so the port in the banner is the only one this test can trust. APP_ORIGIN keeps the requested origin: these tests
   // assert markup, not absolute URLs.
   baseUrl = await waitForAnnouncedDevServerUrl({ readOutput: () => output, child });
+  const describeStall = async () => [
+    `url waited on: ${attempts.url || "(none yet)"}`,
+    `requests attempted: ${attempts.count}`,
+    `tcp probe: ${await probeTcp(baseUrl)}`,
+    `last status: ${attempts.status || "(no response)"}`,
+    `last fetch error: ${attempts.error || "(none)"}`,
+    `last body: ${attempts.body ? JSON.stringify(attempts.body.slice(0, 160)) : "(empty)"}`,
+    `child alive: ${child?.exitCode === null && child?.signalCode === null ? "yes" : `no (exit ${child?.exitCode ?? child?.signalCode})`}`,
+    // The child's own last words. The dev server does not log a compile starting or finishing today, so on a stall
+    // behind a build this shows the startup lines and nothing more - which is the finding, not a gap in the capture.
+    `child output, last 40 lines:\n${output.split("\n").slice(-40).join("\n")}`,
+  ].join("\n");
   await waitFor(async () => {
     const page = await get("/");
     return page.status === 200 && page.body.includes("recovery page is serving");
-  }, 180_000, "the dev server to serve the working page");
+  }, 180_000, "the dev server to serve the working page", describeStall);
 }, 300_000);
 
 afterAll(async () => {

@@ -52,9 +52,13 @@ function describe(refusal: HalalRefusal): { error: string; message: string } {
   if (refusal.reason === "halal_config_error") {
     return {
       error: "halal_config_error",
+      // The gate still withholds; the words now say what to fix. "Could not be loaded" with no file named reads as a
+      // framework fault, and the fix is usually a project with no policy file at all.
       message:
         "This response was withheld because the project's halal policy could not be loaded, so the response was not " +
-        "checked. The server log names the configuration error.",
+        "checked. The policy is the halal block in resux.config.ts/.js/.mjs, or a resux.halal.config.ts/.js/.mjs " +
+        "beside it: adding that file, or fixing the error in it, resolves this. The server log names what stopped it " +
+        "loading.",
     };
   }
   return { error: "content_withheld", message: CONTENT_MESSAGE };

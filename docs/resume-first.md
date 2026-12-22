@@ -72,6 +72,8 @@ Supported bootstrap triggers are:
 
 `immediate` is intentionally eager. The other triggers can keep the full runtime off the critical initial execution path.
 
+A target whose trigger is `page-load`, `idle` or `visible` also starts loading on the first `focusin`, `keydown` or `pointerdown` inside it, and the press that started the load is replayed through the same capture-and-replay path once the target has mounted, so a keyboard reader who reaches a deferred island before its runtime arrives does not spend the key press on markup nothing is watching; the listeners come off when the load and mount finish, or when the five-second ceiling expires first, and the queued press is then replayed into the target as it stands rather than the listeners staying armed and swallowing every later key press.
+
 Example:
 
 ```vue

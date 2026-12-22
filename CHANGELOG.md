@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+### Changed
+
+- compiler: an island written as a template string is a build error, not a warning. Such an island cannot be compiled, so the page ships with a hole where the island should be; a warning is the kind of line a CI log swallows, and the build stops now with an error that names every offending island.
+
 ## [1.16.3] - 2026-12-22
 
 ### Fixed

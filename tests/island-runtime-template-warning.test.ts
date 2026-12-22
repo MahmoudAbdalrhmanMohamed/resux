@@ -56,10 +56,21 @@ const Inner = defineComponent({ template: "<button class=\\"legacy\\">inner</but
 </template>
 `;
 
-type Fixture = { legacyJs?: boolean; brokenVue?: boolean };
+// The runtime case below cannot use the in-islands shape any more: the build refuses it. The component still renders
+// nothing when it is imported from outside the islands tree, which is what this fixture builds, so the evidence that a
+// template string needs a compiler the island build does not include survives the new gate.
+const SFC_USING_OUTSIDE_LEGACY = `<script setup lang="ts">
+import LegacyButton from "../../components/LegacyButton.js";
+</script>
+<template>
+  <main><LegacyButton label="Hi" /></main>
+</template>
+`;
+
+type Fixture = { legacyJs?: boolean; brokenVue?: boolean; legacyOutsideIslands?: boolean };
 
 async function buildIslandApp(fixture: Fixture = {}): Promise<string> {
-  const { legacyJs = false, brokenVue = false } = fixture;
+  const { legacyJs = false, brokenVue = false, legacyOutsideIslands = false } = fixture;
   const root = await mkdtemp(path.join(os.tmpdir(), "resux-island-template-"));
   roots.push(root);
   await mkdir(path.join(root, "pages"), { recursive: true });
@@ -74,12 +85,17 @@ async function buildIslandApp(fixture: Fixture = {}): Promise<string> {
     await writeFile(path.join(root, "islands", "vue", "LegacyButton.js"), LEGACY_BUTTON);
     await writeFile(path.join(root, "islands", "vue", "Wrapper.vue"), SFC_USING_LEGACY);
   }
+  if (legacyOutsideIslands) {
+    await mkdir(path.join(root, "components"), { recursive: true });
+    await writeFile(path.join(root, "components", "LegacyButton.js"), LEGACY_BUTTON);
+    await writeFile(path.join(root, "islands", "vue", "Wrapper.vue"), SFC_USING_OUTSIDE_LEGACY);
+  }
   if (brokenVue) {
     await writeFile(path.join(root, "islands", "vue", "Broken.vue"), BROKEN_VUE_ISLAND);
   }
   const islands = [
     '<VueIsland name="Counter"><button class="counter">Clicked 0</button></VueIsland>',
-    ...(legacyJs ? ['<VueIsland name="Wrapper"><p>legacy</p></VueIsland>'] : []),
+    ...(legacyJs || legacyOutsideIslands ? ['<VueIsland name="Wrapper"><p>legacy</p></VueIsland>'] : []),
     ...(brokenVue ? ['<VueIsland name="Broken"><p>broken</p></VueIsland>'] : []),
   ];
   await writeFile(path.join(root, "pages", "index.vue"), `<template><main>${islands.join("")}</main></template>`);
@@ -100,21 +116,33 @@ async function warningsFromBuild(fixture: Fixture = {}): Promise<string[]> {
   return warnings;
 }
 
+/** The build's refusal, as the message it threw. */
+async function buildFailure(fixture: Fixture = {}): Promise<string> {
+  try {
+    await buildIslandApp(fixture);
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  throw new Error("the build was expected to fail and did not");
+}
+
 describe("an island component that needs the template compiler", () => {
-  it("warns once at build time and names the file", async () => {
-    const warnings = await warningsFromBuild({ legacyJs: true });
-    const hits = warnings.filter((warning) => warning.includes("template string"));
-    expect(hits.length).toBe(1);
-    expect(hits[0]).toContain(path.join("islands", "vue", "LegacyButton.js"));
-    expect(hits[0]).toContain("renders nothing");
+  // These two asserted the warning text until the contract changed from warn to error: a component that cannot render
+  // at all is not a page that built. The assertion is the same one in the same place - the file is named, once - and the
+  // build now stops instead of printing a line nobody reads.
+  it("fails the build once and names the file", async () => {
+    const message = await buildFailure({ legacyJs: true });
+    expect(message).toContain(path.join("islands", "vue", "LegacyButton.js"));
+    expect(message).toContain("template string");
+    expect(message).toContain("cannot render anything");
+    expect(message.match(/LegacyButton\.js/g)?.length).toBe(1);
   }, 180000);
 
-  it("warns for a .vue island whose script carries a template string", async () => {
-    const warnings = await warningsFromBuild({ brokenVue: true });
-    const hits = warnings.filter((warning) => warning.includes("template string"));
-    expect(hits.length).toBe(1);
-    expect(hits[0]).toContain(path.join("islands", "vue", "Broken.vue"));
-    expect(hits[0]).toContain("renders nothing");
+  it("fails the build for a .vue island whose script carries a template string", async () => {
+    const message = await buildFailure({ brokenVue: true });
+    expect(message).toContain(path.join("islands", "vue", "Broken.vue"));
+    expect(message).toContain("template string");
+    expect(message).toContain("cannot render anything");
   }, 180000);
 
   it("says nothing for an SFC island with a normal template block", async () => {
@@ -125,7 +153,7 @@ describe("an island component that needs the template compiler", () => {
 
 describe("what the component actually does at runtime", () => {
   it("renders nothing for the template-string component", async () => {
-    const root = await buildIslandApp({ legacyJs: true });
+    const root = await buildIslandApp({ legacyOutsideIslands: true });
     const islandDir = path.join(root, ".resux", "client", "runtime", "vue-islands");
     const chunks = (await readdir(islandDir)).filter((file) => file.endsWith(".mjs"));
     const wrapper = chunks.find((file) => file.startsWith("Wrapper"));

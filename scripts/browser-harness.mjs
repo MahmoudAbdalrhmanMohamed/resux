@@ -9,6 +9,21 @@ import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
 
+// A note for whoever writes the next browser check, because two of the nine scripts here had the same hole:
+//
+// - A server-shape assertion comes from a no-JS capture: fetch the route without running any client script, and assert
+//   on that response. scripts/test-browser-checkbox-radio-model.mjs opens a static page for exactly this and is the
+//   pattern to copy.
+// - A hydrated-DOM assertion is a different property and belongs in its own check under its own name. Reading
+//   document markup after the client has run and comparing it to a server-rendered string measures whichever of the two
+//   finished first.
+// - A check whose subject is a shape (a void element carries no closing tag, an attribute is absent) asserts the shape,
+//   never whole markup. A snapshot equality breaks on the next harmless attribute the client adds and then reports a
+//   failure about something it was not named for.
+//
+// The cost of getting this wrong is not a flaky test: it is a red main on a commit that changed nothing, and a check
+// that has been passing on timing rather than on the property it claims.
+
 const repoRoot = process.cwd();
 const distCreate = path.join(repoRoot, "dist", "create.js");
 const npmExecutable = "npm";

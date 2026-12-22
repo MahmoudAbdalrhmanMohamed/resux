@@ -48,7 +48,17 @@ try {
   check("one img created by the client", await page.locator("img").count(), 1);
   check("the control div renders once", await page.locator(".e-div").count(), 1);
   check("the control span renders once", await page.locator(".e-span").count(), 1);
-  check("the void host markup carries no stray closing tag", await page.evaluate(() => document.getElementById("void-host")?.innerHTML ?? ""), '<span data-rx-block="s2:b0"><br class="v-br"></span><span data-rx-block="s2:b1"><img class="v-img" src="/__resux/px.svg" alt="i"></span>');
+  // Two properties, kept apart because they need different subjects.
+  //
+  // The parsed DOM cannot answer "is a void element closed": the parser turns </br> into a second <br> and drops </img>
+  // entirely, so a regex over innerHTML is vacuously true and a snapshot equality only measures which of the client and
+  // the assertion finished first. What the parsed DOM can answer is the count, and that is the guard for a stray
+  // closing tag: a </br> in the template becomes two <br> elements, which the counts above catch.
+  //
+  // The raw response is where a closing tag is still literal, so that is where the shape is asserted - fetched without
+  // running any client script, so nothing has had a chance to rewrite it.
+  const raw = await fetch(`http://127.0.0.1:${app.port}/rf-void`).then((response) => response.text());
+  check("the served page closes no void element", /<\/(?:br|img|hr|input|source|area)\s*>/i.test(raw), false);
 } catch (error) {
   failed = true;
   console.error(`FAIL harness: ${error?.message ?? error}`);

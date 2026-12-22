@@ -21,6 +21,15 @@ export interface ResuxCompileVueSourceOptions {
   dev?: boolean;
   /** Project exports declared as globals by the generated import declarations. */
   autoImports?: Array<{ from: string; name: string }>;
+  /**
+   * The island names the project actually has, as the build discovered them under `islands/vue`.
+   *
+   * A single-file compile cannot discover them: there is no project root to look in. Without this the compiler has no
+   * way to tell a name that resolves from a name that does not, so `<VueIsland name="ProbeIsland">` compiles silently
+   * and the island never mounts. A caller that does not pass it gets no warning, which is a miss by default rather
+   * than a wrong one.
+   */
+  islandNames?: string[];
 }
 
 export function compileVueSource(
@@ -41,6 +50,7 @@ export function compileVueSource(
         id: options.id,
         name: options.name,
         autoImports: options.autoImports,
+        islandNames: options.islandNames,
       },
     );
   } catch (error) {
@@ -53,7 +63,14 @@ export function compileVueSource(
 
 export async function compileVueFile(
   file: string,
-  options: { id: string; name?: string; dev?: boolean; autoImports?: Array<{ from: string; name: string }> },
+  options: {
+    id: string;
+    name?: string;
+    dev?: boolean;
+    autoImports?: Array<{ from: string; name: string }>;
+    /** The project's island names, so a single-file compile can warn about a name it cannot resolve. */
+    islandNames?: string[];
+  },
 ): Promise<CompiledComponent> {
   const source = await readFile(file, "utf8");
   return compileVueSource(source, {
@@ -61,6 +78,8 @@ export async function compileVueFile(
     id: options.id,
     name: options.name ?? pascalCase(path.basename(file, ".vue")),
     dev: options.dev,
+    autoImports: options.autoImports,
+    islandNames: options.islandNames,
   });
 }
 

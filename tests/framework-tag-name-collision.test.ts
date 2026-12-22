@@ -55,6 +55,7 @@ async function startFixture(
   pageTemplate: string,
   collisionPage = "siteresuxlink",
   extraFiles: Record<string, string> = {},
+  config = "export default defineResuxConfig({});\n",
 ): Promise<Fixture> {
   const root = await mkdtemp(path.join(os.tmpdir(), `resux-icon-collision-${name}-`));
   await mkdir(path.join(root, "pages"), { recursive: true });
@@ -63,7 +64,7 @@ async function startFixture(
   await symlink(process.cwd(), path.join(root, "node_modules", "resuxjs"), "dir");
   await writeFile(path.join(root, "package.json"), JSON.stringify({ name, private: true, type: "module" }));
   await writeFile(path.join(root, "app.vue"), "<template><ResuxLayout><ResuxPage /></ResuxLayout></template>");
-  await writeFile(path.join(root, "resux.config.ts"), "export default defineResuxConfig({});\n");
+  await writeFile(path.join(root, "resux.config.ts"), config);
   await writeFile(path.join(root, "pages", "index.vue"), pageTemplate);
   for (const [relative, contents] of Object.entries(extraFiles)) {
     await mkdir(path.dirname(path.join(root, relative)), { recursive: true });
@@ -218,5 +219,40 @@ describe("the collision in other shapes", () => {
     expect(response.status, html.slice(0, 400)).toBe(200);
     expect(html).toContain('data-icon-name="hamburger"');
     expect(html).not.toContain("COLLIDING COMPONENT BODY");
+  }, 180_000);
+});
+
+describe("a renamed icon component", () => {
+  const RENAMED = 'export default defineResuxConfig({ modules: [["resuxjs/icons", { component: "AppIcon" }]] });\n';
+
+  it("is a framework tag for <component :is>, not a name that needs a component definition", async () => {
+    // The module renames the icon component, so <AppIcon> renders as an icon; validation has to agree with that or the
+    // same name is valid as a tag and unknown through :is.
+    const fixture = await startFixture(
+      "renamed-is",
+      `<template><main><component :is="'AppIcon'" name="hamburger" /><span>page body</span></main></template>`,
+      "unrelated",
+      {},
+      RENAMED,
+    );
+    const response = await fetch(`${fixture.origin}/`, { signal: AbortSignal.timeout(20_000) });
+    const html = await response.text();
+    expect(response.status, html.slice(0, 400)).toBe(200);
+    expect(html).not.toContain("Unknown component");
+    expect(html).toContain('data-icon-name="hamburger"');
+  }, 180_000);
+
+  it("does not map the renamed tag to a colliding component in the client-block ids", async () => {
+    const fixture = await startFixture(
+      "renamed-block-ids",
+      `<template><main><div v-if="true"><component :is="'AppIcon'" name="hamburger" /></div></main></template>`,
+      "appicon",
+      {},
+      RENAMED,
+    );
+    const response = await fetch(`${fixture.origin}/`, { signal: AbortSignal.timeout(20_000) });
+    const html = await response.text();
+    expect(response.status, html.slice(0, 400)).toBe(200);
+    expect(html).not.toContain('"AppIcon":"');
   }, 180_000);
 });

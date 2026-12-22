@@ -4680,8 +4680,8 @@ function withClientComponentIds(ids: Record<string, string> | undefined): { comp
  * renderer. Validation and the client-block scan ask this question too, so a name in this set never resolves through
  * the app's component map - which is how `<component :is="'Icon'">` used to validate against a page named Goodicon.vue.
  */
-function isFrameworkTag(tag: string): boolean {
-  if (isIconComponentTag(tag)) {
+function isFrameworkTag(tag: string, iconComponent?: string): boolean {
+  if (isIconComponentTag(tag, iconComponent)) {
     return true;
   }
   return (
@@ -4702,6 +4702,7 @@ function resolveDynamicComponentNode(
   scope: Record<string, unknown>,
   locals: Record<string, unknown>,
   components: Record<string, ComponentDefinition>,
+  iconComponent?: string,
 ): ElementTemplateNode {
   const isAttr = node.attrs.find((attr) => attr.name === "is");
   if (!isAttr) {
@@ -4713,7 +4714,7 @@ function resolveDynamicComponentNode(
   }
   // A framework tag is valid on its own: the renderer answers it without a component definition, so validation must
   // not require one, and must not accept it by matching some app component's name by suffix.
-  if (!isFrameworkTag(value) && !resolveComponentDefinition(value, components)) {
+  if (!isFrameworkTag(value, iconComponent) && !resolveComponentDefinition(value, components)) {
     throw new Error(`Unknown component <${value}> in <component :is>. Use the name of a registered or auto-discovered component.`);
   }
   return { ...node, tag: value, attrs: node.attrs.filter((attr) => attr !== isAttr) };
@@ -4722,6 +4723,7 @@ function resolveDynamicComponentNode(
 function collectClientBlockComponentIds(
   rendered: Iterable<ComponentDefinition>,
   registries: Array<Record<string, ComponentDefinition>>,
+  iconComponent?: string,
 ): Record<string, string> | undefined {
   const registry: Record<string, ComponentDefinition> = {};
   for (const entries of registries) {
@@ -4740,7 +4742,7 @@ function collectClientBlockComponentIds(
         const names = isAttr?.kind === "static" ? [isAttr.value] : Object.keys(registry);
         for (const name of names) {
           if (typeof name !== "string" || Object.hasOwn(result, name)) continue;
-          const target = isFrameworkTag(name) ? undefined : resolveComponentDefinition(name, registry);
+          const target = isFrameworkTag(name, iconComponent) ? undefined : resolveComponentDefinition(name, registry);
           if (!target?.id) continue;
           result[name] = target.id;
           if (!scanned.has(target.id)) {
@@ -4750,7 +4752,7 @@ function collectClientBlockComponentIds(
         }
       }
       if (blockHere && isComponentTag(node.tag) && !Object.hasOwn(result, node.tag)) {
-        const target = isFrameworkTag(node.tag) ? undefined : resolveComponentDefinition(node.tag, registry);
+        const target = isFrameworkTag(node.tag, iconComponent) ? undefined : resolveComponentDefinition(node.tag, registry);
         if (target?.id) {
           result[node.tag] = target.id;
           if (!scanned.has(target.id)) {
@@ -5019,7 +5021,7 @@ function renderTeleportBoundary(
 
 function renderElement(node: ElementTemplateNode, context: RenderTemplateContext, locals: Record<string, unknown>): string {
   if (node.tag === "component") {
-    return renderElement(resolveDynamicComponentNode(node, context.scope, locals, context.components), context, locals);
+    return renderElement(resolveDynamicComponentNode(node, context.scope, locals, context.components, iconComponentName(context)), context, locals);
   }
 
   if (node.tag === "ResuxPage") {
@@ -5473,7 +5475,7 @@ async function renderElementAsync(
   locals: Record<string, unknown>
 ): Promise<string> {
   if (node.tag === "component") {
-    return renderElementAsync(resolveDynamicComponentNode(node, context.scope, locals, context.components), context, renderComponent, locals);
+    return renderElementAsync(resolveDynamicComponentNode(node, context.scope, locals, context.components, iconComponentName(context)), context, renderComponent, locals);
   }
 
   if (node.tag === "ResuxPage") {
@@ -6834,10 +6836,14 @@ function renderResuxVideo(
 
 // The icons module's documented `component` option renames the icon component, so the renderer has to accept that
 // name as an icon tag; otherwise <RxIcon> falls through to "Unknown component".
-function iconComponentName(context: RenderTemplateContext): string | undefined {
-  const icons = (context.runtimeConfig as { public?: { icons?: { component?: unknown } } } | undefined)?.public?.icons;
+function iconComponentNameFromConfig(runtimeConfig: unknown): string | undefined {
+  const icons = (runtimeConfig as { public?: { icons?: { component?: unknown } } } | undefined)?.public?.icons;
   const name = icons?.component;
   return typeof name === "string" && name.length > 0 ? name : undefined;
+}
+
+function iconComponentName(context: RenderTemplateContext): string | undefined {
+  return iconComponentNameFromConfig(context.runtimeConfig);
 }
 
 const warnedMissingIconNames = new Set<string>();
@@ -8844,7 +8850,7 @@ export class AsyncResuxRenderer {
       ...(Object.keys(this.blockChildKeys).length > 0 ? { blocks: this.blockChildKeys } : {}),
       globalState: serializeRefs(this.globalStateRefs),
       modules: this.modules,
-      ...withClientComponentIds(collectClientBlockComponentIds(this.renderedDefinitions.values(), [this.components, this.layouts])),
+      ...withClientComponentIds(collectClientBlockComponentIds(this.renderedDefinitions.values(), [this.components, this.layouts], iconComponentNameFromConfig(this.runtimeConfig))),
       vueIslands: this.vueIslands,
       config: publicRuntimeConfig(this.runtimeConfig)
     };

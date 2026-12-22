@@ -5035,7 +5035,7 @@ function renderElement(node: ElementTemplateNode, context: RenderTemplateContext
   }
 
   if (node.tag === "ResuxLink" || node.tag === "NuxtLink" || node.tag === "RouterLink") {
-    const component = resolveComponentDefinition(node.tag, context.components);
+    const component = resolveExactComponentDefinition(node.tag, context.components);
     if (component) {
       throw new Error(`Component <${node.tag}> must be rendered by renderTemplateNodesAsync.`);
     }
@@ -5043,7 +5043,7 @@ function renderElement(node: ElementTemplateNode, context: RenderTemplateContext
   }
 
   if (node.tag === "ResuxImg" || node.tag === "NuxtImg" || node.tag === "NuxtImage") {
-    const component = resolveComponentDefinition(node.tag, context.components);
+    const component = resolveExactComponentDefinition(node.tag, context.components);
     if (component) {
       throw new Error(`Component <${node.tag}> must be rendered by renderTemplateNodesAsync.`);
     }
@@ -5051,14 +5051,14 @@ function renderElement(node: ElementTemplateNode, context: RenderTemplateContext
   }
 
   if (node.tag === "ResuxPicture" || node.tag === "NuxtPicture") {
-    const component = resolveComponentDefinition(node.tag, context.components);
+    const component = resolveExactComponentDefinition(node.tag, context.components);
     if (component) {
       throw new Error(`Component <${node.tag}> must be rendered by renderTemplateNodesAsync.`);
     }
     return renderResuxPicture(node, context, locals);
   }
   if (node.tag === "ResuxVideo") {
-    const component = resolveComponentDefinition(node.tag, context.components);
+    const component = resolveExactComponentDefinition(node.tag, context.components);
     if (component) {
       throw new Error(`Component <${node.tag}> must be rendered by renderTemplateNodesAsync.`);
     }
@@ -5555,7 +5555,7 @@ async function renderElementAsync(
   };
 
   if (node.tag === "ResuxLink" || node.tag === "NuxtLink" || node.tag === "RouterLink") {
-    const component = resolveComponentDefinition(node.tag, context.components);
+    const component = resolveExactComponentDefinition(node.tag, context.components);
     if (component) {
       return renderResolvedComponent(component);
     }
@@ -5563,7 +5563,7 @@ async function renderElementAsync(
   }
 
   if (node.tag === "ResuxImg" || node.tag === "NuxtImg" || node.tag === "NuxtImage") {
-    const component = resolveComponentDefinition(node.tag, context.components);
+    const component = resolveExactComponentDefinition(node.tag, context.components);
     if (component) {
       return renderResolvedComponent(component);
     }
@@ -5571,14 +5571,14 @@ async function renderElementAsync(
   }
 
   if (node.tag === "ResuxPicture" || node.tag === "NuxtPicture") {
-    const component = resolveComponentDefinition(node.tag, context.components);
+    const component = resolveExactComponentDefinition(node.tag, context.components);
     if (component) {
       return renderResolvedComponent(component);
     }
     return renderResuxPicture(node, context, locals);
   }
   if (node.tag === "ResuxVideo") {
-    const component = resolveComponentDefinition(node.tag, context.components);
+    const component = resolveExactComponentDefinition(node.tag, context.components);
     if (component) {
       return renderResolvedComponent(component);
     }

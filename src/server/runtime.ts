@@ -11,6 +11,7 @@ import { contentTypeFromImageBytes } from "../media/imageContentType.js";
 import { renderApp, renderDocument, renderDocumentAsync } from "../runtime/index.js";
 import type { HeadEntry, PageMeta, RenderResult, ResuxError, ResuxPlugin, RouteContext, RouteMiddlewareResult, RuntimeConfig } from "../runtime/index.js";
 import { normalizeRequestHeaders } from "../runtime/request-headers.js";
+import { describeCompileEnd } from "../dev-compile-progress.js";
 import { RESUX_IMAGE_MAX_SOURCE_BYTES, RESUX_VIDEO_MAX_SOURCE_BYTES, ResuxMediaFetchError, fetchResuxMediaSource } from "../security/media-fetch.js";
 import { isPathWithinBoundary, isRealPathWithinBoundary, prepareSafeFileWriteWithinBoundary, resolveRequestPathWithinBoundary } from "../security/path-boundary.js";
 import { createServerHandlerErrorResponse, resolveErrorStatusCode, resolveErrorStatusMessage } from "../server-handler-error.js";
@@ -4331,14 +4332,29 @@ export async function ensureDevBuild(
   while (devState.dirty || devState.activeBuild) {
     if (!devState.activeBuild) {
       devState.dirty = false;
+      // A rebuild prints one completion line, not a start line: an editor that saves on change rebuilds every few
+      // seconds while someone types, and a pair each time turns the terminal into a scroll. A rebuild that never
+      // completes prints no completion line at all, which is the signal that matters.
+      //
+      // One consequence worth knowing: syncDevContributedVitePlugins runs after a successful build inside this `then`,
+      // so if it throws, the success line has already printed and the catch below prints a failure line for the same
+      // compile. Two lines for one compile, the first of them true - expected, not a bug.
+      const compileStartedAt = Date.now();
       devState.activeBuild = runCompilerBuild(appRoot, outDir, {
         ...buildOptions,
         vite: "dev",
       })
         .then(async (buildResult) => {
+          console.log(describeCompileEnd({ durationMs: Date.now() - compileStartedAt }));
           devState.revision++;
           vite?.moduleGraph.invalidateAll();
           await syncDevContributedVitePlugins(vite, buildResult);
+        })
+        .catch((error: unknown) => {
+          // The compile error still reaches the caller, which is what serves the message to the browser; the line is
+          // the record of how long it took to arrive.
+          console.error(describeCompileEnd({ durationMs: Date.now() - compileStartedAt, error }));
+          throw error;
         })
         .finally(() => {
           devState.activeBuild = null;

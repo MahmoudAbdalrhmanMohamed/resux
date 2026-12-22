@@ -69,6 +69,7 @@ import {
   devWatchIgnored,
   devWatchTargets,
 } from "./dev-watch.js";
+import { describeCompileEnd, describeCompileStart } from "./dev-compile-progress.js";
 
 import {
   enforceBuildReportGuard,
@@ -665,9 +666,14 @@ async function runResuxCliCommand(args: string[]): Promise<void> {
       // comes up either way and serves the compiler's message until the file is fixed and the watcher rebuilds.
       const devBuildState: { error?: string } = {};
       let devBuildResult: Awaited<ReturnType<typeof runCompilerBuild>> | undefined;
+      // The first compile runs before anything listens, so it is the one a person sees nothing from while it works.
+      const devCompileStartedAt = Date.now();
+      console.log(describeCompileStart());
       try {
         devBuildResult = await runCompilerBuild(appRoot, outDir, { ...buildOptions, vite: "dev" });
+        console.log(describeCompileEnd({ durationMs: Date.now() - devCompileStartedAt }));
       } catch (error) {
+        console.error(describeCompileEnd({ durationMs: Date.now() - devCompileStartedAt, error }));
         if (!isResuxCompileError(error)) {
           throw error;
         }

@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+### Changed
+
+- dev: `resux dev` says when a compile finishes. The terminal sat still for the length of a build, so a request waiting behind one looked like a server that had stopped answering - on the Windows CI job a test waited 180 seconds for a page and the child's output carried nothing that said whether a compile was running. The first compile, before anything listens, prints `[resux] compiling...` and then `[resux] compiled in 1.4s`; a rebuild prints the completion line only, so an editor that saves on change does not turn the terminal into a scroll, and a rebuild that never completes prints no completion line at all. A failure prints `[resux] compile failed after 2.5s: <first line of the error>`. `resux build`, `preview` and `start` print none of these.
+
 ## [1.17.0] - 2026-12-22
 
 ### Fixed

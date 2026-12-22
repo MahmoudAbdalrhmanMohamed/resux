@@ -19,6 +19,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { measureMovedSourceMaps, measureTree } from "./lib/artifact-output-tree.mjs";
 
 const json = process.argv.includes("--json");
 const repoRoot = path.resolve(import.meta.dirname, "..");
@@ -98,29 +99,6 @@ const islandFiles = {
   "pages/island.vue": `<template>\n  <main><h1>Island</h1><VueIsland name="Box" :props="{ label: 'box' }" /></main>\n</template>\n`,
 };
 
-/** A directory's bytes, and the same per top-level package inside its node_modules. */
-async function measureTree(dir) {
-  let total = 0;
-  let maps = 0;
-  const packages = new Map();
-  const walk = async (current, owner) => {
-    for (const entry of await readdir(current, { withFileTypes: true })) {
-      const full = path.join(current, entry.name);
-      if (entry.isDirectory()) {
-        const nextOwner = owner ?? (path.basename(current) === "node_modules" ? entry.name : null);
-        await walk(full, nextOwner);
-      } else if (entry.isFile()) {
-        const size = (await stat(full)).size;
-        total += size;
-        if (entry.name.endsWith(".map")) maps += size;
-        if (owner) packages.set(owner, (packages.get(owner) ?? 0) + size);
-      }
-    }
-  };
-  await walk(dir, null);
-  return { total, maps, packages };
-}
-
 /** Scaffolds, installs the packed framework the way a project does, optionally adds one island, builds, measures. */
 async function buildScaffold({ projectName, withIsland }) {
   const appRoot = path.join(temp, projectName);
@@ -156,12 +134,16 @@ async function buildScaffold({ projectName, withIsland }) {
 
   const serverDir = path.join(appRoot, ".output", "server");
   const tree = await measureTree(serverDir);
+  // The maps the deploy step moved out of the artifact. The budget above is what a server runs, so these are reported
+  // beside it: a figure that only exists when someone keeps a patched copy of this script is not reproducible.
+  const movedMapBytes = await measureMovedSourceMaps(appRoot);
   const present = (name) => existsSync(path.join(serverDir, "node_modules", name));
   return {
     appRoot,
     target,
     serverBytes: tree.total,
     mapBytes: tree.maps,
+    movedMapBytes,
     packages: tree.packages,
     typescriptPresent: present("typescript"),
     compilerPresent: present("@vue/compiler-core") || present("@vue/compiler-dom") || present("@vue/compiler-ssr") || present("@babel/parser"),
@@ -208,6 +190,8 @@ try {
     islandServerBytes: island.serverBytes,
     minimalMapBytes: minimal.mapBytes,
     islandMapBytes: island.mapBytes,
+    minimalMovedMapBytes: minimal.movedMapBytes,
+    islandMovedMapBytes: island.movedMapBytes,
     islandDeltaBytes: island.serverBytes - minimal.serverBytes,
     serverBudgetBytes: budgets.nodeServerBytes,
     typescriptPresent: minimal.typescriptPresent || island.typescriptPresent,
@@ -227,6 +211,7 @@ try {
     console.log(`minimal, one island      ${island.serverBytes} B  (+${result.islandDeltaBytes} B)`);
     console.log(`budget                   ${budgets.nodeServerBytes} B for either build`);
     console.log(`source maps in artifact  ${minimal.mapBytes} B minimal, ${island.mapBytes} B with an island (counted inside the totals above)`);
+  console.log(`source maps moved out    ${minimal.movedMapBytes} B minimal, ${island.movedMapBytes} B with an island (.output/sourcemaps/server, kept with the build)`);
     console.log(`typescript in artifact   ${result.typescriptPresent ? "yes" : "no"}`);
     console.log(`vue compiler in artifact ${result.compilerPresent ? "yes" : "no"}`);
     if (added.length > 0) {

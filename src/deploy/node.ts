@@ -1,5 +1,5 @@
 import path from "node:path";
-import { cp, mkdir, readFile, readdir, stat } from "node:fs/promises";
+import { copyFile, cp, mkdir, readFile, readdir, rename, rm, stat } from "node:fs/promises";
 import {
   assertResuxServerManifest,
   assertRuntimeClientAsset,
@@ -103,6 +103,56 @@ async function postBuild(context: DeployBuildContext): Promise<void> {
     ],
     keep: carriedOptimizer,
   });
+
+  // What a deploy ships is what the server reads. A map is not read, and on a minimal app the maps were 688 KB of a
+  // 4,074 KB artifact.
+  const maps = await moveServerSourceMaps(context.appRoot, path.join(context.appRoot, ".output", "server"));
+  if (maps.count > 0) {
+    console.log(
+      `[resux] deploy: moved ${maps.count} source map file${maps.count === 1 ? "" : "s"} (${Math.round(maps.bytes / 1024)} KB) out of .output/server into .output/sourcemaps/server, so the node artifact does not carry them. Keep that directory with the build if you read production stack traces.`,
+    );
+  }
+}
+
+/**
+ * A source map is a debugging aid, not something a server reads while it serves. Measured on a minimal app, the maps
+ * were 688 KB of a 4,074 KB node artifact. They move out of the artifact into `.output/sourcemaps/server`, with the same
+ * relative paths, so the artifact is smaller and a production stack trace can still be read against the code that
+ * produced it.
+ */
+export async function moveServerSourceMaps(
+  appRoot: string,
+  serverRoot: string,
+): Promise<{ count: number; bytes: number; target: string }> {
+  const target = path.join(appRoot, ".output", "sourcemaps", "server");
+  const pending = [serverRoot];
+  let count = 0;
+  let bytes = 0;
+  while (pending.length > 0) {
+    const directory = pending.pop()!;
+    for (const entry of await readdir(directory, { withFileTypes: true }).catch(() => [])) {
+      const file = path.join(directory, entry.name);
+      if (entry.isDirectory()) {
+        // A dependency's own maps are its business, not the artifact's.
+        if (entry.name !== "node_modules") pending.push(file);
+        continue;
+      }
+      if (!entry.name.endsWith(".map")) continue;
+      const size = await stat(file).then((value) => value.size).catch(() => 0);
+      const destination = path.join(target, path.relative(serverRoot, file));
+      await mkdir(path.dirname(destination), { recursive: true });
+      try {
+        await rename(file, destination);
+      } catch {
+        // A cross-device move cannot rename, and the artifact is on the other side of it.
+        await copyFile(file, destination);
+        await rm(file, { force: true });
+      }
+      count += 1;
+      bytes += size;
+    }
+  }
+  return { count, bytes, target };
 }
 
 export const nodeDeployModule: DeployTargetModule = {

@@ -5203,7 +5203,7 @@ function createVueIslandServerSource(island: VueIslandRecord, entryDir: string):
   const componentImport = relativeImportPath(entryDir, island.file);
   return [
     `import { createSSRApp } from "vue";`,
-    `import { renderToString } from "vue/server-renderer";`,
+    `import { renderToString } from "resuxjs/vue-server-renderer";`,
     `import Component from ${JSON.stringify(componentImport)};`,
     `export default function render(props = {}) {`,
     `  return renderToString(createSSRApp(Component, props));`,

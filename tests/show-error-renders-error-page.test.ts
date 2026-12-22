@@ -22,6 +22,7 @@ async function fixture(prefix: string, errorHtml: string, guardSrc = "") {
     </div>
   `;
   const calls: string[] = [];
+  const bodies: string[] = [];
   Object.assign(globalThis, {
     document: window.document,
     window,
@@ -30,6 +31,7 @@ async function fixture(prefix: string, errorHtml: string, guardSrc = "") {
     fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       calls.push(`${init?.method ?? "GET"} ${url}`);
+      if (typeof init?.body === "string") bodies.push(init.body);
       if (url.startsWith("/__resux/error")) {
         return new Response(JSON.stringify({
           html: errorHtml,
@@ -57,7 +59,7 @@ async function fixture(prefix: string, errorHtml: string, guardSrc = "") {
     __RESUX_INSTALLED__: false,
   });
   const runtime = await import(`${pathToFileURL(runtimeFile).href}?test=${nextRuntimeImportQuery()}`);
-  return { window, calls, runtime };
+  return { window, calls, bodies, runtime };
 }
 
 describe("showError on a live page", () => {
@@ -113,3 +115,17 @@ describe("showError on a live page", () => {
     expect(calls.some((call) => call.includes("/__resux/error"))).toBe(false);
   }, 60000);
 });
+
+  // Finding 5: JSON.stringify(error) sends {} because an Error's message is not enumerable, so the page renders
+  // "Something went wrong" for an error that said what went wrong. The fields are sent one by one instead.
+  it("sends the error's own fields, not a stringified Error", async () => {
+    const { window, bodies, runtime } = await fixture(
+      "resux-show-error-body",
+      `<main id="page"><h1 id="error-heading">Something went wrong</h1></main>`,
+    );
+    expect(() => runtime.showError({ statusCode: 404, statusMessage: "This product has moved", message: "No product 9" })).toThrow();
+    await waitForCondition(() => bodies.length > 0, 5000);
+    const sent = JSON.parse(bodies[0]);
+    expect(sent).toEqual({ statusCode: 404, statusMessage: "This product has moved", message: "No product 9" });
+  }, 60000);
+

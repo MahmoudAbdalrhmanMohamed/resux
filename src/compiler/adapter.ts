@@ -78,6 +78,7 @@ export async function compileVueFile(
     id: options.id,
     name: options.name ?? pascalCase(path.basename(file, ".vue")),
     dev: options.dev,
+    autoImports: options.autoImports,
     islandNames: options.islandNames,
   });
 }

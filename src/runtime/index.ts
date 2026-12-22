@@ -4775,6 +4775,31 @@ function resolveComponentDefinition(
   return undefined;
 }
 
+/**
+ * Resolve a tag by exact name only, plus the `Lazy<Name>` prefix the async path strips.
+ *
+ * The suffix fallback above is a convenience for app components, and for an icon tag it is a trap. `<Icon>` matched
+ * any component whose name ends in "icon" (Goodicon, Staticicon, NavIcon), so a page named Goodicon.vue was rendered
+ * where the icon belonged, and a component named *Icon that draws an icon inside itself rendered itself again on
+ * every pass until the process ran out of memory. An icon tag must reach renderResuxIcon, which answers with the
+ * registry glyph or its fallback, so it resolves by exact name and nothing else.
+ */
+function resolveExactComponentDefinition(
+  tag: string,
+  components: Record<string, ComponentDefinition>
+): ComponentDefinition | undefined {
+  if (!components) {
+    return undefined;
+  }
+  if (components[tag]) {
+    return components[tag];
+  }
+  if (tag.startsWith("Lazy") && tag.length > 4) {
+    return resolveExactComponentDefinition(tag.slice(4), components);
+  }
+  return undefined;
+}
+
 function normalizeTransitionBoundaryTagName(tag: string): string {
   return String(tag || "")
     .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
@@ -5040,7 +5065,7 @@ function renderElement(node: ElementTemplateNode, context: RenderTemplateContext
     return renderResuxVideo(node, context, locals);
   }
   if (isIconComponentTag(node.tag, iconComponentName(context))) {
-    const component = resolveComponentDefinition(node.tag, context.components);
+    const component = resolveExactComponentDefinition(node.tag, context.components);
     if (component) {
       throw new Error(`Component <${node.tag}> must be rendered by renderTemplateNodesAsync.`);
     }
@@ -5560,7 +5585,7 @@ async function renderElementAsync(
     return renderResuxVideo(node, context, locals);
   }
   if (isIconComponentTag(node.tag, iconComponentName(context))) {
-    const component = resolveComponentDefinition(node.tag, context.components);
+    const component = resolveExactComponentDefinition(node.tag, context.components);
     if (component) {
       return renderResolvedComponent(component);
     }
@@ -6791,6 +6816,30 @@ function iconComponentName(context: RenderTemplateContext): string | undefined {
   return typeof name === "string" && name.length > 0 ? name : undefined;
 }
 
+const warnedMissingIconNames = new Set<string>();
+
+/**
+ * One line, once per name, when an icon the page asked for has no data to draw.
+ *
+ * The renderer answers with the fallback placeholder either way, so a missing icon is not an error and must not
+ * become one. What it must not be is silent: a page whose whole icon set failed to register looked like a page of
+ * grey circles with nothing in the build output, the server log or the response to say why. Naming the icon and the
+ * collection it asked for is what turns that into a fixable message.
+ */
+function warnIconDataMissing(iconName: string): void {
+  if (!iconName || warnedMissingIconNames.has(iconName)) {
+    return;
+  }
+  warnedMissingIconNames.add(iconName);
+  const separator = iconName.indexOf(":");
+  const collection = separator > 0 ? iconName.slice(0, separator) : "";
+  console.warn(
+    collection
+      ? `[resux-icons] No icon data for "${iconName}": collection "${collection}" is not registered. Rendering the fallback placeholder. Install the matching @iconify-json package, add a custom SVG collection, or check the name.`
+      : `[resux-icons] No icon data for "${iconName}". Rendering the fallback placeholder.`
+  );
+}
+
 function renderResuxIcon(node: ElementTemplateNode, context: RenderTemplateContext, locals: Record<string, unknown>): string {
   const props = collectComponentProps(node, context.scope, locals);
   const iconName = String(props.name ?? props.icon ?? "").trim().toLowerCase();
@@ -6813,6 +6862,9 @@ function renderResuxIcon(node: ElementTemplateNode, context: RenderTemplateConte
   const className = stringifyAttributeValue("class", props.class ?? "").trim();
   const customStyle = stringifyAttributeValue("style", props.style ?? "").trim();
   const registryData = node.iconData ?? iconRegistry[iconName];
+  if (!registryData) {
+    warnIconDataMissing(iconName);
+  }
   const data: IconData = registryData ?? {
     path: "M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2S2 6.477 2 12s4.477 10 10 10zm0-2a8 8 0 1 1 0-16 8 8 0 0 1 0 16z",
     opacity: ".35",

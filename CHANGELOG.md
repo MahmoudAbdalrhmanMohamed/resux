@@ -13,6 +13,7 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 ### Changed
 
 - compiler: an island written as a template string is a build error, not a warning. Such an island cannot be compiled, so the page ships with a hole where the island should be; a warning is the kind of line a CI log swallows, and the build stops now with an error that names every offending island.
+- test: the Vercel deployment check requires every function to carry `.resux/server-bundle/index.mjs`, the compiled SSR bundle the runtime prefers over the plain manifest. It fails on the output this branch fixes: the function carried only `.resux/client`, `.resux/server` and the Halal report, and the same app served `/probe-island` at 200 with no island markup.
 
 ## [1.16.3] - 2026-12-22
 

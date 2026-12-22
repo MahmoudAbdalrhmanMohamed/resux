@@ -379,6 +379,16 @@ function __rxReplayInteraction(boundary,interaction){
     replayTarget.focus();
     return;
   }
+  // A synthetic keydown has no default action: press the control instead.
+  if(
+    interaction.event.type==="keydown"
+    && (interaction.event.key==="Enter" || interaction.event.key===" ")
+    && typeof replayTarget.click==="function"
+    && replayTarget.matches("button,a,summary,[role=button]")
+  ){
+    replayTarget.click();
+    return;
+  }
   let replay;
   try{
     replay=new interaction.event.constructor(interaction.event.type,interaction.event);
@@ -418,6 +428,7 @@ function __rxScheduleTarget(target,trigger){
   let activating=false;
   let interactions=[];
   let cancel=()=>{};
+  let earlyCancel=()=>{};
   const setCancel=(next)=>{
     cancel();
     cancel=typeof next==="function" ? next : ()=>{};
@@ -427,9 +438,15 @@ function __rxScheduleTarget(target,trigger){
     if(disposed || !__rxActive || !target.isConnected || activating) return;
     activating=true;
     if(!interaction) setCancel();
-    void __rxLoad()
-      .then(async()=>{
-        await __rxActivateTarget(target);
+    void Promise.race([
+      __rxLoad().then(()=>__rxActivateTarget(target)),
+      new Promise((resolve)=>{ window.setTimeout(resolve,5000); })
+    ])
+      .then(()=>{
+        // The ceiling covers the load and the mount: one that never finishes must not leave these armed, eating every
+        // later key press. The press is lost when it expires; the page is not held hostage.
+        earlyCancel();
+        earlyCancel=()=>{};
         const queuedInteractions=interactions;
         interactions=[];
         setCancel();
@@ -441,6 +458,7 @@ function __rxScheduleTarget(target,trigger){
       .catch(()=>{
         activating=false;
         interactions=[];
+        earlyCancel();
         if(disposed || !__rxActive || !target.isConnected) return;
         const retryId=window.setTimeout(()=>{
           if(!disposed && __rxActive && target.isConnected) arm();
@@ -457,6 +475,12 @@ function __rxScheduleTarget(target,trigger){
     if(trigger==="immediate"){
       scheduleTimeout();
       return;
+    }
+    if(trigger!=="interaction"){
+      const earlyEvents=["keydown","focusin","pointerdown"];
+      const onEarly=(event)=>{ fire(__rxCaptureInteraction(target,event)); };
+      for(const eventName of earlyEvents) target.addEventListener(eventName,onEarly,true);
+      earlyCancel=()=>{ for(const eventName of earlyEvents) target.removeEventListener(eventName,onEarly,true); };
     }
     if(trigger==="page-load"){
       if(document.readyState==="complete"){
@@ -510,6 +534,7 @@ function __rxScheduleTarget(target,trigger){
   arm();
   __rxCleanups.push(()=>{
     disposed=true;
+    earlyCancel();
     cancel();
   });
 }

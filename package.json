@@ -246,7 +246,8 @@
     "map": "node scripts/build-framework-map.mjs",
     "test:artifact": "node scripts/test-deploy-artifact.mjs",
     "test:artifact:serves": "node scripts/test-deploy-artifact-serves.mjs",
-    "test:modes": "node scripts/test-boot-modes.mjs"
+    "test:modes": "node scripts/test-boot-modes.mjs",
+    "test:browser:early-interaction": "node scripts/test-early-interaction.mjs"
   },
   "engines": {
     "node": ">=22.19.0"

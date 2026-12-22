@@ -30,6 +30,7 @@ const CHECKS = [
   "scripts/test-nitro-event-contract.mjs",
   "scripts/test-browser-starter-overflow.mjs",
   "scripts/test-navigation-during-handler.mjs",
+  "scripts/test-early-interaction.mjs",
 ];
 
 // A second chain shares this reporting: the mutation proof (scripts/test-browser-mutations.mjs) is one long script that

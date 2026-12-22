@@ -60,13 +60,18 @@ for (const file of sources) {
 }
 modules.sort((a, b) => byName(a.file, b.file));
 
-// 3. Hooks: every name the code dispatches, so a module author can see the real dispatch points.
+// 3. Hooks: every name the code dispatches, so a module author can see the real dispatch points. A registration is not
+// a dispatch point: hooks.hook("x") with nothing calling it gives a module author no callback, and counting it here made
+// the section's own first line false for a name that is registered and never called. Registrations are collected apart
+// so the map can name them as registrations instead of listing them as hooks.
 const hooks = new Set();
+const registered = new Set();
 for (const file of sources) {
   const text = await read(file);
   for (const match of text.matchAll(/callHook\(\s*"([^"]+)"/g)) hooks.add(match[1]);
-  for (const match of text.matchAll(/hook\(\s*"([^"]+)"/g)) hooks.add(match[1]);
+  for (const match of text.matchAll(/hook\(\s*"([^"]+)"/g)) registered.add(match[1]);
 }
+const registeredOnly = [...registered].filter((name) => !hooks.has(name)).sort(byName);
 
 // 4. CLI commands and their flags, from the built CLI's own help. The build has to exist; if it does not, the section
 // says so instead of listing commands from memory.
@@ -116,6 +121,12 @@ lines.push(
   "",
   [...hooks].sort(byName).map((hook) => `\`${hook}\``).join(", "),
   "",
+  ...(registeredOnly.length
+    ? [
+        `Registered but never dispatched: ${registeredOnly.map((name) => `\`${name}\``).join(", ")}. A registration is not a dispatch point - nothing calls these, so a module that registers one is never called back. Listed here so the name is not mistaken for a hook.`,
+        "",
+      ]
+    : []),
   "## CLI commands",
   "",
 );

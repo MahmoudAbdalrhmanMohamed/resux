@@ -59,19 +59,29 @@ if (!existsSync(path.join(repoRoot, "dist", "bin.js"))) {
  * A tool by absolute path from a fixed set of directories: PATH is whatever the caller's shell made it, and this check
  * runs `npm pack` and `tar` on the framework's own tarball.
  */
+const FIXED_TOOL_DIRS = [path.dirname(process.execPath), "/usr/local/bin", "/usr/bin", "/bin"];
+
 function fixedTool(name) {
-  const dirs = [path.dirname(process.execPath), "/usr/local/bin", "/usr/bin", "/bin"];
-  for (const dir of dirs) {
+  for (const dir of FIXED_TOOL_DIRS) {
     const candidate = path.join(dir, name);
     if (existsSync(candidate)) return candidate;
   }
-  console.error(`[vercel-artifact] ${name} was not found in a fixed directory (${dirs.join(", ")}); this check does not search PATH.`);
+  console.error(`[vercel-artifact] ${name} was not found in a fixed directory (${FIXED_TOOL_DIRS.join(", ")}); this check does not search PATH.`);
   process.exit(2);
+}
+
+/**
+ * The environment a child gets. PATH is fixed rather than inherited: this check runs the framework's own build and a
+ * packer, and an inherited PATH is whatever the caller's shell made it - a directory the user can write to, searched
+ * ahead of the real tool. The same reasoning as fixedTool, applied to the children it does not launch by absolute path.
+ */
+function fixedEnv(extra = {}) {
+  return { ...process.env, PATH: FIXED_TOOL_DIRS.join(path.delimiter), ...extra };
 }
 
 /** Copy the fixture, install the packed framework the way a project does, and build it for Vercel. */
 async function buildFixture() {
-  const packed = spawnSync(fixedTool("npm"), ["pack", "--silent"], { cwd: repoRoot, encoding: "utf8" });
+  const packed = spawnSync(fixedTool("npm"), ["pack", "--silent"], { cwd: repoRoot, encoding: "utf8", env: fixedEnv() });
   if (packed.status !== 0) throw new Error(`npm pack failed:\n${packed.stderr ?? ""}${packed.stdout ?? ""}`);
   const tarballName = (packed.stdout ?? "").split(/\r?\n/).map((line) => line.trim()).findLast(Boolean);
   const tarball = path.resolve(repoRoot, tarballName ?? "");
@@ -84,7 +94,7 @@ async function buildFixture() {
     const modules = path.join(appRoot, "node_modules");
     const target = path.join(modules, "resuxjs");
     await mkdir(target, { recursive: true });
-    const unpacked = spawnSync(fixedTool("tar"), ["-xzf", tarball, "-C", target, "--strip-components=1"], { encoding: "utf8" });
+    const unpacked = spawnSync(fixedTool("tar"), ["-xzf", tarball, "-C", target, "--strip-components=1"], { encoding: "utf8", env: fixedEnv() });
     if (unpacked.status !== 0) throw new Error(`unpacking the tarball failed:\n${unpacked.stderr ?? ""}`);
     for (const name of await readdir(path.join(repoRoot, "node_modules"))) {
       if (name === "resuxjs" || name.startsWith(".")) continue;
@@ -94,7 +104,7 @@ async function buildFixture() {
     const built = spawnSync(process.execPath, [path.join(target, "dist", "bin.js"), "build"], {
       cwd: appRoot,
       encoding: "utf8",
-      env: { ...process.env, RESUX_HALAL_REPORT_SIGNING_SECRET: secret },
+      env: fixedEnv({ RESUX_HALAL_REPORT_SIGNING_SECRET: secret }),
     });
     if (built.status !== 0) {
       throw new Error(`the fixture build failed (a deep vue path in a page fails here when the vue alias is not exact-match):\n${built.stderr ?? ""}${built.stdout ?? ""}`);
@@ -125,7 +135,7 @@ async function clientBytes(appRoot) {
   await walk(clientDir);
   const chunks = [];
   for (const file of files) chunks.push(await readFile(file));
-  const gzip = spawnSync("gzip", ["-9", "-c"], { input: Buffer.concat(chunks) });
+  const gzip = spawnSync(fixedTool("gzip"), ["-9", "-c"], { input: Buffer.concat(chunks), env: fixedEnv() });
   if (gzip.status !== 0) throw new Error("gzip failed; it is needed to measure the client budget");
   return { raw, gzip: gzip.stdout.length };
 }
@@ -170,7 +180,7 @@ async function serveAndRead(directory, label) {
   await writeFile(path.join(directory, "__launch.mjs"), launcher);
   const child = spawn(process.execPath, ["__launch.mjs"], {
     cwd: directory,
-    env: { ...process.env, NODE_ENV: "production", RESUX_HALAL_REPORT_SIGNING_SECRET: secret },
+    env: fixedEnv({ NODE_ENV: "production", RESUX_HALAL_REPORT_SIGNING_SECRET: secret }),
     stdio: ["ignore", "pipe", "pipe"],
   });
   let output = "";
@@ -178,7 +188,7 @@ async function serveAndRead(directory, label) {
     const timer = setTimeout(() => reject(new Error(`${label}: the function did not start within 30 s\n${output}`)), 30_000);
     const onData = (chunk) => {
       output += String(chunk);
-      const match = output.match(/PORT (\d+)/);
+      const match = /PORT (\d+)/.exec(output);
       if (match) {
         clearTimeout(timer);
         resolve(Number(match[1]));
@@ -207,9 +217,10 @@ async function serveAndRead(directory, label) {
 
 /** What the artifact can resolve on its own. Reported, not asserted: the render is what is asserted. */
 function probeRequire(directory) {
-  const child = spawnSync(process.execPath, ["-e", "try { require('vue'); console.log('ok') } catch (error) { console.log(error.code + ': ' + String(error.message).split('\\n')[0]) }"], {
+  const probe = String.raw`try { require('vue'); console.log('ok') } catch (error) { console.log(error.code + ': ' + String(error.message).split('\n')[0]) }`;
+  const child = spawnSync(process.execPath, ["-e", probe], {
     cwd: directory,
-    env: { ...process.env, NODE_ENV: "production" },
+    env: fixedEnv({ NODE_ENV: "production" }),
     encoding: "utf8",
   });
   return `${child.stdout ?? ""}${child.stderr ?? ""}`.trim();

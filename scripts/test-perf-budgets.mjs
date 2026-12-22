@@ -22,6 +22,9 @@ const BUDGETS = JSON.parse(await readFile(new URL("../perf-budgets.json", import
 
 const json = process.argv.includes("--json");
 const runs = Math.max(3, Number(process.env.PERF_RUNS ?? 5));
+/** 14900 -> "14,900", so a printed cap reads the way the file writes it. */
+const thousands = (value) => value.toLocaleString("en-US");
+
 const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
 
 const files = {
@@ -194,7 +197,8 @@ check("island page script files", results.island.scriptCount, results.island.scr
 check("island page gzip", results.island.jsGzip, results.island.jsGzip < BUDGETS.islandPageGzipBytes, `< ${BUDGETS.islandPageGzipBytes} B`);
 check("island page raw", results.island.jsRaw, results.island.jsRaw < BUDGETS.islandPageRawBytes, `< ${BUDGETS.islandPageRawBytes} B`);
 
-// The inline bootstrap is what a page carries before any interaction. It is budgeted at 14,720 B raw / 5,280 B gzip
+// The inline bootstrap is what a page carries before any interaction. It is budgeted at the inlineBootstrap caps in
+// perf-budgets.json, 14,900 B raw / 5,280 B gzip, and the table below prints them from there rather than from a copy.
 // in runtime-size-budget.json on a synthetic worst case; this is the real page, so it must sit inside the same caps.
 check("island inline bootstrap raw", results.bootstrapRaw, results.bootstrapRaw > 0 && results.bootstrapRaw <= BUDGETS.inlineBootstrapRawBytes, `<= ${BUDGETS.inlineBootstrapRawBytes} B`);
 check("island inline bootstrap gzip", results.bootstrapGzip, results.bootstrapGzip <= BUDGETS.inlineBootstrapGzipBytes, `<= ${BUDGETS.inlineBootstrapGzipBytes} B`);
@@ -215,12 +219,14 @@ if (json) {
   console.log(JSON.stringify({ node: process.version, runs, results, failures }, null, 2));
 } else {
   const rows = [
-    ["client runtime chunk", "raw / gzip / brotli", `${results.chunk.raw} / ${results.chunk.gzip} / ${results.chunk.brotli}`, "< 190,000 / 60,000 / 52,000"],
-    ["island page at load", "files / raw / gzip / brotli", `${results.island.scriptCount} / ${results.island.jsRaw} / ${results.island.jsGzip} / ${results.island.jsBrotli}`, "3 files, < 270,000 / 90,000"],
-    ["island inline bootstrap", "raw / gzip", `${results.bootstrapRaw} / ${results.bootstrapGzip}`, "<= 14,720 / 5,280"],
+    // Every cap in this table is read from perf-budgets.json. It used to be typed here as well, so a raised cap printed
+    // the old number beside a check that was using the new one - the report and the verdict disagreeing in one screen.
+    ["client runtime chunk", "raw / gzip / brotli", `${results.chunk.raw} / ${results.chunk.gzip} / ${results.chunk.brotli}`, `< ${thousands(BUDGETS.shippedChunkRawBytes)} / ${thousands(BUDGETS.shippedChunkGzipBytes)} / ${thousands(BUDGETS.shippedChunkBrotliBytes)}`],
+    ["island page at load", "files / raw / gzip / brotli", `${results.island.scriptCount} / ${results.island.jsRaw} / ${results.island.jsGzip} / ${results.island.jsBrotli}`, `${BUDGETS.islandPageFiles} files, < ${thousands(BUDGETS.islandPageRawBytes)} / ${thousands(BUDGETS.islandPageGzipBytes)}`],
+    ["island inline bootstrap", "raw / gzip", `${results.bootstrapRaw} / ${results.bootstrapGzip}`, `<= ${thousands(BUDGETS.inlineBootstrapRawBytes)} / ${thousands(BUDGETS.inlineBootstrapGzipBytes)}`],
     ["plain page", "script tags / requests / bytes", `${results.plainScriptTags} / ${results.plain.scriptCount} / ${results.plain.jsRaw}`, "0 / 0 / 0"],
-    ["resumable page at load", "requests / inline raw / inline gzip / payload", `${results.resume.scriptCount} / ${results.resumeBootstrapRaw} / ${results.resumeBootstrapGzip} / ${results.resumePayloadBytes}`, "0 / <= 14,720 / <= 5,280"],
-    ["resumable page, first click", "files / raw / gzip", `${results.resume.clickScripts.length} / ${results.resume.clickRaw} / ${results.resume.clickGzip}`, "3 files, < 200,000"],
+    ["resumable page at load", "requests / inline raw / inline gzip / payload", `${results.resume.scriptCount} / ${results.resumeBootstrapRaw} / ${results.resumeBootstrapGzip} / ${results.resumePayloadBytes}`, `0 / <= ${thousands(BUDGETS.inlineBootstrapRawBytes)} / <= ${thousands(BUDGETS.inlineBootstrapGzipBytes)}`],
+    ["resumable page, first click", "files / raw / gzip", `${results.resume.clickScripts.length} / ${results.resume.clickRaw} / ${results.resume.clickGzip}`, `${BUDGETS.resumeClickFiles} files, < ${thousands(BUDGETS.resumeClickRawBytes)}`],
     ["time to first effect (not asserted)", "island click / resume click, ms", `${results.island.clickMs.toFixed(1)} / ${results.resume.clickMs.toFixed(1)}`, "machine-specific"],
   ];
   console.log(`\nresux perf budgets: Node ${process.version}, median of ${runs} cold loads\n`);

@@ -21,6 +21,7 @@ import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } f
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { borrowedResolutionRoot } from "./vercel-artifact-borrowed-root.mjs";
 
 const argv = process.argv.slice(2);
 const flag = (name, fallback) => {
@@ -42,6 +43,13 @@ const secret = "resux-artifact-measurement-secret-0123456789";
 const failures = [];
 
 const budgets = JSON.parse(await readFile(path.join(repoRoot, "deploy-artifact-budget.json"), "utf8"));
+// Where the isolated copy is made. A test points this at a directory of its own so the refusal below can be driven with
+// a planted ancestor node_modules; CI leaves it unset and uses the system temp directory.
+const isolationBase = path.resolve(process.env.RESUX_ARTIFACT_TMP ?? os.tmpdir());
+// Refused before any build work: the copy lands under this base, so a node_modules in the base (or above it) would be an
+// ancestor of the copy, and every result below would be the borrowed green this check exists to catch.
+assertNoBorrowedRoot(path.join(isolationBase, "isolation-probe"));
+
 if (!existsSync(path.join(repoRoot, "dist", "bin.js"))) {
   console.error("[vercel-artifact] missing dist/bin.js. Run `npm run build` first.");
   process.exit(2);
@@ -137,18 +145,14 @@ const functionRootOf = async (appRoot) => {
 
 /**
  * The copy must not be able to borrow a resolution root. Node walks every ancestor directory, so an ancestor
- * node_modules would make the check green for the wrong reason - the false green this script exists to stop.
+ * node_modules would make the check green for the wrong reason - the false green this script exists to stop. The walk
+ * itself lives in vercel-artifact-borrowed-root.mjs so a test can drive it; this turns a hit into a refusal.
  */
 function assertNoBorrowedRoot(from) {
-  let current = path.resolve(from);
-  for (;;) {
-    const parent = path.dirname(current);
-    if (current !== from && existsSync(path.join(current, "node_modules"))) {
-      console.error(`[vercel-artifact] refusing to run: ${current}/node_modules is an ancestor of the copy, so resolution would be borrowed`);
-      process.exit(2);
-    }
-    if (parent === current) return;
-    current = parent;
+  const borrowed = borrowedResolutionRoot(from);
+  if (borrowed) {
+    console.error(`[vercel-artifact] refusing to run: ${borrowed}/node_modules is an ancestor of the copy, so resolution would be borrowed`);
+    process.exit(2);
   }
 }
 
@@ -228,7 +232,7 @@ try {
     failures.push(`client output is ${bytes.gzip} B gzip, budget ${budgets.clientGzipBytes} B (fixture baseline 99,567 B)`);
   }
 
-  const temp = await mkdtemp(path.join(os.tmpdir(), "resux-vercel-isolated-"));
+  const temp = await mkdtemp(path.join(isolationBase, "resux-vercel-isolated-"));
   const isolated = path.join(temp, path.basename(functionRoot));
   try {
     assertNoBorrowedRoot(temp);

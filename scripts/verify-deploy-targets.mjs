@@ -411,6 +411,9 @@ async function assertNetlifyOutput(appRoot) {
   }
 
   for (const entry of resuxFunctions) {
+    // The compiled SSR bundle, which the runtime prefers over the plain manifest: the manifest's island renderers are
+    // dynamic imports of modules the bundler never saw, so without this file an island is served unrendered at 200.
+    await assertPaths(entry.root, `netlify function ${entry.name}`, [".resux/server-bundle/index.mjs"]);
     await runIsolatedSharpSmoke(entry.root, `netlify function ${entry.name}`);
     await assertFunctionRuntimeImports(entry.root, `netlify function ${entry.name}`);
   }
@@ -465,6 +468,8 @@ async function assertVercelOutput(appRoot) {
     await assertPaths(functionRoot, `vercel function ${fn.name}`, [
       ".vc-config.json",
       ".resux/server/manifest.mjs",
+      // The same rule as the netlify case: the compiled SSR bundle is what carries an island's renderer.
+      ".resux/server-bundle/index.mjs",
     ]);
     await runIsolatedSharpSmoke(functionRoot, `vercel function ${fn.name}`);
     await assertFunctionRuntimeImports(functionRoot, `vercel function ${fn.name}`);

@@ -3,6 +3,7 @@ import path from "node:path";
 import {
   assertRuntimeClientAsset,
   ensureResuxClientAssets,
+  ensureResuxServerBundle,
   ensureResuxServerPayload,
   pathExists,
 } from "./common.js";
@@ -58,6 +59,11 @@ async function postBuild(context: DeployBuildContext): Promise<void> {
     path.join(functionRoot, ".resux", "server")
   );
   await ensureResuxServerPayload(context.appRoot, payloadTargets, context.outDir);
+  await ensureResuxServerBundle(
+    context.appRoot,
+    functionRoots.map((functionRoot) => path.join(functionRoot, ".resux", "server-bundle")),
+    context.outDir,
+  );
   await ensureResuxProductionReport(context.appRoot, functionRoots, context.outDir);
   await ensureResuxFrameworkRuntime(context.appRoot, functionRoots);
   // The same rule as the node and vercel targets: a function carries what its runtime entry reaches. Without this the

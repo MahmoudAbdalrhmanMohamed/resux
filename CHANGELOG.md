@@ -9,9 +9,11 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 ### Fixed
 
 - deploy: an island renders on the Vercel preset. The function imported the plain server manifest, whose island renderers are dynamic imports of modules the bundler never saw, so the island arrived unrendered at 200 - the page a crawler and a no-JS visitor see. The deploy now ships the compiled SSR bundle (`server-bundle`) into the function, which the runtime already prefers over the plain manifest on the node target, so both targets render from the same compiled renderer. Measured on an app whose page carries an eager island: before, `/probe-island` 200 with no `data-rx-vue-ssr` and no island markup; after, 200 with `data-rx-vue-ssr`, its props and the island's rendered output, `/`, `/about` and a missing route unchanged. The bundle adds 41,021 B to the function. The 1.16.3 known limit that said an island is client-only on this preset no longer holds.
+- deploy: an island renders on the Netlify preset too. Its function carried the plain server manifest and no compiled SSR bundle, so the island's generated module (`.resux/server/vue-islands/CounterIsland.mjs`) still imported the app's `.vue` and the island was served unrendered at 200 - the same gap the Vercel preset had. The function roots now get `server-bundle`, which the runtime prefers. Measured on the function as produced: `/probe-island` answers 200 with 19,358 B carrying `data-rx-vue-ssr` and its props, where the base function answers 19,197 B with neither. The plain manifest's renderer in the same function throws `Cannot find module <fn>/islands/vue/CounterIsland.vue`, whose importer is that generated module.
 
 ### Changed
 
+- test: the provider tests in `tests/deploy-provider-builddir.test.ts` assert that the vercel and netlify function roots carry `server-bundle/index.mjs`, and the deployment check reads the same file in both functions. Removing either provider's copy fails exactly those two tests and nothing else (3 pass, 2 fail); with the copies, 5 of 5 pass.
 - compiler: an island written as a template string is a build error, not a warning. Such an island cannot be compiled, so the page ships with a hole where the island should be; a warning is the kind of line a CI log swallows, and the build stops now with an error that names every offending island.
 
 ## [1.16.3] - 2026-12-22

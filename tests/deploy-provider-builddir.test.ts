@@ -81,12 +81,16 @@ async function fixture(prefix: string, withReport = false): Promise<Fixture> {
     "config.mjs": FROM_BUILD_DIR,
     "manifest.mjs": FROM_BUILD_DIR,
   });
+  // The compiled SSR bundle. The runtime prefers it over the plain manifest, which is what carries an island's
+  // renderer into a function, so a provider that stops copying it serves an island unrendered at 200.
+  await writeTree(appRoot, path.join(CUSTOM_DIR, "server-bundle"), { "index.mjs": FROM_BUILD_DIR });
   if (withReport) {
     await writeTree(appRoot, CUSTOM_DIR, { "halal-report.json": JSON.stringify({ status: "pass", signature: "hmac-sha256:test" }) });
   }
 
   await writeTree(appRoot, path.join(".resux", "client"), { "runtime-client.mjs": FROM_DECOY });
   await writeTree(appRoot, path.join(".resux", "server"), { "config.mjs": FROM_DECOY });
+  await writeTree(appRoot, path.join(".resux", "server-bundle"), { "index.mjs": FROM_DECOY });
   if (withReport) {
     await writeTree(appRoot, ".resux", { "halal-report.json": JSON.stringify({ status: "stale-decoy" }) });
   }
@@ -129,6 +133,7 @@ describe("each deploy provider reads the configured buildDir", () => {
     expect(await read(path.join(functionRoot, ".resux", "client", "runtime-client.mjs"))).toContain("build-out");
     expect(await read(path.join(functionRoot, ".resux", "server", "config.mjs"))).toContain("build-out");
     expect(await read(path.join(functionRoot, ".resux", "halal-report.json"))).toContain("hmac-sha256:test");
+    expect(await read(path.join(functionRoot, ".resux", "server-bundle", "index.mjs"))).toContain("build-out");
   }, 60000);
 
   it("netlify copies the client and server output the build wrote into every function", async () => {
@@ -144,6 +149,7 @@ describe("each deploy provider reads the configured buildDir", () => {
     expect(await read(path.join(appRoot, ".output", "public", "__resux", "runtime-client.mjs"))).toContain("build-out");
     expect(await read(path.join(functionRoot, ".resux", "server", "config.mjs"))).toContain("build-out");
     expect(await read(path.join(functionRoot, ".resux", "halal-report.json"))).toContain("hmac-sha256:test");
+    expect(await read(path.join(functionRoot, ".resux", "server-bundle", "index.mjs"))).toContain("build-out");
   }, 60000);
 
   it("cloudflare copies the client assets the build wrote into both of its outputs", async () => {

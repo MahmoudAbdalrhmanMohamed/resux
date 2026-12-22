@@ -8053,13 +8053,71 @@ async function discoverVueIslands(root: string): Promise<VueIslandRecord[]> {
 // component that hands Vue a `template:` string needs that compiler, and without it the component fails in the browser
 // rather than at build time. This names the file so the project hears about it here instead of in production.
 //
-// It scans the islands tree, which is where an island's own modules live. A .vue file is scanned too: an island whose
-// script builds a component with defineComponent({ template: "..." }) renders nothing for that component, and the
-// <template> block of the island itself cannot match, because the pattern needs `template` followed by a colon and a
-// quote. A template string in a module outside the islands tree, or in a file nothing imports, is not reported: the
-// check is a pattern, not a proof. It stops the build rather than warning, because the component it names cannot
-// render anything at all, and a page with a hole in it is not a page that built.
-const ISLAND_TEMPLATE_STRING = /(?:^|[\s,{])template\s*:\s*["'`]/m;
+// It reads the module's own syntax tree, not a pattern: `{ template: "..." }`, `{ 'template': "..." }`,
+// `{ "template": "..." }` and `{ template /* why */ : "..." }` are the same property, and a pattern that keys on
+// `template` followed by a colon and a quote misses three of those. It scans the islands tree, which is where an
+// island's own modules live, and a .vue file's script blocks are parsed too: an island whose script builds a component
+// with defineComponent({ template: "..." }) renders nothing for that component. A template string in a module outside
+// the islands tree, or in a file nothing imports, is not reported: this decides per module, and a module nothing loads
+// cannot put a hole in a page. It stops the build rather than warning, because the component it names cannot render
+// anything at all, and a page with a hole in it is not a page that built.
+function templateLiteralInitializer(node: ts.Expression): boolean {
+  return ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateExpression(node);
+}
+
+function hasTemplateStringComponent(fileName: string, source: string): boolean {
+  const scriptKind = fileName.endsWith(".tsx") || fileName.endsWith(".jsx")
+    ? ts.ScriptKind.TSX
+    : fileName.endsWith(".js") || fileName.endsWith(".mjs")
+      ? ts.ScriptKind.JS
+      : ts.ScriptKind.TS;
+  const sourceFile = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, scriptKind);
+  let found = false;
+  const visit = (node: ts.Node): void => {
+    if (found) {
+      return;
+    }
+    if (ts.isPropertyAssignment(node) && templateLiteralInitializer(node.initializer)) {
+      const name = node.name;
+      const isTemplate =
+        (ts.isIdentifier(name) && name.text === "template")
+        || ((ts.isStringLiteral(name) || ts.isNoSubstitutionTemplateLiteral(name)) && name.text === "template");
+      if (isTemplate) {
+        found = true;
+        return;
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return found;
+}
+
+/** The script blocks of a .vue single-file component, in order. The template and style blocks are not JavaScript. */
+function vueScriptBlocks(source: string): string[] {
+  const blocks: string[] = [];
+  let index = 0;
+  while ((index = source.indexOf("<script", index)) !== -1) {
+    const open = source.indexOf(">", index);
+    if (open === -1) {
+      break;
+    }
+    const close = source.indexOf("</script>", open);
+    if (close === -1) {
+      break;
+    }
+    blocks.push(source.slice(open + 1, close));
+    index = close + "</script>".length;
+  }
+  return blocks;
+}
+
+function moduleHasTemplateStringComponent(fileName: string, source: string): boolean {
+  if (!fileName.endsWith(".vue")) {
+    return hasTemplateStringComponent(fileName, source);
+  }
+  return vueScriptBlocks(source).some((block) => hasTemplateStringComponent(`${fileName}.ts`, block));
+}
 
 async function failIslandRuntimeTemplates(root: string): Promise<void> {
   const islandRoot = path.join(root, "islands");
@@ -8079,7 +8137,7 @@ async function failIslandRuntimeTemplates(root: string): Promise<void> {
     } catch {
       continue;
     }
-    if (!ISLAND_TEMPLATE_STRING.test(source)) continue;
+    if (!moduleHasTemplateStringComponent(file, source)) continue;
     offenders.push(path.relative(root, file));
   }
   if (offenders.length === 0) {

@@ -64,3 +64,34 @@ it("builds an app with no island directory", async () => {
     "pages/index.vue": `<template><main>plain</main></template>`,
   })).resolves.toBeUndefined();
 });
+
+// The check reads the module's syntax tree. These are the three shapes a pattern keyed on `template` + a colon + a
+// quote misses, and each one is the same property to the parser: a quoted key, a double-quoted key, and a comment
+// between the key and the colon. A regex-based check passed all three and shipped the hole.
+it("fails the build for a single-quoted template key", async () => {
+  await expect(buildIslandApp({
+    "pages/index.vue": `<template><main><VueIsland name="Tpl" /></main></template>`,
+    "islands/Tpl.ts": `export default { 'template': \`<div>{{ n }}</div>\` };\n`,
+  })).rejects.toThrow(/cannot render anything/);
+});
+
+it("fails the build for a double-quoted template key", async () => {
+  await expect(buildIslandApp({
+    "pages/index.vue": `<template><main><VueIsland name="Tpl" /></main></template>`,
+    "islands/Tpl.ts": `export default { "template": "<div>{{ n }}</div>" };\n`,
+  })).rejects.toThrow(/cannot render anything/);
+});
+
+it("fails the build when a comment sits between the key and the colon", async () => {
+  await expect(buildIslandApp({
+    "pages/index.vue": `<template><main><VueIsland name="Tpl" /></main></template>`,
+    "islands/Tpl.ts": `export default { template /* the island's markup */ : "<div>{{ n }}</div>" };\n`,
+  })).rejects.toThrow(/cannot render anything/);
+});
+
+it("does not fail for a template property whose value is not a string", async () => {
+  await expect(buildIslandApp({
+    "pages/index.vue": `<template><main><VueIsland name="Fine" /></main></template>`,
+    "islands/Fine.ts": `const markup = "<div>{{ n }}</div>";\nexport default { render: () => null, template: markup, other: "template: not a key" };\n`,
+  })).resolves.toBeUndefined();
+});

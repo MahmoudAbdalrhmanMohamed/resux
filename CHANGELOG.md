@@ -14,6 +14,7 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 ### Changed
 
 - test: the provider tests in `tests/deploy-provider-builddir.test.ts` assert that the vercel and netlify function roots carry `server-bundle/index.mjs`, and the deployment check reads the same file in both functions. Removing either provider's copy fails exactly those two tests and nothing else (3 pass, 2 fail); with the copies, 5 of 5 pass.
+- compiler: the template-string island check decides from the module's syntax tree instead of a pattern. `{ 'template': ... }`, `{ "template": ... }` and `{ template /* why */ : ... }` are the same property, and all three passed the pattern, so an island that cannot render built with a hole in the page. The check now reads the property name and its string initializer from the parsed module, and parses a .vue island's script blocks too; a `template` property whose value is not a string is not reported.
 - compiler: an island written as a template string is a build error, not a warning. Such an island cannot be compiled, so the page ships with a hole where the island should be; a warning is the kind of line a CI log swallows, and the build stops now with an error that names every offending island.
 
 ## [1.16.3] - 2026-12-22

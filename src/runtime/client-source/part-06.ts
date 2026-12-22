@@ -1499,7 +1499,14 @@ function collectScopeIdFromElement(element, ids) {
 }
 
 async function mountVueIslandElement(el, islands) {
-  if (mountedVueIslands.has(el) || mountingVueIslands.has(el) || !el.isConnected) {
+  // A second request for an element that is already mounting waits for that mount instead of returning at once. The
+  // caller that asked is usually a replay of an interaction captured before the island arrived, and it has to run
+  // against the mounted island, not against the markup the mount is about to replace.
+  const inFlight = mountingVueIslands.get(el);
+  if (inFlight) {
+    return inFlight.promise;
+  }
+  if (mountedVueIslands.has(el) || !el.isConnected) {
     return;
   }
 
@@ -1522,41 +1529,44 @@ async function mountVueIslandElement(el, islands) {
   // module after it would make every navigation to an island page pay the two in series and show the island later.
   const styleLinksReady = ensureVueIslandStyleLinks(name);
 
-  const token = { cancelled: false };
+  const token = { cancelled: false, promise: null };
   mountingVueIslands.set(el, token);
   el.setAttribute("data-rx-vue-status", "loading");
-  try {
-    const props = JSON.parse(el.getAttribute("data-rx-vue-props") || "{}");
-    const [island] = await Promise.all([import(/* @vite-ignore */ modulePath), styleLinksReady]);
-    if (token.cancelled || !el.isConnected) {
-      return;
-    }
-    const app = island.mount ? island.mount(el, props) : null;
-    if (token.cancelled || !el.isConnected) {
-      if (app && typeof app.unmount === "function") {
-        app.unmount();
+  token.promise = (async () => {
+    try {
+      const props = JSON.parse(el.getAttribute("data-rx-vue-props") || "{}");
+      const [island] = await Promise.all([import(/* @vite-ignore */ modulePath), styleLinksReady]);
+      if (token.cancelled || !el.isConnected) {
+        return;
       }
-      return;
+      const app = island.mount ? island.mount(el, props) : null;
+      if (token.cancelled || !el.isConnected) {
+        if (app && typeof app.unmount === "function") {
+          app.unmount();
+        }
+        return;
+      }
+      mountedVueIslands.set(el, app);
+      // A server-rendered island keeps its fallback children beside the container, inert, so they are in the HTML but
+      // never reach the island. Once the island has hydrated they have no purpose.
+      const fallback = el.nextElementSibling;
+      if (fallback && fallback.hasAttribute("data-rx-vue-fallback")) {
+        fallback.remove();
+      }
+      el.setAttribute("data-rx-vue-status", "mounted");
+      el.removeAttribute("data-rx-vue-error");
+    } catch {
+      if (!token.cancelled && el.isConnected) {
+        el.setAttribute("data-rx-vue-error", "mount");
+        el.setAttribute("data-rx-vue-status", "error");
+      }
+    } finally {
+      if (mountingVueIslands.get(el) === token) {
+        mountingVueIslands.delete(el);
+      }
     }
-    mountedVueIslands.set(el, app);
-    // A server-rendered island keeps its fallback children beside the container, inert, so they are in the HTML but
-    // never reach the island. Once the island has hydrated they have no purpose.
-    const fallback = el.nextElementSibling;
-    if (fallback && fallback.hasAttribute("data-rx-vue-fallback")) {
-      fallback.remove();
-    }
-    el.setAttribute("data-rx-vue-status", "mounted");
-    el.removeAttribute("data-rx-vue-error");
-  } catch {
-    if (!token.cancelled && el.isConnected) {
-      el.setAttribute("data-rx-vue-error", "mount");
-      el.setAttribute("data-rx-vue-status", "error");
-    }
-  } finally {
-    if (mountingVueIslands.get(el) === token) {
-      mountingVueIslands.delete(el);
-    }
-  }
+  })();
+  return token.promise;
 }
 
 // How long the loader waits for an island's stylesheet before mounting without it. A request that never settles must

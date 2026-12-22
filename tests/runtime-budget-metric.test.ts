@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { checkRuntimeBudgets, collectRuntimeMetrics, readRuntimeBudgets } from "../scripts/report-runtime-metrics.mjs";
 
@@ -21,6 +22,26 @@ describe("the runtime budget measures what ships", () => {
     expect(metrics.generatedResumeBootstrapGzipBytes).toBeLessThan(metrics.generatedResumeBootstrapSourceGzipBytes);
     // The media runtime is measured on the minified artifact too, or its budget guards a string nobody downloads.
     expect(metrics.generatedMediaRuntimeGzipBytes).toBeLessThan(metrics.generatedMediaRuntimeSourceGzipBytes);
+  }, 120_000);
+
+  // The resume bootstrap is inlined into the page unminified, so the minified copy this budget used to measure was an
+  // artifact nobody downloads: on 2026-12-22 a change grew the served inline script past the 14,720 B cap while this
+  // check stayed green, and only npm run test:perf - the same cap, measured in Chrome on the served page - went red.
+  // The budget now measures the served script, and the two files that carry the cap have to agree, so a change cannot
+  // pass one ruler and fail the other.
+  it("budgets the inline resume bootstrap a page serves, and agrees with the perf gate's cap", async () => {
+    const [metrics, budgets] = await Promise.all([collectRuntimeMetrics(), readRuntimeBudgets()]);
+    const resume = await import("../dist/runtime/resume.js");
+    const served = resume.getStaticResumeBootstrapSource(true);
+    expect(metrics.generatedResumeBootstrapBytes).toBe(Buffer.byteLength(served));
+    expect(metrics.generatedResumeBootstrapGzipBytes).toBe(gzipSync(served).byteLength);
+    // Unminified is bigger than the minified copy: if this flips, the metric went back to the minified ruler.
+    expect(metrics.generatedResumeBootstrapBytes).toBeGreaterThan(metrics.generatedResumeBootstrapMinifiedBytes);
+    const perf = JSON.parse(await readFile(path.join(rootDir, "perf-budgets.json"), "utf8"));
+    expect(perf.inlineBootstrapRawBytes).toBe(budgets.generatedResumeBootstrapBytes);
+    expect(perf.inlineBootstrapGzipBytes).toBe(budgets.generatedResumeBootstrapGzipBytes);
+    expect(metrics.generatedResumeBootstrapBytes).toBeLessThanOrEqual(budgets.generatedResumeBootstrapBytes);
+    expect(metrics.generatedResumeBootstrapGzipBytes).toBeLessThanOrEqual(budgets.generatedResumeBootstrapGzipBytes);
   }, 120_000);
 
   it("holds the caps at their real values, not the temporary raises", async () => {

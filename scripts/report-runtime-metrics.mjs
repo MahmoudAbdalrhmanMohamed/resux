@@ -159,8 +159,14 @@ export async function collectRuntimeMetrics() {
     generatedMediaRuntimeGzipBytes: gzipSync(mediaRuntimeMinified).byteLength,
     generatedMediaRuntimeSourceBytes: Buffer.byteLength(mediaRuntime),
     generatedMediaRuntimeSourceGzipBytes: gzipSync(mediaRuntime).byteLength,
-    generatedResumeBootstrapBytes: Buffer.byteLength(resumeBootstrapMinified),
-    generatedResumeBootstrapGzipBytes: gzipSync(resumeBootstrapMinified).byteLength,
+    // The resume bootstrap is budgeted on the inline script the page actually serves, not on a minified copy of it: the
+    // build inlines the unminified string, and npm run test:perf measures that same string in Chrome against the same
+    // cap. Budgeting the minified copy here let a change pass this check while the perf gate failed on the bytes that
+    // ship, which is a budget measuring an artifact nobody downloads.
+    generatedResumeBootstrapBytes: Buffer.byteLength(resumeBootstrapScript),
+    generatedResumeBootstrapGzipBytes: gzipSync(resumeBootstrapScript).byteLength,
+    generatedResumeBootstrapMinifiedBytes: Buffer.byteLength(resumeBootstrapMinified),
+    generatedResumeBootstrapMinifiedGzipBytes: gzipSync(resumeBootstrapMinified).byteLength,
     generatedResumeBootstrapSourceBytes: Buffer.byteLength(resumeBootstrap),
     generatedResumeBootstrapSourceGzipBytes: gzipSync(resumeBootstrap).byteLength,
     generatedResumeBootstrapEventNames: worstCaseEventNames.length,
@@ -273,8 +279,10 @@ function renderText(metrics, budgets) {
     `generated client runtime gzip: ${formatBytes(metrics.generatedClientRuntimeGzipBytes)}`,
     `generated media runtime (lazy): ${formatBytes(metrics.generatedMediaRuntimeBytes)}`,
     `generated media runtime gzip (lazy): ${formatBytes(metrics.generatedMediaRuntimeGzipBytes)}`,
-    `resume-first bootstrap: ${formatBytes(metrics.generatedResumeBootstrapBytes)} (worst-case ${metrics.generatedResumeBootstrapEventNames} event names × ${metrics.generatedResumeBootstrapEventNameLength} chars)`,
-    `resume-first bootstrap gzip: ${formatBytes(metrics.generatedResumeBootstrapGzipBytes)}`,
+    `resume-first bootstrap, the inline script a page serves: ${formatBytes(metrics.generatedResumeBootstrapBytes)} (worst-case ${metrics.generatedResumeBootstrapEventNames} event names × ${metrics.generatedResumeBootstrapEventNameLength} chars)`,
+    `resume-first bootstrap gzip, the inline script a page serves: ${formatBytes(metrics.generatedResumeBootstrapGzipBytes)}`,
+    `resume-first bootstrap minified (reported, not budgeted): ${formatBytes(metrics.generatedResumeBootstrapMinifiedBytes)}`,
+    `resume-first bootstrap minified gzip (reported, not budgeted): ${formatBytes(metrics.generatedResumeBootstrapMinifiedGzipBytes)}`,
     failures.length === 0 ? "runtime budgets: pass" : `runtime budgets: fail\n${failures.join("\n")}`
   ].join("\n");
 }

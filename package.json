@@ -227,7 +227,6 @@
     "report:runtime": "node scripts/report-runtime-metrics.mjs",
     "check:runtime-size": "npm run build && npm run report:runtime -- --check",
     "check:runtime-regex": "node scripts/check-runtime-regexes.mjs",
-    "verify:vercel-output": "npm run build && node scripts/verify-vercel-output.mjs",
     "verify:deploy-targets": "npm run build && node scripts/verify-deploy-targets.mjs",
     "verify:dependencies": "node scripts/verify-dependency-baseline.mjs",
     "verify:package": "node scripts/verify-package-contract.mjs",

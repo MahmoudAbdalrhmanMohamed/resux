@@ -8282,9 +8282,13 @@ async function warnOnMisplacedIslandFiles(root: string): Promise<void> {
 // tie-break: one of the two would silently never render.
 async function discoverIslandRoots(root: string): Promise<string[]> {
   const islandsRoot = path.join(root, "islands");
-  let entries: { name: string; isDirectory(): boolean }[];
+  let entries: { name: string; isDirectory(): boolean; isSymbolicLink(): boolean }[];
   try {
-    entries = (await readdir(islandsRoot, { withFileTypes: true })) as unknown as { name: string; isDirectory(): boolean }[];
+    entries = (await readdir(islandsRoot, { withFileTypes: true })) as unknown as {
+      name: string;
+      isDirectory(): boolean;
+      isSymbolicLink(): boolean;
+    }[];
   } catch (error) {
     if (isMissingPathError(error)) {
       return [];
@@ -8293,10 +8297,30 @@ async function discoverIslandRoots(root: string): Promise<string[]> {
       `[resux] Cannot read ${islandsRoot}: the island scan could not list it (${describeError(error)}).`,
     );
   }
-  return entries
-    .filter((entry) => entry.isDirectory() && entry.name.toLowerCase() === "vue")
-    .map((entry) => path.join(islandsRoot, entry.name))
-    .sort(compareStrings);
+  const roots: string[] = [];
+  for (const entry of entries) {
+    if (entry.name.toLowerCase() !== "vue") {
+      continue;
+    }
+    const candidate = path.join(islandsRoot, entry.name);
+    if (entry.isDirectory()) {
+      roots.push(candidate);
+      continue;
+    }
+    // A symlinked island folder is how a project shares one islands tree between two apps, and it mounted before this
+    // scan: `stat` follows the link, so the target decides whether it is a folder, not the entry type. A link that
+    // points nowhere reads as a project without islands, the same as a missing folder.
+    if (entry.isSymbolicLink()) {
+      try {
+        if ((await stat(candidate)).isDirectory()) {
+          roots.push(candidate);
+        }
+      } catch {
+        continue;
+      }
+    }
+  }
+  return roots.sort(compareStrings);
 }
 
 async function discoverVueIslands(root: string): Promise<VueIslandRecord[]> {

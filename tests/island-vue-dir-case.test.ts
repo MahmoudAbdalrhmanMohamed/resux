@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -77,4 +77,42 @@ describe("the island folder written as islands/Vue", () => {
     // Both files, so the reader can see which two to reconcile, in a stable order.
     expect(failure).toContain("islands/Vue/Counter.vue and islands/vue/Counter.vue");
   }, 180_000);
+
+async function createSymlinkedProject(linkName: string): Promise<string> {
+  const root = await mkdtemp(path.join(os.tmpdir(), "resux-island-link-"));
+  roots.push(root);
+  await mkdir(path.join(root, "pages"), { recursive: true });
+  await writeFile(
+    path.join(root, "package.json"),
+    `${JSON.stringify({ name: "island-link", private: true, type: "module" }, null, 2)}\n`,
+    "utf8",
+  );
+  await writeFile(path.join(root, "pages", "index.vue"), "<template><main>Home</main></template>\n", "utf8");
+  // The island folder is a link to a folder inside the project, which is how one islands tree is shared between apps.
+  await mkdir(path.join(root, "shared", "vue"), { recursive: true });
+  await writeFile(path.join(root, "shared", "vue", "Counter.vue"), ISLAND, "utf8");
+  await mkdir(path.join(root, "islands"), { recursive: true });
+  await symlink(path.join("..", "shared", "vue"), path.join(root, "islands", linkName), "dir");
+  return root;
+}
+
+describe("a symlinked island folder", () => {
+  it("mounts through a link named vue", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const root = await createSymlinkedProject("vue");
+    const result = await buildProject(root);
+
+    expect(result.vueIslands.map((record) => record.name)).toEqual(["Counter"]);
+    expect(islandWarnings(warn)).toHaveLength(0);
+  }, 180_000);
+
+  it("mounts through a link named Vue", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const root = await createSymlinkedProject("Vue");
+    const result = await buildProject(root);
+
+    expect(result.vueIslands.map((record) => record.name)).toEqual(["Counter"]);
+    expect(islandWarnings(warn)).toHaveLength(0);
+  }, 180_000);
+});
 });

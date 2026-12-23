@@ -61,7 +61,10 @@ describe("the island folder written as islands/Vue", () => {
     expect(islandWarnings(warn)).toHaveLength(0);
   }, 180_000);
 
-  it("reads both spellings in one project when the filesystem keeps them apart", async () => {
+  // Skipped on Windows by name: `islands/vue` and `islands/Vue` are one folder on a case-insensitive filesystem, so
+  // this project cannot be written there. Coverage of the case-folded scan itself is the test above, which runs
+  // everywhere, and the Linux job covers this shape.
+  it.skipIf(process.platform === "win32")("reads both spellings in one project when the filesystem keeps them apart", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const root = await createProject(["islands/vue/Alpha.vue", "islands/Vue/Beta.vue"]);
     const result = await buildProject(root);
@@ -70,12 +73,16 @@ describe("the island folder written as islands/Vue", () => {
     expect(islandWarnings(warn)).toHaveLength(0);
   }, 180_000);
 
+  // The collision is built from two file names rather than two folders differing only by case, because on Windows
+  // `islands/vue` and `islands/Vue` are one folder: the case-differing pair cannot exist there, so a test built on it
+  // would prove the rule only where the filesystem is case-sensitive. `a-b.vue` and `a_b.vue` are two distinct files on
+  // every platform, and pascalCase drops the separator, so both produce the island name `AB` everywhere.
   it("fails the build naming both files when two produce one island name", async () => {
-    const root = await createProject(["islands/vue/Counter.vue", "islands/Vue/Counter.vue"]);
+    const root = await createProject(["islands/vue/a-b.vue", "islands/vue/a_b.vue"]);
     const failure = await buildProject(root).then(() => "", (error: Error) => error.message);
-    expect(failure).toContain("Two island files produce the island name Counter");
+    expect(failure).toContain("Two island files produce the island name AB");
     // Both files, so the reader can see which two to reconcile, in a stable order.
-    expect(failure).toContain("islands/Vue/Counter.vue and islands/vue/Counter.vue");
+    expect(failure).toContain("islands/vue/a-b.vue and islands/vue/a_b.vue");
   }, 180_000);
 
 async function createSymlinkedProject(linkName: string): Promise<string> {

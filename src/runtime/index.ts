@@ -4700,7 +4700,8 @@ function isFrameworkTag(tag: string, iconComponent?: string): boolean {
 /**
  * A tag resolves to a component by its name and by nothing else, so a tag that resolves to nothing is a mistake in the
  * template rather than a name to guess at. The components whose name ends with the tag are exactly what the old suffix
- * fallback used to match silently; naming them in the error turns a server-log line into the fix.
+ * fallback used to match silently; suggesting them turns a server-log line into the fix, in the same voice as the
+ * config-key and media-parameter suggestions.
  */
 function unknownComponentMessage(tag: string, components: Record<string, ComponentDefinition>): string {
   const lowerTag = tag.toLowerCase();
@@ -4709,11 +4710,15 @@ function unknownComponentMessage(tag: string, components: Record<string, Compone
       const lowerName = name.toLowerCase();
       return lowerName !== lowerTag && lowerName.endsWith(lowerTag);
     })
-    .sort(compareStrings);
+    .sort(compareStrings)
+    .slice(0, 3);
   if (nearMisses.length === 0) {
     return `Unknown component <${tag}>.`;
   }
-  return `Unknown component <${tag}>. Components whose name ends with it: ${nearMisses.join(", ")}. Write the exact name.`;
+  const candidates = nearMisses.length === 1
+    ? nearMisses[0]
+    : `${nearMisses.slice(0, -1).join(", ")} or ${nearMisses[nearMisses.length - 1]}`;
+  return `Unknown component <${tag}>. Did you mean ${candidates}?`;
 }
 
 function resolveDynamicComponentNode(

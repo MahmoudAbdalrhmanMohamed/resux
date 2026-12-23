@@ -645,6 +645,7 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
     const cacheBust = buildOptions.vite === "dev" ? String(Date.now()) : undefined;
     const components = allFiles.map((file) => compiledByFile.get(file)!);
     const layouts = layoutFiles.map((file) => compiledByFile.get(file)!);
+    assertKnownLayoutNames(components, new Set(layouts.map((layout) => layoutNameFromFile(layout.file))));
     const plugins = unique(pluginFiles).sort((left, right) => normalizePath(left).localeCompare(normalizePath(right))).map((file, pluginIndex) => {
       if (!clientEnhancementFileSet.has(normalizePath(path.resolve(file)))) {
         assertPluginExportShape(file, absoluteRoot);
@@ -686,6 +687,9 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
     await hooks.callHook("components:extend", { components: components as unknown as Array<Record<string, unknown>> });
     await hooks.callHook("plugins:extend", { plugins: plugins as unknown as Array<Record<string, unknown>> });
     await hooks.callHook("middleware:extend", { middleware: middleware as unknown as Array<Record<string, unknown>> });
+    // After the hook, not before it: a module contributes middleware by pushing onto this list, and a check that ran
+    // earlier would refuse a name the module had just provided.
+    assertKnownRouteMiddleware(components, new Set(middleware.map((entry) => entry.name)));
 
     for (const plugin of plugins) {
       if (plugin.mode !== "client") {
@@ -5992,6 +5996,53 @@ function isRedirectObject(value: unknown): value is { to: string; statusCode?: n
       && !Array.isArray(value)
       && typeof (value as { to?: unknown }).to === "string"
   );
+}
+
+/**
+ * `definePageMeta({ layout: "dashbord" })` compiles, builds and serves, and the page renders bare - which is also what
+ * `layout: false` asks for, so nothing about the result says whether the page chose that or lost its layout to a typo.
+ * The layouts are discovered before the pages are compiled, so a static name is decidable at build.
+ */
+function assertKnownLayoutNames(compiled: CompiledComponent[], layoutNames: ReadonlySet<string>): void {
+  const listed = layoutNames.size > 0 ? [...layoutNames].sort(compareStrings).join(", ") : "none";
+  for (const component of compiled) {
+    const layout = component.meta?.layout;
+    if (typeof layout !== "string" || layout.trim().length === 0 || layoutNames.has(kebabCase(layout.trim()))) {
+      continue;
+    }
+    throw new ResuxCompileError(
+      `${component.file}: definePageMeta({ layout: "${layout}" }) names a layout that does not exist. `
+      + `Layouts are the files under layouts/ and are named after them. Available: ${listed}. `
+      + `Use layout: false if the page should render without one.`,
+    );
+  }
+}
+
+/**
+ * `definePageMeta({ middleware: "authh" })` used to build, serve 200 and run no guard: the name resolved to nothing and
+ * the route went ahead with the global middleware only. A guard that silently does not run is the worst version of this
+ * class, and the names are static - definePageMeta takes JSON-like literals only - so the build can refuse it.
+ */
+function assertKnownRouteMiddleware(compiled: CompiledComponent[], names: ReadonlySet<string>): void {
+  const listed = names.size > 0 ? [...names].sort(compareStrings).join(", ") : "none";
+  for (const component of compiled) {
+    const configured = component.meta?.middleware;
+    let requested: unknown[] = [];
+    if (Array.isArray(configured)) {
+      requested = configured;
+    } else if (configured) {
+      requested = [configured];
+    }
+    for (const name of requested) {
+      if (typeof name !== "string" || names.has(kebabCase(name))) {
+        continue;
+      }
+      throw new ResuxCompileError(
+        `${component.file}: definePageMeta({ middleware: "${name}" }) names a middleware that does not exist. `
+        + `Middleware are the files under middleware/ and are named after them, kebab-folded. Available: ${listed}.`,
+      );
+    }
+  }
 }
 
 function layoutNameFromFile(file: string): string {

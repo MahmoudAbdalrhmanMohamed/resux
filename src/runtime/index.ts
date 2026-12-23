@@ -4793,22 +4793,12 @@ const PAGE_COMPONENT_BOUNDARY_SENTENCE = `A Resux page renders the components it
  * media-parameter messages already use, and the boundary sentence explains the other way a real component can fail to
  * resolve. Suggestion first because it is about the name; the boundary is about where the component lives.
  */
-function unknownComponentMessage(tag: string, components: Record<string, ComponentDefinition>): string {
-  const lowerTag = tag.toLowerCase();
-  const nearMisses = Object.keys(components ?? {})
-    .filter((name) => {
-      const lowerName = name.toLowerCase();
-      return lowerName !== lowerTag && lowerName.endsWith(lowerTag);
-    })
-    .sort(compareStrings)
-    .slice(0, 3);
-  if (nearMisses.length === 0) {
-    return `Unknown component <${tag}>. ${PAGE_COMPONENT_BOUNDARY_SENTENCE}`;
-  }
-  const candidates = nearMisses.length === 1
-    ? nearMisses[0]
-    : `${nearMisses.slice(0, -1).join(", ")} or ${nearMisses[nearMisses.length - 1]}`;
-  return `Unknown component <${tag}>. Did you mean ${candidates}? ${PAGE_COMPONENT_BOUNDARY_SENTENCE}`;
+function unknownComponentMessage(tag: string): string {
+  // A tag with no candidate at all. The suggestion clause that used to live here is gone with the narrowing: a name that
+  // ends with the tag is a candidate, and a candidate either resolves (one) or is an error naming them (several), so
+  // there is no case left where a near miss exists and the tag is simply unknown. The boundary sentence is what is left
+  // to say, and it is the half a reader cannot see from the tag.
+  return `Unknown component <${tag}>. ${PAGE_COMPONENT_BOUNDARY_SENTENCE}`;
 }
 
 function resolveComponentDefinition(
@@ -4830,15 +4820,83 @@ function resolveComponentDefinition(
     }
   }
 
+  // An exact name always wins, case-insensitively. What follows is the short-name form: `<GarySetion>` finds
+  // components/public/GarySetion.vue, which is named PublicGarySetion. A component name is PascalCase and a tag starts
+  // with a capital, so a name that ends with the tag ends at a segment boundary by construction; there is no separate
+  // boundary test to write.
+  //
+  // The old fallback guessed. With PageHeader.vue and SiteHeader.vue both present, `<Header>` rendered whichever the
+  // iteration order reached first, silently; and when the only candidate was the component drawing the tag, it drew
+  // itself until the process died of heap exhaustion. A unique candidate is still a convenience; an ambiguous or
+  // self-referential one is now an error that names the problem.
   const lowerTag = tag.toLowerCase();
+  let candidate: [string, ComponentDefinition] | undefined;
+  let candidateCount = 0;
   for (const [name, component] of Object.entries(components)) {
     const lowerName = name.toLowerCase();
     if (lowerName === lowerTag) {
       return component;
     }
+    if (lowerName.endsWith(lowerTag)) {
+      candidateCount += 1;
+      candidate = [name, component];
+    }
+  }
+  if (candidateCount > 1) {
+    throw new Error(ambiguousComponentMessage(tag, components));
+  }
+  if (candidate) {
+    // This check is exact and static: it catches the component drawing the tag it is itself named for. It does not
+    // catch mutual recursion - A drawing <B> while B draws <A> - which is a separate risk that exists with exact names
+    // too, so this is not a general loop guard and should not be read as one.
+    if (drawsTag(candidate[1], tag)) {
+      throw new Error(
+        `Unknown component <${tag}>. ${candidate[0]} draws <${tag}>, which resolves back to ${candidate[0]} and would `
+        + `render itself until the process runs out of memory. Write the name of the component it should draw.`,
+      );
+    }
+    return candidate[1];
   }
 
   return undefined;
+}
+
+/**
+ * Whether this component's own template draws the tag. A short name that resolves back to the component drawing it is
+ * the self-render case: `<Icon>` inside a component named `Goodicon` found that component and drew it again, which is a
+ * heap exhaustion rather than a page.
+ */
+function drawsTag(definition: ComponentDefinition, tag: string): boolean {
+  // Case-sensitive on purpose: `<header>` is the native element and `<Header>` is a component, and only the second one
+  // can resolve to a component at all.
+  const scan = (nodes: readonly TemplateNode[] | undefined): boolean => {
+    for (const node of nodes ?? []) {
+      if (node.type !== "element") {
+        continue;
+      }
+      if (typeof node.tag === "string" && node.tag === tag) {
+        return true;
+      }
+      if (scan(node.children)) {
+        return true;
+      }
+    }
+    return false;
+  };
+  return scan(definition.template);
+}
+
+/** The names a short tag matched, in the order a reader should read them. */
+function ambiguousComponentMessage(tag: string, components: Record<string, ComponentDefinition>): string {
+  const lowerTag = tag.toLowerCase();
+  const names = Object.keys(components)
+    .filter((name) => {
+      const lowerName = name.toLowerCase();
+      return lowerName !== lowerTag && lowerName.endsWith(lowerTag);
+    })
+    .sort(compareStrings);
+  const listed = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  return `Unknown component <${tag}>. It matches ${listed}. Write the exact name.`;
 }
 
 /**
@@ -5157,7 +5215,7 @@ function renderElement(node: ElementTemplateNode, context: RenderTemplateContext
   if (isComponentTag(node.tag)) {
     const component = resolveComponentDefinition(node.tag, context.components);
     if (!component) {
-      throw new Error(unknownComponentMessage(node.tag, context.components));
+      throw new Error(unknownComponentMessage(node.tag));
     }
 
     throw new Error(`Component <${node.tag}> must be rendered by renderTemplateNodesAsync.`);
@@ -5678,7 +5736,7 @@ async function renderElementAsync(
   if (isComponentTag(node.tag)) {
     const component = resolveComponentDefinition(node.tag, context.components);
     if (!component) {
-      throw new Error(unknownComponentMessage(node.tag, context.components));
+      throw new Error(unknownComponentMessage(node.tag));
     }
     return renderResolvedComponent(component);
   }

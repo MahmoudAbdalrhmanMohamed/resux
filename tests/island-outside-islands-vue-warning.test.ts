@@ -74,4 +74,15 @@ describe("a .vue file under islands/ but not under islands/vue", () => {
     expect(messages).toHaveLength(1);
     expect(messages[0]).toContain("islands/vue/widgets/Counter.vue");
   }, 120_000);
+
+  it("says nothing for islands/Vue, which is the same directory on a case-insensitive filesystem", async () => {
+    // Discovery joins `islands/vue`; on macOS or Windows that path resolves to `islands/Vue/`, so a file there does
+    // mount and the warning must not claim it never will.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const root = await createProject("islands/Vue/Counter.vue");
+
+    await expect(buildProject(root)).resolves.toBeTruthy();
+
+    expect(islandWarnings(warn)).toHaveLength(0);
+  }, 120_000);
 });

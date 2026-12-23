@@ -114,4 +114,20 @@ describe("where the suggestion sits in the line", () => {
     expect(messages[0]).toContain("islands/vue/Widget.vue would be one");
   });
 });
+
+describe("two islands equally close to the typed name", () => {
+  it("suggests neither, because a tie is a guess", () => {
+    const messages = compile('<main><VueIsland name="Goo" /></main>', ["Boo", "Foo"]);
+    expect(messages).toHaveLength(1);
+    // Both are one edit from Goo, and the line names both in the list, so a reader can see why nothing was picked.
+    expect(messages[0]).not.toContain("Did you mean");
+    expect(messages[0]).toContain("Islands in this project: Boo, Foo.");
+  });
+
+  it("still suggests the single nearest when the other is further away", () => {
+    const messages = compile('<main><VueIsland name="Goo" /></main>', ["Boo", "Zed"]);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toContain("Did you mean Boo?");
+  });
+});
 });

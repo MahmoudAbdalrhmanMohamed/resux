@@ -2379,12 +2379,21 @@ function closestIslandName(name: string, available: readonly string[]): string |
   }
   let nearest: string | undefined;
   let nearestDistance = Number.POSITIVE_INFINITY;
+  let tied = false;
   for (const candidate of available) {
     const distance = editDistance(lower, candidate.toLowerCase());
     if (distance < nearestDistance) {
       nearestDistance = distance;
       nearest = candidate;
+      tied = false;
+    } else if (distance === nearestDistance && nearest !== undefined) {
+      // Two islands equally close: the same rule as two sharing the prefix. Picking whichever came first is a guess, and
+      // a wrong "Did you mean" is the cost this whole rule exists to avoid.
+      tied = true;
     }
+  }
+  if (tied) {
+    return undefined;
   }
   // Two edits, or a third of the typed name on longer names: enough for a transposition or a dropped letter, short of
   // pairing two names that have nothing to do with each other. A name of three characters or fewer gets one edit

@@ -4715,7 +4715,10 @@ function resolveDynamicComponentNode(
   // A framework tag is valid on its own: the renderer answers it without a component definition, so validation must
   // not require one, and must not accept it by matching some app component's name by suffix.
   if (!isFrameworkTag(value, iconComponent) && !resolveComponentDefinition(value, components)) {
-    throw new Error(`Unknown component <${value}> in <component :is>. Use the name of a registered or auto-discovered component.`);
+    throw new Error(
+      `Unknown component <${value}> in <component :is>. Use the name of a registered or auto-discovered component. `
+      + PAGE_COMPONENT_BOUNDARY_SENTENCE,
+    );
   }
   return { ...node, tag: value, attrs: node.attrs.filter((attr) => attr !== isAttr) };
 }
@@ -4769,6 +4772,22 @@ function collectClientBlockComponentIds(
     scan(definition.template ?? [], false);
   }
   return Object.keys(result).length > 0 ? result : undefined;
+}
+
+// The page renderer knows only the components it discovered in components/ and the framework's own tags, so a Vue
+// component written in a page - an Rx* component from resuxjs/ui, or one of the author's own - is an unknown tag here.
+// "Unknown component" alone reads like a typo and sends the reader looking for a registration to add; the half they
+// cannot see from the tag is that a Vue component needs a Vue runtime boundary. Measured on a built app: the same tag
+// renders inside a <VueIsland> and answers 500 outside one, and importing it in the page's script does not change that.
+// One message covers both readings, because a typo is a real unknown tag too: it names where page components come from
+// first, then the boundary.
+const PAGE_COMPONENT_BOUNDARY_SENTENCE = `A Resux page renders the components it finds in components/, plus the `
+  + `framework's own tags. A Vue component - an Rx* component from resuxjs/ui, or one of your own - renders inside a `
+  + `<VueIsland> or another explicit Vue runtime boundary, and importing it in a page does not register it with the page `
+  + `renderer.`;
+
+function unknownComponentMessage(tag: string): string {
+  return `Unknown component <${tag}>. ${PAGE_COMPONENT_BOUNDARY_SENTENCE}`;
 }
 
 function resolveComponentDefinition(
@@ -5117,7 +5136,7 @@ function renderElement(node: ElementTemplateNode, context: RenderTemplateContext
   if (isComponentTag(node.tag)) {
     const component = resolveComponentDefinition(node.tag, context.components);
     if (!component) {
-      throw new Error(`Unknown component <${node.tag}>.`);
+      throw new Error(unknownComponentMessage(node.tag));
     }
 
     throw new Error(`Component <${node.tag}> must be rendered by renderTemplateNodesAsync.`);
@@ -5638,7 +5657,7 @@ async function renderElementAsync(
   if (isComponentTag(node.tag)) {
     const component = resolveComponentDefinition(node.tag, context.components);
     if (!component) {
-      throw new Error(`Unknown component <${node.tag}>.`);
+      throw new Error(unknownComponentMessage(node.tag));
     }
     return renderResolvedComponent(component);
   }

@@ -14,6 +14,12 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 - dev: `resux dev` says when a compile finishes. The terminal sat still for the length of a build, so a request waiting behind one looked like a server that had stopped answering - on the Windows CI job a test waited 180 seconds for a page and the child's output carried nothing that said whether a compile was running. The first compile, before anything listens, prints `[resux] compiling...` and then `[resux] compiled in 1.4s`; a rebuild prints the completion line only, so an editor that saves on change does not turn the terminal into a scroll, and a rebuild that never completes prints no completion line at all. A failure prints `[resux] compile failed after 2.5s: <first line of the error>`. `resux build`, `preview` and `start` print none of these.
 
+## [1.18.0] - unreleased
+
+### Fixed
+
+- runtime: a page that writes a component the page renderer cannot render says what to do about it. "Unknown component <RxButton>" read like a typo in a tag name and sent the reader looking for a registration to add; the tag was an Rx* component from `resuxjs/ui`, which renders only inside a Vue runtime boundary. The message now names both readings: a page renders the components it finds in `components/` plus the framework's own tags, and a Vue component - an Rx* one, or one of your own - renders inside a `<VueIsland>` or another explicit Vue runtime boundary, because importing it in a page does not register it with the page renderer. Measured on a built app: the same tag renders inside a `<VueIsland>` and answers 500 outside one, importing it in the page's script changes nothing, a `components/` file that renders it fails the same way, and a `components/` file that is itself a `defineComponent` builds and renders its template. The behaviour is unchanged - still a 500 at request time, still the same page - and only the text moved. `<component :is>` keeps its own opening sentence and its "registered or auto-discovered" instruction, and carries the same boundary sentence after them, from one shared constant, so the two sites cannot drift.
+
 ## [1.17.0] - 2026-12-22
 
 ### Fixed

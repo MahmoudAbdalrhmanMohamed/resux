@@ -6,6 +6,8 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+## [1.18.0] - 2026-12-23
+
 ### Fixed
 
 - compiler: an unresolved `<VueIsland>` name suggests the island the reader probably meant. The list of islands a project defines is capped at five names and a count, so with fifteen islands a typo could name a line that did not include the island it meant; the suggestion is computed over every name, so `name="Countr"` against fifteen islands now ends with `Did you mean Counter?` straight after the sentence that reports the problem, and the line stops naming the misspelled path it would have to move to while it is naming the right one. One name the typed name is a prefix of is the suggestion, otherwise the nearest within two edits - or one edit on a name of three characters or fewer, where two reaches unrelated islands - and nothing is suggested when two names share the prefix, when two are equally close, or when nothing is close, because a wrong suggestion costs the reader more than silence.

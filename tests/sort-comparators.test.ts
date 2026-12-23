@@ -85,7 +85,12 @@ describe("every flagged sort states its comparator", () => {
     // Two more arrived with the unknown-name gates in src/compiler/index.ts: the layout message sorts the names it
     // lists and the middleware message does the same, so a reader is given them in one order rather than in whatever
     // order discovery produced. Both are message-only, which is why the comparator is code-unit order like the rest.
-    expect(total, "the eighteen comparator sites").toBe(18);
+    //
+    // The nineteenth arrived with the case-folded island scan: discoverIslandRoots sorts the folders it found, so the
+    // duplicate-name error names the same two files in the same order on every machine rather than in readdir order.
+    // The island test that expects "islands/Vue/Counter.vue and islands/vue/Counter.vue" is what fails if that sort
+    // goes away on a filesystem that lists `vue` first.
+    expect(total, "the nineteen comparator sites").toBe(19);
   });
 
   it("sorts the pruned package list with a named locale", () => {

@@ -6594,6 +6594,8 @@ async function readRuntimeConfig(root: string, outDir: string, hooks: ResuxHooks
     // not sharing that warning's once-per-process dedupe - a build error has to fail every build, including a
     // watch-mode rebuild.
     assertNoMisplacedModuleKeys(config as Record<string, unknown>, claimedConfigKeys);
+    // After the claim path too: a key its own module claims is applied and has nothing to warn about.
+    warnOnUnlistedModuleKeys(config as Record<string, unknown>, claimedConfigKeys);
     warnOnUnknownConfigKeys(config as Record<string, unknown>, claimedConfigKeys);
     delete config.modules;
     // A deployment has neither resux.config nor resux.halal.config, so the policy it enforces is whatever this file
@@ -6809,6 +6811,56 @@ function keylessBuiltinModuleNames(): Set<string> {
     names.add(id.slice(id.lastIndexOf("/") + 1));
   }
   return names;
+}
+
+/**
+ * The config keys the built-in modules can claim, keyed by the module id that claims each one.
+ */
+function claimableBuiltinConfigKeys(): Map<string, string> {
+  const keys = new Map<string, string>();
+  for (const [id, module] of Object.entries(builtinModules)) {
+    const meta = (module as { meta?: { configKey?: string } }).meta;
+    if (!meta?.configKey) {
+      continue;
+    }
+    const name = id.slice(id.lastIndexOf("/") + 1);
+    if (!keys.has(meta.configKey)) {
+      keys.set(meta.configKey, name);
+    }
+  }
+  return keys;
+}
+
+/**
+ * A top-level key a built-in module would read, written without that module in `modules`.
+ *
+ * `i18n: { ... }` is a known config key, so the unknown-key warning has nothing to say about it, and the module that
+ * would read it is not listed - so the object is inert: locales that never load, sitemap rules that never apply. This
+ * is the mirror of the gate below, which refuses a key naming a module that cannot claim it; here the module can claim
+ * the key and simply is not there, which is a warning rather than an error because the rest of the build is fine and a
+ * project may be mid-migration. It names the modules entry to add.
+ *
+ * Printed on every build, not once per process: a warning that appears only on the first build of a watch session is
+ * the one the reader never sees.
+ */
+function warnOnUnlistedModuleKeys(
+  config: Record<string, unknown>,
+  claimedConfigKeys: readonly string[],
+): void {
+  if (typeof console === "undefined" || typeof console.warn !== "function") {
+    return;
+  }
+  const claimed = new Set(claimedConfigKeys.map((key) => key.trim()).filter(Boolean));
+  for (const [key, moduleName] of claimableBuiltinConfigKeys()) {
+    if (claimed.has(key) || !isPlainObject(config[key])) {
+      continue;
+    }
+    console.warn(
+      `[resux] Warning: the top-level "${key}" is read by the "${moduleName}" module, and that module is not listed in `
+      + `"modules", so nothing written there is applied. Add modules: ["resux:${moduleName}"], or move the options into `
+      + `the entry: modules: [["resux:${moduleName}", { ... }]].`,
+    );
+  }
 }
 
 function assertNoMisplacedModuleKeys(

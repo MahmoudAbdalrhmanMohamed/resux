@@ -8253,7 +8253,9 @@ async function warnOnMisplacedIslandFiles(root: string): Promise<void> {
   }
   for (const entry of entries) {
     const normalized = entry.replace(/\\/g, "/");
-    if (!normalized.endsWith(".vue") || normalized.startsWith("vue/")) {
+    // Case-folded on purpose: discovery joins `islands/vue`, and on a case-insensitive filesystem `islands/Vue/` is
+    // that same directory, so a file there does mount and must not be told it never will.
+    if (!normalized.endsWith(".vue") || normalized.toLowerCase().startsWith("vue/")) {
       continue;
     }
     const file = path.join(islandRoot, entry);

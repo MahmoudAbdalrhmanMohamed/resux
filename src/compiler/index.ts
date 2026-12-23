@@ -2350,9 +2350,58 @@ function warnUnknownIslandName(
   const availableSentence = available.length === 0
     ? " This project defines no islands."
     : ` Islands in this project: ${named.join(", ")}${remaining > 0 ? `, and ${remaining} more` : ""}.`;
+  // The list is capped, so with fifteen islands a typo can name a line that does not include the island it meant. The
+  // suggestion is computed over every name, not the five shown, so the name the reader has to write is on the line
+  // even when it is not in the list.
+  const suggestion = closestIslandName(name, available);
+  const suggestionSentence = suggestion ? ` Did you mean ${suggestion}?` : "";
   console.warn(
-    `\x1b[33m[resux] ${file}: <VueIsland name="${name}"> has no island by that name, so the page renders its container and the island never mounts. Resux discovers islands under islands/vue, so islands/vue/${name}.vue would be one, and a file at islands/vue/admin/Counter.vue is named AdminCounter.${availableSentence} A name built at runtime cannot be checked, which is why this is a warning.\x1b[0m`,
+    `\x1b[33m[resux] ${file}: <VueIsland name="${name}"> has no island by that name, so the page renders its container and the island never mounts. Resux discovers islands under islands/vue, so islands/vue/${name}.vue would be one, and a file at islands/vue/admin/Counter.vue is named AdminCounter.${availableSentence}${suggestionSentence} A name built at runtime cannot be checked, which is why this is a warning.\x1b[0m`,
   );
+}
+
+// The island a typed name most likely meant. One name the typed name is a prefix of is the strongest signal - the
+// reader stopped typing - and a single edit or two away is the next. Two or more prefix matches are ambiguous and get
+// no suggestion rather than a guess: a wrong "Did you mean" costs the reader more than silence.
+function closestIslandName(name: string, available: readonly string[]): string | undefined {
+  const lower = name.toLowerCase();
+  const prefixed = available.filter((candidate) => candidate.toLowerCase().startsWith(lower));
+  if (prefixed.length === 1) {
+    return prefixed[0];
+  }
+  if (prefixed.length > 1) {
+    return undefined;
+  }
+  let nearest: string | undefined;
+  let nearestDistance = Number.POSITIVE_INFINITY;
+  for (const candidate of available) {
+    const distance = editDistance(lower, candidate.toLowerCase());
+    if (distance < nearestDistance) {
+      nearestDistance = distance;
+      nearest = candidate;
+    }
+  }
+  // Two edits, or a third of the typed name on longer names: enough for a transposition or a dropped letter, short of
+  // pairing two names that have nothing to do with each other.
+  const limit = Math.max(2, Math.floor(name.length / 3));
+  return nearest !== undefined && nearestDistance <= limit ? nearest : undefined;
+}
+
+// Levenshtein distance, two rows at a time. Names are short and the list is bounded, so the plain form is enough.
+function editDistance(left: string, right: string): number {
+  if (left === right) {
+    return 0;
+  }
+  let previous = Array.from({ length: right.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= left.length; i += 1) {
+    const current = [i];
+    for (let j = 1; j <= right.length; j += 1) {
+      const cost = left[i - 1] === right[j - 1] ? 0 : 1;
+      current[j] = Math.min(current[j - 1] + 1, previous[j] + 1, previous[j - 1] + cost);
+    }
+    previous = current;
+  }
+  return previous[right.length];
 }
 
 // A component inside v-for without :key is matched by position (like Vue without :key), so reordering or

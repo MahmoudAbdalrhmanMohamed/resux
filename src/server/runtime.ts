@@ -255,7 +255,8 @@ const devState: {
   dirty: boolean;
   revision: number;
   lastBuildSourceMtime: number;
-} = { activeBuild: null, dirty: false, revision: 0, lastBuildSourceMtime: 0 };
+  lastRootEntries: string;
+} = { activeBuild: null, dirty: false, revision: 0, lastBuildSourceMtime: 0, lastRootEntries: "" };
 
 /** Set from the CLI, which owns the dev server lifecycle. */
 export function setDevBuildDirty(value: boolean): void {
@@ -427,7 +428,13 @@ export function shouldSkipDevWatch(
   outDir: string,
 ): boolean {
   const resolved = path.resolve(changedPath);
+  // Everything the build writes under public/_resux is output, not source. The font scanner downloads into
+  // public/_resux/fonts during a build, and on a cold cache - which is what a CI runner always has - those writes land
+  // after the poller took its baseline, so the build's own work read as an edit and one more rebuild followed. The walk
+  // uses this predicate, so naming the whole directory here is what closes it; devWatchIgnored covers the watchers.
   const generatedMediaRoots = [
+    path.resolve(appRoot, "public", "_resux"),
+    path.resolve(appRoot, "app", "public", "_resux"),
     path.resolve(appRoot, "public", "_resux", "generated", "images"),
     path.resolve(appRoot, "public", "_resux", "generated", "videos"),
   ];
@@ -438,6 +445,8 @@ export function shouldSkipDevWatch(
     isPathWithinBoundary(nitroDir, resolved) ||
     isPathWithinBoundary(resuxNitroDir, resolved) ||
     generatedMediaRoots.some((root) => isPathWithinBoundary(root, resolved)) ||
+    // The build's own temp config, written at the app root and removed again on every compile.
+    path.basename(resolved).startsWith(".resux-temp-config-") ||
     resolved.includes(`${path.sep}node_modules${path.sep}`) ||
     resolved.includes(`${path.sep}dist${path.sep}`) ||
     !isPathWithinBoundary(path.resolve(appRoot), resolved)
@@ -446,12 +455,10 @@ export function shouldSkipDevWatch(
 
 export function latestSourceMtime(root: string, outDir: string): number {
   let latest = 0;
+  const rootPath = path.resolve(root);
 
   const visit = (current: string): void => {
-    if (
-      shouldSkipDevWatch(current, root, outDir) &&
-      path.resolve(current) !== path.resolve(root)
-    ) {
+    if (shouldSkipDevWatch(current, root, outDir) && path.resolve(current) !== rootPath) {
       return;
     }
 
@@ -462,7 +469,14 @@ export function latestSourceMtime(root: string, outDir: string): number {
       return;
     }
 
-    latest = Math.max(latest, stats.mtimeMs);
+    // The root's own mtime is not a source change. A directory's mtime moves when an entry is created or removed in it,
+    // and the build writes and deletes a temp config at the app root on every compile (`.resux-temp-config-*.mjs`), so
+    // counting it made the poller read the build's own work as an edit: `resux dev` rebuilt every 500 ms forever, with
+    // no save and no request in flight. Every real change still shows: a file's mtime, or a subdirectory's when a file
+    // is added or removed inside it.
+    if (path.resolve(current) !== rootPath) {
+      latest = Math.max(latest, stats.mtimeMs);
+    }
     if (!stats.isDirectory()) {
       return;
     }
@@ -481,6 +495,29 @@ export function latestSourceMtime(root: string, outDir: string): number {
 
   visit(root);
   return latest;
+}
+
+/**
+ * The names of the app root's own entries, filtered through the same predicate the watchers use, sorted.
+ *
+ * A mtime is a maximum, so removing an entry can only lower it. That is why the poller stopped noticing a file deleted at
+ * the app root, or a top-level directory renamed away, once the root's own mtime no longer counted: nothing that was left
+ * had moved. The set of names catches both, and the build's temp config is excluded by the predicate, so the set stays
+ * stable across compiles and cannot re-open the loop the root's mtime used to open.
+ */
+export function rootEntrySignature(root: string, outDir: string): string {
+  let entries: string[];
+  try {
+    entries = readdirSync(root);
+  } catch {
+    return "";
+  }
+  return entries
+    .filter((entry) => !shouldSkipDevWatch(path.join(root, entry), root, outDir))
+    // An explicit comparator: a bare sort() is implementation-defined for anything but ASCII, and this string is compared
+    // against the previous build's, so two orderings of the same names would read as a change.
+    .sort((left, right) => left.localeCompare(right))
+    .join("\n");
 }
 
 export function requestOriginFromHeaders(request: IncomingMessage): string {
@@ -4324,8 +4361,11 @@ export async function ensureDevBuild(
 ): Promise<boolean> {
   const startedAtRevision = devState.revision;
   const sourceMtime = latestSourceMtime(appRoot, outDir);
-  if (sourceMtime > devState.lastBuildSourceMtime) {
+  // The entry set as well as the mtime: a deletion at the root cannot raise a maximum, so the set is what notices it.
+  const rootEntries = rootEntrySignature(appRoot, outDir);
+  if (sourceMtime > devState.lastBuildSourceMtime || rootEntries !== devState.lastRootEntries) {
     devState.lastBuildSourceMtime = sourceMtime;
+    devState.lastRootEntries = rootEntries;
     devState.dirty = true;
   }
 

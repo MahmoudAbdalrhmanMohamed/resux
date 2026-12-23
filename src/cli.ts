@@ -64,8 +64,10 @@ import {
 export * from "./runtime/index.js";
 import { normalizeRequestHeaders } from "./runtime/request-headers.js";
 import {
+  createDevChangeQueue,
   createDevSourceWatcher,
   describeDevWatchError,
+  describePollerFallback,
   devWatchIgnored,
   devWatchTargets,
 } from "./dev-watch.js";
@@ -117,6 +119,7 @@ import {
   handleRequest,
   importRuntimeModule,
   latestSourceMtime,
+  rootEntrySignature,
   parseAcceptEncoding,
   runCompilerBuild,
   shouldSkipDevWatch,
@@ -3783,10 +3786,12 @@ function startDevWatcher(
   devBuildState: { error?: string },
 ): void {
   let lastSourceMtime = latestSourceMtime(appRoot, outDir);
+  let lastRootEntries = rootEntrySignature(appRoot, outDir);
   const handleChange = (changedPath: string) => {
-    if (shouldSkipDevWatch(changedPath, appRoot, outDir)) {
-      return;
-    }
+    // A watcher event and the poller see the same save: the watcher first, the poller up to half a second later. Taking
+    // the mtime here, before the rebuild, is what stops the poller counting the same edit a second time.
+    lastSourceMtime = Math.max(lastSourceMtime, latestSourceMtime(appRoot, outDir));
+    lastRootEntries = rootEntrySignature(appRoot, outDir);
 
     setDevBuildDirty(true);
     buildOptions.changedPath = changedPath;
@@ -3809,27 +3814,68 @@ function startDevWatcher(
       });
   };
 
+  // One save reaches this several times - two watchers, an atomic save's write and rename, and the poller - so the
+  // events are coalesced before they cost a compile each.
+  const changeQueue = createDevChangeQueue(handleChange, { delayMs: 80 });
+  const scheduleChange = (changedPath: string, fromPoller = false) => {
+    if (shouldSkipDevWatch(changedPath, appRoot, outDir)) {
+      return;
+    }
+    // A watcher reports the app root itself when an entry is created or removed inside it, and the build writes and
+    // deletes a temp config at the app root on every compile. That event is the build's own work arriving through the
+    // watcher, and a predicate written against file paths cannot tell it apart from a save: the root is inside the
+    // boundary and its basename is not the temp config's, so shouldSkipDevWatch passes it - which is why the loop
+    // survived the walk no longer counting the root's mtime. The names of the root's own entries can tell the
+    // difference, because the temp config is filtered out of them: unchanged names mean the event was the build's temp
+    // config and it is dropped, and a name that appeared or disappeared means a real change at the root - a file
+    // deleted or a top-level directory renamed away - which is queued as before.
+    if (!fromPoller && path.resolve(changedPath) === path.resolve(appRoot)) {
+      const entries = rootEntrySignature(appRoot, outDir);
+      if (entries === lastRootEntries) {
+        return;
+      }
+      lastRootEntries = entries;
+    }
+    changeQueue.push(changedPath);
+  };
+
   // Vite watches the project root itself, and the ignore predicate above keeps the dependency tree out of it. Adding
   // the root again with a "**/*" glob only re-walked it: chokidar 5 reads a glob as a literal path.
   vite.watcher.add(devWatchTargets(appRoot));
   vite.watcher.on("all", (_event, changedPath) => {
-    handleChange(changedPath);
+    scheduleChange(changedPath);
   });
 
   // One recursive watcher per source target rather than one over the whole root, and an error from any of them is
   // reported instead of becoming an unhandled 'error' event that ends the dev server.
   const sourceWatcher = createDevSourceWatcher(appRoot, {
-    onChange: handleChange,
+    onChange: scheduleChange,
     onError: (error, target) => {
       console.warn(describeDevWatchError(error, target));
     },
   });
+  // Vite's own watcher fails the same way and its error was going nowhere, so a machine at its inotify limit saw a dev
+  // server rebuilding on the poll with nothing on screen to say why.
+  vite.watcher.on("error", (error: NodeJS.ErrnoException) => {
+    console.warn(describeDevWatchError(error, appRoot));
+  });
+  if (sourceWatcher.targets.length === 0) {
+    console.warn(describePollerFallback());
+  }
 
   const poller = setInterval(() => {
     const nextSourceMtime = latestSourceMtime(appRoot, outDir);
-    if (nextSourceMtime > lastSourceMtime) {
+    // A deletion at the root cannot raise a maximum, so the entry set is what notices it: without this, deleting
+    // app.vue or renaming pages/ away silently stopped the rebuild in the mode this poller exists for.
+    const nextRootEntries = rootEntrySignature(appRoot, outDir);
+    if (nextSourceMtime > lastSourceMtime || nextRootEntries !== lastRootEntries) {
       lastSourceMtime = nextSourceMtime;
-      handleChange(appRoot);
+      lastRootEntries = nextRootEntries;
+      // The poller has already made the comparison this predicate would make - it compares the root's entry set
+      // against the last one and only calls here when a name appeared or disappeared - so it says so, and the event is
+      // queued as it always was. Applying the watcher's check here would compare the set against itself, because the
+      // poller has just stored it, and that is what silenced a deletion at the root.
+      scheduleChange(appRoot, true);
     }
   }, 500);
 }

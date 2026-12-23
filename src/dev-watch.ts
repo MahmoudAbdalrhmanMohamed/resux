@@ -69,7 +69,10 @@ export function devWatchIgnored(candidate: string, appRoot: string, outDir?: str
   if (segments.includes("node_modules") || segments.includes(".git")) {
     return true;
   }
-  const generated = [".resux", ".resux-nitro", ".nitro", "dist"];
+  // `public/_resux` is framework output, not source: the font scanner writes the files it downloads there during a
+  // build. It sits inside a watched directory, so counting it made the build's own work read as an edit and the first
+  // compile of a cold cache trigger one more rebuild - which is what the quiet window in the dev-server test caught.
+  const generated = [".resux", ".resux-nitro", ".nitro", "dist", "public/_resux", "app/public/_resux"];
   if (outDir) {
     generated.push(path.relative(root, path.resolve(outDir)));
   }
@@ -77,6 +80,43 @@ export function devWatchIgnored(candidate: string, appRoot: string, outDir?: str
     const target = path.isAbsolute(entry) ? path.resolve(entry) : path.join(root, entry);
     return resolved === target || resolved.startsWith(`${target}${path.sep}`);
   });
+}
+
+/**
+ * Coalesce the changes a single save produces into one rebuild.
+ *
+ * One save reaches the dev server several times over: Vite's chokidar watcher and the node watcher here both see it, an
+ * editor's atomic save is a write plus a rename, and the fallback poller may see the same edit. Each event used to call
+ * the rebuild directly, and because every caller set the dirty flag before waiting on the build in flight, N events
+ * became N compiles of the whole app for one keystroke. A quiet window turns them into one, and the last path is the
+ * one reported, which is the file the developer actually saved.
+ */
+export function createDevChangeQueue(
+  onSettled: (changedPath: string) => void,
+  options: { delayMs?: number; timer?: { setTimeout: typeof setTimeout; clearTimeout: typeof clearTimeout } } = {},
+) {
+  const delayMs = options.delayMs ?? 80;
+  const timer = options.timer ?? { setTimeout, clearTimeout };
+  let pending: string | undefined;
+  let handle: ReturnType<typeof setTimeout> | undefined;
+  const flush = () => {
+    handle = undefined;
+    const changedPath = pending;
+    pending = undefined;
+    if (changedPath !== undefined) {
+      onSettled(changedPath);
+    }
+  };
+  return {
+    push(changedPath: string) {
+      pending = changedPath;
+      if (handle !== undefined) {
+        timer.clearTimeout(handle);
+      }
+      handle = timer.setTimeout(flush, delayMs);
+    },
+    pending: () => pending !== undefined,
+  };
 }
 
 type WatchFn = typeof watch;
@@ -146,6 +186,17 @@ export function createDevSourceWatcher(
       watchers.length = 0;
     },
   };
+}
+
+/**
+ * The line printed when no OS watcher could be started, so rebuilds come from the poller alone.
+ *
+ * Without it the fallback is silent: a machine at its inotify limit rebuilds on the 500 ms poll with no explanation, which
+ * reads as a slow framework rather than a limit being hit. Measured by holding all 8,396 watches so the watchers were
+ * genuinely dead - the poller kept working and nothing said so.
+ */
+export function describePollerFallback(): string {
+  return "[resux] File watching is unavailable, so rebuilds come from polling the source tree every 500 ms. Raise fs.inotify.max_user_watches to watch more at once.";
 }
 
 /** A one-line message for a watcher that failed, naming the limit that is usually the cause. */

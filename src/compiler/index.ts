@@ -6851,8 +6851,23 @@ function warnOnUnlistedModuleKeys(
     return;
   }
   const claimed = new Set(claimedConfigKeys.map((key) => key.trim()).filter(Boolean));
+  // The names the project actually lists, so the message can only ever say "not listed" about a module whose name is
+  // genuinely absent. A listed entry that does not claim the key - a local module written at that position, say - is
+  // silent here rather than warned about: silence is a missing warning, while the wrong message sends the reader to
+  // look at a line they can see is already there.
+  const listed = new Set<string>();
+  for (const entry of Array.isArray(config.modules) ? config.modules : []) {
+    const specifier = Array.isArray(entry) ? entry[0] : entry;
+    if (typeof specifier !== "string") {
+      continue;
+    }
+    const normalized = specifier.startsWith("resux:") ? specifier.slice("resux:".length) : specifier;
+    // The name as a reader would say it: a built-in specifier gives "i18n", and a local file gives "i18n" too once its
+    // extension is off, because the config hands these over as resolved absolute paths.
+    listed.add(normalized.slice(normalized.lastIndexOf("/") + 1).replace(/\.[cm]?[jt]sx?$/, ""));
+  }
   for (const [key, moduleName] of claimableBuiltinConfigKeys()) {
-    if (claimed.has(key) || !isPlainObject(config[key])) {
+    if (claimed.has(key) || listed.has(moduleName) || !isPlainObject(config[key])) {
       continue;
     }
     console.warn(

@@ -43,36 +43,45 @@ function warningsFor(spy: { mock: { calls: unknown[][] } }, key: string): string
 }
 
 describe("a top-level config key whose module is not listed", () => {
-  it("warns and names the modules entry to add", async () => {
+  it("warns when the module is absent, and stays silent for both forms that list it", async () => {
+    // One test for the whole shape on purpose: the two silence cases are absence assertions and pass trivially with the
+    // warning switched off, so on their own they cannot show the warning exists. This one fails if the call is removed.
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const root = await createProject(
-      `export default defineResuxConfig({ i18n: { defaultLocale: "en" } });\n`,
-    );
 
-    // The build itself is fine: the config is valid, the key is known, only nothing reads it.
-    await expect(buildProject(root)).resolves.toBeTruthy();
-
+    const absent = await createProject(`export default defineResuxConfig({ i18n: { defaultLocale: "en" } });\n`);
+    await expect(buildProject(absent)).resolves.toBeTruthy();
     const messages = warningsFor(warn, "i18n");
     expect(messages.length).toBeGreaterThan(0);
     expect(messages[0]).toContain('modules: ["resux:i18n"]');
     expect(messages[0]).toContain("nothing written there is applied");
-  }, 120_000);
 
-  it("says nothing when the module that reads the key is listed", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const root = await createProject(
+    warn.mockClear();
+    const listed = await createProject(
       `export default defineResuxConfig({ i18n: { defaultLocale: "en" }, modules: ["resux:i18n"] });\n`,
     );
-
-    await expect(buildProject(root)).resolves.toBeTruthy();
-
+    await expect(buildProject(listed)).resolves.toBeTruthy();
     expect(warningsFor(warn, "i18n")).toHaveLength(0);
-  }, 120_000);
 
-  it("says nothing when the module is listed as a tuple with its own options", async () => {
+    warn.mockClear();
+    const tuple = await createProject(
+      `export default defineResuxConfig({ modules: [["resux:i18n", { defaultLocale: "en" }]] });\n`,
+    );
+    await expect(buildProject(tuple)).resolves.toBeTruthy();
+    expect(warningsFor(warn, "i18n")).toHaveLength(0);
+  }, 180_000);
+
+  it("stays silent when a module entry exists at that name but does not claim the key", async () => {
+    // The message must never say "not listed" about a name the reader can see in their modules array. A local module
+    // written at that position does not claim the key, so nothing reads it - and that is a missing warning rather than
+    // a wrong one.
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const root = await createProject(
-      `export default defineResuxConfig({ modules: [["resux:i18n", { defaultLocale: "en" }]] });\n`,
+      `export default defineResuxConfig({ i18n: { defaultLocale: "en" }, modules: ["./i18n.ts"] });\n`,
+    );
+    await writeFile(
+      path.join(root, "i18n.ts"),
+      `export default defineResuxModule({ setup() {} });\n`,
+      "utf8",
     );
 
     await expect(buildProject(root)).resolves.toBeTruthy();

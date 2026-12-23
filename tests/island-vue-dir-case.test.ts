@@ -115,4 +115,38 @@ describe("a symlinked island folder", () => {
     expect(islandWarnings(warn)).toHaveLength(0);
   }, 180_000);
 });
+
+async function createBrokenLinkProject(linkTarget: string, extraFile?: string): Promise<string> {
+  const root = await mkdtemp(path.join(os.tmpdir(), "resux-island-link-bad-"));
+  roots.push(root);
+  await mkdir(path.join(root, "pages"), { recursive: true });
+  await writeFile(
+    path.join(root, "package.json"),
+    `${JSON.stringify({ name: "island-link-bad", private: true, type: "module" }, null, 2)}\n`,
+    "utf8",
+  );
+  await writeFile(path.join(root, "pages", "index.vue"), "<template><main>Home</main></template>\n", "utf8");
+  if (extraFile) {
+    await writeFile(path.join(root, extraFile), "# readme\n", "utf8");
+  }
+  await mkdir(path.join(root, "islands"), { recursive: true });
+  await symlink(linkTarget, path.join(root, "islands", "vue"), "dir");
+  return root;
+}
+
+describe("a link named islands/vue that cannot be read", () => {
+  it("stops the build naming the path when the link loops", async () => {
+    const root = await createBrokenLinkProject("vue");
+    const failure = await buildProject(root).then(() => "", (error: Error) => error.message);
+    expect(failure).toContain("islands/vue");
+    expect(failure).toContain("could not resolve the link");
+  }, 180_000);
+
+  it("stops the build naming the path when the link points at a file", async () => {
+    const root = await createBrokenLinkProject("../README.md", "README.md");
+    const failure = await buildProject(root).then(() => "", (error: Error) => error.message);
+    expect(failure).toContain("islands/vue");
+    expect(failure).toContain("not a folder");
+  }, 180_000);
+});
 });

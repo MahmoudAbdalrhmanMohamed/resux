@@ -8311,13 +8311,27 @@ async function discoverIslandRoots(root: string): Promise<string[]> {
     // scan: `stat` follows the link, so the target decides whether it is a folder, not the entry type. A link that
     // points nowhere reads as a project without islands, the same as a missing folder.
     if (entry.isSymbolicLink()) {
+      let target: Awaited<ReturnType<typeof stat>>;
       try {
-        if ((await stat(candidate)).isDirectory()) {
-          roots.push(candidate);
+        target = await stat(candidate);
+      } catch (error) {
+        // Only "there is nothing here" reads as a project without islands, which is what a dangling link meant before
+        // this scan. A link that loops is a project that cannot build, and it said so before, so it still says so.
+        if (isMissingPathError(error)) {
+          continue;
         }
-      } catch {
-        continue;
+        throw new Error(
+          `[resux] Cannot read ${candidate}: the island scan could not resolve the link (${describeError(error)}). `
+          + "A link that cannot be read would build an app with no islands, so the build stops here.",
+        );
       }
+      if (!target.isDirectory()) {
+        throw new Error(
+          `[resux] Cannot read ${candidate}: islands/${entry.name} is a link to something that is not a folder. `
+          + "An island folder has to be a folder, so the build stops here.",
+        );
+      }
+      roots.push(candidate);
     }
   }
   return roots.sort(compareStrings);

@@ -69,7 +69,10 @@ export function devWatchIgnored(candidate: string, appRoot: string, outDir?: str
   if (segments.includes("node_modules") || segments.includes(".git")) {
     return true;
   }
-  const generated = [".resux", ".resux-nitro", ".nitro", "dist"];
+  // `public/_resux` is framework output, not source: the font scanner writes the files it downloads there during a
+  // build. It sits inside a watched directory, so counting it made the build's own work read as an edit and the first
+  // compile of a cold cache trigger one more rebuild - which is what the quiet window in the dev-server test caught.
+  const generated = [".resux", ".resux-nitro", ".nitro", "dist", "public/_resux", "app/public/_resux"];
   if (outDir) {
     generated.push(path.relative(root, path.resolve(outDir)));
   }

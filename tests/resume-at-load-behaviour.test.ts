@@ -74,8 +74,9 @@ function cartPage(bindingId: string): ComponentDefinition {
   });
 }
 
-// Drains the promise chains a resume path can still have in flight. A fixed number of macrotask turns ends when the
-// queue is empty rather than when the clock says so, so it behaves the same on a fast machine and a loaded one.
+// Belt and braces, not a queue-empty detector: five macrotask turns run whatever the queue holds. The gates are consulted
+// and the mounts complete inside the awaited imports above, so nothing here is load-bearing - it only catches work that
+// path leaves behind.
 async function settle() {
   for (let turn = 0; turn < 5; turn += 1) {
     await new Promise((resolve) => setImmediate(resolve));
@@ -224,12 +225,13 @@ export default createClientComponent({ id: "app", name: "App", file: "app.vue", 
 
 describe("resumeAtLoad resumes the page's scopes at load", () => {
   it("renders the browser-only value with no interaction when the page opted in", async () => {
+    const renderId = `render_${++loadCounter}`;
     const rendered = await renderApp({
       app: appShell(),
-      page: cartPage(`render_${++loadCounter}`),
+      page: cartPage(renderId),
       pageMeta: { resumeAtLoad: true },
       route: { path: "/cart", params: {}, query: {} },
-      components: { CartPage: cartPage(`render_${loadCounter}`) },
+      components: { CartPage: cartPage(renderId) },
     });
     // The switch has to reach the markup, or nothing downstream can find it.
     expect(rendered.html).toContain('data-rx-resume-at-load="true"');
@@ -244,11 +246,12 @@ describe("resumeAtLoad resumes the page's scopes at load", () => {
   it("stays on the server value until an interaction when the page did not opt in", async () => {
     // Default off in the markup itself, not only in the client: a page that never declares the flag must not
     // carry the marker at all.
+    const renderId = `render_${++loadCounter}`;
     const rendered = await renderApp({
       app: appShell(),
-      page: cartPage(`render_${++loadCounter}`),
+      page: cartPage(renderId),
       route: { path: "/cart", params: {}, query: {} },
-      components: { CartPage: cartPage(`render_${loadCounter}`) },
+      components: { CartPage: cartPage(renderId) },
     });
     expect(rendered.html).not.toContain("data-rx-resume-at-load");
     // And the gated bootstrap text must not leak into a page that did not opt in: it keeps the 1.8.7 script.
@@ -316,6 +319,7 @@ describe("the inline bootstrap keeps ownership when it exists", () => {
     expect(page.mounted).toEqual([]);
     expect(page.label()).toBe("server-value");
   }, 30000);
+});
 
 describe("each load owns its own DOM keys", () => {
   it("gives every load its own binding id, so a stale patch cannot match the next document", async () => {
@@ -329,5 +333,4 @@ describe("each load owns its own DOM keys", () => {
     expect(secondKey).toBeTruthy();
     expect(secondKey).not.toBe(firstKey);
   }, 30000);
-});
 });

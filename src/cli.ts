@@ -64,6 +64,7 @@ import {
 export * from "./runtime/index.js";
 import { normalizeRequestHeaders } from "./runtime/request-headers.js";
 import {
+  createDevChangeQueue,
   createDevSourceWatcher,
   describeDevWatchError,
   devWatchIgnored,
@@ -3784,9 +3785,9 @@ function startDevWatcher(
 ): void {
   let lastSourceMtime = latestSourceMtime(appRoot, outDir);
   const handleChange = (changedPath: string) => {
-    if (shouldSkipDevWatch(changedPath, appRoot, outDir)) {
-      return;
-    }
+    // A watcher event and the poller see the same save: the watcher first, the poller up to half a second later. Taking
+    // the mtime here, before the rebuild, is what stops the poller counting the same edit a second time.
+    lastSourceMtime = Math.max(lastSourceMtime, latestSourceMtime(appRoot, outDir));
 
     setDevBuildDirty(true);
     buildOptions.changedPath = changedPath;
@@ -3809,17 +3810,27 @@ function startDevWatcher(
       });
   };
 
+  // One save reaches this several times - two watchers, an atomic save's write and rename, and the poller - so the
+  // events are coalesced before they cost a compile each.
+  const changeQueue = createDevChangeQueue(handleChange, { delayMs: 80 });
+  const scheduleChange = (changedPath: string) => {
+    if (shouldSkipDevWatch(changedPath, appRoot, outDir)) {
+      return;
+    }
+    changeQueue.push(changedPath);
+  };
+
   // Vite watches the project root itself, and the ignore predicate above keeps the dependency tree out of it. Adding
   // the root again with a "**/*" glob only re-walked it: chokidar 5 reads a glob as a literal path.
   vite.watcher.add(devWatchTargets(appRoot));
   vite.watcher.on("all", (_event, changedPath) => {
-    handleChange(changedPath);
+    scheduleChange(changedPath);
   });
 
   // One recursive watcher per source target rather than one over the whole root, and an error from any of them is
   // reported instead of becoming an unhandled 'error' event that ends the dev server.
   const sourceWatcher = createDevSourceWatcher(appRoot, {
-    onChange: handleChange,
+    onChange: scheduleChange,
     onError: (error, target) => {
       console.warn(describeDevWatchError(error, target));
     },
@@ -3829,7 +3840,7 @@ function startDevWatcher(
     const nextSourceMtime = latestSourceMtime(appRoot, outDir);
     if (nextSourceMtime > lastSourceMtime) {
       lastSourceMtime = nextSourceMtime;
-      handleChange(appRoot);
+      scheduleChange(appRoot);
     }
   }, 500);
 }

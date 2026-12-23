@@ -79,6 +79,45 @@ export function devWatchIgnored(candidate: string, appRoot: string, outDir?: str
   });
 }
 
+/**
+ * Coalesce the changes a single save produces into one rebuild.
+ *
+ * One save reaches the dev server several times over: Vite's chokidar watcher and the node watcher here both see it, an
+ * editor's atomic save is a write plus a rename, and the fallback poller may see the same edit. Each event used to call
+ * the rebuild directly, and because every caller set the dirty flag before waiting on the build in flight, N events
+ * became N compiles of the whole app for one keystroke. A quiet window turns them into one, and the last path is the
+ * one reported, which is the file the developer actually saved.
+ */
+export function createDevChangeQueue(
+  onSettled: (changedPath: string) => void,
+  options: { delayMs?: number; timer?: { setTimeout: typeof setTimeout; clearTimeout: typeof clearTimeout } } = {},
+) {
+  const delayMs = options.delayMs ?? 80;
+  const timer = options.timer ?? { setTimeout, clearTimeout };
+  let pending: string | undefined;
+  let handle: ReturnType<typeof setTimeout> | undefined;
+  const flush = () => {
+    handle = undefined;
+    const changedPath = pending;
+    pending = undefined;
+    if (changedPath !== undefined) {
+      onSettled(changedPath);
+    }
+  };
+  return {
+    push(changedPath: string) {
+      pending = changedPath;
+      if (handle !== undefined) {
+        timer.clearTimeout(handle);
+      }
+      handle = timer.setTimeout(flush, delayMs);
+    },
+    /** Fire now, for a caller that cannot wait (shutdown). */
+    flush,
+    pending: () => pending !== undefined,
+  };
+}
+
 type WatchFn = typeof watch;
 
 export interface DevSourceWatcherOptions {

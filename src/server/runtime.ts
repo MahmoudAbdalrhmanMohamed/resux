@@ -438,6 +438,8 @@ export function shouldSkipDevWatch(
     isPathWithinBoundary(nitroDir, resolved) ||
     isPathWithinBoundary(resuxNitroDir, resolved) ||
     generatedMediaRoots.some((root) => isPathWithinBoundary(root, resolved)) ||
+    // The build's own temp config, written at the app root and removed again on every compile.
+    path.basename(resolved).startsWith(".resux-temp-config-") ||
     resolved.includes(`${path.sep}node_modules${path.sep}`) ||
     resolved.includes(`${path.sep}dist${path.sep}`) ||
     !isPathWithinBoundary(path.resolve(appRoot), resolved)
@@ -446,12 +448,10 @@ export function shouldSkipDevWatch(
 
 export function latestSourceMtime(root: string, outDir: string): number {
   let latest = 0;
+  const rootPath = path.resolve(root);
 
   const visit = (current: string): void => {
-    if (
-      shouldSkipDevWatch(current, root, outDir) &&
-      path.resolve(current) !== path.resolve(root)
-    ) {
+    if (shouldSkipDevWatch(current, root, outDir) && path.resolve(current) !== rootPath) {
       return;
     }
 
@@ -462,7 +462,14 @@ export function latestSourceMtime(root: string, outDir: string): number {
       return;
     }
 
-    latest = Math.max(latest, stats.mtimeMs);
+    // The root's own mtime is not a source change. A directory's mtime moves when an entry is created or removed in it,
+    // and the build writes and deletes a temp config at the app root on every compile (`.resux-temp-config-*.mjs`), so
+    // counting it made the poller read the build's own work as an edit: `resux dev` rebuilt every 500 ms forever, with
+    // no save and no request in flight. Every real change still shows: a file's mtime, or a subdirectory's when a file
+    // is added or removed inside it.
+    if (path.resolve(current) !== rootPath) {
+      latest = Math.max(latest, stats.mtimeMs);
+    }
     if (!stats.isDirectory()) {
       return;
     }

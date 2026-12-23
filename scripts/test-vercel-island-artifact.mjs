@@ -179,7 +179,7 @@ const functionRootOf = async (appRoot) => {
 function assertNoBorrowedRoot(from) {
   const borrowed = borrowedResolutionRoot(from);
   if (borrowed) {
-    console.error(`[vercel-artifact] refusing to run: ${borrowed}/node_modules is an ancestor of the copy, so resolution would be borrowed`);
+    console.error(`[vercel-artifact] refusing to run: ${path.join(borrowed, "node_modules")} is an ancestor of the copy, so resolution would be borrowed`);
     process.exit(2);
   }
 }

@@ -57,6 +57,11 @@ describe("a VueIsland whose name has no island behind it", () => {
 
   it("says nothing about an island that was discovered", async () => {
     const warnings = (await buildApp()).filter((warning) => warning.includes("has no island by that name"));
-    expect(warnings.some((warning) => warning.includes("CounterIsland"))).toBe(false);
+    // This replaces a substring check - "no warning mentions CounterIsland" - that measured a proxy: the warning now
+    // names the islands that exist, so the discovered island appears in the warnings raised for the other two names.
+    // The replacement is stricter, not looser: one warning per name the page got wrong, and none of them raised for a
+    // name that resolved, so an extra warning for a discovered island still fails here.
+    expect(warnings).toHaveLength(2);
+    expect(warnings.filter((warning) => warning.includes('<VueIsland name="CounterIsland">'))).toHaveLength(0);
   }, 180000);
 });

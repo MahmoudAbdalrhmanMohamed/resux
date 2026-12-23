@@ -4790,10 +4790,14 @@ function resolveComponentDefinition(
     }
   }
 
+  // A tag resolves to a component by its name, case-insensitively, and by nothing else. The suffix fallback that used to
+  // sit here matched any component whose name ended with the tag, so `<Icon>` could render a page named Goodicon.vue -
+  // which is how a page component came to be drawn where an icon belonged, and how one that drew an icon rendered itself
+  // until the process ran out of memory. A name a template writes is the name the component has.
   const lowerTag = tag.toLowerCase();
   for (const [name, component] of Object.entries(components)) {
     const lowerName = name.toLowerCase();
-    if (lowerName === lowerTag || lowerName.endsWith(lowerTag)) {
+    if (lowerName === lowerTag) {
       return component;
     }
   }

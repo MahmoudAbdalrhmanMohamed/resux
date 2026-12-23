@@ -64,7 +64,6 @@ function readSource(relative: string): string {
 
 describe("every flagged sort states its comparator", () => {
   it("leaves no bare sort() in the five files, and keeps all eighteen comparator sites", () => {
-  it("leaves no bare sort() in the five files, and keeps all eighteen comparator sites", () => {
     let total = 0;
     for (const relative of filesThatSort) {
       const source = readSource(relative);
@@ -86,7 +85,6 @@ describe("every flagged sort states its comparator", () => {
     // Two more arrived with the unknown-name gates in src/compiler/index.ts: the layout message sorts the names it
     // lists and the middleware message does the same, so a reader is given them in one order rather than in whatever
     // order discovery produced. Both are message-only, which is why the comparator is code-unit order like the rest.
-    expect(total, "the eighteen comparator sites").toBe(18);
     expect(total, "the eighteen comparator sites").toBe(18);
   });
 

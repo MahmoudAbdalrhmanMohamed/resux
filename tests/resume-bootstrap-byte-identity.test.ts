@@ -12,8 +12,12 @@ import { createRuntimeResult } from "./runtime-result-fixture.js";
 // resumeAtLoad, because the block is needed on every page that can navigate, so the text moved for everyone and this
 // fixture moved with it. It moved again for the early-interaction fix, which adds the early listeners and the five
 // second ceiling to the resume path - also not gated, because a keyboard press on a deferred island needs it on every
-// page that has one. Its job is unchanged: pin what ships and fail when it drifts, so a CSP break is a decision rather
-// than a surprise.
+// page that has one. It moved once more for a comment: the note beside the ceiling said the queued press was dropped
+// when the ceiling expired, which is not what the race does, and the note was removed from the shipped text rather than
+// corrected in place, so the deferred bootstrap is 212 B shorter (14,786 B to 14,574 B) and the explanation now sits
+// above getResumeBootstrapSource() in src/runtime/resume.ts, where it costs no bytes. The plain text did not move,
+// because the block it belonged to is cut from that variant. Its job is unchanged: pin what ships and fail when it
+// drifts, so a CSP break is a decision rather than a surprise.
 const fixture = JSON.parse(
   readFileSync(path.join(process.cwd(), "tests", "fixtures", "resume-bootstrap-1.8.7.json"), "utf8"),
 ) as { deferred: string; plain: string };

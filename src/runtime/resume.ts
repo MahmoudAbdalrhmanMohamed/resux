@@ -209,6 +209,18 @@ function normalizeResumeBootstrapOptions(
 // Waiting for the load event adds the image and web-font wait to the window where the page still shows server
 // markup. Only a page carrying the marker runs this block, and getStaticResumeBootstrapSource() swaps this line back
 // to the load event for every page that does not, so their bytes and script hash do not change.
+// The interaction ceiling, inside __rxScheduleTarget below: Promise.race covers the load and the mount, so a load that
+// never finishes cannot leave the early listeners armed and eat every later key press. What the ceiling ends is the
+// listening, not the press. earlyCancel() takes the early listeners off, and every queued interaction is replayed
+// through __rxReplayInteraction into the target as it stands at that moment: the child path recorded from the press is
+// walked again, and a child that is missing by then sends the replay to the boundary itself, so the press lands on the
+// container rather than on the control it was aimed at. The ceiling does not cancel the load - __rxActivateTarget is
+// chained to the load, not to this branch - so a load that finishes later still mounts the island, after the replay.
+// The queue is dropped in one place only, the catch: there a load or an activation rejected, and the retry is re-armed.
+//
+// It is written here rather than beside the race because this text ships inside every page's inline bootstrap, where a
+// strict CSP pins it by hash; see tests/resume-bootstrap-byte-identity.test.ts.
+
 export function getResumeBootstrapSource(options: ResuxResumeBootstrapOptions): string {
   const { eventNames, runtimeSrc } = normalizeResumeBootstrapOptions(options);
   const source = `const __rxEvents=${JSON.stringify(eventNames)};
@@ -445,8 +457,6 @@ function __rxScheduleTarget(target,trigger){
     ])
       .then(()=>{
         window.clearTimeout(bound);
-        // The ceiling covers the load and the mount: one that never finishes must not leave these armed, eating every
-        // later key press. The press is lost when it expires; the page is not held hostage.
         earlyCancel();
         earlyCancel=()=>{};
         const queuedInteractions=interactions;

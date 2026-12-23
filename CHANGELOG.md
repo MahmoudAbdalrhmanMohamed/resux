@@ -18,6 +18,12 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 - dev: `resux dev` says when a compile finishes. The terminal sat still for the length of a build, so a request waiting behind one looked like a server that had stopped answering - on the Windows CI job a test waited 180 seconds for a page and the child's output carried nothing that said whether a compile was running. The first compile, before anything listens, prints `[resux] compiling...` and then `[resux] compiled in 1.4s`; a rebuild prints the completion line only, so an editor that saves on change does not turn the terminal into a scroll, and a rebuild that never completes prints no completion line at all. A failure prints `[resux] compile failed after 2.5s: <first line of the error>`. `resux build`, `preview` and `start` print none of these.
 
+## [1.18.0] - unreleased
+
+### Changed
+
+- runtime: the deferred resume bootstrap is 212 B smaller (14,786 B to 14,574 B; the plain bootstrap is unchanged at 5,960 B), and the reason is a comment that was wrong. The note beside the interaction ceiling said a press that outlives the five seconds is dropped; it is not. The ceiling ends the listening, and every queued interaction is replayed into the target as it stands, so a press whose recorded path no longer resolves lands on the container rather than on the control it was aimed at, and a load that finishes afterwards still mounts the island. The note was removed from the shipped text rather than corrected in place, because the bootstrap is inlined into every page and a strict CSP pins it by hash: a deployment that pins the deferred variant's hash by hand sees it move with this release, from the 1.17.0 value to the one this version emits, while `getResumeBootstrapCspHashes()` still returns four sources, so a policy that joins that array only has to be recomputed from the installed version. The explanation now sits above `getResumeBootstrapSource()`, where it costs no bytes, and `tests/resume-ceiling-replays-the-press.test.ts` pins the three behaviours it describes.
+
 ## [1.17.0] - 2026-12-22
 
 ### Fixed

@@ -564,6 +564,7 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
     }
 
     const vueIslands = await discoverVueIslands(absoluteRoot);
+    await warnOnMisplacedIslandFiles(absoluteRoot);
     // Not gated on there being a .vue island: the files this names are the ones that are not .vue islands, and an app
     // whose only island is a .ts file with a template string is exactly the app that never heard about it.
     await failIslandRuntimeTemplates(absoluteRoot);
@@ -8226,6 +8227,39 @@ async function discoverServerFiles(dir: string, routePrefix: string): Promise<Ar
     throw new Error(
       `[resux] Cannot read ${dir}: the server route scan could not list it (${describeError(error)}). `
       + "A folder that cannot be read would build a server with no routes, so the build stops here.",
+    );
+  }
+}
+
+/**
+ * A `.vue` file anywhere under `islands/` that is not under `islands/vue/` is never rendered as an island.
+ *
+ * Discovery reads `islands/vue`, and that is where the docs and the `<VueIsland>` warning both point, so a file at the
+ * root of `islands/` - or in a sibling directory - builds, is served, and never mounts, with nothing said. That is the
+ * same silent shape as an island that does not server render. This names the file and the path it would have to move to;
+ * whether `islands/` itself should become a supported location is a documentation decision, not something this walk
+ * should start doing quietly.
+ */
+async function warnOnMisplacedIslandFiles(root: string): Promise<void> {
+  if (typeof console === "undefined" || typeof console.warn !== "function") {
+    return;
+  }
+  const islandRoot = path.join(root, "islands");
+  let entries: string[];
+  try {
+    entries = (await readdir(islandRoot, { recursive: true })) as string[];
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    const normalized = entry.replace(/\\/g, "/");
+    if (!normalized.endsWith(".vue") || normalized.startsWith("vue/")) {
+      continue;
+    }
+    const file = path.join(islandRoot, entry);
+    console.warn(
+      `[resux] Warning: ${path.relative(root, file).replace(/\\/g, "/")} is not rendered as an island. `
+      + `Resux discovers islands under islands/vue, so this file would be one at islands/vue/${normalized}.`,
     );
   }
 }

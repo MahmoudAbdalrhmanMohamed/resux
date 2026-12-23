@@ -2339,8 +2339,14 @@ function warnUnknownIslandName(
   const key = `${file}:${name}`;
   if (seen.has(key)) return;
   seen.add(key);
+  // The names that do exist, because the name an island mounts under is not the file name a reader sees: a file at
+  // islands/vue/a/b/Deep.vue is ABDeep, so name="Deep" is a silent non-mount that this list turns into a visible one.
+  const available = [...islandNames].sort((left, right) => left.localeCompare(right));
+  const availableSentence = available.length === 0
+    ? " This project defines no islands."
+    : ` Islands in this project: ${available.join(", ")}.`;
   console.warn(
-    `\x1b[33m[resux] ${file}: <VueIsland name="${name}"> has no island by that name, so the page renders its container and the island never mounts. Resux discovers islands under islands/vue, so islands/vue/${name}.vue would be one, and a file at islands/vue/admin/Counter.vue is named AdminCounter. A name built at runtime cannot be checked, which is why this is a warning.\x1b[0m`,
+    `\x1b[33m[resux] ${file}: <VueIsland name="${name}"> has no island by that name, so the page renders its container and the island never mounts. Resux discovers islands under islands/vue, so islands/vue/${name}.vue would be one, and a file at islands/vue/admin/Counter.vue is named AdminCounter.${availableSentence} A name built at runtime cannot be checked, which is why this is a warning.\x1b[0m`,
   );
 }
 

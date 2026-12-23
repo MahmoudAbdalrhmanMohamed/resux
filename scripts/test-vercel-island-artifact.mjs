@@ -258,7 +258,7 @@ try {
   const functionRoot = await functionRootOf(appRoot);
   const bytes = await clientBytes(appRoot);
   if (bytes.gzip > budgets.clientGzipBytes) {
-    failures.push(`client output is ${bytes.gzip} B gzip, budget ${budgets.clientGzipBytes} B (fixture baseline 99,567 B)`);
+    failures.push(`client output is ${bytes.gzip} B gzip, budget ${budgets.clientGzipBytes} B`);
   }
 
   const temp = await mkdtemp(path.join(isolationBase, "resux-vercel-isolated-"));
@@ -294,7 +294,7 @@ try {
     console.log(JSON.stringify({
       app: givenApp ? appRoot : "tests/apps/vercel-island-artifact",
       function: path.basename(functionRoot),
-      client: { raw: bytes.raw, gzip: bytes.gzip, budgetGzip: budgets.clientGzipBytes, baselineGzip: 99_567 },
+      client: { raw: bytes.raw, gzip: bytes.gzip, budgetGzip: budgets.clientGzipBytes },
       isolated: {
         routes: isolatedRun.results.map((result) => ({ route: result.route, status: result.status, ssr: /data-rx-vue-ssr/.test(result.body) })),
         missing: `${missingRoute} ${isolatedRun.missing.status}`,
@@ -310,7 +310,9 @@ try {
     await rm(temp, { recursive: true, force: true });
   }
 } catch (error) {
-  failures.push(String(error.message ?? error).split("\n")[0]);
+  // The whole message, not its first line: a failed fixture build throws with the compiler's own output attached, and
+  // the first line alone drops the UNLOADABLE_DEPENDENCY this check exists to explain.
+  failures.push(String(error.message ?? error));
 } finally {
   if (workspace) await rm(workspace, { recursive: true, force: true });
 }

@@ -17,7 +17,8 @@ import { describe, expect, it } from "vitest";
 // namespace import pulls the whole runtime into the client graph instead of the part the components use. Measured on the
 // fixture this repo builds in CI (tests/apps/vercel-island-artifact): 99,567 B gzip of client output with named imports
 // from the deep path, and 19,813 B more with the namespace, so the spelling costs that much to anyone using a ui
-// component.
+// component. The absolute figure moves by a few hundred bytes between machines with the gzip build, which is why the
+// budget carries headroom rather than a byte-exact number.
 //
 // This runs against the built package, so `npm run build` has to have run first - the same requirement the artifact
 // checks carry.

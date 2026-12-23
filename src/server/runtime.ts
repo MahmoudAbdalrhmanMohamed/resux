@@ -508,7 +508,9 @@ export function rootEntrySignature(root: string, outDir: string): string {
   }
   return entries
     .filter((entry) => !shouldSkipDevWatch(path.join(root, entry), root, outDir))
-    .sort()
+    // An explicit comparator: a bare sort() is implementation-defined for anything but ASCII, and this string is compared
+    // against the previous build's, so two orderings of the same names would read as a change.
+    .sort((left, right) => left.localeCompare(right))
     .join("\n");
 }
 

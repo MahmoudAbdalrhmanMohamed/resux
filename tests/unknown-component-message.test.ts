@@ -37,6 +37,10 @@ beforeAll(async () => {
   await writeFile(path.join(root, "pages", "index.vue"), page("<RxButton>Click</RxButton>"), "utf8");
   await writeFile(path.join(root, "pages", "imported.vue"), page("<RxButton>Click</RxButton>", UI_IMPORT), "utf8");
   await writeFile(path.join(root, "components", "Button.vue"), page("<button>Button</button>"), "utf8");
+  // A components/ file that renders the tag in its own template: the same renderer, one indirection away from the page,
+  // and a shape a reader will hit in their own code the moment they try to wrap a ui component.
+  await writeFile(path.join(root, "components", "Wrapper.vue"), page("<RxButton>Click</RxButton>"), "utf8");
+  await writeFile(path.join(root, "pages", "wrapped.vue"), page("<Wrapper />"), "utf8");
   await writeFile(path.join(root, "pages", "typo.vue"), page("<Buton>Click</Buton>"), "utf8");
   await writeFile(path.join(root, "islands", "vue", "RxIsland.vue"), page("<RxButton>Click</RxButton>", UI_IMPORT), "utf8");
   await writeFile(path.join(root, "pages", "island.vue"), page('<VueIsland name="RxIsland" />'), "utf8");
@@ -124,6 +128,14 @@ describe("a page that writes a component the page renderer cannot render", () =>
     expect(status).toBe(200);
     expect(log).not.toContain("Unknown component");
     expect(body).toContain("Button");
+  }, 60_000);
+
+  it("says the same thing when a components/ file renders the tag in its own template", async () => {
+    const { status, log } = await request("/wrapped");
+    expect(status).toBe(500);
+    expect(log).toContain("Unknown component <RxButton>");
+    expect(log).toContain("<VueIsland>");
+    expect(log).toContain("does not register it with the page renderer");
   }, 60_000);
 
   it("renders the same component inside a Vue island, which is what the message says to do", async () => {

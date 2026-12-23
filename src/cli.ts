@@ -67,6 +67,7 @@ import {
   createDevChangeQueue,
   createDevSourceWatcher,
   describeDevWatchError,
+  describePollerFallback,
   devWatchIgnored,
   devWatchTargets,
 } from "./dev-watch.js";

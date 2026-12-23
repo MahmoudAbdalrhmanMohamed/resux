@@ -76,4 +76,42 @@ describe("a name that no island has", () => {
     expect(messages[0]).toContain("This project defines no islands.");
     expect(messages[0]).not.toContain("Did you mean");
   });
+
+describe("a short typed name", () => {
+  it("gets no suggestion, because two edits reach an unrelated island", () => {
+    for (const [typed, islands] of [["Q", ["Ab"]], ["XY", ["AB"]], ["Tab", ["Nav"]]] as const) {
+      const messages = compile(`<main><VueIsland name="${typed}" /></main>`, [...islands]);
+      expect(messages).toHaveLength(1);
+      expect(messages[0], `${typed} against ${islands.join(", ")}`).not.toContain("Did you mean");
+    }
+  });
+
+  it("still gets one when the name is one edit from an island", () => {
+    const messages = compile('<main><VueIsland name="Alfa" /></main>', ["Alpha"]);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toContain("Did you mean Alpha?");
+  });
+});
+
+describe("where the suggestion sits in the line", () => {
+  it("comes straight after the sentence that reports the problem, before where islands live", () => {
+    const messages = compile('<main><VueIsland name="Countr" /></main>', ["Counter"]);
+    expect(messages).toHaveLength(1);
+    const line = messages[0];
+    expect(line.indexOf("Did you mean Counter?")).toBeGreaterThan(line.indexOf("never mounts"));
+    expect(line.indexOf("Did you mean Counter?")).toBeLessThan(line.indexOf("islands/vue"));
+  });
+
+  it("does not name the misspelled path when it is naming the right one", () => {
+    const messages = compile('<main><VueIsland name="Countr" /></main>', ["Counter"]);
+    expect(messages[0]).not.toContain("islands/vue/Countr.vue");
+    // The guidance about where islands live and how a nested file is named is still there.
+    expect(messages[0]).toContain("islands/vue/admin/Counter.vue is named AdminCounter");
+  });
+
+  it("keeps the move-it-here sentence when there is no suggestion to offer", () => {
+    const messages = compile('<main><VueIsland name="Widget" /></main>', ["Counter"]);
+    expect(messages[0]).toContain("islands/vue/Widget.vue would be one");
+  });
+});
 });

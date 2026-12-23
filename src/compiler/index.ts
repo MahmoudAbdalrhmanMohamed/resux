@@ -2354,9 +2354,14 @@ function warnUnknownIslandName(
   // suggestion is computed over every name, not the five shown, so the name the reader has to write is on the line
   // even when it is not in the list.
   const suggestion = closestIslandName(name, available);
-  const suggestionSentence = suggestion ? ` Did you mean ${suggestion}?` : "";
+  // With a suggestion the fix comes first, where the reader meets the fault, and the line no longer names the misspelled
+  // path it would have to move to: pointing at `islands/vue/<typo>.vue` while the same sentence says the right name is
+  // how a reader ends up creating the file the warning was about.
+  const guidance = suggestion
+    ? ` Did you mean ${suggestion}? Resux discovers islands under islands/vue, and a file at islands/vue/admin/Counter.vue is named AdminCounter.`
+    : ` Resux discovers islands under islands/vue, so islands/vue/${name}.vue would be one, and a file at islands/vue/admin/Counter.vue is named AdminCounter.`;
   console.warn(
-    `\x1b[33m[resux] ${file}: <VueIsland name="${name}"> has no island by that name, so the page renders its container and the island never mounts. Resux discovers islands under islands/vue, so islands/vue/${name}.vue would be one, and a file at islands/vue/admin/Counter.vue is named AdminCounter.${availableSentence}${suggestionSentence} A name built at runtime cannot be checked, which is why this is a warning.\x1b[0m`,
+    `\x1b[33m[resux] ${file}: <VueIsland name="${name}"> has no island by that name, so the page renders its container and the island never mounts.${guidance}${availableSentence} A name built at runtime cannot be checked, which is why this is a warning.\x1b[0m`,
   );
 }
 
@@ -2382,8 +2387,9 @@ function closestIslandName(name: string, available: readonly string[]): string |
     }
   }
   // Two edits, or a third of the typed name on longer names: enough for a transposition or a dropped letter, short of
-  // pairing two names that have nothing to do with each other.
-  const limit = Math.max(2, Math.floor(name.length / 3));
+  // pairing two names that have nothing to do with each other. A name of three characters or fewer gets one edit
+  // instead, because two edits on `Q` or `Tab` reaches names that have nothing to do with it.
+  const limit = name.length <= 3 ? 1 : Math.max(2, Math.floor(name.length / 3));
   return nearest !== undefined && nearestDistance <= limit ? nearest : undefined;
 }
 

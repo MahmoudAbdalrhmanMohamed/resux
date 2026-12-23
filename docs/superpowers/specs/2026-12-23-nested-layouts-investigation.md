@@ -31,23 +31,29 @@ that same commit, one page each, `app.vue` = `<ResuxLayout><ResuxPage /></ResuxL
 
 | Fixture | `definePageMeta` | Build | Served HTML |
 | --- | --- | --- | --- |
-| `layouts/admin/dash.vue` (marker `data-layout="dash"`), `layouts/default.vue` | `{ layout: "dash" }` | green | `<span data-rx-layout="dash"><div data-layout="dash">…` - **the layout is applied** |
+| `layouts/admin/dash.vue` (marker `data-layout="dash"`), `layouts/default.vue` | `{ layout: "dash" }` | green | `<span data-rx-layout="dash"><div data-layout="dash">…` - **the nested layout is applied** |
 | `layouts/admin/dash.vue`, `layouts/default.vue` | `{ layout: "admin/dash" }` | green | `<span data-rx-layout="admin-dash"><span data-rx-page>…` - **no layout, and no fallback to `default`** |
 | `layouts/dash.vue` (marker `top`), `layouts/admin/dash.vue` (marker `nested`) | `{ layout: "dash" }` | green, no warning | the generated map is `{"dash": m0, "dash": m1}` and `top` renders - **the nested file is unreachable** |
 
-The first row contradicts the report that a nested layout builds green and renders bare. In this shape it does not:
-the name exists and the layout is applied. The silent shapes that do reproduce are the other two rows.
+An earlier report that the first row rendered bare did not reproduce: it was a fixture bug, a marker id that did not
+match the one it asserted on. Nesting a layout under a subdirectory and addressing it by its basename works.
+
+The two silent shapes are the second and third rows. The second is the one that fails today: a name with a slash
+resolves to nothing, and `renderLayout` falls back to the page's slot rather than to `default`, so the page renders
+with no layout at all. #1027's unknown-name gate refuses that name at build time, which turns it from a silent bare
+page into a build error naming the layouts that do exist.
 
 ## The defect that reproduces
 
-Two layouts with the same basename collide. The generated layout map carries the key twice (`"dash": m0, "dash":
-m1`), JavaScript keeps the last one, and discovery order is sorted, so `layouts/admin/dash.vue` loses to
-`layouts/dash.vue`. Nothing warns, the losing file is still compiled and still counted in the manifest, and the new
+Two layouts with the same basename collide, and the collision happens at map construction: the generated layout map
+carries the key twice (`"dash": m0, "dash": m1`), JavaScript keeps the last one, and discovery order is sorted, so
+`layouts/admin/dash.vue` loses to `layouts/dash.vue`. Nothing warns afterwards, because by the time anything reads
+the map there is only one entry. The losing file is still compiled and still counted in the manifest, and the
 unknown-name gate accepts `dash` because a layout by that name does exist. The author gets a page with the wrong
 layout, or none, and every signal says the build is fine.
 
-That is a defect whichever way the nesting question goes, and it is separate from it: the collision exists whether
-or not subdirectory layouts are meant to be addressable.
+`layoutNameFromFile` collapses to a basename, so the duplicate is visible at exactly the point the map is built, which
+makes a build error naming both files cheap and exact.
 
 ## Options, with what each costs
 
@@ -88,7 +94,8 @@ Discovery stops descending, and a `.vue` file under a subdirectory of `layouts/`
 
 ## Recommendation
 
-Do not decide the nesting question in this PR. Whatever is decided, the collision in the third measured row should
-be fixed, because it is silent and it is wrong under every option above. The cheapest correct fix is a build error
-naming both files when two layouts share a name, which is option B's enforcement and is compatible with A and C
-later.
+The collision is the defect to fix, and it is a build error: when two layouts resolve to the same name, stop the
+build and name both files, the way the unknown-name gate names the names that do exist. It decides nothing about
+nesting, it costs a few lines beside `layoutNameFromFile`, and it is correct under every option above.
+
+Whether layouts nest is a separate, semantic decision, and this document does not take it.

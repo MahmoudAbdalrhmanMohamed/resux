@@ -452,6 +452,19 @@ export async function ensureResuxServerPayload(
       force: true,
     });
   }
+
+  // The build manifest is written beside the server, not inside it, so copying `server` alone shipped an artifact whose
+  // `.resux` directory had no `manifest.json`. The runtime stopped needing it when the health endpoint began reading the
+  // manifest the way the page handler does, but `resux preview` on that artifact still finds no manifest, rebuilds, and
+  // says so - a deploy artifact that cannot be served as it was built. Each function root gets the file beside its
+  // `server` directory, which is where the build directory would have put it.
+  const manifestSource = path.join(buildOutputDir(appRoot, outDir), "manifest.json");
+  if (!(await pathExists(manifestSource))) {
+    return;
+  }
+  for (const target of targets) {
+    await cp(manifestSource, path.join(path.dirname(target), "manifest.json"), { force: true });
+  }
 }
 
 /**

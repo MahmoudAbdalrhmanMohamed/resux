@@ -246,6 +246,7 @@
     "map": "node scripts/build-framework-map.mjs",
     "test:artifact": "node scripts/test-deploy-artifact.mjs",
     "test:artifact:serves": "node scripts/test-deploy-artifact-serves.mjs",
+    "test:artifact:island": "node scripts/test-vercel-island-artifact.mjs",
     "test:modes": "node scripts/test-boot-modes.mjs",
     "test:browser:early-interaction": "node scripts/test-early-interaction.mjs"
   },

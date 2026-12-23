@@ -42,4 +42,11 @@ describe("an unresolved <VueIsland> name", () => {
   it("says nothing when the name resolves", () => {
     expect(compile('<main><VueIsland name="Counter" /></main>', ["Counter"])).toHaveLength(0);
   });
+
+  it("names five and counts the rest, so a long list cannot swallow the warning", () => {
+    const islands = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta", "Eta", "Theta"];
+    const messages = compile('<main><VueIsland name="Missing" /></main>', islands);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toContain("Islands in this project: Alpha, Beta, Delta, Epsilon, Eta, and 3 more.");
+  });
 });

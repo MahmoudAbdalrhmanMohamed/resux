@@ -149,4 +149,28 @@ describe("a link named islands/vue that cannot be read", () => {
     expect(failure).toContain("not a folder");
   }, 180_000);
 });
+
+async function createFileInPlaceOfFolder(): Promise<string> {
+  const root = await mkdtemp(path.join(os.tmpdir(), "resux-island-file-"));
+  roots.push(root);
+  await mkdir(path.join(root, "pages"), { recursive: true });
+  await writeFile(
+    path.join(root, "package.json"),
+    `${JSON.stringify({ name: "island-file", private: true, type: "module" }, null, 2)}\n`,
+    "utf8",
+  );
+  await writeFile(path.join(root, "pages", "index.vue"), "<template><main>Home</main></template>\n", "utf8");
+  await mkdir(path.join(root, "islands"), { recursive: true });
+  await writeFile(path.join(root, "islands", "vue"), "not a folder\n", "utf8");
+  return root;
+}
+
+describe("a plain file named islands/vue", () => {
+  it("stops the build naming the path instead of reading as no islands", async () => {
+    const root = await createFileInPlaceOfFolder();
+    const failure = await buildProject(root).then(() => "", (error: Error) => error.message);
+    expect(failure).toContain("islands/vue");
+    expect(failure).toContain("is not a folder");
+  }, 180_000);
+});
 });

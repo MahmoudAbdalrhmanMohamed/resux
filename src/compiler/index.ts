@@ -8332,7 +8332,14 @@ async function discoverIslandRoots(root: string): Promise<string[]> {
         );
       }
       roots.push(candidate);
+      continue;
     }
+    // A plain file named `islands/vue` is a project that meant to have an island folder and does not. It failed the
+    // build before this scan and says so here rather than reading as a project with no islands.
+    throw new Error(
+      `[resux] Cannot read ${candidate}: islands/${entry.name} is not a folder. `
+      + "An island folder has to be a folder, so the build stops here.",
+    );
   }
   return roots.sort(compareStrings);
 }

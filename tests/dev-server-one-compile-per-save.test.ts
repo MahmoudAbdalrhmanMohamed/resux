@@ -201,7 +201,9 @@ it("rebuilds once for one save, and not at all while nothing changes", async () 
     // rebuild twice a second forever.
     const afterFirstBuild = counter.count();
     await sleep(2000);
-    expect(counter.count(), "no rebuild without an edit or a request").toBe(afterFirstBuild);
+    // The server output is in the message because this assertion has now failed on CI twice with a single reload and
+    // no other evidence: the captured log is what says whether a second compile happened and what it printed.
+    expect(counter.count(), `no rebuild without an edit or a request. Server output:\n${output.slice(-2500)}`).toBe(afterFirstBuild);
 
     // One save.
     await writeFile(path.join(appRoot, "pages", "index.vue"), `${PAGE}\n<!-- one save -->\n`, "utf8");

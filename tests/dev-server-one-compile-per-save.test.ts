@@ -104,13 +104,26 @@ beforeAll(async () => {
 
 afterAll(async () => {
   reloads?.close();
-  if (child?.pid) {
+  if (child) {
+    // The child is spawned detached so the whole group can be signalled on POSIX; Windows has no process group here and
+    // `process.kill(-pid)` throws, which left the dev server running and holding handles on the temp tree. Removing the
+    // tree then failed with `EBUSY: resource busy or locked, rmdir ...` and failed the whole file before a single
+    // assertion ran - which is what Windows has been reporting all night while every other suite passed.
+    const exited = new Promise<void>((resolve) => {
+      child!.once("exit", () => resolve());
+    });
     try {
-      process.kill(-child.pid, "SIGTERM");
+      if (process.platform === "win32") {
+        child.kill();
+      } else if (child.pid) {
+        process.kill(-child.pid, "SIGTERM");
+      }
     } catch {}
+    await Promise.race([exited, sleep(10_000)]);
   }
   if (tempRoot) {
-    await rm(tempRoot, { recursive: true, force: true });
+    // Retries as well as the exit wait: a killed process can still hold a handle for a moment on Windows.
+    await rm(tempRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 }, 60_000);
 
@@ -179,6 +192,27 @@ const waitForOutput = async (condition: () => boolean, label: string) => {
   expect(condition(), `${label}. Server output:\n${output.slice(-2500)}`).toBe(true);
 };
 
+// The request's own build is not an idle rebuild: a request pulls modules in, the dev server compiles them, and on a
+// cold cache that compile lands after the response has been read. So the quiet window opens only once the server has
+// been quiet for three seconds, and the settle is asserted rather than assumed - a loop that never stops compiling
+// never settles, so it fails here, naming the count, instead of passing a window it skipped.
+const waitForQuiet = async (counter: { count: () => number }, quietMs: number, label: string) => {
+  const deadline = Date.now() + 30_000;
+  let seen = counter.count();
+  let quietSince = Date.now();
+  while (Date.now() < deadline) {
+    await sleep(100);
+    if (counter.count() !== seen) {
+      seen = counter.count();
+      quietSince = Date.now();
+    }
+    if (Date.now() - quietSince >= quietMs) {
+      return;
+    }
+  }
+  throw new Error(`${label}: the server never stopped rebuilding, ${seen} rebuilds and still counting. Server output:\n${output.slice(-2500)}`);
+};
+
 const waitForCountAbove = async (counter: { count: () => number }, above: number, label: string) => {
   const deadline = Date.now() + 30_000;
   while (counter.count() <= above && Date.now() < deadline) {
@@ -199,6 +233,7 @@ it("rebuilds once for one save, and not at all while nothing changes", async () 
 
     // Nothing is edited and nothing is requested: no rebuild may happen. This is the loop that made the dev server
     // rebuild twice a second forever.
+    await waitForQuiet(counter, 3000, "the server settles after the first request");
     const afterFirstBuild = counter.count();
     await sleep(2000);
     // The server output is in the message because this assertion has now failed on CI twice with a single reload and

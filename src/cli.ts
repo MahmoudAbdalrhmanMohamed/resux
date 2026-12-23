@@ -3817,9 +3817,24 @@ function startDevWatcher(
   // One save reaches this several times - two watchers, an atomic save's write and rename, and the poller - so the
   // events are coalesced before they cost a compile each.
   const changeQueue = createDevChangeQueue(handleChange, { delayMs: 80 });
-  const scheduleChange = (changedPath: string) => {
+  const scheduleChange = (changedPath: string, fromPoller = false) => {
     if (shouldSkipDevWatch(changedPath, appRoot, outDir)) {
       return;
+    }
+    // A watcher reports the app root itself when an entry is created or removed inside it, and the build writes and
+    // deletes a temp config at the app root on every compile. That event is the build's own work arriving through the
+    // watcher, and a predicate written against file paths cannot tell it apart from a save: the root is inside the
+    // boundary and its basename is not the temp config's, so shouldSkipDevWatch passes it - which is why the loop
+    // survived the walk no longer counting the root's mtime. The names of the root's own entries can tell the
+    // difference, because the temp config is filtered out of them: unchanged names mean the event was the build's temp
+    // config and it is dropped, and a name that appeared or disappeared means a real change at the root - a file
+    // deleted or a top-level directory renamed away - which is queued as before.
+    if (!fromPoller && path.resolve(changedPath) === path.resolve(appRoot)) {
+      const entries = rootEntrySignature(appRoot, outDir);
+      if (entries === lastRootEntries) {
+        return;
+      }
+      lastRootEntries = entries;
     }
     changeQueue.push(changedPath);
   };
@@ -3856,7 +3871,11 @@ function startDevWatcher(
     if (nextSourceMtime > lastSourceMtime || nextRootEntries !== lastRootEntries) {
       lastSourceMtime = nextSourceMtime;
       lastRootEntries = nextRootEntries;
-      scheduleChange(appRoot);
+      // The poller has already made the comparison this predicate would make - it compares the root's entry set
+      // against the last one and only calls here when a name appeared or disappeared - so it says so, and the event is
+      // queued as it always was. Applying the watcher's check here would compare the set against itself, because the
+      // poller has just stored it, and that is what silenced a deletion at the root.
+      scheduleChange(appRoot, true);
     }
   }, 500);
 }

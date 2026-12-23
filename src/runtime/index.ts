@@ -4697,6 +4697,25 @@ function isFrameworkTag(tag: string, iconComponent?: string): boolean {
 
 // <component :is="Name">: the name must resolve to a registered or auto-discovered component. The node is
 // rewritten to the plain component tag so the normal component path renders it (props, slot, scope).
+/**
+ * A tag resolves to a component by its name and by nothing else, so a tag that resolves to nothing is a mistake in the
+ * template rather than a name to guess at. The components whose name ends with the tag are exactly what the old suffix
+ * fallback used to match silently; naming them in the error turns a server-log line into the fix.
+ */
+function unknownComponentMessage(tag: string, components: Record<string, ComponentDefinition>): string {
+  const lowerTag = tag.toLowerCase();
+  const nearMisses = Object.keys(components ?? {})
+    .filter((name) => {
+      const lowerName = name.toLowerCase();
+      return lowerName !== lowerTag && lowerName.endsWith(lowerTag);
+    })
+    .sort(compareStrings);
+  if (nearMisses.length === 0) {
+    return `Unknown component <${tag}>.`;
+  }
+  return `Unknown component <${tag}>. Components whose name ends with it: ${nearMisses.join(", ")}. Write the exact name.`;
+}
+
 function resolveDynamicComponentNode(
   node: ElementTemplateNode,
   scope: Record<string, unknown>,
@@ -5121,7 +5140,7 @@ function renderElement(node: ElementTemplateNode, context: RenderTemplateContext
   if (isComponentTag(node.tag)) {
     const component = resolveComponentDefinition(node.tag, context.components);
     if (!component) {
-      throw new Error(`Unknown component <${node.tag}>.`);
+      throw new Error(unknownComponentMessage(node.tag, context.components));
     }
 
     throw new Error(`Component <${node.tag}> must be rendered by renderTemplateNodesAsync.`);
@@ -5642,7 +5661,7 @@ async function renderElementAsync(
   if (isComponentTag(node.tag)) {
     const component = resolveComponentDefinition(node.tag, context.components);
     if (!component) {
-      throw new Error(`Unknown component <${node.tag}>.`);
+      throw new Error(unknownComponentMessage(node.tag, context.components));
     }
     return renderResolvedComponent(component);
   }

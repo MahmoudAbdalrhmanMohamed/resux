@@ -90,6 +90,10 @@ describe("a tag that is only the end of a component's name", () => {
     // The response in production is the generic error page; the name is in the server log, which is where an operator
     // reads a 500. Assert both halves: the status the client sees and the reason the log carries.
     expect(output).toContain("Unknown component <Header>");
+    // The near miss is named, because the old fallback matched exactly this: the message says which component the tag
+    // was the end of, so the fix is to write that name.
+    expect(output).toContain("Components whose name ends with it: SiteHeader");
+    expect(output).toContain("Write the exact name");
     // The point of the loud failure: nothing that merely ends in the tag was rendered instead.
     expect(body).not.toContain("SITE HEADER COMPONENT");
   }, 180_000);

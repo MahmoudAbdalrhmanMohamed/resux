@@ -428,7 +428,13 @@ export function shouldSkipDevWatch(
   outDir: string,
 ): boolean {
   const resolved = path.resolve(changedPath);
+  // Everything the build writes under public/_resux is output, not source. The font scanner downloads into
+  // public/_resux/fonts during a build, and on a cold cache - which is what a CI runner always has - those writes land
+  // after the poller took its baseline, so the build's own work read as an edit and one more rebuild followed. The walk
+  // uses this predicate, so naming the whole directory here is what closes it; devWatchIgnored covers the watchers.
   const generatedMediaRoots = [
+    path.resolve(appRoot, "public", "_resux"),
+    path.resolve(appRoot, "app", "public", "_resux"),
     path.resolve(appRoot, "public", "_resux", "generated", "images"),
     path.resolve(appRoot, "public", "_resux", "generated", "videos"),
   ];

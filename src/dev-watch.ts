@@ -185,6 +185,17 @@ export function createDevSourceWatcher(
   };
 }
 
+/**
+ * The line printed when no OS watcher could be started, so rebuilds come from the poller alone.
+ *
+ * Without it the fallback is silent: a machine at its inotify limit rebuilds on the 500 ms poll with no explanation, which
+ * reads as a slow framework rather than a limit being hit. Measured by holding all 8,396 watches so the watchers were
+ * genuinely dead - the poller kept working and nothing said so.
+ */
+export function describePollerFallback(): string {
+  return "[resux] File watching is unavailable, so rebuilds come from polling the source tree every 500 ms. Raise fs.inotify.max_user_watches to watch more at once.";
+}
+
 /** A one-line message for a watcher that failed, naming the limit that is usually the cause. */
 export function describeDevWatchError(error: NodeJS.ErrnoException, target: string): string {
   const relative = path.basename(target);

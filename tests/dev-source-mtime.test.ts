@@ -47,9 +47,12 @@ describe("what the dev poller counts as a source change", () => {
     await utimes(path.join(root, "pages", "index.vue"), future, future);
     expect(latestSourceMtime(root, outDir)).toBeGreaterThan(before);
 
-    const afterSave = latestSourceMtime(root, outDir);
+    // The walk's maximum is now five seconds in the future, so a file written just now cannot raise it - and asking it to
+    // was a test that could not pass on any machine. What notices an added file is the entry set, which is the property
+    // that matters: a page added inside a watched directory is a new name in the set.
+    const beforeAdd = rootEntrySignature(path.join(root, "pages"), outDir);
     await writeFile(path.join(root, "pages", "about.vue"), "<template><main /></template>\n");
-    expect(latestSourceMtime(root, outDir)).toBeGreaterThan(afterSave);
+    expect(rootEntrySignature(path.join(root, "pages"), outDir)).not.toBe(beforeAdd);
   });
 });
 

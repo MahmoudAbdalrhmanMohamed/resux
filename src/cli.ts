@@ -3838,6 +3838,14 @@ function startDevWatcher(
       console.warn(describeDevWatchError(error, target));
     },
   });
+  // Vite's own watcher fails the same way and its error was going nowhere, so a machine at its inotify limit saw a dev
+  // server rebuilding on the poll with nothing on screen to say why.
+  vite.watcher.on("error", (error: NodeJS.ErrnoException) => {
+    console.warn(describeDevWatchError(error, appRoot));
+  });
+  if (sourceWatcher.targets.length === 0) {
+    console.warn(describePollerFallback());
+  }
 
   const poller = setInterval(() => {
     const nextSourceMtime = latestSourceMtime(appRoot, outDir);

@@ -98,9 +98,14 @@ beforeAll(async () => {
     }
     throw new Error(`the dev server never announced a URL. Output:\n${output.slice(-4000)}`);
   });
+
+  // Opened before any request, and its first frame awaited, so the first build's reload cannot be missed.
+  reloads = openReloadStream();
+  await reloads.ready;
 }, 120_000);
 
 afterAll(async () => {
+  reloads?.close();
   if (child?.pid) {
     try {
       process.kill(-child.pid, "SIGTERM");
@@ -115,32 +120,58 @@ afterAll(async () => {
  * Rebuilds, counted on the server's own reload channel - the stream a browser listens to. A finished rebuild sends one
  * `event: reload`, so the count is the number of compiles a page would have reacted to.
  *
- * The build's temp config was the earlier instrument and it measures the wrong thing: one config load per build is true of
- * this fixture and not in general, and a single save produced two of them 2 ms apart in review, so the count could read 2
- * on a correct build. Requests produce no reload, so nothing else can add to this one.
+ * The subscription is opened in beforeAll and its first frame awaited: a fire-and-forget reader raced the first build and
+ * lost it, which read as "the first build ran: expected 0 to be greater than 0". The build's temp config was the earlier
+ * instrument and it measures config loads rather than compiles - true of this fixture and not in general, and one save
+ * produced two of them 2 ms apart in review.
  */
-function countRebuilds(): { count: () => number; close: () => void } {
+interface ReloadStream {
+  count: () => number;
+  close: () => void;
+  ready: Promise<void>;
+}
+
+function openReloadStream(): ReloadStream {
   const controller = new AbortController();
   let rebuilds = 0;
+  let settled = false;
+  let markReady: () => void = () => {};
+  const ready = new Promise<void>((resolve) => {
+    markReady = resolve;
+  });
   void (async () => {
     try {
       const response = await fetch(`${baseUrl}/__resux/dev-events`, { signal: controller.signal });
       const reader = response.body?.getReader();
-      if (!reader) return;
+      if (!reader) {
+        settled = true;
+        markReady();
+        return;
+      }
       const decoder = new TextDecoder();
       let buffer = "";
       for (;;) {
         const { value, done } = await reader.read();
         if (done) return;
         buffer += decoder.decode(value, { stream: true });
+        if (!settled) {
+          settled = true;
+          markReady();
+        }
         rebuilds = (buffer.match(/event: reload/g) ?? []).length;
       }
     } catch {
       // Aborted by close(), which is the normal way this ends.
+      if (!settled) {
+        settled = true;
+        markReady();
+      }
     }
   })();
-  return { count: () => rebuilds, close: () => controller.abort() };
+  return { count: () => rebuilds, close: () => controller.abort(), ready };
 }
+
+let reloads: ReloadStream | undefined;
 
 const waitForCountAbove = async (counter: { count: () => number }, above: number, label: string) => {
   const deadline = Date.now() + 30_000;
@@ -151,7 +182,7 @@ const waitForCountAbove = async (counter: { count: () => number }, above: number
 };
 
 it("rebuilds once for one save, and not at all while nothing changes", async () => {
-  const counter = countRebuilds();
+  const counter = reloads!;
   try {
     // The first request builds the app once.
     await fetch(`${baseUrl}/`).then((response) => response.text());
@@ -170,7 +201,8 @@ it("rebuilds once for one save, and not at all while nothing changes", async () 
     await sleep(2000);
     expect(counter.count() - afterFirstBuild, `one save, one rebuild (saw ${afterSave - afterFirstBuild})`).toBe(1);
   } finally {
-    counter.close();
+    // The stream is shared, so it is closed once in afterAll rather than per test.
+    void counter;
   }
 }, 120_000);
 
@@ -179,7 +211,7 @@ it("rebuilds once for one save, and not at all while nothing changes", async () 
 // nothing. These two are the cases that regression broke, end to end, on the path this poller exists for.
 
 it("rebuilds once when a file at the app root is deleted", async () => {
-  const counter = countRebuilds();
+  const counter = reloads!;
   try {
     await fetch(`${baseUrl}/`).then((response) => response.text());
     const marker = path.join(appRoot, "notes.md");
@@ -192,12 +224,13 @@ it("rebuilds once when a file at the app root is deleted", async () => {
     await sleep(2000);
     expect(counter.count() - beforeDelete, `one deletion, one rebuild (saw ${afterDelete - beforeDelete})`).toBe(1);
   } finally {
-    counter.close();
+    // The stream is shared, so it is closed once in afterAll rather than per test.
+    void counter;
   }
 }, 120_000);
 
 it("rebuilds once when a top-level directory is renamed away", async () => {
-  const counter = countRebuilds();
+  const counter = reloads!;
   try {
     await fetch(`${baseUrl}/`).then((response) => response.text());
     const directory = path.join(appRoot, "notes");
@@ -211,6 +244,7 @@ it("rebuilds once when a top-level directory is renamed away", async () => {
     await sleep(2000);
     expect(counter.count() - beforeRename, `one rename, one rebuild (saw ${afterRename - beforeRename})`).toBe(1);
   } finally {
-    counter.close();
+    // The stream is shared, so it is closed once in afterAll rather than per test.
+    void counter;
   }
 }, 120_000);

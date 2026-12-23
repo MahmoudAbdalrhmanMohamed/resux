@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createDevChangeQueue } from "../src/dev-watch.js";
+import { createDevChangeQueue, describePollerFallback } from "../src/dev-watch.js";
 
 // One save reaches the dev server several times: Vite's watcher and the node watcher here both see it, an atomic save is
 // a write plus a rename, and the fallback poller can see the same edit. Each event used to cost a compile of the whole
@@ -53,5 +53,18 @@ describe("coalescing dev change events", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+// The fallback used to be silent: with every inotify watch held so the OS watchers were genuinely dead, the server
+// rebuilt on the 500 ms poll and printed nothing, which reads as a slow framework rather than a limit being hit. The
+// line's text is pinned here; the trigger needs a real watch failure, which the reviewer measured rather than a test
+// fabricating one.
+describe("the poller fallback says it is a fallback", () => {
+  it("names the polling interval and the limit to raise", () => {
+    const line = describePollerFallback();
+    expect(line).toContain("File watching is unavailable");
+    expect(line).toContain("every 500 ms");
+    expect(line).toContain("fs.inotify.max_user_watches");
   });
 });

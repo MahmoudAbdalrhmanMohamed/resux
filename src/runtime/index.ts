@@ -4786,8 +4786,29 @@ const PAGE_COMPONENT_BOUNDARY_SENTENCE = `A Resux page renders the components it
   + `<VueIsland> or another explicit Vue runtime boundary, and importing it in a page does not register it with the page `
   + `renderer.`;
 
-function unknownComponentMessage(tag: string): string {
-  return `Unknown component <${tag}>. ${PAGE_COMPONENT_BOUNDARY_SENTENCE}`;
+/**
+ * A tag resolves to a component by its name and by nothing else, so a tag that resolves to nothing is a mistake in the
+ * template rather than a name to guess at. Two readers need two clauses: the components whose name ends with the tag are
+ * what the old suffix fallback used to match silently, so they are suggested in the voice the config-key and
+ * media-parameter messages already use, and the boundary sentence explains the other way a real component can fail to
+ * resolve. Suggestion first because it is about the name; the boundary is about where the component lives.
+ */
+function unknownComponentMessage(tag: string, components: Record<string, ComponentDefinition>): string {
+  const lowerTag = tag.toLowerCase();
+  const nearMisses = Object.keys(components ?? {})
+    .filter((name) => {
+      const lowerName = name.toLowerCase();
+      return lowerName !== lowerTag && lowerName.endsWith(lowerTag);
+    })
+    .sort(compareStrings)
+    .slice(0, 3);
+  if (nearMisses.length === 0) {
+    return `Unknown component <${tag}>. ${PAGE_COMPONENT_BOUNDARY_SENTENCE}`;
+  }
+  const candidates = nearMisses.length === 1
+    ? nearMisses[0]
+    : `${nearMisses.slice(0, -1).join(", ")} or ${nearMisses[nearMisses.length - 1]}`;
+  return `Unknown component <${tag}>. Did you mean ${candidates}? ${PAGE_COMPONENT_BOUNDARY_SENTENCE}`;
 }
 
 function resolveComponentDefinition(
@@ -4812,7 +4833,7 @@ function resolveComponentDefinition(
   const lowerTag = tag.toLowerCase();
   for (const [name, component] of Object.entries(components)) {
     const lowerName = name.toLowerCase();
-    if (lowerName === lowerTag || lowerName.endsWith(lowerTag)) {
+    if (lowerName === lowerTag) {
       return component;
     }
   }
@@ -5136,7 +5157,7 @@ function renderElement(node: ElementTemplateNode, context: RenderTemplateContext
   if (isComponentTag(node.tag)) {
     const component = resolveComponentDefinition(node.tag, context.components);
     if (!component) {
-      throw new Error(unknownComponentMessage(node.tag));
+      throw new Error(unknownComponentMessage(node.tag, context.components));
     }
 
     throw new Error(`Component <${node.tag}> must be rendered by renderTemplateNodesAsync.`);
@@ -5657,7 +5678,7 @@ async function renderElementAsync(
   if (isComponentTag(node.tag)) {
     const component = resolveComponentDefinition(node.tag, context.components);
     if (!component) {
-      throw new Error(unknownComponentMessage(node.tag));
+      throw new Error(unknownComponentMessage(node.tag, context.components));
     }
     return renderResolvedComponent(component);
   }

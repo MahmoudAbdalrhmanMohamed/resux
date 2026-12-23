@@ -8736,13 +8736,33 @@ function resolveVueIslandProps(
   return props as Record<string, unknown>;
 }
 
+// A component that draws itself, or two that draw each other, used to render until the heap ran out: the process died
+// with nothing a request could answer. drawsTag guards the short-name path - a short name that resolves back to the
+// component drawing it is an error there - and this ceiling protects the exact-name path, where a tag can legitimately
+// name a component that names it back.
+//
+// The number is a ceiling on nesting, not a stack measurement: legitimate recursion was measured to depth 3,000 (3,001
+// nodes, about a second), so 5,000 sits above that with margin. A cycle is infinite, so any finite ceiling catches it,
+// and the error names the chain, which makes this constant a one-line change if an app ever needs more.
+const MAX_COMPONENT_RENDER_DEPTH = 5000;
+
+function describeRenderDepth(stack: readonly string[], next: string): string {
+  const shown = stack.length > 12 ? stack.slice(-12) : stack.slice();
+  const chain = [...shown, next].join(" -> ");
+  const elided = stack.length > shown.length ? "... -> " : "";
+  return `Component render depth exceeded ${MAX_COMPONENT_RENDER_DEPTH}: ${elided}${chain}. A component that draws itself, or a cycle of components that draw each other, never finishes; break the cycle.`;
+}
+
 export class AsyncResuxRenderer {
   private nextScopeId = 0;
   private readonly scopes: Record<string, ScopeRecord> = {};
   private readonly blockChildKeys: Record<string, string[]> = {};
   private readonly globalStateRefs: Record<string, Ref<unknown>> = Object.create(null) as Record<string, Ref<unknown>>;
   private readonly styleIds = new Set<string>();
+
   private readonly renderedDefinitions = new Map<string, ComponentDefinition>();
+  // The components currently rendering, outermost first, so a cycle can be caught and named.
+  private readonly renderStack: string[] = [];
   private readonly teleportEntries: Array<{ target: string; html: string | null }> = [];
   // One resource per fetch key for the whole render, shared by every component in it: a document read by three
   // components is one request, not three.
@@ -8766,6 +8786,44 @@ export class AsyncResuxRenderer {
   }
 
   async renderComponent(
+    definition: ComponentDefinition,
+    renderPage?: AsyncRenderSlot,
+    renderSlot?: AsyncRenderNamedSlot,
+    props: ComponentProps = {},
+    suppressTeleportReservations = false,
+    emits?: Record<string, ComponentEmitBinding>,
+    slots?: Record<string, ComponentSlotBinding>,
+    rootAttrs?: string[],
+    blockKey?: string,
+    locals?: Record<string, unknown>,
+    parentScopeId?: string,
+    childPosition?: ChildPosition,
+  ): Promise<string> {
+    if (this.renderStack.length >= MAX_COMPONENT_RENDER_DEPTH) {
+      throw new Error(describeRenderDepth(this.renderStack, definition.name));
+    }
+    this.renderStack.push(definition.name);
+    try {
+      return await this.renderComponentBody(
+        definition,
+        renderPage,
+        renderSlot,
+        props,
+        suppressTeleportReservations,
+        emits,
+        slots,
+        rootAttrs,
+        blockKey,
+        locals ?? declaredTemplateLocals(definition, props),
+        parentScopeId,
+        childPosition,
+      );
+    } finally {
+      this.renderStack.pop();
+    }
+  }
+
+  private async renderComponentBody(
     definition: ComponentDefinition,
     renderPage?: AsyncRenderSlot,
     renderSlot?: AsyncRenderNamedSlot,

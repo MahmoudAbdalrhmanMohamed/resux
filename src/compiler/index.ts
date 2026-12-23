@@ -6538,6 +6538,11 @@ async function readRuntimeConfig(root: string, outDir: string, hooks: ResuxHooks
     Object.assign(config, createResux({ rootDir: root, buildDir: outDir, config, deferUnknownKeyWarning: true }).options);
     const context = moduleContainer.createContext(config, root, outDir, hooks);
     const claimedConfigKeys = await applyConfiguredModules(config, root, outDir, context);
+    // After the claim path, so a module that names the key itself is exempt, and before the warning, which would
+    // otherwise tell the reader to ignore the key: the warning stays for keys no built-in module names. Deliberately
+    // not sharing that warning's once-per-process dedupe - a build error has to fail every build, including a
+    // watch-mode rebuild.
+    assertNoMisplacedModuleKeys(config as Record<string, unknown>, claimedConfigKeys);
     warnOnUnknownConfigKeys(config as Record<string, unknown>, claimedConfigKeys);
     delete config.modules;
     // A deployment has neither resux.config nor resux.halal.config, so the policy it enforces is whatever this file
@@ -6735,6 +6740,44 @@ const geoBuiltinModule: BuiltinResuxModule = {
     await setup(options, resux);
   }
 };
+
+/**
+ * The names of the built-in modules that cannot claim a top-level config key.
+ *
+ * A module opts into `key: { ... }` by declaring `meta.configKey`, and that object then becomes its options. security
+ * and performance declare none, so a top-level `security:` or `performance:` is read by nothing - a CSP that is never
+ * enforced, CSS that is never inlined - while the warning told the reader to ignore it.
+ */
+function keylessBuiltinModuleNames(): Set<string> {
+  const names = new Set<string>();
+  for (const [id, module] of Object.entries(builtinModules)) {
+    const meta = (module as { meta?: { configKey?: string } }).meta;
+    if (meta?.configKey) {
+      continue;
+    }
+    names.add(id.slice(id.lastIndexOf("/") + 1));
+  }
+  return names;
+}
+
+function assertNoMisplacedModuleKeys(
+  config: Record<string, unknown>,
+  claimedConfigKeys: readonly string[],
+): void {
+  const claimed = new Set(claimedConfigKeys);
+  const keyless = keylessBuiltinModuleNames();
+  for (const key of Object.keys(config)) {
+    const name = key.trim();
+    if (!name || claimed.has(name) || !keyless.has(name)) {
+      continue;
+    }
+    throw new ResuxCompileError(
+      `[resux] "${name}" is a built-in module, not a config key: the top-level form is ignored, so nothing it sets is `
+      + `applied. Write it as modules: [["resux:${name}", { ... }]] - for example `
+      + `modules: [["resux:security", { contentSecurityPolicy: "default-src 'self'" }]].`,
+    );
+  }
+}
 
 const builtinModules: Record<string, BuiltinResuxModule> = {
   i18n: i18nBuiltinModule,

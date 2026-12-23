@@ -6004,7 +6004,7 @@ function isRedirectObject(value: unknown): value is { to: string; statusCode?: n
  * The layouts are discovered before the pages are compiled, so a static name is decidable at build.
  */
 function assertKnownLayoutNames(compiled: CompiledComponent[], layoutNames: ReadonlySet<string>): void {
-  const listed = layoutNames.size > 0 ? [...layoutNames].sort().join(", ") : "none";
+  const listed = layoutNames.size > 0 ? [...layoutNames].sort(compareStrings).join(", ") : "none";
   for (const component of compiled) {
     const layout = component.meta?.layout;
     if (typeof layout !== "string" || layout.trim().length === 0 || layoutNames.has(kebabCase(layout.trim()))) {
@@ -6024,10 +6024,15 @@ function assertKnownLayoutNames(compiled: CompiledComponent[], layoutNames: Read
  * class, and the names are static - definePageMeta takes JSON-like literals only - so the build can refuse it.
  */
 function assertKnownRouteMiddleware(compiled: CompiledComponent[], names: ReadonlySet<string>): void {
-  const listed = names.size > 0 ? [...names].sort().join(", ") : "none";
+  const listed = names.size > 0 ? [...names].sort(compareStrings).join(", ") : "none";
   for (const component of compiled) {
     const configured = component.meta?.middleware;
-    const requested = Array.isArray(configured) ? configured : configured ? [configured] : [];
+    let requested: unknown[] = [];
+    if (Array.isArray(configured)) {
+      requested = configured;
+    } else if (configured) {
+      requested = [configured];
+    }
     for (const name of requested) {
       if (typeof name !== "string" || names.has(kebabCase(name))) {
         continue;

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -79,6 +79,10 @@ describe("a middleware name the project does not have", () => {
       payload.middleware.push({ ...base, id: "moduleExtra", name: "extra" });
     });
     await buildProject(root, path.join(root, ".resux"), { hooks });
+    // The point is that the build accepted the name, so the assertion is on the artifact that proves it ran: the
+    // generated manifest carries the module's entry beside the file's own.
+    const manifest = await readFile(path.join(root, ".resux", "server", "manifest.mjs"), "utf8");
+    expect(manifest).toContain('name: "extra"');
   }, 180_000);
 
   it("still builds when a middleware file is defined and no page names it", async () => {

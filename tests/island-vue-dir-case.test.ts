@@ -134,7 +134,12 @@ async function createBrokenLinkProject(linkTarget: string, extraFile?: string): 
   return root;
 }
 
-describe("a link named islands/vue that cannot be read", () => {
+// Both shapes below are POSIX-only. On Windows a directory link that targets a file, and a relative link that points
+// at itself, cannot be traversed: `stat` gives ENOENT, the scan reads ENOENT as "no islands here", and the build
+// succeeds. That is what base did there too, because base's readdir on the same path also failed with ENOENT. So the
+// two are skipped by name rather than left to fail on a machine that cannot express the shape; the plain-file test
+// after them pins the same throw and runs on every platform.
+describe.skipIf(process.platform === "win32")("a link named islands/vue that cannot be read", () => {
   it("stops the build naming the path when the link loops", async () => {
     const root = await createBrokenLinkProject("vue");
     const failure = await buildProject(root).then(() => "", (error: Error) => error.message);

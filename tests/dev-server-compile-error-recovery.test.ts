@@ -175,8 +175,9 @@ beforeAll(async () => {
     `last fetch error: ${attempts.error || "(none)"}`,
     `last body: ${attempts.body ? JSON.stringify(attempts.body.slice(0, 160)) : "(empty)"}`,
     `child alive: ${child?.exitCode === null && child?.signalCode === null ? "yes" : `no (exit ${child?.exitCode ?? child?.signalCode})`}`,
-    // The child's own last words. The dev server does not log a compile starting or finishing today, so on a stall
-    // behind a build this shows the startup lines and nothing more - which is the finding, not a gap in the capture.
+    // The child's own last words. The dev server prints a start and a completion line for its first compile and a
+    // completion line for every rebuild, so a stall behind a rebuild shows the last compile it finished and then
+    // silence: the missing completion line is the signal, and the startup lines are no longer all this capture holds.
     `child output, last 40 lines:\n${output.split("\n").slice(-40).join("\n")}`,
   ].join("\n");
   await waitFor(async () => {

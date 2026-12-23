@@ -311,6 +311,8 @@ resux deploy <app-root>
 
 Run `resux --help` and the CLI reference for the complete current options instead of relying on README snippets for every flag.
 
+`resux dev` prints `[resux] compiling...` and then a completion line with how long it took for the first compile, and a completion line for every rebuild, so a request that waits behind a build is visible in the terminal instead of looking like a server that has stopped answering.
+
 ## Halal Core report signing
 
 `resux build` scans the project with Halal Core, and the scan report is signed so `start` can prove the build it serves

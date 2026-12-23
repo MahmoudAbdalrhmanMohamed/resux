@@ -8264,7 +8264,8 @@ async function warnOnMisplacedIslandFiles(root: string): Promise<void> {
   }
   for (const entry of entries) {
     const normalized = entry.replace(/\\/g, "/");
-    if (!normalized.endsWith(".vue") || normalized.startsWith("vue/")) {
+    // Case-folded, because discovery reads `islands/Vue` as well: a file under either spelling mounts, so neither warns.
+    if (!normalized.endsWith(".vue") || normalized.split("/")[0].toLowerCase() === "vue") {
       continue;
     }
     const file = path.join(islandRoot, entry);
@@ -8275,16 +8276,49 @@ async function warnOnMisplacedIslandFiles(root: string): Promise<void> {
   }
 }
 
+// The island folder is found by name, case-folded, because a project that writes `islands/Vue` means the same folder.
+// On macOS and Windows that IS the folder Resux reads, so the same project mounted on a laptop and served nothing on
+// Linux, where CI runs. Both spellings are read, and a name that two files produce is an error rather than a
+// tie-break: one of the two would silently never render.
+async function discoverIslandRoots(root: string): Promise<string[]> {
+  const islandsRoot = path.join(root, "islands");
+  let entries: { name: string; isDirectory(): boolean }[];
+  try {
+    entries = (await readdir(islandsRoot, { withFileTypes: true })) as unknown as { name: string; isDirectory(): boolean }[];
+  } catch (error) {
+    if (isMissingPathError(error)) {
+      return [];
+    }
+    throw new Error(
+      `[resux] Cannot read ${islandsRoot}: the island scan could not list it (${describeError(error)}).`,
+    );
+  }
+  return entries
+    .filter((entry) => entry.isDirectory() && entry.name.toLowerCase() === "vue")
+    .map((entry) => path.join(islandsRoot, entry.name))
+    .sort(compareStrings);
+}
+
 async function discoverVueIslands(root: string): Promise<VueIslandRecord[]> {
-  const islandRoot = path.join(root, "islands", "vue");
-  const files = await discoverVueFiles(islandRoot);
-  return files.map((file) => {
-    const relative = path.relative(islandRoot, file).replace(/\.vue$/, "");
-    return {
-      name: pascalCase(relative),
-      file
-    };
-  });
+  const records: VueIslandRecord[] = [];
+  const fileByName = new Map<string, string>();
+  for (const islandRoot of await discoverIslandRoots(root)) {
+    for (const file of await discoverVueFiles(islandRoot)) {
+      const relative = path.relative(islandRoot, file).replace(/\.vue$/, "");
+      const name = pascalCase(relative);
+      const first = fileByName.get(name);
+      if (first) {
+        throw new Error(
+          `[resux] Two island files produce the island name ${name}: `
+          + `${path.relative(root, first).replace(/\\/g, "/")} and ${path.relative(root, file).replace(/\\/g, "/")}. `
+          + "An island mounts under the name its path produces, so two files cannot share one name. Rename or move one.",
+        );
+      }
+      fileByName.set(name, file);
+      records.push({ name, file });
+    }
+  }
+  return records;
 }
 
 // An island's .vue template is compiled by the Vite plugin, so the build no longer bundles Vue's template compiler. A

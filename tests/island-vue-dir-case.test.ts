@@ -1,0 +1,80 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildProject } from "resuxjs/compiler";
+
+// The island folder was read as the literal path `islands/vue`. On macOS and Windows `islands/Vue` IS that folder, so a
+// project written that way mounted on the author's machine and served nothing on Linux, where CI runs. Discovery now
+// reads any directory whose name case-folds to `vue`, so the two spellings behave the same everywhere, and the
+// misplaced-file warning skips both because both mount.
+
+const roots: string[] = [];
+
+beforeEach(() => {
+  delete process.env.RESUX_HALAL_REPORT_SIGNING_SECRET;
+});
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  for (const root of roots.splice(0, roots.length)) {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+const ISLAND = `<template>
+  <div class="counter">counter</div>
+</template>
+`;
+
+async function createProject(islandPaths: string[]): Promise<string> {
+  const root = await mkdtemp(path.join(os.tmpdir(), "resux-island-case-"));
+  roots.push(root);
+  await mkdir(path.join(root, "pages"), { recursive: true });
+  await writeFile(
+    path.join(root, "package.json"),
+    `${JSON.stringify({ name: "island-case", private: true, type: "module" }, null, 2)}\n`,
+    "utf8",
+  );
+  await writeFile(path.join(root, "pages", "index.vue"), "<template><main>Home</main></template>\n", "utf8");
+  for (const islandPath of islandPaths) {
+    await mkdir(path.dirname(path.join(root, islandPath)), { recursive: true });
+    await writeFile(path.join(root, islandPath), ISLAND, "utf8");
+  }
+  return root;
+}
+
+function islandWarnings(spy: { mock: { calls: unknown[][] } }): string[] {
+  return spy.mock.calls.map((call) => String(call[0] ?? "")).filter((message) => message.includes("is not rendered as an island"));
+}
+
+describe("the island folder written as islands/Vue", () => {
+  it("mounts the island and says nothing about it being misplaced", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const root = await createProject(["islands/Vue/Counter.vue"]);
+    const result = await buildProject(root);
+
+    // Proves the file mounts, not merely that the warning is quiet: it is in the island manifest the runtime mounts from.
+    const island = result.vueIslands.find((record) => record.name === "Counter");
+    expect(island).toBeDefined();
+    expect(island!.file.replace(/\\/g, "/")).toContain("islands/Vue/Counter.vue");
+    expect(islandWarnings(warn)).toHaveLength(0);
+  }, 180_000);
+
+  it("reads both spellings in one project when the filesystem keeps them apart", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const root = await createProject(["islands/vue/Alpha.vue", "islands/Vue/Beta.vue"]);
+    const result = await buildProject(root);
+
+    expect(result.vueIslands.map((record) => record.name).sort()).toEqual(["Alpha", "Beta"]);
+    expect(islandWarnings(warn)).toHaveLength(0);
+  }, 180_000);
+
+  it("fails the build naming both files when two produce one island name", async () => {
+    const root = await createProject(["islands/vue/Counter.vue", "islands/Vue/Counter.vue"]);
+    const failure = await buildProject(root).then(() => "", (error: Error) => error.message);
+    expect(failure).toContain("Two island files produce the island name Counter");
+    // Both files, so the reader can see which two to reconcile, in a stable order.
+    expect(failure).toContain("islands/Vue/Counter.vue and islands/vue/Counter.vue");
+  }, 180_000);
+});

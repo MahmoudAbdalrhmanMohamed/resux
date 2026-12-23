@@ -6771,10 +6771,11 @@ function assertNoMisplacedModuleKeys(
     if (!name || claimed.has(name) || !keyless.has(name)) {
       continue;
     }
+    // The example is the generic one on purpose: a per-module example has to be right for every module the gate can
+    // fire on, and a reader who wrote `performance:` would have been shown a security option.
     throw new ResuxCompileError(
       `[resux] "${name}" is a built-in module, not a config key: the top-level form is ignored, so nothing it sets is `
-      + `applied. Write it as modules: [["resux:${name}", { ... }]] - for example `
-      + `modules: [["resux:security", { contentSecurityPolicy: "default-src 'self'" }]].`,
+      + `applied. Write it as a modules entry: modules: [["resux:${name}", { ... }]].`,
     );
   }
 }

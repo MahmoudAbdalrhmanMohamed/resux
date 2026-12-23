@@ -63,7 +63,7 @@ function readSource(relative: string): string {
 }
 
 describe("every flagged sort states its comparator", () => {
-  it("leaves no bare sort() in the five files, and keeps all fifteen comparator sites", () => {
+  it("leaves no bare sort() in the five files, and keeps all seventeen comparator sites", () => {
     let total = 0;
     for (const relative of filesThatSort) {
       const source = readSource(relative);
@@ -81,7 +81,11 @@ describe("every flagged sort states its comparator", () => {
     // Thirteen when this test was written. Two more arrived with the deploy walk that follows a framework subpath's
     // imports (src/deploy/runtime-dependencies.ts): the subpath list and the package list it keeps are both sorted with
     // the same comparator, so the count moves with a change that sorts a new list.
-    expect(total, "the fifteen comparator sites").toBe(15);
+    //
+    // Two more arrived with the unknown-name gates in src/compiler/index.ts: the layout message sorts the names it
+    // lists and the middleware message does the same, so a reader is given them in one order rather than in whatever
+    // order discovery produced. Both are message-only, which is why the comparator is code-unit order like the rest.
+    expect(total, "the seventeen comparator sites").toBe(17);
   });
 
   it("sorts the pruned package list with a named locale", () => {

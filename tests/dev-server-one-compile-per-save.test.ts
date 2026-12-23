@@ -70,7 +70,9 @@ beforeAll(async () => {
 
   const port = await freePort();
   baseUrl = `http://127.0.0.1:${port}`;
-  child = spawn(process.execPath, [cliBin, "dev", ".", "--port", String(port)], {
+  // --host 127.0.0.1 so the announced address is the one a request can be sent to: without it the child binds every
+  // interface and announces [::], and a test that dials the port it asked for is talking to a socket it never held.
+  child = spawn(process.execPath, [cliBin, "dev", ".", "--port", String(port), "--host", "127.0.0.1"], {
     cwd: appRoot,
     detached: true,
     env: {
@@ -87,16 +89,12 @@ beforeAll(async () => {
   child.stderr?.on("data", (chunk) => {
     output += chunk.toString();
   });
-  await waitForAnnouncedDevServerUrl(output ? () => output : () => output, 40_000).catch(async () => {
-    // The helper reads the output as it grows; poll it the same way the other dev tests do.
-    const deadline = Date.now() + 40_000;
-    while (Date.now() < deadline) {
-      if (/running at http/i.test(output)) {
-        return;
-      }
-      await sleep(150);
-    }
-    throw new Error(`the dev server never announced a URL. Output:\n${output.slice(-4000)}`);
+  // The announcement is the only address worth trusting: the child walks forward from the port it was given when that
+  // port is taken, and then announces the one it bound.
+  baseUrl = await waitForAnnouncedDevServerUrl({
+    readOutput: () => output,
+    child,
+    deadlineMs: 40_000,
   });
 
   // Opened before any request, and its first frame awaited, so the first build's reload cannot be missed.
@@ -173,6 +171,14 @@ function openReloadStream(): ReloadStream {
 
 let reloads: ReloadStream | undefined;
 
+const waitForOutput = async (condition: () => boolean, label: string) => {
+  const deadline = Date.now() + 30_000;
+  while (!condition() && Date.now() < deadline) {
+    await sleep(100);
+  }
+  expect(condition(), `${label}. Server output:\n${output.slice(-2500)}`).toBe(true);
+};
+
 const waitForCountAbove = async (counter: { count: () => number }, above: number, label: string) => {
   const deadline = Date.now() + 30_000;
   while (counter.count() <= above && Date.now() < deadline) {
@@ -184,9 +190,12 @@ const waitForCountAbove = async (counter: { count: () => number }, above: number
 it("rebuilds once for one save, and not at all while nothing changes", async () => {
   const counter = reloads!;
   try {
-    // The first request builds the app once.
-    await fetch(`${baseUrl}/`).then((response) => response.text());
-    await waitForCountAbove(counter, 0, "the first build ran");
+    // The first request builds the app once. That build is asserted on the line the server prints, not on the reload
+    // channel: notifyDevReloadClients("reload") has one call site, inside the file-change path, so a build triggered by a
+    // request sends no frame by construction and waiting for one here would fail on every machine.
+    const response = await fetch(`${baseUrl}/`).then((result) => result.text());
+    expect(response).toContain("one compile per save");
+    await waitForOutput(() => /\[resux\] compiled in /.test(output), "the first build ran");
 
     // Nothing is edited and nothing is requested: no rebuild may happen. This is the loop that made the dev server
     // rebuild twice a second forever.

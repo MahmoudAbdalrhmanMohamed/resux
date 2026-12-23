@@ -29,12 +29,17 @@ describe("the built ui modules import the runtime-only Vue build", () => {
     const files = (await readdir(uiDir)).filter((name) => name.endsWith(".js"));
     expect(files.length).toBeGreaterThan(0);
     const offenders: string[] = [];
+    // A floor on the work, not only on the verdict: with every vue specifier stripped from both files this suite reported
+    // two passes, so an empty scan would read as green. The entry has to import the runtime, and that is the one file
+    // whose import this can name outright.
+    let inspected = 0;
     for (const file of files) {
       const source = await readFile(path.join(uiDir, file), "utf8");
       // A file that does not import Vue at all is correct as it stands: nothing here demands an import a component
       // does not use.
       const specifiers = [...source.matchAll(/from\s+["'](vue(?:\/[^"']*)?|\.\.\/vue-runtime\.js)["']/g)].map((match) => match[1]);
       if (specifiers.length === 0) continue;
+      inspected += 1;
       for (const specifier of new Set(specifiers)) {
         if (specifier === RUNTIME_PATH) continue;
         if (specifier === "vue") {
@@ -46,7 +51,13 @@ describe("the built ui modules import the runtime-only Vue build", () => {
         }
       }
     }
+    expect(inspected, "no file in dist/ui imports the runtime at all, so nothing above was checked").toBeGreaterThan(0);
     expect(offenders, offenders.join("\n")).toEqual([]);
+  });
+
+  it("has the entry importing the runtime by its deep path", async () => {
+    const entry = await readFile(path.join(uiDir, "index.js"), "utf8");
+    expect(entry).toContain(RUNTIME_PATH);
   });
 
   it("never falls back to a namespace import of the runtime", async () => {

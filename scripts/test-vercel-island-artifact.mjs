@@ -59,7 +59,11 @@ if (!existsSync(path.join(repoRoot, "dist", "bin.js"))) {
  * A tool by absolute path from a fixed set of directories: PATH is whatever the caller's shell made it, and this check
  * runs `npm pack` and `tar` on the framework's own tarball.
  */
-const FIXED_TOOL_DIRS = [path.dirname(process.execPath), "/usr/local/bin", "/usr/bin", "/bin"];
+// /usr/local/bin is deliberately absent: on Intel macOS Homebrew owns it as the installing user and it is searched before
+// /usr/bin, so a planted tar or gzip would still win there. The CI runner has tar, gzip and npm in /usr/bin and the node
+// directory. dirname(process.execPath) stays because node has to be findable, and under a version manager that directory
+// is itself user-writable - so the narrowing is partial by necessity, not by oversight.
+const FIXED_TOOL_DIRS = [path.dirname(process.execPath), "/usr/bin", "/bin"];
 
 function fixedTool(name) {
   for (const dir of FIXED_TOOL_DIRS) {
@@ -76,7 +80,15 @@ function fixedTool(name) {
  * ahead of the real tool. The same reasoning as fixedTool, applied to the children it does not launch by absolute path.
  */
 function fixedEnv(extra = {}) {
-  return { ...process.env, PATH: FIXED_TOOL_DIRS.join(path.delimiter), ...extra };
+  const env = { ...process.env };
+  // Not inherited wholesale. NODE_OPTIONS can change how the child resolves modules, which is the borrowing this script
+  // exists to prevent, and the npm_config_* family can point a package manager somewhere else. Everything else stays,
+  // because the build genuinely needs it.
+  delete env.NODE_OPTIONS;
+  for (const name of Object.keys(env)) {
+    if (name.toLowerCase().startsWith("npm_config_")) delete env[name];
+  }
+  return { ...env, PATH: FIXED_TOOL_DIRS.join(path.delimiter), ...extra };
 }
 
 /** Copy the fixture, install the packed framework the way a project does, and build it for Vercel. */
@@ -107,7 +119,13 @@ async function buildFixture() {
       env: fixedEnv({ RESUX_HALAL_REPORT_SIGNING_SECRET: secret }),
     });
     if (built.status !== 0) {
-      throw new Error(`the fixture build failed (a deep vue path in a page fails here when the vue alias is not exact-match):\n${built.stderr ?? ""}${built.stdout ?? ""}`);
+      const exit = built.status ?? built.signal ?? "no status";
+      const streams = `${built.stderr ?? ""}${built.stdout ?? ""}`.trim();
+      throw new Error(
+        streams.length > 0
+          ? `the fixture build exited ${exit} (a deep vue path in a page fails here when the vue alias is not exact-match):\n${streams}`
+          : `the fixture build exited ${exit} and said nothing on stdout or stderr, so this log does not carry the reason`,
+      );
     }
     return { appRoot, workspace, tarball };
   } catch (error) {

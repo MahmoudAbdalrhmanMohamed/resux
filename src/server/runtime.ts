@@ -255,7 +255,8 @@ const devState: {
   dirty: boolean;
   revision: number;
   lastBuildSourceMtime: number;
-} = { activeBuild: null, dirty: false, revision: 0, lastBuildSourceMtime: 0 };
+  lastRootEntries: string;
+} = { activeBuild: null, dirty: false, revision: 0, lastBuildSourceMtime: 0, lastRootEntries: "" };
 
 /** Set from the CLI, which owns the dev server lifecycle. */
 export function setDevBuildDirty(value: boolean): void {
@@ -488,6 +489,27 @@ export function latestSourceMtime(root: string, outDir: string): number {
 
   visit(root);
   return latest;
+}
+
+/**
+ * The names of the app root's own entries, filtered through the same predicate the watchers use, sorted.
+ *
+ * A mtime is a maximum, so removing an entry can only lower it. That is why the poller stopped noticing a file deleted at
+ * the app root, or a top-level directory renamed away, once the root's own mtime no longer counted: nothing that was left
+ * had moved. The set of names catches both, and the build's temp config is excluded by the predicate, so the set stays
+ * stable across compiles and cannot re-open the loop the root's mtime used to open.
+ */
+export function rootEntrySignature(root: string, outDir: string): string {
+  let entries: string[];
+  try {
+    entries = readdirSync(root);
+  } catch {
+    return "";
+  }
+  return entries
+    .filter((entry) => !shouldSkipDevWatch(path.join(root, entry), root, outDir))
+    .sort()
+    .join("\n");
 }
 
 export function requestOriginFromHeaders(request: IncomingMessage): string {
@@ -4331,8 +4353,11 @@ export async function ensureDevBuild(
 ): Promise<boolean> {
   const startedAtRevision = devState.revision;
   const sourceMtime = latestSourceMtime(appRoot, outDir);
-  if (sourceMtime > devState.lastBuildSourceMtime) {
+  // The entry set as well as the mtime: a deletion at the root cannot raise a maximum, so the set is what notices it.
+  const rootEntries = rootEntrySignature(appRoot, outDir);
+  if (sourceMtime > devState.lastBuildSourceMtime || rootEntries !== devState.lastRootEntries) {
     devState.lastBuildSourceMtime = sourceMtime;
+    devState.lastRootEntries = rootEntries;
     devState.dirty = true;
   }
 

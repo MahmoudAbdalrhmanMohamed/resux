@@ -118,6 +118,7 @@ import {
   handleRequest,
   importRuntimeModule,
   latestSourceMtime,
+  rootEntrySignature,
   parseAcceptEncoding,
   runCompilerBuild,
   shouldSkipDevWatch,
@@ -3784,10 +3785,12 @@ function startDevWatcher(
   devBuildState: { error?: string },
 ): void {
   let lastSourceMtime = latestSourceMtime(appRoot, outDir);
+  let lastRootEntries = rootEntrySignature(appRoot, outDir);
   const handleChange = (changedPath: string) => {
     // A watcher event and the poller see the same save: the watcher first, the poller up to half a second later. Taking
     // the mtime here, before the rebuild, is what stops the poller counting the same edit a second time.
     lastSourceMtime = Math.max(lastSourceMtime, latestSourceMtime(appRoot, outDir));
+    lastRootEntries = rootEntrySignature(appRoot, outDir);
 
     setDevBuildDirty(true);
     buildOptions.changedPath = changedPath;
@@ -3838,8 +3841,12 @@ function startDevWatcher(
 
   const poller = setInterval(() => {
     const nextSourceMtime = latestSourceMtime(appRoot, outDir);
-    if (nextSourceMtime > lastSourceMtime) {
+    // A deletion at the root cannot raise a maximum, so the entry set is what notices it: without this, deleting
+    // app.vue or renaming pages/ away silently stopped the rebuild in the mode this poller exists for.
+    const nextRootEntries = rootEntrySignature(appRoot, outDir);
+    if (nextSourceMtime > lastSourceMtime || nextRootEntries !== lastRootEntries) {
       lastSourceMtime = nextSourceMtime;
+      lastRootEntries = nextRootEntries;
       scheduleChange(appRoot);
     }
   }, 500);

@@ -1,6 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
-import { watch } from "node:fs";
+import { mkdir, mkdtemp, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -113,49 +112,104 @@ afterAll(async () => {
 }, 60_000);
 
 /**
- * Compiles, counted by the build's own artifact: every compile writes a `.resux-temp-config-*.mjs` at the app root and
- * removes it again. One appearance is one compile, which is also what makes the count independent of any log line.
+ * Rebuilds, counted on the server's own reload channel - the stream a browser listens to. A finished rebuild sends one
+ * `event: reload`, so the count is the number of compiles a page would have reacted to.
+ *
+ * The build's temp config was the earlier instrument and it measures the wrong thing: one config load per build is true of
+ * this fixture and not in general, and a single save produced two of them 2 ms apart in review, so the count could read 2
+ * on a correct build. Requests produce no reload, so nothing else can add to this one.
  */
-function countCompiles(): { count: () => number; close: () => void } {
-  let compiles = 0;
-  const seen = new Set<string>();
-  const watcher = watch(appRoot, { recursive: false }, (event, filename) => {
-    const name = filename?.toString() ?? "";
-    if (!name.startsWith(".resux-temp-config-") || seen.has(name)) {
-      return;
+function countRebuilds(): { count: () => number; close: () => void } {
+  const controller = new AbortController();
+  let rebuilds = 0;
+  void (async () => {
+    try {
+      const response = await fetch(`${baseUrl}/__resux/dev-events`, { signal: controller.signal });
+      const reader = response.body?.getReader();
+      if (!reader) return;
+      const decoder = new TextDecoder();
+      let buffer = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) return;
+        buffer += decoder.decode(value, { stream: true });
+        rebuilds = (buffer.match(/event: reload/g) ?? []).length;
+      }
+    } catch {
+      // Aborted by close(), which is the normal way this ends.
     }
-    seen.add(name);
-    compiles += 1;
-  });
-  return { count: () => compiles, close: () => watcher.close() };
+  })();
+  return { count: () => rebuilds, close: () => controller.abort() };
 }
 
+const waitForCountAbove = async (counter: { count: () => number }, above: number, label: string) => {
+  const deadline = Date.now() + 30_000;
+  while (counter.count() <= above && Date.now() < deadline) {
+    await sleep(100);
+  }
+  expect(counter.count(), `${label}. Server output:\n${output.slice(-2500)}`).toBeGreaterThan(above);
+};
+
 it("rebuilds once for one save, and not at all while nothing changes", async () => {
-  const counter = countCompiles();
+  const counter = countRebuilds();
   try {
     // The first request builds the app once.
     await fetch(`${baseUrl}/`).then((response) => response.text());
-    const deadline = Date.now() + 30_000;
-    while (counter.count() === 0 && Date.now() < deadline) {
-      await sleep(100);
-    }
-    expect(counter.count(), `the first build ran. Server output:\n${output.slice(-2500)}`).toBeGreaterThanOrEqual(1);
+    await waitForCountAbove(counter, 0, "the first build ran");
 
-    // Nothing is edited and nothing is requested: no compile may happen. This is the loop that made the dev server
+    // Nothing is edited and nothing is requested: no rebuild may happen. This is the loop that made the dev server
     // rebuild twice a second forever.
     const afterFirstBuild = counter.count();
     await sleep(2000);
-    expect(counter.count(), "no compile without an edit or a request").toBe(afterFirstBuild);
+    expect(counter.count(), "no rebuild without an edit or a request").toBe(afterFirstBuild);
 
     // One save.
     await writeFile(path.join(appRoot, "pages", "index.vue"), `${PAGE}\n<!-- one save -->\n`, "utf8");
-    const saveDeadline = Date.now() + 30_000;
-    while (counter.count() === afterFirstBuild && Date.now() < saveDeadline) {
-      await sleep(100);
-    }
+    await waitForCountAbove(counter, afterFirstBuild, "one save rebuilds");
     const afterSave = counter.count();
     await sleep(2000);
-    expect(counter.count() - afterFirstBuild, `one save, one compile (saw ${afterSave - afterFirstBuild})`).toBe(1);
+    expect(counter.count() - afterFirstBuild, `one save, one rebuild (saw ${afterSave - afterFirstBuild})`).toBe(1);
+  } finally {
+    counter.close();
+  }
+}, 120_000);
+
+// A mtime is a maximum, so a deletion can only lower it: once the root's own mtime stopped counting, a file deleted at
+// the app root and a top-level directory renamed away both left every remaining entry where it was and the poller saw
+// nothing. These two are the cases that regression broke, end to end, on the path this poller exists for.
+
+it("rebuilds once when a file at the app root is deleted", async () => {
+  const counter = countRebuilds();
+  try {
+    await fetch(`${baseUrl}/`).then((response) => response.text());
+    const marker = path.join(appRoot, "notes.md");
+    await writeFile(marker, "kept\n", "utf8");
+    await sleep(2000);
+    const beforeDelete = counter.count();
+    await rm(marker, { force: true });
+    await waitForCountAbove(counter, beforeDelete, "deleting a file at the root rebuilds");
+    const afterDelete = counter.count();
+    await sleep(2000);
+    expect(counter.count() - beforeDelete, `one deletion, one rebuild (saw ${afterDelete - beforeDelete})`).toBe(1);
+  } finally {
+    counter.close();
+  }
+}, 120_000);
+
+it("rebuilds once when a top-level directory is renamed away", async () => {
+  const counter = countRebuilds();
+  try {
+    await fetch(`${baseUrl}/`).then((response) => response.text());
+    const directory = path.join(appRoot, "notes");
+    await mkdir(directory, { recursive: true });
+    await writeFile(path.join(directory, "kept.md"), "kept\n", "utf8");
+    await sleep(2000);
+    const beforeRename = counter.count();
+    await rename(directory, path.join(appRoot, "notes-away"));
+    await waitForCountAbove(counter, beforeRename, "renaming a top-level directory rebuilds");
+    const afterRename = counter.count();
+    await sleep(2000);
+    expect(counter.count() - beforeRename, `one rename, one rebuild (saw ${afterRename - beforeRename})`).toBe(1);
   } finally {
     counter.close();
   }

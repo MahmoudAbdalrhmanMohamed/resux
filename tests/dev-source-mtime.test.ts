@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { latestSourceMtime } from "../src/server/runtime.js";
+import { latestSourceMtime, rootEntrySignature } from "../src/server/runtime.js";
 
 // The dev poller rebuilds when this number moves. It walks the app root, and the root's own mtime moves whenever an
 // entry is created or removed in it - which the build does on every compile, because it writes and deletes a
@@ -49,6 +49,43 @@ describe("what the dev poller counts as a source change", () => {
 
     const afterSave = latestSourceMtime(root, outDir);
     await writeFile(path.join(root, "pages", "about.vue"), "<template><main /></template>\n");
-    expect(latestSourceMtime(root, outDir)).toBeGreaterThanOrEqual(afterSave);
+    expect(latestSourceMtime(root, outDir)).toBeGreaterThan(afterSave);
+  });
+});
+
+// A mtime is a maximum, so a deletion can only lower it. Once the root's own mtime stopped counting, a file deleted at
+// the app root - or a top-level directory renamed away - left every remaining entry where it was, and the poller saw
+// nothing. The entry set is what notices those two, and it has to stay blind to the build's own temp config or the loop
+// comes back.
+
+describe("the app root's entry set", () => {
+  it("changes when a file at the root is deleted", async () => {
+    const { root, outDir } = await app();
+    await writeFile(path.join(root, "notes.md"), "kept\n");
+    const before = rootEntrySignature(root, outDir);
+    await rm(path.join(root, "notes.md"), { force: true });
+    expect(rootEntrySignature(root, outDir)).not.toBe(before);
+  });
+
+  it("changes when a top-level directory is renamed away", async () => {
+    const { root, outDir } = await app();
+    await mkdir(path.join(root, "notes"), { recursive: true });
+    const before = rootEntrySignature(root, outDir);
+    await rename(path.join(root, "notes"), path.join(root, "notes-away"));
+    expect(rootEntrySignature(root, outDir)).not.toBe(before);
+  });
+
+  it("does not change for the build's temp config, which is what re-opened the loop before", async () => {
+    const { root, outDir } = await app();
+    const before = rootEntrySignature(root, outDir);
+    await writeFile(path.join(root, ".resux-temp-config-0123456789abcdef.mjs"), "export default {};\n");
+    expect(rootEntrySignature(root, outDir)).toBe(before);
+  });
+
+  it("does not change while nothing happens", async () => {
+    const { root, outDir } = await app();
+    const before = rootEntrySignature(root, outDir);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(rootEntrySignature(root, outDir)).toBe(before);
   });
 });

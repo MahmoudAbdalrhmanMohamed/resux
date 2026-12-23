@@ -112,8 +112,6 @@ export function createDevChangeQueue(
       }
       handle = timer.setTimeout(flush, delayMs);
     },
-    /** Fire now, for a caller that cannot wait (shutdown). */
-    flush,
     pending: () => pending !== undefined,
   };
 }

@@ -462,6 +462,9 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
     await ensureGeneratedDirs(absoluteOut, buildOptions.vite === "dev");
 
     const { config: runtimeConfig, moduleContainer } = await readRuntimeConfig(absoluteRoot, absoluteOut, hooks);
+    // The app's own origin, decided once at build time and carried in the manifest: the server has no other way to know
+    // it, which is why the media path used to take it from a request header.
+    const siteOrigin = normalizeSiteOrigin(runtimeConfig.siteUrl);
     const contributions = moduleContainer.contributions;
     // After readRuntimeConfig, because that is where resux.config.* and its modules are loaded: a module's
     // build:before handler registered earlier than this never ran. The cost of the move is that the output
@@ -844,7 +847,7 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
     await hooks.callHook("build:manifest", { manifest: runtimeArtifacts.manifest as Record<string, unknown>, outDir: absoluteOut });
     const writeServerManifest = (serverIslands: VueIslandRecord[]) => writeFile(
       path.join(absoluteOut, "server", "manifest.mjs"),
-      createServerManifestSource(routes, components, layouts, plugins, middleware, serverMiddleware, serverHandlers, serverIslands, vueIslands, app, error, runtimeConfig, buildOptions, absoluteRoot, runtimeClientSrc, entrySrc, islandCss),
+      createServerManifestSource(routes, components, layouts, plugins, middleware, serverMiddleware, serverHandlers, serverIslands, vueIslands, app, error, runtimeConfig, buildOptions, absoluteRoot, runtimeClientSrc, entrySrc, islandCss, siteOrigin),
       "utf8"
     );
     await writeServerManifest(serverRendersIslands ? vueIslands : []);
@@ -5505,7 +5508,8 @@ function createServerManifestSource(
   appRoot = process.cwd(),
   runtimeClientSrc?: string,
   entrySrc?: Record<string, string>,
-  islandCss?: Record<string, string[]>
+  islandCss?: Record<string, string[]>,
+  siteOrigin?: string
 ): string {
   const entryUrl = (kind: "handlers" | "plugins" | "middleware" | "vue-islands", name: string): string =>
     entrySrc?.[`${kind}/${name}`] ?? `/__resux/${kind}/${name}.mjs`;
@@ -5651,6 +5655,7 @@ export const serverHandlers = [
 ${serverHandlerEntries}
 ];
 export const runtimeConfig = ${JSON.stringify(appRuntimeConfig, null, 2)};
+export const siteOrigin = ${JSON.stringify(siteOrigin ?? null)};
 export const runtimeClientSrc = ${JSON.stringify(runtimeClientSrc ?? null)};
 export const appHead = ${JSON.stringify(appHead, null, 2)};
 export const appSnapshot = ${JSON.stringify(appSnapshot)};
@@ -7565,6 +7570,51 @@ interface RuntimeArtifacts {
     middlewareManifest: Record<string, unknown>[];
     componentManifest: Record<string, unknown>[];
   };
+}
+
+/**
+ * The app's own origin, as `siteUrl` states it, or undefined when the app does not say. Configuration only: nothing here
+ * reads an environment variable or a request header, so the value is the same in every process and cannot be influenced
+ * by a caller. A value that can never work - not a URL, not http(s), carrying a query or a fragment - fails the build
+ * rather than being quietly ignored, because ignoring it would change behaviour without saying so. A path is lossy, not
+ * broken: it is dropped with a warning, since an origin is all the server needs.
+ */
+function normalizeSiteOrigin(value: unknown): string | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value !== "string") {
+    throw new Error(`"siteUrl" must be a string, but it is a ${typeof value}. Set it to the app's public origin, e.g. "https://example.com".`);
+  }
+  const raw = value.trim();
+  if (raw === "") {
+    // Set and empty is not the same as absent: it is a value that can never work, so it fails rather than quietly
+    // meaning "unset".
+    throw new Error('"siteUrl" is set but empty. Remove the key to leave the origin unset, or set it to the app\'s public origin, e.g. "https://example.com".');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error(`"siteUrl" is not an absolute URL: ${JSON.stringify(raw)}. Set it to the app's public origin, e.g. "https://example.com".`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`"siteUrl" must use http or https, but it uses ${parsed.protocol}. Set it to the app's public origin, e.g. "https://example.com".`);
+  }
+  if (parsed.username || parsed.password) {
+    // An origin never carries credentials, so keeping them would mean silently fetching as someone. Dropping them would
+    // be a silent substitution; neither is allowed.
+    throw new Error(`"siteUrl" cannot include credentials: ${JSON.stringify(raw)}. Set it to the app's public origin, e.g. "https://example.com".`);
+  }
+  if (parsed.search || parsed.hash) {
+    throw new Error(`"siteUrl" must be an origin, but it carries ${parsed.search ? "a query" : "a fragment"}: ${JSON.stringify(raw)}. Set it to the app's public origin, e.g. "https://example.com".`);
+  }
+  if (parsed.pathname !== "/" && parsed.pathname !== "") {
+    console.warn(
+      `[resux] Warning: "siteUrl" includes the path ${JSON.stringify(parsed.pathname)}, which the server does not use. The app's origin ${JSON.stringify(parsed.origin)} is what it applies; set "siteUrl" to the origin alone to keep the two in step.`,
+    );
+  }
+  return parsed.origin;
 }
 
 function buildRuntimeArtifacts(input: RuntimeArtifactsInput): RuntimeArtifacts {

@@ -53,6 +53,7 @@ const RESUX_KNOWN_CONFIG_KEYS = [
   "router",
   "runtimeConfig",
   "serverBuilder",
+  "siteUrl",
   "snapshot",
   "video",
 ];

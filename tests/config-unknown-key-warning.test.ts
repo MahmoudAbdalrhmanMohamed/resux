@@ -57,6 +57,17 @@ it("stays quiet for the keys the framework reads", () => {
   expect(warn.text()).not.toContain("[resux] Warning:");
 });
 
+it("accepts siteUrl, and still warns about a key it does not know", () => {
+  // siteUrl is the app's own origin, read by the server; it is a framework key, so warning about it would be telling
+  // people to delete the field that closes the media hole. The second half proves the list is what silenced it rather
+  // than the warning having gone quiet.
+  const warn = capture();
+  resolveResuxConfig({ siteUrl: "https://example.com" });
+  expect(warn.text()).not.toContain("siteUrl");
+  resolveResuxConfig({ siteUrlPlus: "https://example.com" });
+  expect(warn.text()).toContain('[resux] Warning: "siteUrlPlus" is not a recognised Resux config key.');
+});
+
 it("warns once for the same key rather than on every resolve", () => {
   const warn = capture();
   // A key only this test uses, because the warning is remembered for the life of the process.

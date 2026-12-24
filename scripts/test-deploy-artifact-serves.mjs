@@ -19,6 +19,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { applySiteUrlToProject } from "./lib/site-url-config.mjs";
 import os from "node:os";
 import path from "node:path";
 
@@ -113,6 +114,16 @@ function fixedTool(name) {
   process.exit(1);
 }
 
+/** A free loopback port, taken before the build so the app can be told the origin it will be served from. */
+async function reservePort() {
+  const { createServer } = await import("node:net");
+  const probe = createServer();
+  await new Promise((resolve) => probe.listen(0, "127.0.0.1", resolve));
+  const port = probe.address().port;
+  await new Promise((resolve) => probe.close(resolve));
+  return port;
+}
+
 const temp = await mkdtemp(path.join(os.tmpdir(), "resux-serves-"));
 const appRoot = path.join(temp, "app");
 const isolatedRoot = path.join(temp, "deployed");
@@ -172,6 +183,15 @@ try {
     throw new Error("install failed");
   }
 
+  // The port is decided before the build, not after it: the app has to state its own origin, and the media endpoint
+  // resolves a same-origin source against it. Serving a production artifact on loopback without that statement is the
+  // shape a deployment does not have and this check used to pass only because the carve-out was open.
+  const servePort = await reservePort();
+  // Added to the template's own config, not written over it: that file carries the modules this app needs - security,
+  // performance, fonts - along with the head links and the public runtime config, and an artifact check that builds an
+  // app with none of them is checking a different app.
+  await applySiteUrlToProject(appRoot, `http://127.0.0.1:${servePort}`, "serves");
+
   const built = spawnSync(process.execPath, [path.join(appRoot, "node_modules", "resuxjs", "dist", "bin.js"), "build"], {
     cwd: appRoot,
     encoding: "utf8",
@@ -222,7 +242,7 @@ try {
   const log = [];
   const child = spawn(process.execPath, [serverEntry], {
     cwd: isolatedRoot,
-    env: { ...process.env, RESUX_HALAL_REPORT_SIGNING_SECRET: signingSecret, PORT: "0", HOST: "127.0.0.1" },
+    env: { ...process.env, RESUX_HALAL_REPORT_SIGNING_SECRET: signingSecret, PORT: String(servePort), HOST: "127.0.0.1" },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let port = 0;

@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -46,7 +47,15 @@ export interface MediaEndpointFixture {
 export async function startMediaEndpointFixture(
   name: string,
   files: Record<string, string | Buffer>,
-  options: { page?: string; beforeBuild?: (root: string) => Promise<void> } = {},
+  options: {
+    page?: string;
+    beforeBuild?: (root: string) => Promise<void>;
+    /**
+     * The app's `siteUrl`. "auto" reserves a port first and points the app at its own loopback origin, which is what a
+     * fixture needs: the origin has to be known before the build and be the one the server ends up listening on.
+     */
+    siteUrl?: string;
+  } = {},
 ): Promise<MediaEndpointFixture> {
   const root = await mkdtemp(path.join(os.tmpdir(), `resux-${name}-`));
   const cleanup: Array<() => Promise<unknown>> = [() => rm(root, { recursive: true, force: true })];
@@ -66,13 +75,32 @@ export async function startMediaEndpointFixture(
       await mkdir(path.dirname(target), { recursive: true });
       await writeFile(target, contents);
     }
+    // A fixture app knows its own origin, which is what the media path needs: without it the server derives the origin
+    // from the request and refuses a loopback source. Pass `siteUrl: "none"` for the cases that test that path.
+    let reservedPort = 0;
+    const siteUrlOption = options.siteUrl ?? "auto";
+    if (siteUrlOption !== "none") {
+      const probe = createServer();
+      await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+      reservedPort = (probe.address() as AddressInfo).port;
+      await new Promise<void>((resolve) => probe.close(() => resolve()));
+    }
+    if (siteUrlOption !== "none") {
+      const siteUrl = siteUrlOption === "auto" ? `http://127.0.0.1:${reservedPort}` : siteUrlOption;
+      const existing = typeof files["resux.config.ts"] === "string" ? files["resux.config.ts"] : undefined;
+      const source = existing
+        ? existing.replace(/export default (defineResuxConfig\(\s*)?\{/, (match: string, wrapper?: string) =>
+            `export default ${wrapper ?? ""}{\n  siteUrl: ${JSON.stringify(siteUrl)},`)
+        : `export default defineResuxConfig({ siteUrl: ${JSON.stringify(siteUrl)} });\n`;
+      await writeFile(path.join(root, "resux.config.ts"), source);
+    }
     if (options.beforeBuild) {
       await options.beforeBuild(root);
     }
     await buildProject(root);
     await linkFrameworkPackage(root);
     const server = createServer(createResuxNodeHandler({ appRoot: root }));
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    await new Promise<void>((resolve) => server.listen(reservedPort || 0, "127.0.0.1", resolve));
     cleanup.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
     const address = server.address();
     if (!address || typeof address === "string") {

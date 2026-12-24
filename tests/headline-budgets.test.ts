@@ -23,12 +23,13 @@ import { renderAppAsync, renderDocument } from "resuxjs/runtime";
 // installed app; the same framework source built by this checkout is larger, 188,017 B at 5ff78e84, and the difference
 // is the minifier, not the code.
 //
-// This measures the chunk the compiler writes under .resux/client. The chunk `resux build` deploys to
-// .output/public/__resux/chunks is the same size on a default-template build at 5ff78e84, 188,017 B both, and not the
-// same bytes: the only difference is the hashed media chunk the runtime chunk imports, seven bytes of filename. So a
-// figure here and a figure from a built app agree in size. This comment used to say the runner's chunk was nine bytes
-// larger than the built one, and nothing reproduced it. Brotli also moves by tens of bytes between builds of identical
-// source, which is why the caps are percentages rather than exact figures.
+// This measures the chunk the compiler writes under .resux/client. Within one build that copy and the one `resux build`
+// deploys to .output/public/__resux/chunks are the same bytes: measured at 415a1981 and 5ff78e84, 188,017 B both, the
+// same md5 on the two trees, the same hashed media chunk named in each. So a figure here and a figure from a built app
+// agree to the byte on the same build. Between two builds the runtime chunk can move in one place only, the hashed media
+// filename it imports, and that changes no size. This comment used to say the runner's chunk was nine bytes larger than
+// the built one, and nothing reproduced it. Brotli also moves by tens of bytes between builds of identical source, which
+// is why the caps sit a margin above the measured figure rather than being pinned to it.
 //
 // Sizes are measured on the files the build wrote, uncompressed on disk plus gzip and brotli at Node's default level.
 
@@ -98,9 +99,8 @@ describe("the headline sizes the README quotes", () => {
     expect(files).toHaveLength(1);
     const bytes = await readFile(path.join(clientDir, "chunks", files[0]));
 
-    // Measured on this ruler at main 5388f38: 187,872 raw, 59,088 gzip, 51,050 brotli. The caps in perf-budgets.json
-    // sit about 1.5% above, so a feature that adds a few hundred bytes passes and a runtime that doubles does not.
-    // `resux build` writes the same chunk nine bytes smaller, which the perf script measures on the packed artifact.
+    // The caps in perf-budgets.json are 190,000 raw, 60,000 gzip and 52,000 brotli: fixed numbers rather than
+    // percentages, so a feature that adds a few hundred bytes passes and a runtime that doubles does not.
     expect(bytes.length, "client runtime chunk, raw").toBeLessThan(PERF_BUDGETS.shippedChunkRawBytes);
     expect(gzipSync(bytes).length, "client runtime chunk, gzip").toBeLessThan(PERF_BUDGETS.shippedChunkGzipBytes);
     expect(brotliCompressSync(bytes).length, "client runtime chunk, brotli").toBeLessThan(PERF_BUDGETS.shippedChunkBrotliBytes);

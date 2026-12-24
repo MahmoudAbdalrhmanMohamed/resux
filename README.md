@@ -45,7 +45,7 @@ A page with no client work requests no JavaScript. A resumable page with no isla
 />
 ```
 
-The critical bootstrap is budgeted at 14,720 B raw and 5,280 B gzip, enforced on the minified bootstrap with its JSON data block beside it; `npm run check:runtime-size` reports the current worst case at 10,657 B raw and 4,837 B gzip, which leaves 4,063 B of raw headroom. The unminified script a page with deferred work inlines is a separate measurement, not a budgeted one: 13,543 B raw and 3,763 B gzipped. See [Resux Resume-First Architecture](https://github.com/MahmoudAbdalrhmanMohamed/resux/blob/main/docs/resume-first.md) for the execution model, performance rules, and the framework ideas Resux intentionally learns from Qwik, Astro, Angular, Nuxt, Next.js, and Svelte.
+The critical bootstrap is budgeted at 14,900 B raw and 5,280 B gzip, enforced on the inline script a page with deferred work actually serves; `npm run check:runtime-size` reports the current worst case at 14,574 B raw and 3,996 B gzip, which leaves 326 B of raw headroom. That is a tight cap on purpose: the next change that grows that script has to earn its bytes rather than inherit a comfortable number. The minified copy of the same script with its JSON data block beside it, 11,171 B raw and 4,970 B gzipped, is printed in the report and is not budgeted, because nobody downloads it. See [Resux Resume-First Architecture](https://github.com/MahmoudAbdalrhmanMohamed/resux/blob/main/docs/resume-first.md) for the execution model, performance rules, and the framework ideas Resux intentionally learns from Qwik, Astro, Angular, Nuxt, Next.js, and Svelte.
 
 ## Create an app
 

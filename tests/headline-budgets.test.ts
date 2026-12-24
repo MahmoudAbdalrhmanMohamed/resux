@@ -20,12 +20,15 @@ import { renderAppAsync, renderDocument } from "resuxjs/runtime";
 //
 // The ruler is the one this repository can reproduce: templates/default built by this checkout, so the Vite the lockfile
 // pins. That is deliberately not the 185,878 B the README quoted before, which was measured on Vite 8.4.4 from an
-// installed app; the same framework source gives 187,282 B here, and the difference is the minifier, not the code.
+// installed app; the same framework source built by this checkout is larger, 188,017 B at 5ff78e84, and the difference
+// is the minifier, not the code.
 //
-// This measures the chunk the compiler writes under .resux/client, which is nine bytes larger than the chunk `resux
-// build` writes: the README quotes the built file, 187,273 B raw / 58,763 gzip / 50,857 brotli, and this quotes what the
-// runner sees. Brotli also moves by tens of bytes between builds of identical source, which is why the caps are
-// percentages rather than exact figures.
+// This measures the chunk the compiler writes under .resux/client. The chunk `resux build` deploys to
+// .output/public/__resux/chunks is the same size on a default-template build at 5ff78e84, 188,017 B both, and not the
+// same bytes: the only difference is the hashed media chunk the runtime chunk imports, seven bytes of filename. So a
+// figure here and a figure from a built app agree in size. This comment used to say the runner's chunk was nine bytes
+// larger than the built one, and nothing reproduced it. Brotli also moves by tens of bytes between builds of identical
+// source, which is why the caps are percentages rather than exact figures.
 //
 // Sizes are measured on the files the build wrote, uncompressed on disk plus gzip and brotli at Node's default level.
 

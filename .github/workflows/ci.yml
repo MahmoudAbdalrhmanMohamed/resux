@@ -523,6 +523,26 @@ jobs:
       # unprobed.
       - name: Verify every runtime export target loads without syntax detection
         run: npm run test:runtime:export-esm
+      # The probe above reads the tree, and the tree is not what users install. Nothing that reads the tarball asserts
+      # that every export target is in it: verify:package checks package.json against the repo's dist, and pack:check's
+      # pack step is a dry run that asserts nothing about contents. Measured on this commit with "!dist/ui" added to
+      # files: npm pack ships zero dist/ui files and verify:package still says verified, while this step fails with
+      # "the exports map names a file that is not there". Installed rather than extracted, because a bare tarball has no
+      # node_modules and every entry that imports a dependency would fail for the wrong reason - measured: 15 of 30 on
+      # extraction, 0 of 30 once installed. Installed also buys the specifier check: from the project that holds the
+      # package, the probe imports each export key by name (resuxjs/ui, resux/aeo, the lot) and requires the resolution
+      # to be the file the map names and the namespace to carry every name public-api.json lists. A map pointing at a
+      # loadable but wrong file passes the path probe and the contract, and fails here - measured on 63ca69a5.
+      - name: Verify every runtime export target ships in the packed package
+        shell: bash
+        run: |
+          set -euo pipefail
+          install_root="$(mktemp -d)"
+          tarball="$(npm pack --silent --pack-destination "$install_root" | tail -n 1)"
+          cd "$install_root"
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund --ignore-scripts "./$tarball" > /dev/null
+          node "$GITHUB_WORKSPACE/scripts/test-runtime-export-esm.mjs" --package "$install_root/node_modules/resuxjs"
       # The checks above run against the tree. This one runs against a copy of the built function with no app install
       # above it, because an island that cannot render from the artifact renders anyway when Node can walk up into the
       # app's node_modules - the borrowed resolution that hid a real defect on 1.17.0. It also asserts the client bytes a

@@ -31,7 +31,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const argv = process.argv.slice(2);
 const packageFlag = argv.indexOf("--package");
@@ -123,7 +123,8 @@ function consumerRootOf(packageRoot) {
 
 const consumerRoot = consumerRootOf(root);
 if (!consumerRoot) {
-  console.log(`[runtime-export-esm] ${label} is not installed under a node_modules, so the specifier check did not run.`);
+  // Same shape as the ok line, so a log grepped for it cannot read as though the specifier half ran: it did not.
+  console.log(`[runtime-export-esm] skipped: ${label} is not installed under a node_modules, so the specifier half of this check did not run.`);
   process.exit(0);
 }
 
@@ -170,7 +171,10 @@ for (const key of keys) {
     console.error(`FAIL ${specifier} -> ${target}: importing the specifier threw: ${String(result.error).split("\n")[0]}`);
     continue;
   }
-  const resolvedFile = result.resolved ? new URL(result.resolved).pathname : "";
+  // import.meta.resolve returns a URL, and a URL's pathname is percent-encoded: a project under a path with a space, or
+  // Windows' /C:/... form, compares unequal to the file on disk and would red every specifier for a reason that is in
+  // this comparison and not in the package. fileURLToPath gives the path back decoded.
+  const resolvedFile = result.resolved ? fileURLToPath(result.resolved) : "";
   const mapFile = path.join(root, String(target).replace(/^\.\//, ""));
   if (realpathOr(resolvedFile) !== realpathOr(mapFile)) {
     specifierFailures += 1;

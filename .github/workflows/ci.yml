@@ -515,6 +515,14 @@ jobs:
       # detection is on by default, so this runs with --no-experimental-detect-module.
       - name: Verify the ui barrel loads without syntax detection
         run: npm run test:ui:runtime-esm
+      # The step above names one file. 1.18.0 had three: the ui barrel, and dist/vue-runtime.js and
+      # dist/vue-server-renderer.js, which failed with ERR_REQUIRE_CYCLE_MODULE rather than the named-export error, so a
+      # rule about the ui barrel's specifiers could not have caught them. This imports every runtime target the exports
+      # map publishes, in a child per target, and follows each one's whole import graph - including inside dependencies,
+      # which no static rule about specifier shapes can read. The list comes from the map, so a new export cannot ship
+      # unprobed.
+      - name: Verify every runtime export target loads without syntax detection
+        run: npm run test:runtime:export-esm
       # The checks above run against the tree. This one runs against a copy of the built function with no app install
       # above it, because an island that cannot render from the artifact renders anyway when Node can walk up into the
       # app's node_modules - the borrowed resolution that hid a real defect on 1.17.0. It also asserts the client bytes a

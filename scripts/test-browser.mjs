@@ -131,6 +131,9 @@ function scenarios() {
         ["text", "#seen", "none", "nothing recorded before the click"],
         ["click", "#r"],
         ["text", "#seen", "value:seed", "the handler received the value the ref holds, not the ref"],
+        ["text", "#seen-object", "none", "nothing recorded in the object before the click"],
+        ["click", "#ro"],
+        ["text", "#seen-object", "value:seed", "a shorthand property hands over the value too, not the ref"],
       ],
     },
     {

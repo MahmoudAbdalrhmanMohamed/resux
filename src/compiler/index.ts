@@ -3783,6 +3783,28 @@ function transformTemplateExpressionCode(
         if (start >= 0 && end > start && end <= expression.length) {
           valueReads.push({ start, end, text: `unref(${current.text})` });
         }
+      } else if (
+        knownPlain.valueReads === true
+        && isShorthandPropertyName(current)
+        && !isShadowedByFunctionParameter(current)
+        && !(knownPlain.locals?.has(current.text) ?? false)
+        && !(knownPlain.plainValues?.has(current.text) ?? false)
+        && !refPropertyBindings.has(current.text)
+        && !isAssignmentTargetShorthand(current)
+      ) {
+        // A shorthand property (`{ title }`) is the one read `unref` cannot stand in front of, so the exclusion left the
+        // class half swept: `@click="pick({ title })"` still handed `pick` the ref object while `@click="pick({ a:
+        // title })"` handed it the value. The rewrite spells the property out and reads the local through the same rule
+        // the explicit spelling gets - `unref` for a local the compiler cannot classify, `.value` for one it can - so
+        // both spellings now pass the same thing. A destructuring target (`({ title } = source)`) is not a value read and
+        // keeps the shorthand it has, which is also why the form with a default (`({ title = 'x' } = source)`) is
+        // untouched: that one is a binding, and it was never a value the handler received.
+        const start = current.getStart(sourceFile) - 1;
+        const end = current.end - 1;
+        if (start >= 0 && end > start && end <= expression.length) {
+          const read = templateRefBindings.has(current.text) ? `${current.text}.value` : `unref(${current.text})`;
+          valueReads.push({ start, end, text: `${current.text}: ${read}` });
+        }
       }
 
       let isPropertyName = false;
@@ -3918,6 +3940,39 @@ const ASSIGNMENT_OPERATOR_KINDS = new Set<ts.SyntaxKind>([
 
 function isAssignmentOperatorKind(kind: ts.SyntaxKind): boolean {
   return ASSIGNMENT_OPERATOR_KINDS.has(kind);
+}
+
+/**
+ * Whether the identifier is the name of a shorthand property (`{ title }`), the one value position where a helper call
+ * cannot stand in place of the name: the property has to be spelled out (`{ title: unref(title) }`) for the read to be
+ * wrapped at all.
+ */
+function isShorthandPropertyName(node: ts.Identifier): boolean {
+  const parent = node.parent;
+  return parent !== undefined && ts.isShorthandPropertyAssignment(parent) && parent.name === node;
+}
+
+/**
+ * Whether a shorthand property is a destructuring target rather than an object being built - `({ title } = source)`.
+ * Rewriting that one would produce `({ title: unref(title) } = source)`, which is not an assignable pattern.
+ */
+function isAssignmentTargetShorthand(node: ts.Identifier): boolean {
+  const shorthand = node.parent;
+  if (shorthand === undefined || !ts.isShorthandPropertyAssignment(shorthand)) {
+    return false;
+  }
+  // The object literal the shorthand sits in, then up through the parentheses a pattern is usually written inside.
+  let current: ts.Node | undefined = shorthand.parent;
+  while (current !== undefined && (ts.isParenthesizedExpression(current) || ts.isAsExpression(current) || ts.isNonNullExpression(current))) {
+    current = current.parent;
+  }
+  const parent = current?.parent;
+  return current !== undefined
+    && ts.isObjectLiteralExpression(current)
+    && parent !== undefined
+    && ts.isBinaryExpression(parent)
+    && parent.left === current
+    && isAssignmentOperatorKind(parent.operatorToken.kind);
 }
 
 /**

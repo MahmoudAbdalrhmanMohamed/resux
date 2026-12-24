@@ -88,10 +88,11 @@ describe("a handler argument that is a bare ref from a composable", () => {
     expect(source).not.toContain("unref(title)()");
   });
 
-  it("does not wrap a shorthand property, where a call cannot stand", () => {
+  it("spells a shorthand property out rather than leaving the ref in it", () => {
+    // A helper call cannot stand in place of a shorthand name, so the property is written out:
+    // tests/composable-ref-handler-shorthand.test.ts owns that rewrite and its exclusions.
     const source = compile('<button @click="pick({ title })">x</button>', composableSetup);
-    expect(source).toContain("pick({ title })");
-    expect(source).not.toContain("unref(title)");
+    expect(source).toContain("pick({ title: unref(title) })");
   });
 
   it("does not move the interpolation's boundary, which is pinned elsewhere", () => {

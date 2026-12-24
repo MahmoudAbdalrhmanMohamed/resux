@@ -7,8 +7,8 @@ import { describe, expect, it } from "vitest";
 //
 //   import { defineComponent, h, ... } from "resuxjs/vue-runtime";
 //
-// `resuxjs/vue-runtime` resolves to dist/vendor/vue-runtime.mjs, a real .mjs inside a package that declares
-// "type": "module", so the named exports come from the file itself in every runtime.
+// `resuxjs/vue-runtime` resolves to dist/vue-runtime.js, which carries Vue's runtime-only build inlined and is ESM by
+// this package's own "type": "module", so the named exports come from the file the runtime parses in every runtime.
 //
 // Three other shapes are wrong here, and all three have shipped.
 //

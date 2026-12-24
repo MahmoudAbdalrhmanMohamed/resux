@@ -136,11 +136,77 @@ export function halalInlinedModuleGuard(
     dependencyModules.add(id);
     dependencyModules.add(canonicalPath(id));
   };
+  // The directory a resolved module belongs to as a package: the nearest ancestor holding a package.json. Remembering
+  // the package rather than the one module is what makes "a package's own relative imports are the package" hold past
+  // the first hop. A linked package's `dist/fonts/index.js` imports `./scan.js`, and `scan.js` imports
+  // `../security/guarded-fetch.js`; only the entry was remembered, so the second hop was judged as if the project had
+  // written it and the build refused a module inside a dependency. Nothing inside a package root is project content:
+  // the dependency scan judges a package as a whole.
+  const packageRoots = new Set<string>();
+  const packageRootCache = new Map<string, string | null>();
+  const packageRootOf = (file: string): string | null => {
+    let dir = path.dirname(canonicalPath(file));
+    const walked: string[] = [];
+    for (;;) {
+      const cached = packageRootCache.get(dir);
+      if (cached !== undefined) {
+        for (const seen of walked) {
+          packageRootCache.set(seen, cached);
+        }
+        return cached;
+      }
+      walked.push(dir);
+      if (existsOnDisk(path.join(dir, "package.json"))) {
+        const root = canonicalPath(dir);
+        for (const seen of walked) {
+          packageRootCache.set(seen, root);
+        }
+        return root;
+      }
+      const parent = path.dirname(dir);
+      if (parent === dir) {
+        for (const seen of walked) {
+          packageRootCache.set(seen, null);
+        }
+        return null;
+      }
+      dir = parent;
+    }
+  };
+  const rememberPackageRoot = (value: string): void => {
+    const id = value.split("?")[0];
+    if (!id || !path.isAbsolute(id)) {
+      return;
+    }
+    const root = packageRootOf(id);
+    if (root) {
+      packageRoots.add(root);
+    }
+  };
+  const isInsidePackageRoot = (value: string): boolean => {
+    if (packageRoots.size === 0) {
+      return false;
+    }
+    const real = canonicalPath(value);
+    // A project that happens to live inside a linked package's directory is still the project: the guard judges it.
+    if (isWithin(projectRoot, real)) {
+      return false;
+    }
+    for (const root of packageRoots) {
+      if (isWithin(root, real)) {
+        return true;
+      }
+    }
+    return false;
+  };
   const isDependencyModule = (value: string): boolean => {
     if (!value) {
       return false;
     }
-    return dependencyModules.has(value) || isInsideNodeModules(value) || isInsideNodeModules(canonicalPath(value));
+    return dependencyModules.has(value)
+      || isInsideNodeModules(value)
+      || isInsideNodeModules(canonicalPath(value))
+      || isInsidePackageRoot(value);
   };
   return {
     name: "resux:halal-inlined-module",
@@ -166,6 +232,7 @@ export function halalInlinedModuleGuard(
         const packageEntry = await this.resolve(source, importer, { skipSelf: true });
         if (packageEntry) {
           rememberDependency(packageEntry.id);
+          rememberPackageRoot(packageEntry.id);
         }
         return null;
       }
@@ -199,6 +266,7 @@ export function halalInlinedModuleGuard(
       if (isInsideNodeModules(id) || isInsideNodeModules(realId)) {
         // A dependency is judged by the dependency scan, not by the content scan.
         rememberDependency(id);
+        rememberPackageRoot(realId);
         return null;
       }
       if (isWithin(outDirInput, id)) {

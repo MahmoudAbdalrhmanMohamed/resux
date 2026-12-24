@@ -145,10 +145,23 @@ export async function startBrowserApp(files, readyRoute, options = {}) {
       await copyFile(sourcePath, target);
     }
     console.log(`[browser] fixtures: ${Object.keys(files).join(", ")}`);
+    // The port is decided before the build: the app has to state its own origin, because the media endpoints resolve a
+    // same-origin source against it. Serving a production build on loopback without that statement is a shape a
+    // deployment does not have, and it used to work only because the loopback carve-out was open.
+    const port = await getAvailablePort();
+    const siteUrl = `http://127.0.0.1:${port}`;
+    const existingConfig = typeof files["resux.config.ts"] === "string" ? files["resux.config.ts"] : undefined;
+    await writeFile(
+      path.join(projectRoot, "resux.config.ts"),
+      existingConfig
+        ? existingConfig.replace(/export default (defineResuxConfig\(\s*)?\{/, (match, wrapper) =>
+            `export default ${wrapper ?? ""}{\n  siteUrl: ${JSON.stringify(siteUrl)},`)
+        : `export default defineResuxConfig({ siteUrl: ${JSON.stringify(siteUrl)} });\n`,
+      "utf8",
+    );
+
     const cliEntry = installFromTarball(projectRoot, tarballPath);
     runOrFail("resux build", process.execPath, [cliEntry, "build"], projectRoot);
-
-    const port = await getAvailablePort();
     server = spawn(process.execPath, [path.join(projectRoot, ".output", "server", "index.mjs")], {
       cwd: projectRoot,
       env: { ...env, PORT: String(port), HOST: "127.0.0.1", NITRO_PORT: String(port) },

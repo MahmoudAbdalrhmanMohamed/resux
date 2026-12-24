@@ -2,7 +2,7 @@
 // and checks what the server sends for each route. It exercises useResuxImage/ResuxImg, useAsyncData and the
 // resux:i18n module together. Run `npm run build` first.
 import { spawn, spawnSync } from "node:child_process";
-import { cp, mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync, mkdirSync, readdirSync, symlinkSync } from "node:fs";
 import { createServer } from "node:net";
 import os from "node:os";
@@ -42,10 +42,21 @@ let server;
 
 try {
   await cp(fixtureRoot, app, { recursive: true });
+  // The port comes before the build: the app states its own origin, which is what the media endpoints resolve a
+  // same-origin source against. Serving a production build on loopback without it is a shape a deployment does not
+  // have, and it used to pass only because the loopback carve-out was open.
+  const port = await freePort();
+  const configPath = path.join(app, "resux.config.ts");
+  const configSource = await readFile(configPath, "utf8");
+  await writeFile(
+    configPath,
+    configSource.replace(/export default (defineResuxConfig\(\s*)?\{/, (match, wrapper) =>
+      `export default ${wrapper ?? ""}{\n  siteUrl: ${JSON.stringify(`http://127.0.0.1:${port}`)},`),
+    "utf8",
+  );
+
   const cliEntry = installFromTarball(app, tarball);
   run("resux build", process.execPath, [cliEntry, "build"]);
-
-  const port = await freePort();
   server = spawn(process.execPath, [path.join(app, ".output", "server", "index.mjs")], {
     cwd: app,
     env: { ...env, PORT: String(port), NODE_ENV: "production" },

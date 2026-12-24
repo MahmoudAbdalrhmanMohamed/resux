@@ -93,6 +93,7 @@ describe("a handler argument that is a bare ref from a composable", () => {
     // tests/composable-ref-handler-shorthand.test.ts owns that rewrite and its exclusions.
     const source = compile('<button @click="pick({ title })">x</button>', composableSetup);
     expect(source).toContain("pick({ title: unref(title) })");
+    expect(source).not.toContain("pick({ title })");
   });
 
   it("does not move the interpolation's boundary, which is pinned elsewhere", () => {

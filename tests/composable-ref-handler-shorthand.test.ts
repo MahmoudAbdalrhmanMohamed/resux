@@ -23,8 +23,17 @@ function compile(template: string, setup: string): string {
   return compileVueSource(source, { file: "ShorthandRefProbe.vue", id: "c0", name: "ShorthandRefProbe" }).serverSource;
 }
 
+/** The expression the handler evaluates, run through the parser rather than only read as text. */
+function expectHandlerParses(source: string): void {
+  const match = /const __rx_handler_value = \(([\s\S]*?)\);\n/.exec(source);
+  expect(match).not.toBeNull();
+  expect(() => new Function(`return (${match![1]});`)).not.toThrow();
+}
+
 const setup = [
   "function useTitle() { return useState('title', () => 'composable-title'); }",
+  "function useRest() { return useState('rest', () => 0); }",
+  "const rest = useRest();",
   "const title = useTitle();",
   "const count = ref(0);",
   "const label = 'plain-label';",
@@ -83,6 +92,131 @@ describe("a shorthand property in a handler argument", () => {
     const source = compile('<p :data-x="{ title }">x</p>', setup);
     expect(source).toContain("{ title }");
     expect(source).not.toContain("title: unref(title)");
+  });
+});
+
+describe("a destructuring pattern in a handler argument", () => {
+  // The first version of this guard walked one level, so a pattern nested inside a property, an array or a rest element
+  // was rewritten and the build died on a parse error - three of these shapes were broken on main, not only here. Each
+  // case asserts the pattern reaches the handler as written; the value reads beside them are what still get wrapped.
+
+  it("leaves a flat object pattern alone", () => {
+    const source = compile('<button @click="pick(({ title } = source))">x</button>', setup);
+    expect(source).toMatch(/\(\{ title \} = source(\.value)?\)/);
+    expect(source).not.toContain("title: unref(title)");
+  });
+
+  it("leaves a nested object pattern alone", () => {
+    const source = compile('<button @click="pick(({ a: { title } } = source))">x</button>', setup);
+    expect(source).toMatch(/\(\{ a: \{ title \} \} = source(\.value)?\)/);
+    expect(source).not.toContain("title: unref(title)");
+  });
+
+  it("leaves an object rest element alone", () => {
+    const source = compile('<button @click="pick(({ ...rest } = source))">x</button>', setup);
+    expect(source).toMatch(/\(\{ \.\.\.rest \} = source(\.value)?\)/);
+    expect(source).not.toContain("unref(rest)");
+  });
+
+  it("leaves a flat array pattern alone", () => {
+    const source = compile('<button @click="pick(([title] = source))">x</button>', setup);
+    expect(source).toMatch(/\(\[title\] = source(\.value)?\)/);
+    expect(source).not.toContain("unref(title)");
+  });
+
+  it("leaves a nested array pattern alone", () => {
+    const source = compile('<button @click="pick(([{ title }] = source))">x</button>', setup);
+    expect(source).toMatch(/\(\[\{ title \}\] = source(\.value)?\)/);
+    expect(source).not.toContain("unref(title)");
+  });
+
+  it("leaves an array pattern with a default alone", () => {
+    const source = compile(`<button @click="pick(([title = 'x'] = source))">x</button>`, setup);
+    expect(source).toMatch(/\(\[title = 'x'\] = source(\.value)?\)/);
+    expect(source).not.toContain("unref(title)");
+  });
+
+  it("leaves a pattern with a nested array inside a property alone, which main mangles", () => {
+    // On main this emitted a dangling `.value` and an extra argument: the `.value` for `source` was inserted at a
+    // position measured before the pattern's own rewrite grew the string, so it landed inside the pattern.
+    const source = compile('<button @click="pick(({ a: [title] } = source))">x</button>', setup);
+    expect(source).toMatch(/\(\{ a: \[title\] \} = source(\.value)?\)/);
+    expect(source).not.toContain("unref(title)");
+    expectHandlerParses(source);
+  });
+
+  it("leaves an array pattern holding an object pattern alone, which main truncated into a broken identifier", () => {
+    // Main emitted a truncated name (`titl`) here, which the resumability analysis then read as a capture - a different
+    // failure from a parse error, and one an assertion on the emitted string alone would not have caught.
+    const source = compile('<button @click="pick(([{ title }] = source))">x</button>', setup);
+    expect(source).toMatch(/\(\[\{ title \}\] = source(\.value)?\)/);
+    expect(source).not.toMatch(/\btitl\b/);
+    expectHandlerParses(source);
+  });
+
+  it("still rewrites a nested object literal that is an argument, not a pattern", () => {
+    // The boundary the walk must not cross: this object is being built and handed over, so its shorthand is a value read.
+    const source = compile('<button @click="pick({ a: { title } })">x</button>', setup);
+    expect(source).toContain("pick({ a: { title: unref(title) } })");
+  });
+});
+
+describe("a handler with more than one edit in it", () => {
+  // Spans and `.value` insertions were applied in two passes, the second using positions measured on the original text.
+  // A span that grows the string moves everything after it, so a `.value` that came later landed in the wrong place.
+  it("places a shorthand rewrite and a later .value insertion where they belong", () => {
+    const source = compile('<button @click="pick({ title }, source)">x</button>', setup);
+    expect(source).toContain("pick({ title: unref(title) }, source.value)");
+    expectHandlerParses(source);
+  });
+
+  it("places a member read and a later .value insertion where they belong", () => {
+    const source = compile('<button @click="pick(title.length, source)">x</button>', setup);
+    expect(source).toContain("pick(unref(title).length, source.value)");
+    expectHandlerParses(source);
+  });
+
+  // The shipped compiler got every argument wrong when the first one was a composable ref: the first became a double
+  // read and the rest were left unwrapped, because the `.value` positions were measured before the first replacement
+  // grew the string. Nothing in the suite compiled a handler with two arguments before these.
+  it("wraps the first of two arguments and leaves the second as it was", () => {
+    const source = compile('<button @click="pick(title, label)">x</button>', setup);
+    expect(source).toContain("pick(unref(title), label)");
+    expect(source).not.toContain("unref(title).value");
+    expectHandlerParses(source);
+  });
+
+  it("never emits the double read on the first of two arguments, where the second pass could fire", () => {
+    // The same assertion exists on a single-argument expression in composable-ref-handler-argument.test.ts, where it
+    // could never fail: with one argument there is no later insertion to shift.
+    const source = compile('<button @click="pick(title, count)">x</button>', setup);
+    expect(source).toContain("pick(unref(title), count.value)");
+    expect(source).not.toContain("unref(title).value");
+    expectHandlerParses(source);
+  });
+
+  it("wraps each of three arguments independently", () => {
+    const source = compile('<button @click="pick(title, label, count)">x</button>', setup);
+    expect(source).toContain("pick(unref(title), label, count.value)");
+    expectHandlerParses(source);
+  });
+
+  it("keeps a composable ref in second position correct, which it already was", () => {
+    const source = compile('<button @click="pick(label, title)">x</button>', setup);
+    expect(source).toContain("pick(label, unref(title))");
+    expectHandlerParses(source);
+  });
+
+  it("wraps the same local in both positions, where no insertion used to shift anything", () => {
+    const source = compile('<button @click="pick(title, title)">x</button>', setup);
+    expect(source).toContain("pick(unref(title), unref(title))");
+    expectHandlerParses(source);
+  });
+
+  it("wraps a composable ref before a classified ref", () => {
+    const source = compile('<button @click="pick(title, count)">x</button>', setup);
+    expect(source).toContain("pick(unref(title), count.value)");
+    expectHandlerParses(source);
   });
 });
 

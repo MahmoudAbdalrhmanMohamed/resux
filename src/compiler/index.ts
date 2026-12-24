@@ -3771,6 +3771,7 @@ function transformTemplateExpressionCode(
         && !(knownPlain.plainValues?.has(current.text) ?? false)
         && !refPropertyBindings.has(current.text)
         && isValueReadPosition(current)
+        && !isInsideAssignmentTargetPattern(current)
       ) {
         // A bare local the compiler cannot classify, read as a value rather than as the object of a member read. In a
         // handler that value is handed to the component's own code, so a ref a composable returned reached it as the ref
@@ -3790,7 +3791,7 @@ function transformTemplateExpressionCode(
         && !(knownPlain.locals?.has(current.text) ?? false)
         && !(knownPlain.plainValues?.has(current.text) ?? false)
         && !refPropertyBindings.has(current.text)
-        && !isAssignmentTargetShorthand(current)
+        && !isInsideAssignmentTargetPattern(current)
       ) {
         // A shorthand property (`{ title }`) is the one read `unref` cannot stand in front of, so the exclusion left the
         // class half swept: `@click="pick({ title })"` still handed `pick` the ref object while `@click="pick({ a:
@@ -3837,17 +3838,18 @@ function transformTemplateExpressionCode(
   // Whole-span replacements first, descending, so an earlier span's offsets stay valid; then the `.value`
   // insertions, which are single points and cannot overlap a replaced span because a wrapped member is not a ref
   // binding.
-  if (memberReads.length > 0 || valueReads.length > 0) {
-    const spans = [...memberReads, ...valueReads].sort((a, b) => b.start - a.start);
-    for (const span of spans) {
-      transformed = `${transformed.slice(0, span.start)}${span.text}${transformed.slice(span.end)}`;
-    }
-  }
-  if (insertions.length > 0) {
-    const uniqueInsertions = [...new Set(insertions)].sort((a, b) => b - a);
-    for (const position of uniqueInsertions) {
-      transformed = `${transformed.slice(0, position)}.value${transformed.slice(position)}`;
-    }
+  // Every edit goes in one descending pass. Spans and `.value` insertions used to be applied in two passes, and the
+  // second measured its positions on the original text: a span that grew the string - a shorthand written out as
+  // `title: unref(title)`, or a member read wrapped in `unref(...)` - moved every position after it, so a `.value` that
+  // came later landed in the wrong place and the handler the page shipped was not the one the template meant. One list,
+  // sorted once, keeps every offset valid, because each edit only touches text after the edits already applied.
+  const edits = [
+    ...memberReads,
+    ...valueReads,
+    ...[...new Set(insertions)].map((position) => ({ start: position, end: position, text: ".value" })),
+  ].sort((a, b) => b.start - a.start || b.end - a.end);
+  for (const edit of edits) {
+    transformed = `${transformed.slice(0, edit.start)}${edit.text}${transformed.slice(edit.end)}`;
   }
   
   return { transformed, identifiers: [...identifiers] };
@@ -3953,26 +3955,41 @@ function isShorthandPropertyName(node: ts.Identifier): boolean {
 }
 
 /**
- * Whether a shorthand property is a destructuring target rather than an object being built - `({ title } = source)`.
- * Rewriting that one would produce `({ title: unref(title) } = source)`, which is not an assignable pattern.
+ * Whether the identifier sits inside a destructuring pattern - the left side of an assignment, which is not a value the
+ * handler reads but a set of bindings it writes. One walk, not a list of shapes: the climb goes out through every
+ * container a pattern can nest in (object literal, property value, array literal, rest element, spread assignment,
+ * parentheses, assertions) until it reaches the outermost expression, and asks that expression whether it is an
+ * assignment target. A rewrite inside a pattern is not a wrong value, it is a parse error: `[unref(title)] = source` and
+ * `{ a: { title: unref(title) } } = source` do not build.
+ *
+ * The climb stops at anything that is not a pattern container, which is what keeps `pick({ a: { title } })` - an object
+ * literal being built, not a pattern - on the rewrite path.
  */
-function isAssignmentTargetShorthand(node: ts.Identifier): boolean {
-  const shorthand = node.parent;
-  if (shorthand === undefined || !ts.isShorthandPropertyAssignment(shorthand)) {
-    return false;
+function isInsideAssignmentTargetPattern(node: ts.Identifier): boolean {
+  let current: ts.Node = node;
+  for (;;) {
+    const parent = current.parent;
+    if (parent === undefined) {
+      return false;
+    }
+    const climbs = ts.isShorthandPropertyAssignment(parent)
+      || ts.isObjectLiteralExpression(parent)
+      || ts.isArrayLiteralExpression(parent)
+      || ts.isParenthesizedExpression(parent)
+      || ts.isAsExpression(parent)
+      || ts.isNonNullExpression(parent)
+      || ts.isSpreadElement(parent)
+      || ts.isSpreadAssignment(parent)
+      || ts.isComputedPropertyName(parent)
+      || (ts.isPropertyAssignment(parent) && parent.initializer === current);
+    if (climbs) {
+      current = parent;
+      continue;
+    }
+    return ts.isBinaryExpression(parent)
+      && parent.left === current
+      && isAssignmentOperatorKind(parent.operatorToken.kind);
   }
-  // The object literal the shorthand sits in, then up through the parentheses a pattern is usually written inside.
-  let current: ts.Node | undefined = shorthand.parent;
-  while (current !== undefined && (ts.isParenthesizedExpression(current) || ts.isAsExpression(current) || ts.isNonNullExpression(current))) {
-    current = current.parent;
-  }
-  const parent = current?.parent;
-  return current !== undefined
-    && ts.isObjectLiteralExpression(current)
-    && parent !== undefined
-    && ts.isBinaryExpression(parent)
-    && parent.left === current
-    && isAssignmentOperatorKind(parent.operatorToken.kind);
 }
 
 /**

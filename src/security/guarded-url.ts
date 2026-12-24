@@ -259,16 +259,26 @@ export function assertSafeResuxUrlShape(
 }
 
 /**
- * The browser-side transport: every hop it can see is validated with the shared rules before it is fetched, and the body
- * is capped and the whole thing bounded by a timeout.
+ * The transport for the fetch a caller makes without a Node socket: the icon fetcher's, in the browser and on the
+ * server alike.
  *
- * A browser follows redirects itself and cannot inspect the hops in between: `redirect: "follow"` is the only setting
- * that lets a provider behind a proxy or a CDN work at all, and a browser cannot validate what it never sees. That is a
- * limit of the transport, stated rather than hidden: the request goes from the reader's own browser to a URL the page
- * named, and a browser will not let a page read a response from a private address the page was not served from. The
- * server-side transport is the one that pins an address and re-validates every hop, and that is where a build-time
- * fetch goes.
+ * The redirect mode is chosen by the runtime this call is actually running in, because the two can do different things
+ * and each should behave like what it can do. In a browser there is a `window`: the browser follows the redirect itself
+ * and a page cannot inspect the hops, so `redirect: "follow"` is the only setting that lets a provider behind a proxy or
+ * a CDN work at all, and a browser will not let a page read a private address the page was not served from. That is a
+ * limit of that runtime, stated rather than hidden. With no `window` - a build, SSR, a script - nothing forces the
+ * redirect to be followed blindly, so it is handled by hand here and every hop is validated before it is fetched, the
+ * same rule the server transport applies. A build-time icon fetch must not be able to walk into a private address
+ * through a provider's redirect just because it shares a function with a browser.
  */
+/**
+ * `follow` only in a browser, where the browser owns the redirect and a page cannot see the hops. Everywhere else the
+ * transport reads the redirect itself and validates the next hop, which is the same rule the server transport applies.
+ */
+export function redirectMode(): RequestRedirect {
+  return typeof (globalThis as { window?: unknown }).window === "undefined" ? "manual" : "follow";
+}
+
 export async function fetchResuxGuardedUrlWithFetch(
   sourceUrl: URL,
   policy: ResuxGuardedFetchPolicy,
@@ -288,7 +298,9 @@ export async function fetchResuxGuardedUrlWithFetch(
         method: policy.method ?? "GET",
         body: policy.body as BodyInit | undefined,
         headers: { ...(policy.headers ?? {}), ...(policy.accept ? { accept: policy.accept } : {}) },
-        redirect: "follow",
+        // Follow only where a browser is doing the following and there is nothing else it could do; everywhere else
+        // the redirect is read here and the next hop is validated before it is fetched.
+        redirect: redirectMode(),
         signal: controller.signal,
       });
       const status = typeof response.status === "number" ? response.status : 200;

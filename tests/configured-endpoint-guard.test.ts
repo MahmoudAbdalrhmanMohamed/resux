@@ -8,10 +8,11 @@ import { classifyRuntimeContentWithAi } from "../src/halal-core/ai/classifyRunti
 // posts to. A self-hosted Iconify and a local model on localhost are both documented setups, so the guard grants the
 // carve-out when the configured URL is itself loopback, and refuses every other private address.
 //
-// The two transports differ on redirects, and the difference is stated rather than hidden: the classifier's request is
-// made by the server-side transport, which pins the address it validated and re-validates every hop, so a redirect to
-// another private address is refused; the icon is fetched by the reader's own browser, which follows redirects itself
-// and cannot inspect the hops, so a provider behind a proxy or a CDN keeps working.
+// The icon fetcher's transport picks its redirect mode by runtime, and the difference is stated rather than hidden: with
+// no window - a build, SSR, a script - it reads the redirect itself and validates every hop, so a redirect to another
+// private address is refused with no contact; in a browser, which owns the redirect and cannot inspect the hops, it
+// follows, so a provider behind a proxy or a CDN keeps working. The classifier's transport is the server one and always
+// re-validates.
 
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 0h24v24H0z"/></svg>';
 const classification = JSON.stringify({
@@ -77,16 +78,31 @@ describe("a self-hosted icon provider", () => {
     expect(hits[0]).toBe("/mdi/home.svg");
   });
 
-  it("follows a redirect, because a browser follows redirects it cannot inspect", async () => {
+  it("is refused when it redirects to another private address, because this is not a browser", async () => {
     otherHits = [];
-    // The provider answers 302 for this path. The icon is fetched in the browser, which follows it: `redirect: "follow"`
-    // is the only setting that lets a self-hosted provider behind a proxy or a CDN work at all, and a browser cannot
-    // validate a hop it never sees. The request comes from the reader's own browser to a URL the page named, and a
-    // browser does not let a page read a private address the page was not served from. The server-side transport is
-    // where a hop is re-validated, and the classifier case below holds it to that.
+    // The icon fetcher runs on the server too - at build time and in SSR - and this call is one of those: there is no
+    // window here, so the transport reads the redirect itself and validates the next hop before fetching it. The
+    // provider answers 302 for this path, which is the shape a compromised or misconfigured one has.
     const icon = await fetchIconifyIcon("redirect:stolen", `http://127.0.0.1:${providerPort}`);
-    expect(icon).not.toBeNull();
-    expect(otherHits).toEqual(["/stolen.svg"]);
+    expect(icon).toBeNull();
+    expect(otherHits).toEqual([]);
+  });
+
+  it("follows a redirect only where a browser is doing the following", async () => {
+    otherHits = [];
+    // In a page the browser owns the redirect and cannot inspect the hops: `redirect: "follow"` is the only setting that
+    // lets a self-hosted provider behind a proxy or a CDN work at all, and a browser will not let a page read a private
+    // address the page was not served from. Simulated here by giving this runtime a window, which is the only thing the
+    // transport branches on.
+    const globalWithWindow = globalThis as { window?: unknown };
+    globalWithWindow.window = {};
+    try {
+      const icon = await fetchIconifyIcon("redirect:stolen", `http://127.0.0.1:${providerPort}`);
+      expect(icon).not.toBeNull();
+      expect(otherHits).toEqual(["/stolen.svg"]);
+    } finally {
+      delete globalWithWindow.window;
+    }
   });
 });
 

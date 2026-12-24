@@ -8,7 +8,7 @@ import {
   ref,
   useId,
   watch
-} from "vue/dist/vue.runtime.esm-bundler.js";
+} from "resuxjs/vue-runtime";
 
 export type VerificationCodeStatus = "idle" | "verifying" | "success" | "error";
 export type VerificationCodeMode = "numeric" | "alphanumeric";

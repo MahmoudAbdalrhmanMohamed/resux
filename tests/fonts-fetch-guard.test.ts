@@ -32,6 +32,34 @@ describe("the font downloader", () => {
     );
   });
 
+  it("refuses a loopback name that was never granted the carve-out", async () => {
+    // The font policy grants no carve-out at all, so a loopback name must be refused exactly like a loopback address.
+    // It was not: `https://localhost/x.woff2` and `https://app.localhost/x.woff2` were allowed while
+    // `https://127.0.0.1/x.woff2` was refused, because the shape check answered null for both a granted hop and a name
+    // that still had to be resolved.
+    const asked: string[] = [];
+    const fetchImpl = (async (target: string) => {
+      asked.push(target);
+      return response(200, {}, "font");
+    }) as unknown as typeof globalThis.fetch;
+
+    for (const target of ["https://localhost/inter.woff2", "https://app.localhost/inter.woff2"]) {
+      await expect(assertSafeResuxUrl(
+        new URL(target),
+        fontPolicy,
+        async () => ["127.0.0.1"],
+      )).rejects.toThrow(/local or private network target/);
+
+      const error = await fetchResuxGuardedUrl(new URL(target), fontPolicy, {
+        fetch: fetchImpl,
+        resolveAddresses: async () => ["127.0.0.1"],
+      }).then(() => null, (reason: unknown) => reason as Error);
+      expect(error).toBeInstanceOf(ResuxMediaFetchError);
+      expect(error?.message).toMatch(/local or private network target/);
+    }
+    expect(asked).toEqual([]);
+  });
+
   it("refuses a private address on the first hop", async () => {
     for (const target of ["https://127.0.0.1/inter.woff2", "https://169.254.169.254/latest/meta-data/", "https://10.0.0.1/x"]) {
       await expect(assertSafeResuxUrl(new URL(target), fontPolicy)).rejects.toThrow(/local or private network target/);

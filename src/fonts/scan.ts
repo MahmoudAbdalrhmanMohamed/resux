@@ -195,7 +195,38 @@ export interface FontFetchResult {
   finalUrl: string;
 }
 
-export type FontFetcher = (url: string, init?: RequestInit) => Promise<FontFetchResult>;
+/**
+ * What a `fetchFont` may hand back. The result object is the shape a new caller should return, because a licence is
+ * traced through the URL the bytes actually came from; the bare bytes are accepted so a custom fetcher written before
+ * this change keeps working, with the requested URL standing in as its provenance.
+ */
+export type FontFetcherOutcome =
+  | FontFetchResult
+  | Uint8Array
+  | ArrayBuffer
+  | { bytes: Uint8Array | ArrayBuffer; finalUrl?: string };
+
+export type FontFetcher = (url: string, init?: RequestInit) => Promise<FontFetcherOutcome>;
+
+/** A fetcher's answer in one shape, whatever shape the caller returned. */
+export function normalizeFontFetch(outcome: FontFetcherOutcome, requestedUrl: string): FontFetchResult {
+  if (outcome instanceof Uint8Array) {
+    return { bytes: outcome, finalUrl: requestedUrl };
+  }
+  if (outcome instanceof ArrayBuffer) {
+    return { bytes: new Uint8Array(outcome), finalUrl: requestedUrl };
+  }
+  const bytes = outcome.bytes;
+  if (!(bytes instanceof Uint8Array) && !(bytes instanceof ArrayBuffer)) {
+    // A fetcher that answers with something else - a Response, a string, nothing - is a mistake in the fetcher, and
+    // saying so is better than reading zero bytes off it and reporting the failure somewhere further down.
+    throw new TypeError("fetchFont must return a Uint8Array, an ArrayBuffer, or { bytes, finalUrl }");
+  }
+  return {
+    bytes: bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes),
+    finalUrl: outcome.finalUrl ?? requestedUrl,
+  };
+}
 
 /** A fetch that failed with an HTTP status, so a caller can tell "not there" from "could not reach it". */
 export class FontFetchError extends Error {
@@ -734,7 +765,7 @@ async function resolveFamilyLicence(
   const sources = LICENCE_SOURCES[provider]?.(family) ?? [];
   for (const url of sources) {
     try {
-      const fetched = await fetchFont(url);
+      const fetched = normalizeFontFetch(await fetchFont(url), url);
       const text = new TextDecoder().decode(fetched.bytes).trim();
       if (!text) {
         continue;
@@ -1097,7 +1128,7 @@ async function downloadFamily(options: {
     }
     let file = downloaded.get(source.url);
     if (!file) {
-      const fetched = await fetchFont(source.url, source.init);
+      const fetched = normalizeFontFetch(await fetchFont(source.url, source.init), source.url);
       const bytesData = fetched.bytes;
       sourceUrls.push(fetched.finalUrl);
       const sha256 = createHash("sha256").update(bytesData).digest("hex");

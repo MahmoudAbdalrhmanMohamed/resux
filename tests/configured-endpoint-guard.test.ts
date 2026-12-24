@@ -6,8 +6,12 @@ import { classifyRuntimeContentWithAi } from "../src/halal-core/ai/classifyRunti
 
 // Both of these fetch a URL the project configured: the Iconify provider, and the AI endpoint the runtime classifier
 // posts to. A self-hosted Iconify and a local model on localhost are both documented setups, so the guard grants the
-// carve-out when the configured URL is itself loopback - and refuses every other private address, including one reached
-// by a redirect.
+// carve-out when the configured URL is itself loopback, and refuses every other private address.
+//
+// The two transports differ on redirects, and the difference is stated rather than hidden: the classifier's request is
+// made by the server-side transport, which pins the address it validated and re-validates every hop, so a redirect to
+// another private address is refused; the icon is fetched by the reader's own browser, which follows redirects itself
+// and cannot inspect the hops, so a provider behind a proxy or a CDN keeps working.
 
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 0h24v24H0z"/></svg>';
 const classification = JSON.stringify({
@@ -73,12 +77,16 @@ describe("a self-hosted icon provider", () => {
     expect(hits[0]).toBe("/mdi/home.svg");
   });
 
-  it("is refused when it redirects to another private address", async () => {
+  it("follows a redirect, because a browser follows redirects it cannot inspect", async () => {
     otherHits = [];
-    // The provider answers 302 for this path, which is the shape a compromised or misconfigured one has.
+    // The provider answers 302 for this path. The icon is fetched in the browser, which follows it: `redirect: "follow"`
+    // is the only setting that lets a self-hosted provider behind a proxy or a CDN work at all, and a browser cannot
+    // validate a hop it never sees. The request comes from the reader's own browser to a URL the page named, and a
+    // browser does not let a page read a private address the page was not served from. The server-side transport is
+    // where a hop is re-validated, and the classifier case below holds it to that.
     const icon = await fetchIconifyIcon("redirect:stolen", `http://127.0.0.1:${providerPort}`);
-    expect(icon).toBeNull();
-    expect(otherHits).toEqual([]);
+    expect(icon).not.toBeNull();
+    expect(otherHits).toEqual(["/stolen.svg"]);
   });
 });
 

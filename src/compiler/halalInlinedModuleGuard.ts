@@ -156,12 +156,23 @@ export function halalInlinedModuleGuard(
         return cached;
       }
       walked.push(dir);
+      // A package's root is its own package.json, never an ancestor's. The walk stops at a node_modules boundary, so a
+      // directory inside an install that has no manifest of its own cannot borrow the one above it, and a root that
+      // turns out to be the project or one of its ancestors is refused below: that is the project's own directory
+      // tree, not a package.
+      if (path.basename(dir) === "node_modules") {
+        for (const seen of walked) {
+          packageRootCache.set(seen, null);
+        }
+        return null;
+      }
       if (existsOnDisk(path.join(dir, "package.json"))) {
         const root = canonicalPath(dir);
+        const answer = isWithin(root, projectRoot) ? null : root;
         for (const seen of walked) {
-          packageRootCache.set(seen, root);
+          packageRootCache.set(seen, answer);
         }
-        return root;
+        return answer;
       }
       const parent = path.dirname(dir);
       if (parent === dir) {

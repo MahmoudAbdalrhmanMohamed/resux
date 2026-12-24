@@ -198,14 +198,27 @@ export function loopbackPortOf(target: URL): number | undefined {
 }
 
 /**
+ * What the shape checks decided about one hop.
+ *
+ * `granted` is the loopback carve-out and nothing else, so a caller never has to infer it from a null: a name that
+ * still has to be resolved and a hop the caller's own configuration trusted are different answers, and treating them
+ * the same is what let a `localhost` URL skip the private-address refusal entirely.
+ */
+export type ResuxUrlShapeVerdict =
+  | { kind: "literal"; address: string }
+  | { kind: "resolve" }
+  | { kind: "granted" };
+
+/**
  * The checks that need no network: the scheme of this hop, credentials, and a hostname that is a private address or a
- * private name. Returns the literal address to fetch when the host is one, or null when the caller has to resolve it.
+ * private name. Answers with the literal address to fetch, with `resolve` when the caller has to resolve the name, or
+ * with `granted` when this hop was granted the loopback carve-out.
  */
 export function assertSafeResuxUrlShape(
   target: URL,
   policy: ResuxGuardedFetchPolicy,
   trustedLoopbackPort?: number,
-): string | null {
+): ResuxUrlShapeVerdict {
   const messages = guardedMessages(policy);
   const allowed = policy.protocols.join(" or ");
   if (!policy.protocols.includes(target.protocol)) {
@@ -225,25 +238,36 @@ export function assertSafeResuxUrlShape(
     && targetPort === trustedLoopbackPort
     && isLoopbackHost(hostname)
   ) {
-    return null;
+    return { kind: "granted" };
   }
   if (!hostname || hostname.endsWith(".local")) {
+    throw new ResuxGuardedUrlError("unsafe_url", messages.privateTarget, 400);
+  }
+  // A loopback name that was not granted the carve-out is refused by name, before anything resolves it: `localhost`
+  // and every name under `.localhost` are loopback by definition, so resolving one first would let a hosts entry
+  // decide whether the refusal applies. This is what the media path did before the guard was generalised.
+  if (isLoopbackHost(hostname)) {
     throw new ResuxGuardedUrlError("unsafe_url", messages.privateTarget, 400);
   }
   if (ipFamily(hostname) !== 0) {
     if (isPrivateNetworkAddress(hostname)) {
       throw new ResuxGuardedUrlError("unsafe_url", messages.privateTarget, 400);
     }
-    return hostname;
+    return { kind: "literal", address: hostname };
   }
-  return null;
+  return { kind: "resolve" };
 }
 
 /**
- * The browser-side transport: every hop validated with the shared rules before it is fetched, redirects handled by hand
- * so the next hop is checked rather than followed blindly, the body capped and the whole thing bounded by a timeout.
- * What a browser cannot do is pin the address it validated; what it can do is refuse the hops that point somewhere the
- * caller never configured.
+ * The browser-side transport: every hop it can see is validated with the shared rules before it is fetched, and the body
+ * is capped and the whole thing bounded by a timeout.
+ *
+ * A browser follows redirects itself and cannot inspect the hops in between: `redirect: "follow"` is the only setting
+ * that lets a provider behind a proxy or a CDN work at all, and a browser cannot validate what it never sees. That is a
+ * limit of the transport, stated rather than hidden: the request goes from the reader's own browser to a URL the page
+ * named, and a browser will not let a page read a response from a private address the page was not served from. The
+ * server-side transport is the one that pins an address and re-validates every hop, and that is where a build-time
+ * fetch goes.
  */
 export async function fetchResuxGuardedUrlWithFetch(
   sourceUrl: URL,
@@ -264,10 +288,20 @@ export async function fetchResuxGuardedUrlWithFetch(
         method: policy.method ?? "GET",
         body: policy.body as BodyInit | undefined,
         headers: { ...(policy.headers ?? {}), ...(policy.accept ? { accept: policy.accept } : {}) },
-        redirect: "manual",
+        redirect: "follow",
         signal: controller.signal,
       });
       const status = typeof response.status === "number" ? response.status : 200;
+      // Where the browser landed, when it followed a redirect itself. A response that does not report one keeps the URL
+      // that was asked for, so a caller's own fetch implementation still answers.
+      const landed = ((): URL => {
+        try {
+          const reported = typeof response.url === "string" ? response.url : "";
+          return reported ? new URL(reported) : currentUrl;
+        } catch {
+          return currentUrl;
+        }
+      })();
       if (status >= 300 && status < 400) {
         const location = response.headers.get("location");
         await response.body?.cancel().catch(() => undefined);
@@ -290,7 +324,7 @@ export async function fetchResuxGuardedUrlWithFetch(
       if (raw.byteLength > policy.maxBytes) {
         throw new ResuxGuardedUrlError("too_large", messages.tooLarge(policy.maxBytes), 413);
       }
-      return { response, body: raw, finalUrl: currentUrl };
+      return { response, body: raw, finalUrl: landed };
     }
   } catch (error) {
     if (controller.signal.aborted) {

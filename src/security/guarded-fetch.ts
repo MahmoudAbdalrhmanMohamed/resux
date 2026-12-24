@@ -8,11 +8,11 @@ import {
   loopbackPortOf,
   type ResuxGuardedFetchMessages,
   type ResuxGuardedFetchPolicy,
+  type ResuxUrlShapeVerdict,
 } from "./guarded-url.js";
 
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { isIP } from "node:net";
 import { Readable } from "node:stream";
 
 export { guardedMessages, isPrivateNetworkAddress, isLoopbackHost, loopbackPortOf };
@@ -93,17 +93,6 @@ async function resolveHostnameAddresses(hostname: string): Promise<string[]> {
   return records.map((record) => record.address);
 }
 
-function hostnameNeedsDnsValidation(hostname: string): boolean {
-  return isIP(hostname.toLowerCase().replace(/^\[|\]$/g, "")) === 0;
-}
-
-function isLoopbackDevelopmentHost(hostname: string): boolean {
-  return hostname === "localhost"
-    || hostname.endsWith(".localhost")
-    || hostname === "127.0.0.1"
-    || hostname === "::1";
-}
-
 /**
  * Refuses a URL this fetch may not reach, and returns the addresses it resolved to so the caller can pin them. The
  * scheme is checked on every hop, so a redirect out of the allowed scheme is refused like any other hop would be.
@@ -117,9 +106,9 @@ export async function assertSafeResuxUrl(
   const messages = guardedMessages(policy);
   // Every check that needs no network, shared with the browser-side transport. Its errors are translated into this
   // module's own so a caller that has always caught a media fetch error keeps catching one.
-  let literalAddress: string | null;
+  let verdict: ResuxUrlShapeVerdict;
   try {
-    literalAddress = assertSafeResuxUrlShape(target, policy, trustedLoopbackPort);
+    verdict = assertSafeResuxUrlShape(target, policy, trustedLoopbackPort);
   } catch (error) {
     if (error instanceof ResuxGuardedUrlError) {
       const code: ResuxMediaFetchErrorCode = error.code === "protocol" || error.code === "credentials"
@@ -129,13 +118,14 @@ export async function assertSafeResuxUrl(
     }
     throw error;
   }
-  if (literalAddress === null && policy.protocols.includes(target.protocol)) {
-    const hostname = target.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-    if (!hostnameNeedsDnsValidation(hostname) || isLoopbackHost(hostname)) {
-      return [];
-    }
-  } else if (literalAddress !== null) {
-    return [literalAddress];
+  // Only a hop the caller's own configuration trusted skips resolution. Every other host is resolved and refused when
+  // it answers with a private address. A loopback name that was not granted never reaches this point: the shape check
+  // refuses it by name, so a hosts entry cannot decide whether the refusal applies.
+  if (verdict.kind === "granted") {
+    return [];
+  }
+  if (verdict.kind === "literal") {
+    return [verdict.address];
   }
 
   const hostname = target.hostname.toLowerCase().replace(/^\[|\]$/g, "");

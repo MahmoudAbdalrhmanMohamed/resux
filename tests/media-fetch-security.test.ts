@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   assertSafeResuxMediaUrl,
@@ -89,6 +91,34 @@ describe("remote media fetch security", () => {
     )).resolves.toEqual([]);
     expect(resolver).not.toHaveBeenCalled();
   });
+
+  it("refuses a loopback name that was never granted the carve-out, and never contacts it", async () => {
+    // The hole a null from the shape check used to hide: a loopback NAME and a hop the caller's own configuration
+    // trusted both came back as null, and the caller skipped DNS for both. So `http://localhost:<port>/x.png` reached a
+    // real server with no carve-out configured. The name is resolved now, and a private answer is refused.
+    const contacted: string[] = [];
+    const server = createServer((request, response) => {
+      contacted.push(request.url ?? "");
+      response.writeHead(200, { "content-type": "image/png" });
+      response.end("not-a-real-png");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      for (const host of ["localhost", `app.localhost`]) {
+        const error = await fetchResuxMediaSource(
+          new URL(`http://${host}:${port}/x.png`),
+          { requestOrigin: APP_ORIGIN, maxBytes: 1024 },
+          {},
+        ).then(() => null, (reason: unknown) => reason as ResuxMediaFetchError);
+        expect(error).toBeInstanceOf(ResuxMediaFetchError);
+        expect(error?.code).toBe("unsafe_url");
+      }
+      expect(contacted).toEqual([]);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }, 30000);
 
   it("does not trust a spoofed loopback origin for a different local port", async () => {
     await expectUnsafeMediaUrl(

@@ -7,43 +7,8 @@ import { defaultIconCache, type IconCacheManager } from "./cache.js";
 import { normalizeIconApiProvider, parseIconName } from "./normalize.js";
 import { parseSvgText } from "./parser.js";
 import { getStaticIcon, iconAliases } from "./registry.js";
+import { fetchResuxGuardedUrlWithFetch, loopbackPortOf } from "../security/guarded-url.js";
 import type { IconData } from "./types.js";
-
-async function readBoundedIconSvg(response: Response): Promise<string | null> {
-  const rawLength = response.headers?.get?.("content-length");
-  if (rawLength) {
-    const contentLength = Number(rawLength);
-    if (Number.isFinite(contentLength) && contentLength > ICON_FETCH_MAX_BYTES) {
-      return null;
-    }
-  }
-
-  if (!response.body?.getReader) {
-    const text = await response.text();
-    return new TextEncoder().encode(text).byteLength <= ICON_FETCH_MAX_BYTES ? text : null;
-  }
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let totalBytes = 0;
-  let text = "";
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      totalBytes += value.byteLength;
-      if (totalBytes > ICON_FETCH_MAX_BYTES) {
-        await reader.cancel().catch(() => undefined);
-        return null;
-      }
-      text += decoder.decode(value, { stream: true });
-    }
-    text += decoder.decode();
-    return text;
-  } finally {
-    reader.releaseLock();
-  }
-}
 
 export function fetchIconifyIcon(
   rawName: string,
@@ -77,12 +42,22 @@ export function fetchIconifyIcon(
   const url = `${provider}/${encodeURIComponent(parsed.prefix)}/${encodeURIComponent(parsed.name)}.svg`;
 
   const fetchPromise = cache.runWithSlot(async () => {
-    const controller = typeof AbortController === "function" ? new AbortController() : null;
-    const timeout = setTimeout(() => controller?.abort(), ICON_FETCH_TIMEOUT_MS);
     try {
-      const response = await fetch(url, controller ? { signal: controller.signal } : undefined);
-      if (!response.ok) return null;
-      const svgText = await readBoundedIconSvg(response);
+      // Through the shared guard. The provider is a configured URL, so a self-hosted Iconify on localhost keeps
+      // working - the carve-out is granted when the configured provider is itself loopback - while a provider that
+      // redirects to another private address is refused instead of followed. The body cap is this fetcher's own.
+      const fetched = await fetchResuxGuardedUrlWithFetch(new URL(url), {
+        protocols: [new URL(provider).protocol],
+        maxBytes: ICON_FETCH_MAX_BYTES,
+        timeoutMs: ICON_FETCH_TIMEOUT_MS,
+        trustedLoopbackPort: loopbackPortOf(new URL(provider)),
+        trustedLoopbackOrigin: loopbackPortOf(new URL(provider)) === undefined ? undefined : new URL(provider).origin,
+        noun: "Icon",
+      });
+      if (!fetched.response.ok) return null;
+      const svgText = fetched.body && fetched.body.byteLength > 0
+        ? new TextDecoder().decode(fetched.body as Uint8Array)
+        : null;
       if (!svgText) return null;
       const data = parseSvgText(svgText);
       if (data) {
@@ -91,8 +66,6 @@ export function fetchIconifyIcon(
       return data;
     } catch {
       return null;
-    } finally {
-      clearTimeout(timeout);
     }
   }).finally(() => {
     cache.deletePending(cacheKey);

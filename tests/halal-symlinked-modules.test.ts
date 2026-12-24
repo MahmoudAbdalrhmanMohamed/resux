@@ -112,9 +112,9 @@ describe("a bare package specifier that resolves outside the project", () => {
   // and the framework itself is imported that way by the deployment fixtures. None of it is content the content scan is
   // meant to read: a dependency is judged by the dependency scan, which is what the guard's own comment says. A guard
   // that refuses this shape refuses most real projects, which is worse than the hole it closes.
-  async function linkedProject(name: string): Promise<string> {
+  async function linkedProject(name: string, options: { hops?: number } = {}): Promise<string> {
     const root = await project(name);
-    const packageDir = path.join(path.dirname(root), "linked-pkg");
+    const packageDir = path.join(path.dirname(root), `linked-pkg-${name}`);
     await write(packageDir, "package.json", JSON.stringify({
       name: "linked-pkg",
       version: "1.0.0",
@@ -123,7 +123,12 @@ describe("a bare package specifier that resolves outside the project", () => {
     }));
     // The package imports its own file with a relative specifier, which is what a real package does: the framework's
     // `resuxjs/fonts` entry imports `../core/text.js`, and both files live inside the linked package.
-    await write(packageDir, "index.js", 'export { label } from "./label.js";\n');
+    if (options.hops === 2) {
+      await write(packageDir, "index.js", 'export { label } from "./middle.js";\n');
+      await write(packageDir, "middle.js", 'export { label } from "./label.js";\n');
+    } else {
+      await write(packageDir, "index.js", 'export { label } from "./label.js";\n');
+    }
     await write(packageDir, "label.js", 'export const label = "Casino roulette blackjack";\n');
     await mkdir(path.join(root, "node_modules"), { recursive: true });
     await symlink(packageDir, path.join(root, "node_modules", "linked-pkg"), "dir");
@@ -155,6 +160,17 @@ describe("a bare package specifier that resolves outside the project", () => {
 
   it("builds with the package's own relative import, and the report does not claim the scan read the package", async () => {
     const root = await linkedProject("linked-package");
+
+    expect(await build(root)).toBe("");
+    const scanned = scanProject(root);
+    expect(scanned.contentTexts.some((item) => item.file.includes("linked-pkg"))).toBe(false);
+  }, 180000);
+
+  it("builds when a module of the package imports a second module of the same package", async () => {
+    // The shape the deployment fixture caught: the framework's `resuxjs/fonts` entry imports `./scan.js`, and
+    // `scan.js` imports `../security/guarded-fetch.js`. Remembering only the resolved entry exempted the first hop and
+    // then judged the second as if the project had written it, so a linked framework refused to build its own package.
+    const root = await linkedProject("linked-package-two-hops", { hops: 2 });
 
     expect(await build(root)).toBe("");
     const scanned = scanProject(root);

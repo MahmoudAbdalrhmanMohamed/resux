@@ -66,9 +66,10 @@ const resolveInter: FontFamilyResolver = async () => ({
   }],
 });
 
-const fetchBytes: FontFetcher = async (url) => (
-  url.endsWith(".txt") ? Buffer.from(OFL_TEXT) : WOFF2_BYTES
-);
+const fetchBytes: FontFetcher = async (url) => ({
+  bytes: url.endsWith(".txt") ? Buffer.from(OFL_TEXT) : WOFF2_BYTES,
+  finalUrl: url,
+});
 
 const request = scannedFontRequest(undefined, () => null);
 
@@ -117,6 +118,36 @@ describe("font-family scanning", () => {
       const scanned = await scanFontDeclarations(root, { configured: ["inter"], ignore: ["Playfair Display"] });
       expect(scanned.map((family) => family.family)).toEqual(["Lora"]);
       expect(scanned[0].declarations).toEqual([{ family: "Lora", file: "pages/index.vue", line: 1 }]);
+    });
+  });
+
+  it("accepts a custom fetcher that returns bare bytes, and names the requested URL as their source", async () => {
+    // A fetcher written before the result object existed returns bytes and nothing else. The licence path used to read
+    // `.bytes` straight off whatever came back, so a bare Uint8Array failed there silently rather than loudly; the
+    // outcome is normalised now, and the requested URL stands in for the provenance it cannot know.
+    await withAppRoot(async (root) => {
+      const legacyFetcher = (async (url: string) => (
+        url.endsWith(".txt") ? new Uint8Array(Buffer.from(OFL_TEXT)) : new Uint8Array(WOFF2_BYTES)
+      )) as unknown as FontFetcher;
+
+      const result = await emitScannedFonts({
+        rootDir: root,
+        families: [interFamily()],
+        resolve: resolveInter,
+        fingerprint: "google",
+        version: "1",
+        request,
+        fetchFont: legacyFetcher,
+      });
+
+      expect(result.files).toHaveLength(1);
+      const manifest = JSON.parse(await readFile(path.join(root, "public/_resux/fonts/fonts.json"), "utf8"));
+      // The requested URL stands in for the provenance a bare-bytes fetcher cannot report, and the licence still lands.
+      expect(manifest.families[0].sources).toEqual(["https://fonts.gstatic.com/s/inter/v20/inter.woff2"]);
+      expect(manifest.families[0].licence).toEqual(expect.objectContaining({
+        source: "https://raw.githubusercontent.com/google/fonts/main/ofl/inter/OFL.txt",
+        textIncluded: true,
+      }));
     });
   });
 
@@ -193,7 +224,7 @@ describe("font-family scanning", () => {
           if (url.includes("/ofl/inter/OFL.txt")) {
             throw new FontFetchError("raw.githubusercontent.com responded 404", 404);
           }
-          return url.endsWith(".txt") ? Buffer.from(OFL_TEXT) : WOFF2_BYTES;
+          return { bytes: url.endsWith(".txt") ? Buffer.from(OFL_TEXT) : WOFF2_BYTES, finalUrl: url };
         },
       });
 
@@ -216,7 +247,7 @@ describe("font-family scanning", () => {
           if (url.endsWith(".txt")) {
             throw new FontFetchError("raw.githubusercontent.com responded 404", 404);
           }
-          return WOFF2_BYTES;
+          return { bytes: WOFF2_BYTES, finalUrl: url };
         },
       }).then(() => null, (reason: unknown) => reason as Error);
 
@@ -246,7 +277,7 @@ describe("font-family scanning", () => {
           if (url.endsWith(".txt")) {
             throw new FontFetchError("raw.githubusercontent.com responded 404", 404);
           }
-          return WOFF2_BYTES;
+          return { bytes: WOFF2_BYTES, finalUrl: url };
         },
         warn: (message) => warnings.push(message),
       });
@@ -274,7 +305,7 @@ describe("font-family scanning", () => {
           if (url.endsWith(".txt")) {
             throw new FontFetchError("raw.githubusercontent.com responded 404", 404);
           }
-          return WOFF2_BYTES;
+          return { bytes: WOFF2_BYTES, finalUrl: url };
         },
         warn: (message) => warnings.push(message),
       });

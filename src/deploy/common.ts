@@ -473,6 +473,20 @@ export async function ensureResuxServerPayload(
  * import of a module the bundler never saw. Shipping the bundle is what makes the island renderable on a bundled-server
  * target the way it already is on the node target, which imports this same file.
  */
+/**
+ * How many Vue islands the built server manifest declares, and whether it declares a server renderer for any of them.
+ *
+ * The manifest is the only record a deploy step has of what the build intended: `vueIslands` lists every island the
+ * build found, and `vueIslandRenderers` is written only when the island server build produced renderers. Islands with
+ * no renderer are served as an empty container with no server markup, and nothing fails, which is how a deployment can
+ * answer 200 on every route and render nothing.
+ */
+function readIslandCoverage(manifest: string): { islands: number; hasRenderers: boolean } {
+  const block = manifest.match(/export const vueIslands = \{([\s\S]*?)\n\};/);
+  const islands = block ? (block[1].match(/^\s*"/gm) ?? []).length : 0;
+  return { islands, hasRenderers: /export const vueIslandRenderers\s*=/.test(manifest) };
+}
+
 export async function ensureResuxServerBundle(
   appRoot: string,
   targets: string[],
@@ -482,8 +496,29 @@ export async function ensureResuxServerBundle(
     return;
   }
 
-  const source = path.join(buildOutputDir(appRoot, outDir), "server-bundle");
+  const buildRoot = buildOutputDir(appRoot, outDir);
+  const source = path.join(buildRoot, "server-bundle");
+  const manifestPath = path.join(buildRoot, "server", "manifest.mjs");
+  const manifest = await readFile(manifestPath, "utf8").catch(() => "");
+  const { islands, hasRenderers } = readIslandCoverage(manifest);
+
+  // A deployment target ships what it renders. Two ways to ship nothing, and both are errors here rather than an
+  // artifact that answers 200 with an empty container: the build produced no island renderer at all, or it produced
+  // renderers and the bundle that carries them is not in the build output.
+  if (islands > 0 && !hasRenderers) {
+    throw new Error(
+      `Resux deployment is missing the Vue island renderer: the build found ${islands} island(s) and compiled a server renderer for none of them, so every island would be served as an empty container. ` +
+        "This happens when the island server build fails (the build log carries the reason) or when the build runs with `build.server: \"modules\"`. " +
+        "Fix the island build, then rebuild; do not deploy this artifact.",
+    );
+  }
   if (!(await pathExists(source))) {
+    if (islands > 0) {
+      throw new Error(
+        `Resux deployment is missing ${source}: the build compiled a server renderer for its Vue islands and the bundle that carries them is not in the build output, so every island would be served as an empty container. ` +
+          "Rebuild with `resux build` and check that the build is not skipping the server bundle.",
+      );
+    }
     return;
   }
 

@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   createHalalRuntimeGuard,
   createRuntimeContentFingerprint,
@@ -10,6 +12,30 @@ const REVIEW_SECRET = "resux-runtime-review-secret-at-least-32-characters";
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+// A real loopback AI endpoint, because the guarded fetch resolves and pins the address itself.
+const aiEndpoint = { answer: "" };
+let aiServer: Server;
+let aiEndpointUrl = "";
+let offlinePort = 0;
+
+beforeAll(async () => {
+  aiServer = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(aiEndpoint.answer);
+  });
+  await new Promise<void>((resolve) => aiServer.listen(0, "127.0.0.1", resolve));
+  aiEndpointUrl = `http://127.0.0.1:${(aiServer.address() as AddressInfo).port}/v1/chat/completions`;
+
+  const probe = createServer();
+  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+  offlinePort = (probe.address() as AddressInfo).port;
+  await new Promise<void>((resolve) => probe.close(() => resolve()));
+});
+
+afterAll(async () => {
+  await new Promise<void>((resolve) => aiServer?.close(() => resolve()));
 });
 
 describe("halal runtime security regressions", () => {
@@ -155,10 +181,10 @@ describe("halal runtime security regressions", () => {
   });
 
   it("holds dynamic content when configured AI fails, even when AI is not required", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("AI service offline")));
+    // Nothing listens on this loopback port, so the request fails the way an offline AI service does.
     const guard = createHalalRuntimeGuard({
       ai: {
-        endpoint: "https://ai.example/v1/chat/completions",
+        endpoint: `http://127.0.0.1:${offlinePort}/v1/chat/completions`,
         apiKey: "test-api-key",
       },
     });
@@ -175,23 +201,18 @@ describe("halal runtime security regressions", () => {
   });
 
   it("keeps confidence attached to the dominant AI decision", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
-      choices: [{
-        message: {
-          content: JSON.stringify({
-            status: "blocked",
-            riskLevel: "high",
-            categories: ["contextual_block"],
-            confidence: 0.42,
-            reasons: ["The destination promotes a prohibited activity."],
-            recommendedAction: "Do not render this content.",
-          }),
-        },
-      }],
-    }), { status: 200 })));
+    const answer = {
+      status: "blocked",
+      riskLevel: "high",
+      categories: ["contextual_block"],
+      confidence: 0.42,
+      reasons: ["The destination promotes a prohibited activity."],
+      recommendedAction: "Do not render this content.",
+    };
+    aiEndpoint.answer = JSON.stringify({ choices: [{ message: { content: JSON.stringify(answer) } }] });
     const guard = createHalalRuntimeGuard({
       ai: {
-        endpoint: "https://ai.example/v1/chat/completions",
+        endpoint: aiEndpointUrl,
         apiKey: "test-api-key",
       },
     });

@@ -5,6 +5,10 @@ import type {
 } from "../runtime/types.js";
 import { resolveAiTimeoutMs, validateAiEndpoint } from "./aiRequestConfig.js";
 import { validateAiResponse } from "./validateAiResponse.js";
+import { ResuxMediaFetchError, fetchResuxGuardedUrl, loopbackPortOf } from "../../security/guarded-fetch.js";
+
+/** A classification response is small JSON; anything larger is not one. */
+const AI_RESPONSE_MAX_BYTES = 1024 * 1024;
 
 const HALAL_RUNTIME_CLASSIFIER_PROMPT = `
 You are the Resux Halal Runtime Content Classifier. You evaluate one dynamic page, advertisement, API response, or user-content payload before it is rendered.
@@ -61,15 +65,21 @@ export async function classifyRuntimeContentWithAi(
   }
 
   const timeoutMs = resolveAiTimeoutMs();
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const response = await fetch(endpointUrl, {
+    // Through the shared guard, with the carve-out the documented configuration needs: the endpoint may be HTTPS, or
+    // localhost for a local model, and that is the only private address it may reach. A public endpoint that redirects
+    // to a private address is refused rather than followed, and so is one that resolves to a private address.
+    const fetched = await fetchResuxGuardedUrl(endpointUrl, {
+      protocols: [endpointUrl.protocol],
+      maxBytes: AI_RESPONSE_MAX_BYTES,
+      timeoutMs,
+      trustedLoopbackPort: loopbackPortOf(endpointUrl),
+      noun: "AI endpoint",
       method: "POST",
       headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${apiKey}`,
+        "content-type": "application/json",
+        authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
         model: options.model || process.env.RESUX_AI_MODEL || "gemini-2.5-flash",
@@ -94,14 +104,13 @@ export async function classifyRuntimeContentWithAi(
         ],
         temperature: 0,
       }),
-      signal: controller.signal,
     });
 
-    if (!response.ok) {
-      throw new Error(`AI API returned status ${response.status}`);
+    if (!fetched.response.ok) {
+      throw new Error(`AI API returned status ${fetched.response.status}`);
     }
 
-    const data = await response.json() as {
+    const data = JSON.parse((fetched.body ?? Buffer.alloc(0)).toString("utf8")) as {
       choices?: Array<{ message?: { content?: unknown } }>;
     };
     const messageContent = data.choices?.[0]?.message?.content;
@@ -111,15 +120,13 @@ export async function classifyRuntimeContentWithAi(
 
     return validateAiResponse(messageContent);
   } catch (error) {
-    if (controller.signal.aborted) {
+    if (error instanceof ResuxMediaFetchError && error.code === "timeout") {
       return runtimeClassificationFailure(
         new Error(`AI request exceeded ${timeoutMs}ms.`),
         "ai_timeout",
       );
     }
     return runtimeClassificationFailure(error, "ai_network_error");
-  } finally {
-    clearTimeout(timeoutId);
   }
 }
 

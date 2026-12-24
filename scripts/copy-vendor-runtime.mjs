@@ -12,9 +12,9 @@
 // that file's real path outside the app root, which the Halal inlining guard refuses - correctly, since it will not
 // inline a module the content scan never read. Inlined, there is no such import to follow.
 //
-// The build fails here when the Vue file does not resolve, when the entry the build should replace is missing, or when
-// the file it wrote is not there afterwards. The existing fallback in src/compiler/vueRuntimeEntry.ts still watches for
-// vue moving.
+// The build fails here when the Vue file does not resolve or when the entry it should replace is missing; a write that
+// fails throws on its own, so there is nothing to re-check afterwards. The existing fallback in
+// src/compiler/vueRuntimeEntry.ts still watches for vue moving.
 import { existsSync } from "node:fs";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -48,9 +48,5 @@ for (const item of entries) {
   await writeFile(target, content, "utf8");
   // The map the bundler wrote describes the stub this file used to be, and nothing names it any more.
   await rm(`${target}.map`, { force: true });
-  if (!existsSync(target)) {
-    console.error(`[copy-vendor-runtime] ${item.dist} was not written.`);
-    process.exit(1);
-  }
   console.log(`[copy-vendor-runtime] ${item.dist} <- ${path.relative(repoRoot, source)} (${Buffer.byteLength(content)} B)`);
 }

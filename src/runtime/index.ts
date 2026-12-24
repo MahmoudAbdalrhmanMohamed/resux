@@ -948,6 +948,10 @@ interface RenderTemplateContext {
   componentFile?: string;
   styleScopeId?: string;
   vueIslandRenderers?: Record<string, VueIslandRenderer>;
+  /** Every island the build found, by name. An island here with no renderer was shipped without one. */
+  vueIslands?: Record<string, string>;
+  /** True for a dev build, where every island is listed and none has a renderer by construction. */
+  dev?: boolean;
   route: RouteContext;
   runtimeConfig: RuntimeConfig;
   components: Record<string, ComponentDefinition>;
@@ -8497,6 +8501,35 @@ function isVueIslandClientOnly(node: ElementTemplateNode): boolean {
   return true;
 }
 
+// Once per island per process: a deployment whose build shipped no island renderer would otherwise write this line on
+// every request, and the one line that names the problem would be buried in it.
+const warnedIslandsWithoutRenderer = new Set<string>();
+
+function warnIslandShippedWithoutRenderer(
+  islandName: string,
+  known: Record<string, string> | undefined,
+  renderers: Record<string, VueIslandRenderer> | undefined,
+  dev: boolean | undefined,
+): void {
+  // A dev build lists every island and compiles no renderer for any of them by construction, so the line would be
+  // both untrue and on every request there.
+  if (dev) return;
+  if (!known || !(islandName in known)) return;
+  if (warnedIslandsWithoutRenderer.has(islandName)) return;
+  warnedIslandsWithoutRenderer.add(islandName);
+  const expected = Object.keys(known).length;
+  const provided = Object.keys(renderers ?? {});
+  // Naming both sides is the point: no renderers at all means the artifact shipped no island chunk, while renderers
+  // that exist but not for this island means the chunk is there and this island is missing from it.
+  const shipped =
+    provided.length === 0
+      ? "the loaded server bundle provided no island renderer at all, so the artifact shipped no island chunk"
+      : `the loaded server bundle provided ${provided.length} renderer(s) (${provided.join(", ")}) and none for this island, so its chunk is missing from the bundle or registered under another name`;
+  console.warn(
+    `[resux] <VueIsland name="${islandName}"> is served as an empty container: the build manifest lists ${expected} Vue island(s) including this one, and ${shipped}. Nothing is rendered on the server; the browser renders it after load.`,
+  );
+}
+
 // Server-renders the island when the build produced a renderer for it. The island is served as today (container with
 // its children, no server markup) when it is marked client-only, when its trigger is "interaction" (the children are
 // the click target before the island exists, so they must stay visible), when this build has no renderer for it, and
@@ -8507,7 +8540,10 @@ async function renderVueIslandOnServer(
 ): Promise<string | undefined> {
   if (island.clientOnly) return undefined;
   const render = context.vueIslandRenderers?.[island.name];
-  if (!render) return undefined;
+  if (!render) {
+    warnIslandShippedWithoutRenderer(island.name, context.vueIslands, context.vueIslandRenderers, context.dev);
+    return undefined;
+  }
   if (island.trigger === "interaction") return undefined;
   // The browser hydrates from JSON.parse of the serialized attribute, so the server renders from that same parse:
   // a Date, Infinity, NaN or a key whose value is undefined reaches the two renders as the same value.
@@ -8887,6 +8923,8 @@ export class AsyncResuxRenderer {
         componentFile: definition.file,
         styleScopeId: definition.styleScopeId,
         vueIslandRenderers: this.vueIslandRenderers,
+        vueIslands: this.vueIslands,
+        dev: this.dev,
         route: this.route,
         runtimeConfig: this.runtimeConfig,
         components: this.components,

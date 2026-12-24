@@ -12,7 +12,7 @@ import { renderApp, renderDocument, renderDocumentAsync } from "../runtime/index
 import type { HeadEntry, PageMeta, RenderResult, ResuxError, ResuxPlugin, RouteContext, RouteMiddlewareResult, RuntimeConfig } from "../runtime/index.js";
 import { normalizeRequestHeaders } from "../runtime/request-headers.js";
 import { describeCompileEnd } from "../dev-compile-progress.js";
-import { RESUX_IMAGE_MAX_SOURCE_BYTES, RESUX_VIDEO_MAX_SOURCE_BYTES, ResuxMediaFetchError, fetchResuxMediaSource } from "../security/media-fetch.js";
+import { RESUX_IMAGE_MAX_SOURCE_BYTES, RESUX_VIDEO_MAX_SOURCE_BYTES, ResuxMediaFetchError, assertSafeResuxMediaUrl, fetchResuxMediaSource } from "../security/media-fetch.js";
 import { isPathWithinBoundary, isRealPathWithinBoundary, prepareSafeFileWriteWithinBoundary, resolveRequestPathWithinBoundary } from "../security/path-boundary.js";
 import { createServerHandlerErrorResponse, resolveErrorStatusCode, resolveErrorStatusMessage } from "../server-handler-error.js";
 import { spawn } from "node:child_process";
@@ -698,6 +698,18 @@ export async function serveResuxImageFallback(
   fallbackUrl: URL,
   requestOrigin: string,
 ): Promise<boolean> {
+  // The same guard the source path runs. `src=` is checked by assertSafeResuxMediaUrl before anything is fetched, and
+  // the fallback used to be the one fetch that skipped it - while its URL is resolved against an origin the request
+  // itself supplies through `x-forwarded-host`. A request could therefore name a loopback, private or metadata host as
+  // the forwarded host, hand `fallback=/...`, and receive that host's body as a 200 image. The guard resolves the host
+  // and refuses private targets; the loopback carve-out is passed through for the same reason the source path has it,
+  // so a development server's own fallback still works.
+  try {
+    await assertSafeResuxMediaUrl(fallbackUrl, requestOrigin, undefined, request.socket.localPort ?? undefined);
+  } catch {
+    // Not a URL this endpoint may fetch: fall through so the caller reports the real error instead of a fallback.
+    return false;
+  }
   try {
     // A fallback that hangs must not hang the image response: give up and let the caller report the real error.
     const fetched = await fetch(fallbackUrl.href, {

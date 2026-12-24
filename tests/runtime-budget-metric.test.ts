@@ -5,19 +5,29 @@ import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { checkRuntimeBudgets, collectRuntimeMetrics, readRuntimeBudgets } from "../scripts/report-runtime-metrics.mjs";
 
-// A size budget measured on the source string is measuring something nobody ships: on main at 0e70fb4 the client
-// runtime reads 433,895 bytes raw and 101,537 gzipped as source, and 189,277 raw and 60,414 gzipped once the build's
-// own minifier has been over it. The budget therefore has to be the minified artifact, and the caps that were raised
-// in 2026-12-11 only to stop the old metric tripping go back to their real values.
+// A size budget measured on something a browser never receives is not a budget. The ruler moved twice: on 2026-12-19
+// off the source string (on main at 0e70fb4 the client runtime read 433,895 bytes raw and 101,537 gzipped as source
+// against 189,277 and 60,414 minified), and on 2026-12-24 off re-minifying the source with esbuild, which is still a
+// neighbour of the file: it read 191,625 raw and 61,303 gzipped where the chunk `resux build` wrote was 188,017 and
+// 59,110. The metric is now read off the deployed chunk itself, `.output/public/__resux/chunks/runtime-client-*.mjs`,
+// with the `.gz` and `.br` copies the build writes beside it. The caps were not moved by either change.
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 describe("the runtime budget measures what ships", () => {
-  it("budgets the minified client runtime, and keeps the source figure as a report", async () => {
+  it("budgets the chunk a deploy serves, and keeps the source figure as a report", async () => {
     const metrics = await collectRuntimeMetrics();
     expect(metrics.generatedClientRuntimeGzipBytes).toBeGreaterThan(0);
     expect(metrics.generatedClientRuntimeSourceGzipBytes).toBeGreaterThan(0);
-    // Minification is what makes the two different: a budget on the source number would be a budget on bytes nobody
-    // downloads.
+    // The metric has to be the deployed chunk, not the staging copy under .resux/client and not a re-minification of
+    // the source: those are the neighbours this measurement has already been wrong about twice.
+    expect(metrics.generatedClientRuntimeChunk).toMatch(/^\.output\/public\/__resux\/chunks\/runtime-client-.+\.mjs$/);
+    expect(metrics.generatedMediaRuntimeChunk).toMatch(/^\.output\/public\/__resux\/chunks\/media-.+\.mjs$/);
+    // Raw is the file on disk, gzip and brotli are the copies a deploy serves instead of it.
+    expect(metrics.generatedClientRuntimeBytes).toBeGreaterThan(metrics.generatedClientRuntimeGzipBytes);
+    expect(metrics.generatedClientRuntimeGzipBytes).toBeGreaterThan(metrics.generatedClientRuntimeBrotliBytes);
+    expect(metrics.generatedClientRuntimeBrotliBytes).toBeGreaterThan(0);
+    // Minification is what makes the chunk and the source different: a budget on the source number would be a budget on
+    // bytes nobody downloads.
     expect(metrics.generatedClientRuntimeGzipBytes).toBeLessThan(metrics.generatedClientRuntimeSourceGzipBytes);
     expect(metrics.generatedResumeBootstrapGzipBytes).toBeLessThan(metrics.generatedResumeBootstrapSourceGzipBytes);
     // The media runtime is measured on the minified artifact too, or its budget guards a string nobody downloads.

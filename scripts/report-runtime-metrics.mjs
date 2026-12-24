@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import os from "node:os";
 import { transform } from "esbuild";
 import { gzipSync } from "node:zlib";
-import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -9,10 +12,22 @@ const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const budgetPath = path.join(rootDir, "runtime-size-budget.json");
 
 /**
- * The bytes a visitor downloads are minified, so a budget measured on the source string is measuring something nobody
- * ships: on main at 988a394 the client runtime reads 431,985 bytes raw and 100,943 gzipped as source, and 189,014 raw
- * and 60,339 gzipped once the build's own minifier has been over it. This is the same esbuild the build uses, with the
- * same target, so the number here is the number the chunk carries.
+ * Where a user's page actually gets the runtime from: `resux build` hands `.resux/client` to Nitro as a public asset at
+ * `/__resux`, and Nitro copies it into the deployed public tree with `compressPublicAssets` writing a `.br` and a `.gz`
+ * beside every compressible file. So the browser asks for `/__resux/chunks/runtime-client-<hash>.mjs` and receives the
+ * `.br` copy (or the `.gz`, or the file itself if it accepts no encoding) out of `.output/public/__resux/chunks/`. That
+ * deploy copy is the file to measure. It is not `.resux/client/chunks/`, which is the build's staging copy, and it is
+ * not a re-minification of the runtime source string, which is the same species of mistake as budgeting the source: a
+ * measurement of something nobody downloads.
+ */
+const SHIPPED_CHUNK_DIR = path.join(".output", "public", "__resux", "chunks");
+
+/** A measurement that could not be taken, as opposed to a budget that was exceeded: reported as a sentence, not a stack. */
+class MetricsSetupError extends Error {}
+
+/**
+ * Re-minifying a string with esbuild, for the one metric still measured that way: the resume bootstrap's minified copy,
+ * which is printed beside the served inline script and is not budgeted.
  */
 async function minified(code, label) {
   const result = await transform(code, { minify: true, loader: "js", target: "es2020" });
@@ -20,6 +35,89 @@ async function minified(code, label) {
     throw new Error(`Minifying ${label} produced no output, so the budget would be measured on nothing.`);
   }
   return result.code;
+}
+
+/**
+ * The default template, built the way a project builds it: the repository's own scaffolder, then the app's own CLI,
+ * which is what runs Nitro and writes the deploy tree. Building it here rather than reading a number off the source is
+ * the point of the metric: the chunk, its `.br` and its `.gz` are the three files a deploy can serve for it.
+ */
+async function buildDefaultTemplate() {
+  const distBin = path.join(rootDir, "dist", "bin.js");
+  const distCreate = path.join(rootDir, "dist", "create.js");
+  for (const [file, script] of [
+    [distBin, "dist/bin.js"],
+    [distCreate, "dist/create.js"],
+  ]) {
+    if (!existsSync(file)) {
+      throw new MetricsSetupError(
+        `Runtime metrics need ${script} to build the app they measure. Run "npm run build" first, or pass --artifact <dir> naming an app that already ran \`resux build\`.`,
+      );
+    }
+  }
+
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), "resux-runtime-metrics-"));
+  const appRoot = path.join(tempRoot, "runtime-metrics-app");
+  const create = spawnSync(
+    process.execPath,
+    [distCreate, "runtime-metrics-app", "--template", "default", "--yes", "--no-install"],
+    { cwd: tempRoot, encoding: "utf8" },
+  );
+  if (create.status !== 0) {
+    throw new MetricsSetupError(`Scaffolding the default template failed: ${firstLine(create.stderr) || firstLine(create.stdout) || `exit ${create.status}`}`);
+  }
+
+  // The app installs nothing: every dependency it needs is the repository's own, linked in by name. That keeps the
+  // measurement on the lockfile this repository pins, and it is what makes the build offline.
+  const appModules = path.join(appRoot, "node_modules");
+  await mkdir(appModules, { recursive: true });
+  for (const entry of await readdir(path.join(rootDir, "node_modules"))) {
+    if (entry === ".bin") continue;
+    await symlink(path.join(rootDir, "node_modules", entry), path.join(appModules, entry), "dir").catch(() => undefined);
+  }
+  await symlink(rootDir, path.join(appModules, "resuxjs"), "dir").catch(() => undefined);
+
+  const build = spawnSync(process.execPath, [distBin, "build"], { cwd: appRoot, encoding: "utf8" });
+  if (build.status !== 0) {
+    throw new MetricsSetupError(`\`resux build\` failed in the default template, so there is no chunk to measure: ${firstLine(build.stderr) || firstLine(build.stdout) || `exit ${build.status}`}`);
+  }
+  return { appRoot, tempRoot };
+}
+
+function firstLine(value) {
+  return String(value ?? "").split("\n").map((line) => line.trim()).filter(Boolean).at(-1) ?? "";
+}
+
+/**
+ * The chunk a deploy serves for a runtime, read off the deployed public tree: raw bytes, the `.gz` copy and the `.br`
+ * copy. All three must be there. A build that stopped writing one of them would otherwise be measured on a neighbour of
+ * the file a browser gets, which is how the old source-string ruler went wrong in the first place.
+ */
+async function readShippedChunk(appRoot, prefix) {
+  const directory = path.join(appRoot, SHIPPED_CHUNK_DIR);
+  if (!existsSync(directory)) {
+    throw new MetricsSetupError(
+      `No built app to measure: ${path.join(appRoot, SHIPPED_CHUNK_DIR)} is not there. Run \`resux build\` in that app first, or drop --artifact and let this script build the default template.`,
+    );
+  }
+  const files = (await readdir(directory)).filter((file) => file.startsWith(prefix) && file.endsWith(".mjs"));
+  if (files.length !== 1) {
+    throw new MetricsSetupError(
+      `Expected exactly one ${prefix}*.mjs in ${directory}, found ${files.length}${files.length ? `: ${files.slice(0, 5).join(", ")}` : ""}. The metric would be measuring nothing, or an arbitrary one of them.`,
+    );
+  }
+  const file = path.join(directory, files[0]);
+  const sizes = { file: path.relative(appRoot, file).replaceAll(path.sep, "/"), raw: (await stat(file)).size };
+  for (const [encoding, extension] of [["gzip", ".gz"], ["brotli", ".br"]]) {
+    const sibling = `${file}${extension}`;
+    if (!existsSync(sibling)) {
+      throw new MetricsSetupError(
+        `The build wrote ${sizes.file} but not its ${extension} copy. A deploy would serve the raw file to every client, so this measurement would not be the bytes a browser downloads.`,
+      );
+    }
+    sizes[encoding] = (await stat(sibling)).size;
+  }
+  return sizes;
 }
 
 async function fileBytes(filePath) {
@@ -77,7 +175,7 @@ function createLowRedundancyEventName(index, length) {
   return value.slice(0, length);
 }
 
-export async function collectRuntimeMetrics() {
+export async function collectRuntimeMetrics(options = {}) {
   const sourceRuntimePath = path.join(rootDir, "src/runtime/index.ts");
   const distRuntimePath = path.join(rootDir, "dist/runtime/index.js");
   const distRuntimeDeclarationPath = path.join(rootDir, "dist/runtime/index.d.ts");
@@ -138,11 +236,20 @@ export async function collectRuntimeMetrics() {
   const resumeBootstrapScript = resumeModule.getStaticResumeBootstrapSource(true);
   const resumeBootstrapData = `<script type="application/json" id="${resumeModule.RESUX_RESUME_BOOT_DATA_ID}">${JSON.stringify(resumeBootData)}</script>`;
   const resumeBootstrap = resumeBootstrapScript + resumeBootstrapData;
-  const clientRuntimeMinified = await minified(clientRuntime, "the client runtime");
-  // The media runtime is shipped minified by the build like the client runtime, so it is measured the same way: the
-  // budget beside the client runtime's has to be on the same ruler, or a change that grows what ships can pass it.
-  const mediaRuntimeMinified = await minified(mediaRuntime, "the media runtime");
+  // Both runtime chunks are read off a build, not re-minified here. The media runtime is on the same ruler for the
+  // reason its budget sits beside the client runtime's: a change that grows what ships must not be able to pass one of
+  // them by being measured on a neighbour of the file.
+  const built = options.artifact ? { appRoot: options.artifact, tempRoot: undefined } : await buildDefaultTemplate();
   const resumeBootstrapMinified = (await minified(resumeBootstrapScript, "the resume bootstrap")) + resumeBootstrapData;
+  let clientChunk;
+  let mediaChunk;
+  try {
+    clientChunk = await readShippedChunk(built.appRoot, "runtime-client");
+    mediaChunk = await readShippedChunk(built.appRoot, "media-");
+  } finally {
+    // The app is built to be measured, not kept: leaving a temp tree behind after every report adds up in CI.
+    if (built.tempRoot) await rm(built.tempRoot, { recursive: true, force: true });
+  }
 
   return {
     sourceRuntimeBytes: Buffer.byteLength(sourceRuntime),
@@ -150,13 +257,18 @@ export async function collectRuntimeMetrics() {
     distRuntimeJavaScriptBytes: Buffer.byteLength(distRuntimeJavaScript),
     distRuntimeDeclarationBytes: Buffer.byteLength(distRuntimeDeclaration),
     distRuntimeTotalBytes: distRuntimeDirectoryStats.total,
-    // What ships: the minified artifacts. The source measurements are kept beside them for the report, not budgeted.
-    generatedClientRuntimeBytes: Buffer.byteLength(clientRuntimeMinified),
-    generatedClientRuntimeGzipBytes: gzipSync(clientRuntimeMinified).byteLength,
+    // What ships: the chunk a deploy serves, its .gz copy and its .br copy, read off the built app. The source
+    // measurements are kept beside them for the report, not budgeted.
+    generatedClientRuntimeBytes: clientChunk.raw,
+    generatedClientRuntimeGzipBytes: clientChunk.gzip,
+    generatedClientRuntimeBrotliBytes: clientChunk.brotli,
+    generatedClientRuntimeChunk: clientChunk.file,
     generatedClientRuntimeSourceBytes: Buffer.byteLength(clientRuntime),
     generatedClientRuntimeSourceGzipBytes: gzipSync(clientRuntime).byteLength,
-    generatedMediaRuntimeBytes: Buffer.byteLength(mediaRuntimeMinified),
-    generatedMediaRuntimeGzipBytes: gzipSync(mediaRuntimeMinified).byteLength,
+    generatedMediaRuntimeBytes: mediaChunk.raw,
+    generatedMediaRuntimeGzipBytes: mediaChunk.gzip,
+    generatedMediaRuntimeBrotliBytes: mediaChunk.brotli,
+    generatedMediaRuntimeChunk: mediaChunk.file,
     generatedMediaRuntimeSourceBytes: Buffer.byteLength(mediaRuntime),
     generatedMediaRuntimeSourceGzipBytes: gzipSync(mediaRuntime).byteLength,
     // The resume bootstrap is budgeted on the inline script the page actually serves, not on a minified copy of it: the
@@ -240,8 +352,10 @@ function renderMarkdown(metrics, budgets) {
     ["Built runtime directory (includes source maps, reported only)", "distRuntimeTotalBytes"],
     ["Generated browser runtime", "generatedClientRuntimeBytes"],
     ["Generated browser runtime (gzip)", "generatedClientRuntimeGzipBytes"],
+    ["Generated browser runtime (brotli, reported)", "generatedClientRuntimeBrotliBytes"],
     ["Generated media runtime (lazy)", "generatedMediaRuntimeBytes"],
     ["Generated media runtime (lazy, gzip)", "generatedMediaRuntimeGzipBytes"],
+    ["Generated media runtime (lazy, brotli, reported)", "generatedMediaRuntimeBrotliBytes"],
     ["Resume-first bootstrap", "generatedResumeBootstrapBytes"],
     ["Resume-first bootstrap (gzip)", "generatedResumeBootstrapGzipBytes"]
   ];
@@ -257,8 +371,9 @@ function renderMarkdown(metrics, budgets) {
   for (const [label, key] of rows) {
     const actual = metrics[key];
     const limit = budgets[key];
-    const status = actual <= limit ? "pass" : "over budget";
-    output.push(`| ${label} | ${formatBytes(actual)} | ${formatBytes(limit)} | ${status} |`);
+    // A metric with no cap is reported, not graded: brotli is what a browser receives, and it has no budget of its own.
+    const status = typeof limit === "number" ? (actual <= limit ? "pass" : "over budget") : "reported";
+    output.push(`| ${label} | ${formatBytes(actual)} | ${typeof limit === "number" ? formatBytes(limit) : "—"} | ${status} |`);
   }
 
   output.push("", "Largest built runtime files:", "");
@@ -275,10 +390,12 @@ function renderText(metrics, budgets) {
     `built runtime JS: ${formatBytes(metrics.distRuntimeJavaScriptBytes)}`,
     `built runtime declarations: ${formatBytes(metrics.distRuntimeDeclarationBytes)}`,
     `built runtime directory (includes source maps, reported only): ${formatBytes(metrics.distRuntimeTotalBytes)}`,
-    `generated client runtime: ${formatBytes(metrics.generatedClientRuntimeBytes)}`,
-    `generated client runtime gzip: ${formatBytes(metrics.generatedClientRuntimeGzipBytes)}`,
-    `generated media runtime (lazy): ${formatBytes(metrics.generatedMediaRuntimeBytes)}`,
+    `generated client runtime, the chunk a deploy serves (${metrics.generatedClientRuntimeChunk}): ${formatBytes(metrics.generatedClientRuntimeBytes)}`,
+    `generated client runtime gzip, the .gz the build writes beside it: ${formatBytes(metrics.generatedClientRuntimeGzipBytes)}`,
+    `generated client runtime brotli, what a browser that accepts br receives: ${formatBytes(metrics.generatedClientRuntimeBrotliBytes)} (reported, not budgeted)`,
+    `generated media runtime (lazy, ${metrics.generatedMediaRuntimeChunk}): ${formatBytes(metrics.generatedMediaRuntimeBytes)}`,
     `generated media runtime gzip (lazy): ${formatBytes(metrics.generatedMediaRuntimeGzipBytes)}`,
+    `generated media runtime brotli (lazy): ${formatBytes(metrics.generatedMediaRuntimeBrotliBytes)} (reported, not budgeted)`,
     `resume-first bootstrap, the inline script a page serves: ${formatBytes(metrics.generatedResumeBootstrapBytes)} (worst-case ${metrics.generatedResumeBootstrapEventNames} event names × ${metrics.generatedResumeBootstrapEventNameLength} chars)`,
     `resume-first bootstrap gzip, the inline script a page serves: ${formatBytes(metrics.generatedResumeBootstrapGzipBytes)}`,
     `resume-first bootstrap minified (reported, not budgeted): ${formatBytes(metrics.generatedResumeBootstrapMinifiedBytes)}`,
@@ -289,7 +406,9 @@ function renderText(metrics, budgets) {
 
 async function main() {
   const args = new Set(process.argv.slice(2));
-  const metrics = await collectRuntimeMetrics();
+  const artifactFlag = process.argv.indexOf("--artifact");
+  const artifact = artifactFlag >= 0 ? path.resolve(process.argv[artifactFlag + 1] ?? "") : undefined;
+  const metrics = await collectRuntimeMetrics({ artifact });
   const budgets = await readRuntimeBudgets();
   const failures = checkRuntimeBudgets(metrics, budgets, REQUIRED_RUNTIME_BUDGETS);
 
@@ -308,6 +427,12 @@ async function main() {
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   main().catch((error) => {
+    if (error instanceof MetricsSetupError) {
+      // Exit 2, distinct from the 1 a budget failure sets: nothing was measured, so nothing here is a verdict on size.
+      console.error(`[runtime-metrics] ${error.message}`);
+      process.exitCode = 2;
+      return;
+    }
     console.error(error instanceof Error ? error.stack : error);
     process.exitCode = 1;
   });

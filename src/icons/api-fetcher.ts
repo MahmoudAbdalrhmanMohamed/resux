@@ -51,6 +51,7 @@ export function fetchIconifyIcon(
         maxBytes: ICON_FETCH_MAX_BYTES,
         timeoutMs: ICON_FETCH_TIMEOUT_MS,
         trustedLoopbackPort: loopbackPortOf(new URL(provider)),
+        trustedLoopbackOrigin: loopbackPortOf(new URL(provider)) === undefined ? undefined : new URL(provider).origin,
         noun: "Icon",
       });
       if (!fetched.response.ok) return null;

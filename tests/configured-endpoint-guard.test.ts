@@ -52,6 +52,14 @@ beforeAll(async () => {
       response.end(JSON.stringify({ choices: [{ message: { content: classification } }] }));
       return;
     }
+    if (request.url?.startsWith("/v1/self-redirect")) {
+      // A local endpoint that answers a redirect for its own origin, which is what a FastAPI route without the trailing
+      // slash does (307) and what a local http-to-https proxy does. The project named this origin, so the hop that
+      // lands back on it is trusted; a hop anywhere else is not.
+      response.writeHead(307, { location: `http://127.0.0.1:${providerPort}/v1/classify` });
+      response.end();
+      return;
+    }
     if (request.url?.startsWith("/v1/redirect")) {
       response.writeHead(302, { location: `http://127.0.0.1:${otherPort}/stolen.json` });
       response.end();
@@ -113,6 +121,14 @@ describe("the runtime classifier's AI endpoint", () => {
   it("is fetched when the configured endpoint is localhost", async () => {
     const result = await classifyRuntimeContentWithAi(content, "text", localResult, {
       endpoint: `http://127.0.0.1:${providerPort}/v1/classify`,
+      apiKey: "test-key",
+    });
+    expect(result?.status).toBe("allowed");
+  });
+
+  it("is served when the configured endpoint redirects to its own origin", async () => {
+    const result = await classifyRuntimeContentWithAi(content, "text", localResult, {
+      endpoint: `http://127.0.0.1:${providerPort}/v1/self-redirect`,
       apiKey: "test-key",
     });
     expect(result?.status).toBe("allowed");

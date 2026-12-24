@@ -75,6 +75,9 @@ export async function classifyRuntimeContentWithAi(
       maxBytes: AI_RESPONSE_MAX_BYTES,
       timeoutMs,
       trustedLoopbackPort: loopbackPortOf(endpointUrl),
+      // The endpoint the project configured, so a local model that answers 307 for a missing trailing slash, or sits
+      // behind a local http-to-https proxy, still answers on the hop that lands back on its own origin.
+      trustedLoopbackOrigin: loopbackPortOf(endpointUrl) === undefined ? undefined : endpointUrl.origin,
       noun: "AI endpoint",
       method: "POST",
       headers: {

@@ -31,6 +31,13 @@ export interface ResuxGuardedFetchPolicy {
   body?: string | Uint8Array;
   /** Granted to the first hop only, and only to a loopback host on that port. */
   trustedLoopbackPort?: number;
+  /**
+   * The origin the project configured, when that origin is loopback. A hop on this origin is trusted on any redirect:
+   * the project named this origin, so a local endpoint that answers 307 for a missing trailing slash, or a local
+   * http-to-https proxy, still works - while a redirect to any other origin, including a different loopback port, is
+   * refused.
+   */
+  trustedLoopbackOrigin?: string;
   /** What to call the thing in a message, e.g. "Media source" or "Font". */
   noun: string;
   /** Message overrides, so a caller that shipped these strings keeps them. */
@@ -209,6 +216,15 @@ export type ResuxUrlShapeVerdict =
   | { kind: "resolve" }
   | { kind: "granted" };
 
+/** Whether a URL is the origin it was configured as, compared the way a browser compares origins. */
+function sameOrigin(target: URL, configuredOrigin: string): boolean {
+  try {
+    return new URL(configuredOrigin).origin === target.origin;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The checks that need no network: the scheme of this hop, credentials, and a hostname that is a private address or a
  * private name. Answers with the literal address to fetch, with `resolve` when the caller has to resolve the name, or
@@ -218,6 +234,7 @@ export function assertSafeResuxUrlShape(
   target: URL,
   policy: ResuxGuardedFetchPolicy,
   trustedLoopbackPort?: number,
+  trustedOrigin: string = policy.trustedLoopbackOrigin ?? "",
 ): ResuxUrlShapeVerdict {
   const messages = guardedMessages(policy);
   const allowed = policy.protocols.join(" or ");
@@ -230,6 +247,11 @@ export function assertSafeResuxUrlShape(
 
   const hostname = target.hostname.toLowerCase().replace(/^\[|\]$/g, "");
   const targetPort = target.port ? Number(target.port) : target.protocol === "https:" ? 443 : 80;
+  // The configured origin, on any hop. A redirect to the same origin the project named is the same server it already
+  // trusted; a redirect anywhere else is judged like any other hop, including a different loopback port.
+  if (trustedOrigin && isLoopbackHost(hostname) && sameOrigin(target, trustedOrigin)) {
+    return { kind: "granted" };
+  }
   if (
     typeof trustedLoopbackPort === "number"
     && Number.isInteger(trustedLoopbackPort)

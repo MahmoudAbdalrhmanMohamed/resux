@@ -97,6 +97,22 @@ async function resolveHostnameAddresses(hostname: string): Promise<string[]> {
  * Refuses a URL this fetch may not reach, and returns the addresses it resolved to so the caller can pin them. The
  * scheme is checked on every hop, so a redirect out of the allowed scheme is refused like any other hop would be.
  */
+/**
+ * The configured origin as a trusted origin, when it is loopback and its port is the one that was granted. Anything
+ * else answers undefined, so no other origin is ever trusted by this route.
+ */
+export function loopbackOriginFor(configuredOrigin: string | undefined, grantedPort: number | undefined): string | undefined {
+  if (!configuredOrigin || typeof grantedPort !== "number") {
+    return undefined;
+  }
+  try {
+    const parsed = new URL(configuredOrigin);
+    return loopbackPortOf(parsed) === grantedPort ? parsed.origin : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function assertSafeResuxUrl(
   target: URL,
   policy: ResuxGuardedFetchPolicy,
@@ -232,6 +248,8 @@ export function resuxMediaFetchPolicy(options: {
   timeoutMs: number;
   accept?: string;
   trustedLoopbackPort?: number;
+  /** The app's own origin, so a redirect back to it is trusted on that hop too when it is the granted loopback. */
+  requestOrigin?: string;
 }): ResuxGuardedFetchPolicy {
   return {
     protocols: ["http:", "https:"],
@@ -239,6 +257,7 @@ export function resuxMediaFetchPolicy(options: {
     timeoutMs: options.timeoutMs,
     accept: options.accept,
     trustedLoopbackPort: options.trustedLoopbackPort,
+    trustedLoopbackOrigin: loopbackOriginFor(options.requestOrigin, options.trustedLoopbackPort),
     noun: "Media source",
     messages: {
       protocol: () => "Media sources must use HTTP or HTTPS.",
@@ -261,7 +280,12 @@ export async function assertSafeResuxMediaUrl(
 ): Promise<string[]> {
   return assertSafeResuxUrl(
     target,
-    resuxMediaFetchPolicy({ maxBytes: RESUX_IMAGE_MAX_SOURCE_BYTES, timeoutMs: RESUX_MEDIA_FETCH_TIMEOUT_MS }),
+    resuxMediaFetchPolicy({
+      maxBytes: RESUX_IMAGE_MAX_SOURCE_BYTES,
+      timeoutMs: RESUX_MEDIA_FETCH_TIMEOUT_MS,
+      trustedLoopbackPort,
+      requestOrigin: _requestOrigin,
+    }),
     resolveAddresses,
     trustedLoopbackPort,
   );
@@ -454,6 +478,7 @@ export async function fetchResuxMediaSource(
       timeoutMs: options.timeoutMs ?? RESUX_MEDIA_FETCH_TIMEOUT_MS,
       accept: options.accept,
       trustedLoopbackPort: options.trustedLoopbackPort,
+      requestOrigin: options.requestOrigin,
     }),
     dependencies,
   );

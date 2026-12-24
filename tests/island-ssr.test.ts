@@ -323,7 +323,7 @@ describe("island server build", () => {
     expect(entry).toContain("data-rx-vue-ssr");
   }, 180_000);
 
-  it("serves every island client-only, and says which, when the server build cannot compile them", async () => {
+  it("stops the build, naming the islands, when they cannot be compiled for the server", async () => {
     // The island imports the client runtime by its fixed name: the browser build resolves it, the server build cannot,
     // so the islands cannot be compiled for the server. The app still builds and the page still works.
     const root = path.join(os.tmpdir(), `resux-island-ssr-fail-${Date.now()}-${Math.random().toString(16).slice(2)}`);
@@ -336,11 +336,33 @@ describe("island server build", () => {
     );
     await writeFile(path.join(root, "pages", "index.vue"), `<template><main><VueIsland name="Counter" /></main></template>`);
     await writeFile(path.join(root, "resux.config.ts"), `export default defineResuxConfig({})`);
+    // This used to warn and serve every island client-only, which is a page that renders server-side with its island
+    // silently gone. It stops the build now, names the islands, and points at the explicit opt-out.
+    await expect(buildProject(root, path.join(root, ".resux"), { server: "bundle" } as never)).rejects.toThrow(
+      /could not be compiled for the server[\s\S]*Every island in this app \(Counter\) would be served as an empty container[\s\S]*islands: \{ server: "client-only" \}/,
+    );
+  }, 180_000);
+
+  it("builds the same app, warning instead of stopping, when the config asks for browser-only islands", async () => {
+    // The opt-out is on the island, not on the build: a client-only island is never compiled for the server, so the
+    // rest of the app renders and this one is deliberately browser-only.
+    const root = path.join(os.tmpdir(), `resux-island-ssr-client-only-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+    await mkdir(path.join(root, "pages"), { recursive: true });
+    await mkdir(path.join(root, "islands", "vue"), { recursive: true });
+    await symlink(path.join(process.cwd(), "node_modules"), path.join(root, "node_modules"), "dir");
+    await writeFile(
+      path.join(root, "islands", "vue", "Counter.vue"),
+      `<script setup lang="ts">\nimport "/__resux/runtime-client.mjs"\n</script>\n<template>\n  <button class="counter">Taps</button>\n</template>\n`,
+    );
+    await writeFile(path.join(root, "pages", "index.vue"), `<template><main><VueIsland name="Counter" /></main></template>`);
+    await writeFile(
+      path.join(root, "resux.config.ts"),
+      `export default defineResuxConfig({ islands: { server: "client-only" } })`,
+    );
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {
       await buildProject(root, path.join(root, ".resux"), { server: "bundle" } as never);
       const said = warn.mock.calls.map((call) => String(call[0])).join("\n");
-      expect(said).toMatch(/could not be compiled for the server/);
       expect(said).toMatch(/every island \(Counter\) is served client-only/);
       const manifest = await readFile(path.join(root, ".resux", "server", "manifest.mjs"), "utf8");
       expect(manifest).not.toContain("vueIslandRenderers");

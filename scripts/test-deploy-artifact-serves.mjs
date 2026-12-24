@@ -186,9 +186,16 @@ try {
   // resolves a same-origin source against it. Serving a production artifact on loopback without that statement is the
   // shape a deployment does not have and this check used to pass only because the carve-out was open.
   const servePort = await reservePort();
+  // Added to the template's own config, not written over it: that file carries the modules this app needs - security,
+  // performance, fonts - along with the head links and the public runtime config, and an artifact check that builds an
+  // app with none of them is checking a different app.
+  const configPath = path.join(appRoot, "resux.config.ts");
+  const configSource = await readFile(configPath, "utf8");
   await writeFile(
-    path.join(appRoot, "resux.config.ts"),
-    `export default defineResuxConfig({ siteUrl: ${JSON.stringify(`http://127.0.0.1:${servePort}`)} });\n`,
+    configPath,
+    configSource.replace(/export default (defineResuxConfig\(\s*)?\{/, (match, wrapper) =>
+      `export default ${wrapper ?? ""}{\n  siteUrl: ${JSON.stringify(`http://127.0.0.1:${servePort}`)},`),
+    "utf8",
   );
 
   const built = spawnSync(process.execPath, [path.join(appRoot, "node_modules", "resuxjs", "dist", "bin.js"), "build"], {

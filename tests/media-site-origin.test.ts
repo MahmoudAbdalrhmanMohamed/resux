@@ -48,6 +48,8 @@ describe("siteUrl", () => {
     ['"ftp://example.com"', /must use http or https/],
     ['"https://example.com/?a=1"', /carries a query/],
     ["42", /must be a string/],
+    ['""', /is set but empty/],
+    ['"https://user:pass@example.com"', /cannot include credentials/],
   ])("fails the build for %s", async (value, message) => {
     await expect(buildWith(value)).rejects.toThrow(message);
   });

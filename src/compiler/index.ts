@@ -7588,7 +7588,9 @@ function normalizeSiteOrigin(value: unknown): string | undefined {
   }
   const raw = value.trim();
   if (raw === "") {
-    return undefined;
+    // Set and empty is not the same as absent: it is a value that can never work, so it fails rather than quietly
+    // meaning "unset".
+    throw new Error('"siteUrl" is set but empty. Remove the key to leave the origin unset, or set it to the app\'s public origin, e.g. "https://example.com".');
   }
   let parsed: URL;
   try {
@@ -7598,6 +7600,11 @@ function normalizeSiteOrigin(value: unknown): string | undefined {
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new Error(`"siteUrl" must use http or https, but it uses ${parsed.protocol}. Set it to the app's public origin, e.g. "https://example.com".`);
+  }
+  if (parsed.username || parsed.password) {
+    // An origin never carries credentials, so keeping them would mean silently fetching as someone. Dropping them would
+    // be a silent substitution; neither is allowed.
+    throw new Error(`"siteUrl" cannot include credentials: ${JSON.stringify(raw)}. Set it to the app's public origin, e.g. "https://example.com".`);
   }
   if (parsed.search || parsed.hash) {
     throw new Error(`"siteUrl" must be an origin, but it carries ${parsed.search ? "a query" : "a fragment"}: ${JSON.stringify(raw)}. Set it to the app's public origin, e.g. "https://example.com".`);

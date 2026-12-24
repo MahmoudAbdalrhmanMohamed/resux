@@ -508,6 +508,13 @@ jobs:
       # "Cannot find package 'typescript'", so this is the check that would have caught the release.
       - name: Verify every route serves from the deployed artifact
         run: npm run test:artifact:serves
+      # The ui barrel is what every island renderer imports. A named import from a .js file inside a package that does
+      # not declare "type": "module" fails at instantiation on a runtime that does not guess module type from syntax,
+      # and that is what a deployed Vercel function did in 1.18.0: the renderer threw, the island was served as an empty
+      # container, and every route answered 200 with nothing to read. Locally it never reproduced because syntax
+      # detection is on by default, so this runs with --no-experimental-detect-module.
+      - name: Verify the ui barrel loads without syntax detection
+        run: npm run test:ui:runtime-esm
       # The checks above run against the tree. This one runs against a copy of the built function with no app install
       # above it, because an island that cannot render from the artifact renders anyway when Node can walk up into the
       # app's node_modules - the borrowed resolution that hid a real defect on 1.17.0. It also asserts the client bytes a

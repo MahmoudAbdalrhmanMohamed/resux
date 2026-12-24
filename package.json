@@ -211,7 +211,7 @@
   "scripts": {
     "typecheck": "tsc -b",
     "lint": "eslint src tests scripts",
-    "build": "rm -rf dist && tsc -b --force && tsdown && node scripts/prepare-compiler-entry.mjs && node scripts/copy-module-assets.mjs && node scripts/record-halal-runs.mjs && node scripts/stamp-runtime-build.mjs",
+    "build": "rm -rf dist && tsc -b --force && tsdown && node scripts/copy-vendor-runtime.mjs && node scripts/prepare-compiler-entry.mjs && node scripts/copy-module-assets.mjs && node scripts/record-halal-runs.mjs && node scripts/stamp-runtime-build.mjs",
     "test": "vitest run",
     "test:chunks": "node scripts/run-suite-chunks.mjs",
     "test:types": "npm run typecheck && tsc -p tests/types/tsconfig.json",
@@ -246,6 +246,7 @@
     "map": "node scripts/build-framework-map.mjs",
     "test:artifact": "node scripts/test-deploy-artifact.mjs",
     "test:artifact:serves": "node scripts/test-deploy-artifact-serves.mjs",
+    "test:ui:runtime-esm": "node scripts/test-ui-runtime-esm.mjs",
     "test:artifact:island": "node scripts/test-vercel-island-artifact.mjs",
     "test:modes": "node scripts/test-boot-modes.mjs",
     "test:browser:early-interaction": "node scripts/test-early-interaction.mjs"

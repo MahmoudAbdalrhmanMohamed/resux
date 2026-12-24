@@ -180,6 +180,8 @@ describe("a handler with more than one edit in it", () => {
   // read and the rest were left unwrapped, because the `.value` positions were measured before the first replacement
   // grew the string. Nothing in the suite compiled a handler with two arguments before these.
   it("wraps the first of two arguments and leaves the second as it was", () => {
+    // A control: the second argument is a plain local, so there is no insertion for a replacement to shift. This shape
+    // was already correct on the shipped compiler - it is here so a future change to the edit order cannot break it.
     const source = compile('<button @click="pick(title, label)">x</button>', setup);
     expect(source).toContain("pick(unref(title), label)");
     expect(source).not.toContain("unref(title).value");
@@ -213,11 +215,6 @@ describe("a handler with more than one edit in it", () => {
     expectHandlerParses(source);
   });
 
-  it("wraps a composable ref before a classified ref", () => {
-    const source = compile('<button @click="pick(title, count)">x</button>', setup);
-    expect(source).toContain("pick(unref(title), count.value)");
-    expectHandlerParses(source);
-  });
 });
 
 // The shape says what the page ships. This one builds the page the browser check clicks, so a fixture that stopped

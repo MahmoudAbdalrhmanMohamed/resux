@@ -529,7 +529,10 @@ jobs:
       # files: npm pack ships zero dist/ui files and verify:package still says verified, while this step fails with
       # "the exports map names a file that is not there". Installed rather than extracted, because a bare tarball has no
       # node_modules and every entry that imports a dependency would fail for the wrong reason - measured: 15 of 30 on
-      # extraction, 0 of 30 once installed.
+      # extraction, 0 of 30 once installed. Installed also buys the specifier check: from the project that holds the
+      # package, the probe imports each export key by name (resuxjs/ui, resux/aeo, the lot) and requires the resolution
+      # to be the file the map names and the namespace to carry every name public-api.json lists. A map pointing at a
+      # loadable but wrong file passes the path probe and the contract, and fails here - measured on 63ca69a5.
       - name: Verify every runtime export target ships in the packed package
         shell: bash
         run: |

@@ -24,6 +24,10 @@ export const fixtureFiles = {
   // typed into the input and printed the model: before, the handler assigned to the const binding and the model never
   // changed, and the input rendered the ref object as its value.
   "pages/bt-vmodel-ref.vue": "<script setup lang=\"ts\">\nimport { useEchoTitle } from '../composables/useEchoTitle'\nconst title = useEchoTitle()\n</script>\n<template>\n  <main>\n    <input id=\"m\" v-model=\"title\" />\n    <span id=\"echo\">{{ title }}</span>\n  </main>\n</template>\n",
+  // A handler whose argument is a ref a composable returned. The page records whether the handler received the ref
+  // object or the value, because a handler that ran is not a handler that ran with the right argument: before, this
+  // click wrote "ref-object" while every other control on the page worked.
+  "pages/bt-handler-ref.vue": "<script setup lang=\"ts\">\nimport { useEchoTitle } from '../composables/useEchoTitle'\nconst title = useEchoTitle()\nconst seen = ref('none')\nfunction record(value: unknown) {\n  seen.value = isRef(value) ? 'ref-object' : 'value:' + String(value)\n}\n</script>\n<template>\n  <main>\n    <button id=\"r\" @click=\"record(title)\">record</button>\n    <span id=\"seen\">{{ seen }}</span>\n  </main>\n</template>\n",
   "pages/bt-vif.vue": "<script setup lang=\"ts\">\nconst show = ref(false)\nconst label = ref('one')\nfunction toggle() { show.value = !show.value }\nfunction rename() { label.value = label.value + '!' }\n</script>\n<template>\n  <main>\n    <button id=\"t\" @click=\"toggle\">toggle</button>\n    <button id=\"r\" @click=\"rename\">rename</button>\n    <div id=\"ssr\"><BtCard><em class=\"s\">{{ label }}</em></BtCard></div>\n    <div id=\"cond\"><BtCard v-if=\"show\"><em class=\"s\">{{ label }}</em></BtCard></div>\n  </main>\n</template>\n",
 };
 

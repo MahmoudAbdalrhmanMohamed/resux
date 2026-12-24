@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+### Fixed
+
+- compiler: a handler argument that is a bare local the compiler cannot classify now goes through `unref`, so `@click="pick(title)"` on a ref a composable returned passes the value the ref holds instead of the ref object. The compiler classifies a setup local by its initializer name, so `const title = useTitle()` was not a known ref: a classified `@click="pick(count)"` already passed `count.value`, and an explicit `@click="pick(title.value)"` passed the value, while the composable form handed the handler the ref itself. The read covers a bare local in any value position of a handler expression - an argument, an operand, an arrow's body - and not a callee, an assignment target, a shorthand property or the object of a member read, which the member rule already owns. A plain local and a template local keep the argument they had, because `unref` returns a non-ref unchanged, and it is the function the member read and the bare interpolation already go through, so no runtime bytes are added. A text interpolation keeps the narrower rule it had; this changes handler bodies only. Proven in the browser: the fixture page records whether its handler received a ref object or the value, and with the fix reverted the click reports `ref-object` where it now reports `value:seed`.
+
 ## [1.18.0] - 2026-12-23
 
 ### Fixed

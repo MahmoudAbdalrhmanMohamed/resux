@@ -3455,7 +3455,7 @@ function createInlineEventHandler(
     state.file,
     node ?? ({} as any),
     state.refPropertyBindings,
-    { locals: state.allLocals, plainValues: state.plainValues }
+    { locals: state.allLocals, plainValues: state.plainValues, valueReads: true }
   );
   const capturedLocals = selectReferencedActiveLocals(state.activeLocals, transformed.identifiers);
   const localBindings = capturedLocals
@@ -3656,7 +3656,12 @@ function transformTemplateExpressionCode(
   file: string,
   node: VueCompilerNode,
   refPropertyBindings: Map<string, readonly string[]> = new Map(),
-  knownPlain: { locals?: ReadonlySet<string>; plainValues?: ReadonlySet<string>; bareRead?: boolean } = {}
+  knownPlain: {
+    locals?: ReadonlySet<string>;
+    plainValues?: ReadonlySet<string>;
+    bareRead?: boolean;
+    valueReads?: boolean;
+  } = {}
 ): { transformed: string; identifiers: string[] } {
   if (expression.trim() === "") {
     return { transformed: expression, identifiers: [] };
@@ -3686,6 +3691,7 @@ function transformTemplateExpressionCode(
 
   const insertions: number[] = [];
   const memberReads: { start: number; end: number; text: string }[] = [];
+  const valueReads: { start: number; end: number; text: string }[] = [];
   const identifiers = new Set<string>();
 
   const visit = (current: ts.Node): void => {
@@ -3747,12 +3753,35 @@ function transformTemplateExpressionCode(
         if (start >= 0 && end > start && end <= expression.length) {
           memberReads.push({ start, end, text: `unref(${current.text}).${parent.name.text}` });
         }
-      } else if (shouldAutoUnwrapTemplateIdentifier(current) && !isShadowedByFunctionParameter(current)) {
-        if (templateRefBindings.has(current.text)) {
-          const position = current.end - 1;
-          if (position >= 0 && position <= expression.length) {
-            insertions.push(position);
-          }
+      } else if (
+        shouldAutoUnwrapTemplateIdentifier(current)
+        && !isShadowedByFunctionParameter(current)
+        && templateRefBindings.has(current.text)
+      ) {
+        const position = current.end - 1;
+        if (position >= 0 && position <= expression.length) {
+          insertions.push(position);
+        }
+      } else if (
+        knownPlain.valueReads === true
+        && shouldAutoUnwrapTemplateIdentifier(current)
+        && !isShadowedByFunctionParameter(current)
+        && !templateRefBindings.has(current.text)
+        && !(knownPlain.locals?.has(current.text) ?? false)
+        && !(knownPlain.plainValues?.has(current.text) ?? false)
+        && !refPropertyBindings.has(current.text)
+        && isValueReadPosition(current)
+      ) {
+        // A bare local the compiler cannot classify, read as a value rather than as the object of a member read. In a
+        // handler that value is handed to the component's own code, so a ref a composable returned reached it as the ref
+        // object: `@click="pick(title)"` called `pick` with the ref, while `@click="pick(title.value)"` passed the value
+        // and the classified `@click="pick(count)"` passed `count.value`. `unref` returns a non-ref unchanged, so a plain
+        // value and a template local are untouched, and it is the same function the member read and the bare
+        // interpolation already go through, so it costs no new runtime surface.
+        const start = current.getStart(sourceFile) - 1;
+        const end = current.end - 1;
+        if (start >= 0 && end > start && end <= expression.length) {
+          valueReads.push({ start, end, text: `unref(${current.text})` });
         }
       }
 
@@ -3786,8 +3815,8 @@ function transformTemplateExpressionCode(
   // Whole-span replacements first, descending, so an earlier span's offsets stay valid; then the `.value`
   // insertions, which are single points and cannot overlap a replaced span because a wrapped member is not a ref
   // binding.
-  if (memberReads.length > 0) {
-    const spans = [...memberReads].sort((a, b) => b.start - a.start);
+  if (memberReads.length > 0 || valueReads.length > 0) {
+    const spans = [...memberReads, ...valueReads].sort((a, b) => b.start - a.start);
     for (const span of spans) {
       transformed = `${transformed.slice(0, span.start)}${span.text}${transformed.slice(span.end)}`;
     }
@@ -3866,6 +3895,66 @@ function shouldAutoUnwrapTemplateIdentifier(node: ts.Identifier): boolean {
   }
 
   return true;
+}
+
+const ASSIGNMENT_OPERATOR_KINDS = new Set<ts.SyntaxKind>([
+  ts.SyntaxKind.EqualsToken,
+  ts.SyntaxKind.PlusEqualsToken,
+  ts.SyntaxKind.MinusEqualsToken,
+  ts.SyntaxKind.AsteriskEqualsToken,
+  ts.SyntaxKind.AsteriskAsteriskEqualsToken,
+  ts.SyntaxKind.SlashEqualsToken,
+  ts.SyntaxKind.PercentEqualsToken,
+  ts.SyntaxKind.LessThanLessThanEqualsToken,
+  ts.SyntaxKind.GreaterThanGreaterThanEqualsToken,
+  ts.SyntaxKind.GreaterThanGreaterThanGreaterThanEqualsToken,
+  ts.SyntaxKind.AmpersandEqualsToken,
+  ts.SyntaxKind.BarEqualsToken,
+  ts.SyntaxKind.CaretEqualsToken,
+  ts.SyntaxKind.AmpersandAmpersandEqualsToken,
+  ts.SyntaxKind.BarBarEqualsToken,
+  ts.SyntaxKind.QuestionQuestionEqualsToken,
+]);
+
+function isAssignmentOperatorKind(kind: ts.SyntaxKind): boolean {
+  return ASSIGNMENT_OPERATOR_KINDS.has(kind);
+}
+
+/**
+ * Whether an identifier is read as a value here: handed to a call, compared, returned, or put in a literal. The
+ * positions that are not a value read are the ones where the name is the code rather than the data - the callee of a
+ * call, a `new` or a tagged template, the target of an assignment or of a `++` - and wrapping one of those in `unref(...)`
+ * is a syntax error or a different expression. The object of a member read is left to the member rule above, which owns
+ * how far one member read reaches, and a shorthand property (`{ studio }`) is not a position `unref` can occupy.
+ */
+function isValueReadPosition(node: ts.Identifier): boolean {
+  const parent = node.parent;
+  if (!parent) {
+    return true;
+  }
+
+  if (ts.isPropertyAccessExpression(parent) && parent.expression === node) {
+    return false;
+  }
+
+  if (ts.isCallExpression(parent) || ts.isNewExpression(parent)) {
+    return parent.expression !== node;
+  }
+
+  if (ts.isTaggedTemplateExpression(parent)) {
+    return parent.tag !== node;
+  }
+
+  if (ts.isBinaryExpression(parent) && parent.left === node && isAssignmentOperatorKind(parent.operatorToken.kind)) {
+    return false;
+  }
+
+  if ((ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent))
+    && (parent.operator === ts.SyntaxKind.PlusPlusToken || parent.operator === ts.SyntaxKind.MinusMinusToken)) {
+    return false;
+  }
+
+  return !ts.isShorthandPropertyAssignment(parent);
 }
 
 function isAssignableExpression(expression: string): boolean {

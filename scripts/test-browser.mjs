@@ -123,6 +123,17 @@ function scenarios() {
       ],
     },
     {
+      // The argument, not the call: the page writes what the handler received, so a handler that ran with the ref
+      // object reads "ref-object" here even though the click itself worked.
+      route: "bt-handler-ref",
+      ready: "#seen",
+      steps: [
+        ["text", "#seen", "none", "nothing recorded before the click"],
+        ["click", "#r"],
+        ["text", "#seen", "value:seed", "the handler received the value the ref holds, not the ref"],
+      ],
+    },
+    {
       // The browser factory returns 0, so the first click producing 42 proves the SSR value (41) was serialized.
       // Another instance with the same key must keep its own value.
       route: "bt-named-state",

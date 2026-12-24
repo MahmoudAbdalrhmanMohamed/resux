@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { buildProject } from "resuxjs/compiler";
 import { defineComponent, renderAppAsync, type TemplateNode, type VueIslandRenderer } from "resuxjs/runtime";
 import { findIslandBrowserGlobalReads, describeIslandBrowserGlobalReads } from "../src/compiler/islandBrowserGlobals.js";
+import { ensureResuxServerBundle } from "../src/deploy/common.js";
 import { cp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
@@ -371,6 +372,44 @@ describe("island server build", () => {
     } finally {
       warn.mockRestore();
     }
+  }, 180_000);
+
+  it("a manifest left by an earlier browser-only build cannot vouch for a build that failed", async () => {
+    // The deploy step trusts the opt-out recorded in the server manifest, so that record has to belong to the build
+    // being deployed. An app that asked for browser-only islands once, then dropped the setting and broke its island,
+    // must not deploy on the strength of the marker an earlier build left in the output directory.
+    const root = path.join(os.tmpdir(), `resux-island-ssr-stale-optout-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+    await mkdir(path.join(root, "pages"), { recursive: true });
+    await mkdir(path.join(root, "islands", "vue"), { recursive: true });
+    await mkdir(path.join(root, ".resux", "server"), { recursive: true });
+    await symlink(path.join(process.cwd(), "node_modules"), path.join(root, "node_modules"), "dir");
+    await writeFile(
+      path.join(root, "islands", "vue", "Counter.vue"),
+      `<script setup lang="ts">\nimport "/__resux/runtime-client.mjs"\n</script>\n<template>\n  <button class="counter">Taps</button>\n</template>\n`,
+    );
+    await writeFile(path.join(root, "pages", "index.vue"), `<template><main><VueIsland name="Counter" /></main></template>`);
+    await writeFile(path.join(root, "resux.config.ts"), `export default defineResuxConfig({})`);
+    // What an earlier build with islands: { server: "client-only" } would have left behind.
+    const manifestPath = path.join(root, ".resux", "server", "manifest.mjs");
+    await writeFile(
+      manifestPath,
+      'export const vueIslands = {\n  "Counter": "/__resux/vue-islands/Counter.mjs"\n};\nexport const islandsServer = "client-only";\n',
+      "utf8",
+    );
+
+    await expect(buildProject(root, path.join(root, ".resux"), { server: "bundle" } as never)).rejects.toThrow(
+      /would be served as an empty container/,
+    );
+    // The build rewrote the manifest before it stopped, so the old marker is gone and the deploy step refuses.
+    const written = await readFile(manifestPath, "utf8");
+    expect(written).not.toContain("islandsServer");
+    expect(written).toContain("Counter");
+    // The manifest is written before the island server build, because the bundle compiles the manifest itself, so a
+    // failed build leaves a manifest that declares renderers and no bundle to carry them. The deploy step refuses that
+    // shape too, which is why this asserts the refusal rather than one particular sentence.
+    await expect(ensureResuxServerBundle(root, [path.join(root, "function", ".resux", "server-bundle")])).rejects.toThrow(
+      /Resux deployment is missing/,
+    );
   }, 180_000);
 
   it("an unbundled build writes no server island entry and no renderer export", async () => {

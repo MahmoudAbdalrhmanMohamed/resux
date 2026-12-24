@@ -67,21 +67,38 @@ async function buildDefaultTemplate() {
     throw new MetricsSetupError(`Scaffolding the default template failed: ${firstLine(create.stderr) || firstLine(create.stdout) || `exit ${create.status}`}`);
   }
 
-  // The app installs nothing: every dependency it needs is the repository's own, linked in by name. That keeps the
-  // measurement on the lockfile this repository pins, and it is what makes the build offline.
-  const appModules = path.join(appRoot, "node_modules");
-  await mkdir(appModules, { recursive: true });
-  for (const entry of await readdir(path.join(rootDir, "node_modules"))) {
-    if (entry === ".bin") continue;
-    await symlink(path.join(rootDir, "node_modules", entry), path.join(appModules, entry), "dir").catch(() => undefined);
-  }
-  await symlink(rootDir, path.join(appModules, "resuxjs"), "dir").catch(() => undefined);
+  await linkAppModules(rootDir, path.join(appRoot, "node_modules"));
 
   const build = spawnSync(process.execPath, [distBin, "build"], { cwd: appRoot, encoding: "utf8" });
   if (build.status !== 0) {
     throw new MetricsSetupError(`\`resux build\` failed in the default template, so there is no chunk to measure: ${firstLine(build.stderr) || firstLine(build.stdout) || `exit ${build.status}`}`);
   }
   return { appRoot, tempRoot };
+}
+
+/**
+ * The app installs nothing: every dependency it needs is the repository's own, linked in by name. That keeps the
+ * measurement on the lockfile this repository pins, and it is what makes the build offline.
+ *
+ * `resuxjs` is linked to the checkout itself and is skipped in the copy loop, because a repository whose node_modules
+ * already holds an entry named resuxjs - a stale link, an `npm link`, a workspace self-reference - would otherwise have
+ * that entry copied first, the link below would fail with EEXIST, and the app build would stop with "run npm install",
+ * which is a wrong diagnosis of a problem that npm install cannot fix.
+ */
+export async function linkAppModules(checkoutRoot, appModules) {
+  await mkdir(appModules, { recursive: true });
+  for (const entry of await readdir(path.join(checkoutRoot, "node_modules"))) {
+    if (entry === ".bin" || entry === "resuxjs") continue;
+    await symlink(path.join(checkoutRoot, "node_modules", entry), path.join(appModules, entry), "dir").catch(() => undefined);
+  }
+  const packageLink = path.join(appModules, "resuxjs");
+  try {
+    await symlink(checkoutRoot, packageLink, "dir");
+  } catch (error) {
+    throw new MetricsSetupError(
+      `Could not link this checkout into the app it builds: creating the symlink ${packageLink} -> ${checkoutRoot} failed (${error?.code ?? error?.message ?? String(error)}). Without it the app cannot import resuxjs, and no build can be measured.`,
+    );
+  }
 }
 
 function firstLine(value) {

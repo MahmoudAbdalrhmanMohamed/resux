@@ -19,6 +19,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { applySiteUrlToProject } from "./lib/site-url-config.mjs";
 import os from "node:os";
 import path from "node:path";
 
@@ -189,14 +190,7 @@ try {
   // Added to the template's own config, not written over it: that file carries the modules this app needs - security,
   // performance, fonts - along with the head links and the public runtime config, and an artifact check that builds an
   // app with none of them is checking a different app.
-  const configPath = path.join(appRoot, "resux.config.ts");
-  const configSource = await readFile(configPath, "utf8");
-  await writeFile(
-    configPath,
-    configSource.replace(/export default (defineResuxConfig\(\s*)?\{/, (match, wrapper) =>
-      `export default ${wrapper ?? ""}{\n  siteUrl: ${JSON.stringify(`http://127.0.0.1:${servePort}`)},`),
-    "utf8",
-  );
+  await applySiteUrlToProject(appRoot, `http://127.0.0.1:${servePort}`, "serves");
 
   const built = spawnSync(process.execPath, [path.join(appRoot, "node_modules", "resuxjs", "dist", "bin.js"), "build"], {
     cwd: appRoot,

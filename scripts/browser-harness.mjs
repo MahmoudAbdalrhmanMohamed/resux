@@ -3,6 +3,7 @@
 // Needs `playwright-core` (installed with --no-save in CI) and a Chrome or Chromium binary
 // (CHROME_BIN, or google-chrome-stable / chromium on PATH).
 import { spawn, spawnSync } from "node:child_process";
+import { applySiteUrlToProject } from "./lib/site-url-config.mjs";
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { existsSync, mkdirSync, readdirSync, symlinkSync } from "node:fs";
 import { createServer } from "node:net";
@@ -147,18 +148,11 @@ export async function startBrowserApp(files, readyRoute, options = {}) {
     console.log(`[browser] fixtures: ${Object.keys(files).join(", ")}`);
     // The port is decided before the build: the app has to state its own origin, because the media endpoints resolve a
     // same-origin source against it. Serving a production build on loopback without that statement is a shape a
-    // deployment does not have, and it used to work only because the loopback carve-out was open.
+    // deployment does not have, and it used to work only because the loopback carve-out was open. The config it is added
+    // to is the one on disk - the scaffolded one, which carries the modules, the head links and appName - not a fixture
+    // map that may not mention it.
     const port = await getAvailablePort();
-    const siteUrl = `http://127.0.0.1:${port}`;
-    const existingConfig = typeof files["resux.config.ts"] === "string" ? files["resux.config.ts"] : undefined;
-    await writeFile(
-      path.join(projectRoot, "resux.config.ts"),
-      existingConfig
-        ? existingConfig.replace(/export default (defineResuxConfig\(\s*)?\{/, (match, wrapper) =>
-            `export default ${wrapper ?? ""}{\n  siteUrl: ${JSON.stringify(siteUrl)},`)
-        : `export default defineResuxConfig({ siteUrl: ${JSON.stringify(siteUrl)} });\n`,
-      "utf8",
-    );
+    await applySiteUrlToProject(projectRoot, `http://127.0.0.1:${port}`, "browser");
 
     const cliEntry = installFromTarball(projectRoot, tarballPath);
     runOrFail("resux build", process.execPath, [cliEntry, "build"], projectRoot);

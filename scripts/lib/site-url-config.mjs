@@ -18,13 +18,16 @@ export function injectSiteUrl(source, siteUrl) {
   if (!anchor.test(source)) {
     throw new Error("the app config does not start with `export default defineResuxConfig({` or `export default {`");
   }
-  const injected = source.replace(anchor, (match, wrapper) =>
-    `export default ${wrapper ?? ""}{\n  siteUrl: ${JSON.stringify(siteUrl)},`);
+  const inserted = `  siteUrl: ${JSON.stringify(siteUrl)},`;
+  const injected = source.replace(anchor, (match, wrapper) => `export default ${wrapper ?? ""}{\n${inserted}`);
+  // Compare against the result with the insertion taken back out, so a one-line config - which the insertion splits in
+  // two - is not reported as lost when every character of it is still there.
+  const withoutInsertion = injected.replace(`\n${inserted}`, "");
   const lost = source
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean)
-    .filter((line) => !injected.includes(line));
+    .filter((line) => !withoutInsertion.includes(line));
   if (lost.length > 0) {
     throw new Error(`adding siteUrl would have dropped ${lost.length} line(s) of the app config: ${lost.slice(0, 3).join(" | ")}`);
   }

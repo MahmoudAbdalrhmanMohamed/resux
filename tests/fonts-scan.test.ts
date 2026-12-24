@@ -66,9 +66,10 @@ const resolveInter: FontFamilyResolver = async () => ({
   }],
 });
 
-const fetchBytes: FontFetcher = async (url) => (
-  url.endsWith(".txt") ? Buffer.from(OFL_TEXT) : WOFF2_BYTES
-);
+const fetchBytes: FontFetcher = async (url) => ({
+  bytes: url.endsWith(".txt") ? Buffer.from(OFL_TEXT) : WOFF2_BYTES,
+  finalUrl: url,
+});
 
 const request = scannedFontRequest(undefined, () => null);
 
@@ -193,7 +194,7 @@ describe("font-family scanning", () => {
           if (url.includes("/ofl/inter/OFL.txt")) {
             throw new FontFetchError("raw.githubusercontent.com responded 404", 404);
           }
-          return url.endsWith(".txt") ? Buffer.from(OFL_TEXT) : WOFF2_BYTES;
+          return { bytes: url.endsWith(".txt") ? Buffer.from(OFL_TEXT) : WOFF2_BYTES, finalUrl: url };
         },
       });
 
@@ -216,7 +217,7 @@ describe("font-family scanning", () => {
           if (url.endsWith(".txt")) {
             throw new FontFetchError("raw.githubusercontent.com responded 404", 404);
           }
-          return WOFF2_BYTES;
+          return { bytes: WOFF2_BYTES, finalUrl: url };
         },
       }).then(() => null, (reason: unknown) => reason as Error);
 
@@ -246,7 +247,7 @@ describe("font-family scanning", () => {
           if (url.endsWith(".txt")) {
             throw new FontFetchError("raw.githubusercontent.com responded 404", 404);
           }
-          return WOFF2_BYTES;
+          return { bytes: WOFF2_BYTES, finalUrl: url };
         },
         warn: (message) => warnings.push(message),
       });
@@ -274,7 +275,7 @@ describe("font-family scanning", () => {
           if (url.endsWith(".txt")) {
             throw new FontFetchError("raw.githubusercontent.com responded 404", 404);
           }
-          return WOFF2_BYTES;
+          return { bytes: WOFF2_BYTES, finalUrl: url };
         },
         warn: (message) => warnings.push(message),
       });

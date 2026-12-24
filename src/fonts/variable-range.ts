@@ -8,6 +8,7 @@
  * does not load at all, which is worse than the defect. So the range is probed rather than assumed, once per family per
  * build, and a family that does not answer 200 keeps the bare request it had before.
  */
+import { fetchResuxGuardedUrl } from "../security/guarded-fetch.js";
 export const VARIABLE_WEIGHT_RANGE = "100..900";
 
 /** A browser user agent, so the probe reads the same response a browser would ask for. */
@@ -51,14 +52,22 @@ export async function probeVariableWeightRange(family: string): Promise<Variable
   }
   const probe = (async () => {
     try {
-      const response = await fetch(variableRangeProbeUrl(family), {
+      // Through the shared guard: the probe URL is a constant today, but a redirect is a hop like any other and the
+      // guard re-validates every hop, refuses a scheme change and refuses a private address. The probe's own body is a
+      // stylesheet nobody here needs, so the cap is small and the body is discarded.
+      const probed = await fetchResuxGuardedUrl(new URL(variableRangeProbeUrl(family)), {
+        protocols: ["https:"],
+        maxBytes: 256 * 1024,
+        timeoutMs: probeTimeoutMs,
+        noun: "Font probe",
+        accept: "text/css",
         headers: { "user-agent": PROBE_USER_AGENT },
-        signal: AbortSignal.timeout(probeTimeoutMs),
       });
+      const response = probed.response;
       if (!response.ok) {
         return { range: null, reachable: true };
       }
-      const css = await response.text();
+      const css = (probed.body ?? Buffer.alloc(0)).toString("utf8");
       // A variable family answers with a range descriptor; a static family that somehow answers 200 carries a single
       // weight and must not be requested as a range.
       return { range: /font-weight:\s*100\s+900\b/.test(css) ? VARIABLE_WEIGHT_RANGE : null, reachable: true };

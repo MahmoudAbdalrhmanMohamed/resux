@@ -34,6 +34,11 @@ beforeAll(async () => {
       response.end();
       return;
     }
+    if (request.url === "/oversized") {
+      response.writeHead(200, { "content-type": "image/png" });
+      response.end(Buffer.alloc(1025, 0));
+      return;
+    }
     if (request.url === "/to-private") {
       response.writeHead(302, { location: "http://10.0.0.1/internal" });
       response.end();
@@ -60,6 +65,19 @@ describe("fetchResuxMediaSource with the loopback carve-out", () => {
     });
     expect(fetched.response.status).toBe(200);
     expect(Buffer.from(fetched.body).toString()).toBe("FIRST-HOP-BODY");
+  });
+
+  it("refuses a body larger than the cap it was given", async () => {
+    // The endpoint-level case could not prove this: the probe it points at is refused by the host guard before a body is
+    // read, so the cap never runs. Here the first hop is allowed, so the cap is the thing that decides.
+    await expect(
+      fetchResuxMediaSource(`http://127.0.0.1:${firstPort}/oversized`, {
+        requestOrigin: `http://127.0.0.1:${firstPort}`,
+        accept: "image/*",
+        maxBytes: 1024,
+        trustedLoopbackPort: firstPort,
+      }),
+    ).rejects.toThrow(/safety limit/);
   });
 
   it.each([

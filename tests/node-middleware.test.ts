@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import { mkdir, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -51,11 +52,13 @@ describe("route middleware and server middleware integration", () => {
 })`
     );
 
+    const port = await reservePort();
+    await writeSiteUrlConfig(root, port);
     await buildProject(root);
     const nodeHandler = createResuxNodeHandler({ appRoot: root });
     const server = await startServer((request, response) => {
       nodeHandler(request, response);
-    });
+    }, port);
     activeServers.push(server);
 
     (globalThis as { __RESUX_GLOBAL_MW_RUNS__?: number }).__RESUX_GLOBAL_MW_RUNS__ = 0;
@@ -95,11 +98,13 @@ describe("route middleware and server middleware integration", () => {
     );
     await writeFile(path.join(root, "public", "media-test", "videos", "sample-video.mp4"), Buffer.from("resux-video-fixture"));
 
+    const port = await reservePort();
+    await writeSiteUrlConfig(root, port);
     await buildProject(root);
     const nodeHandler = createResuxNodeHandler({ appRoot: root });
     const server = await startServer((request, response) => {
       nodeHandler(request, response);
-    });
+    }, port);
     activeServers.push(server);
 
     const malformedResponse = await fetch(`${server.origin}//`, { redirect: "manual" });
@@ -153,13 +158,33 @@ describe("route middleware and server middleware integration", () => {
   }, 30000);
 });
 
+/**
+ * The media endpoint resolves a same-origin source against the app's configured origin, so a test app that serves its
+ * own assets has to state one - and it has to be the port the server will listen on, which means reserving it first.
+ */
+async function reservePort(): Promise<number> {
+  const probe = createServer();
+  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+  const port = (probe.address() as AddressInfo).port;
+  await new Promise<void>((resolve) => probe.close(() => resolve()));
+  return port;
+}
+
+async function writeSiteUrlConfig(root: string, port: number): Promise<void> {
+  await writeFile(
+    path.join(root, "resux.config.ts"),
+    `export default defineResuxConfig({ siteUrl: ${JSON.stringify(`http://127.0.0.1:${port}`)} });\n`,
+  );
+}
+
 async function startServer(
-  handler: (request: IncomingMessage, response: ServerResponse) => void
+  handler: (request: IncomingMessage, response: ServerResponse) => void,
+  port = 0
 ): Promise<RunningServer> {
   const server = createServer(handler);
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => resolve());
+    server.listen(port, "127.0.0.1", () => resolve());
   });
   const address = server.address();
   if (!address || typeof address === "string") {

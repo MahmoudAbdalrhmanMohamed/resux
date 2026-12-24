@@ -541,12 +541,59 @@ export function requestOriginFromHeaders(request: IncomingMessage): string {
  * claims now is narrower: this connection arrived on the loopback interface, and the port matches the one it arrived
  * on. See the comment on the body for what that does and does not cover.
  */
-function mediaLoopbackPort(request: IncomingMessage): number | undefined {
-  // The carve-out is for a client that reached this server over its own loopback interface - a local development
-  // browser, or the server fetching its own asset. `localAddress` is the address this socket was accepted on and no
-  // header can change it, so a request arriving from another machine cannot claim it the way `x-forwarded-host` let one
-  // claim a loopback origin. A local process could still use it, which grants nothing it did not already have: it can
-  // reach loopback directly.
+/**
+ * The origin the app says it is served from, from the manifest's `siteOrigin`. Configuration, so it is the same in every
+ * process and no header can move it. A manifest that cannot be read leaves it undefined, which keeps the request-derived
+ * origin - the behaviour before this field existed - rather than failing a media request over a missing file.
+ */
+async function resolveConfiguredSiteOrigin(options: { outDir: string; dev?: boolean }): Promise<string | undefined> {
+  try {
+    const manifest = await importManifest(options.outDir, options.dev === true);
+    const value = (manifest as { siteOrigin?: string | null }).siteOrigin;
+    return typeof value === "string" && value.length > 0 ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The port of an origin that is itself loopback, or undefined for any other origin. */
+function loopbackPortOf(origin: string): number | undefined {
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return undefined;
+  }
+  const host = parsed.hostname.replace(/^\[|\]$/g, "");
+  const loopback = host === "localhost" || host === "::1" || host.startsWith("127.");
+  if (!loopback) {
+    return undefined;
+  }
+  if (parsed.port) {
+    return Number(parsed.port);
+  }
+  return parsed.protocol === "https:" ? 443 : 80;
+}
+
+/** @internal */
+export function mediaLoopbackPort(
+  configuredOrigin: string | undefined,
+  request: IncomingMessage,
+  dev: boolean | undefined,
+): number | undefined {
+  // A configured origin decides it. The app knows its own origin; when it says so, a loopback target is trusted only if
+  // the app itself is served from loopback, and nothing the request carries can widen that.
+  if (configuredOrigin !== undefined) {
+    return loopbackPortOf(configuredOrigin);
+  }
+  // With no configured origin the server does not know its own, so the carve-out is left to a development server, which
+  // is the only shape that serves its own assets over loopback. Keying it to the socket alone is wrong: behind a reverse
+  // proxy on the same host - nginx, Caddy, a tunnel agent - every production request arrives on 127.0.0.1, so
+  // `localAddress` is loopback for all of them. The socket check stays as a second condition because it is cheap and it
+  // is true: this connection really did arrive on the loopback interface.
+  if (dev !== true) {
+    return undefined;
+  }
   const localAddress = request.socket.localAddress ?? "";
   const loopback = localAddress === "::1" || localAddress.startsWith("127.");
   return loopback ? request.socket.localPort ?? undefined : undefined;
@@ -735,6 +782,9 @@ export async function serveResuxImageFallback(
       requestOrigin,
       accept: "image/*",
       maxBytes: RESUX_IMAGE_MAX_SOURCE_BYTES,
+      // The bound this fetch had before it went through the guard: a fallback that never answers must not hold the
+      // image response for the guard's 30-second default.
+      timeoutMs: 5_000,
       trustedLoopbackPort,
     });
   } catch {
@@ -906,33 +956,41 @@ export async function handleRequest(
     }
 
     if (requestUrl.pathname === "/__resux/image") {
-      await serveResuxImage(request, response, requestUrl, requestOrigin, options);
+      const siteOrigin = await resolveConfiguredSiteOrigin(options);
+      await serveResuxImage(request, response, requestUrl, siteOrigin ?? requestOrigin, { ...options, siteOrigin });
       return;
     }
 
     if (requestUrl.pathname === "/__resux/video") {
-      await serveResuxVideo(request, response, requestUrl, requestOrigin, options);
+      const siteOrigin = await resolveConfiguredSiteOrigin(options);
+      await serveResuxVideo(request, response, requestUrl, siteOrigin ?? requestOrigin, { ...options, siteOrigin });
       return;
     }
 
     if (requestUrl.pathname.startsWith("/_resux/generated/images/")) {
+      const siteOrigin = await resolveConfiguredSiteOrigin(options);
       await serveGeneratedResuxImage(
         request,
         response,
         requestUrl,
-        requestOrigin,
+        siteOrigin ?? requestOrigin,
         options.appRoot,
+        options.dev,
+        siteOrigin,
       );
       return;
     }
 
     if (requestUrl.pathname.startsWith("/_resux/generated/videos/")) {
+      const siteOrigin = await resolveConfiguredSiteOrigin(options);
       await serveGeneratedResuxVideo(
         request,
         response,
         requestUrl,
-        requestOrigin,
+        siteOrigin ?? requestOrigin,
         options.appRoot,
+        options.dev,
+        siteOrigin,
       );
       return;
     }
@@ -3089,10 +3147,10 @@ export async function serveResuxImage(
   response: ServerResponse,
   requestUrl: URL,
   requestOrigin: string,
-  serverOptions: { outDir: string; dev?: boolean },
+  serverOptions: { outDir: string; dev?: boolean; siteOrigin?: string },
 ): Promise<void> {
-  // Read before `options` below is rebound to the transform options: this is the request's socket, not the transform.
-  const loopbackPort = mediaLoopbackPort(request);
+  // Read before `options` below is rebound to the transform options: this is the handler's context, not the transform.
+  const loopbackPort = mediaLoopbackPort(serverOptions.siteOrigin, request, serverOptions.dev);
   if (rejectNonReadMethod(request, response)) {
     return;
   }
@@ -3157,8 +3215,10 @@ export async function serveGeneratedResuxImage(
   requestUrl: URL,
   requestOrigin: string,
   appRoot: string,
+  dev?: boolean,
+  siteOrigin?: string,
 ): Promise<void> {
-  const loopbackPort = mediaLoopbackPort(request);
+  const loopbackPort = mediaLoopbackPort(siteOrigin, request, dev);
   if (rejectNonReadMethod(request, response)) {
     return;
   }
@@ -3268,9 +3328,9 @@ export async function serveResuxVideo(
   response: ServerResponse,
   requestUrl: URL,
   requestOrigin: string,
-  serverOptions: { outDir: string; dev?: boolean },
+  serverOptions: { outDir: string; dev?: boolean; siteOrigin?: string },
 ): Promise<void> {
-  const loopbackPort = mediaLoopbackPort(request);
+  const loopbackPort = mediaLoopbackPort(serverOptions.siteOrigin, request, serverOptions.dev);
   if (rejectNonReadMethod(request, response)) {
     return;
   }
@@ -3331,8 +3391,10 @@ export async function serveGeneratedResuxVideo(
   requestUrl: URL,
   requestOrigin: string,
   appRoot: string,
+  dev?: boolean,
+  siteOrigin?: string,
 ): Promise<void> {
-  const loopbackPort = mediaLoopbackPort(request);
+  const loopbackPort = mediaLoopbackPort(siteOrigin, request, dev);
   if (rejectNonReadMethod(request, response)) {
     return;
   }

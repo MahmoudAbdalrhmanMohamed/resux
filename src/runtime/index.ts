@@ -444,6 +444,11 @@ export interface ResuxRuntimeConfigInput {
 }
 
 export interface ResuxConfigInput extends Record<string, unknown> {
+  /**
+   * The app's public origin, e.g. "https://example.com". The server reads it to resolve a same-origin media source or
+   * fallback from configuration instead of from the request's own headers. Unset keeps the request-derived origin.
+   */
+  siteUrl?: string;
   runtimeConfig?: ResuxRuntimeConfigInput;
   builder?: string;
   serverBuilder?: string;

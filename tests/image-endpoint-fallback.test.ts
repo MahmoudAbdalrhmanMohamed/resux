@@ -4,11 +4,13 @@ import { PNG_1X1, startMediaEndpointFixture, type MediaEndpointFixture } from ".
 let fixture: MediaEndpointFixture;
 
 beforeAll(async () => {
+  // The app states its own origin, so the media path resolves a same-origin source and fallback from configuration. That
+  // is the shape these cases are about: the mechanism, in production, without a carve-out standing in for an origin.
   fixture = await startMediaEndpointFixture("image-fallback", {
     "public/img/source.png": PNG_1X1,
     "public/img/fallback.png": PNG_1X1,
     "public/notes.txt": "not an image\n",
-  });
+  }, { siteUrl: "auto" });
 });
 
 afterAll(async () => {

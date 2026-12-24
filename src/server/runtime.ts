@@ -12,7 +12,7 @@ import { renderApp, renderDocument, renderDocumentAsync } from "../runtime/index
 import type { HeadEntry, PageMeta, RenderResult, ResuxError, ResuxPlugin, RouteContext, RouteMiddlewareResult, RuntimeConfig } from "../runtime/index.js";
 import { normalizeRequestHeaders } from "../runtime/request-headers.js";
 import { describeCompileEnd } from "../dev-compile-progress.js";
-import { RESUX_IMAGE_MAX_SOURCE_BYTES, RESUX_VIDEO_MAX_SOURCE_BYTES, ResuxMediaFetchError, assertSafeResuxMediaUrl, fetchResuxMediaSource } from "../security/media-fetch.js";
+import { RESUX_IMAGE_MAX_SOURCE_BYTES, RESUX_VIDEO_MAX_SOURCE_BYTES, ResuxMediaFetchError, fetchResuxMediaSource } from "../security/media-fetch.js";
 import { isPathWithinBoundary, isRealPathWithinBoundary, prepareSafeFileWriteWithinBoundary, resolveRequestPathWithinBoundary } from "../security/path-boundary.js";
 import { createServerHandlerErrorResponse, resolveErrorStatusCode, resolveErrorStatusMessage } from "../server-handler-error.js";
 import { spawn } from "node:child_process";
@@ -533,6 +533,25 @@ export function requestOriginFromHeaders(request: IncomingMessage): string {
   return `${proto}://${host}`;
 }
 
+/**
+ * The port the media endpoints may treat as this server's own loopback origin, or undefined when they may not.
+ *
+ * It used to be `request.socket.localPort`, which is set in every process, so any request that named
+ * `127.0.0.1:<this server's port>` made the server fetch itself - and `x-forwarded-host` let a request name it. What it
+ * claims now is narrower: this connection arrived on the loopback interface, and the port matches the one it arrived
+ * on. See the comment on the body for what that does and does not cover.
+ */
+function mediaLoopbackPort(request: IncomingMessage): number | undefined {
+  // The carve-out is for a client that reached this server over its own loopback interface - a local development
+  // browser, or the server fetching its own asset. `localAddress` is the address this socket was accepted on and no
+  // header can change it, so a request arriving from another machine cannot claim it the way `x-forwarded-host` let one
+  // claim a loopback origin. A local process could still use it, which grants nothing it did not already have: it can
+  // reach loopback directly.
+  const localAddress = request.socket.localAddress ?? "";
+  const loopback = localAddress === "::1" || localAddress.startsWith("127.");
+  return loopback ? request.socket.localPort ?? undefined : undefined;
+}
+
 export function firstHeaderValue(
   value: string | string[] | undefined,
 ): string | undefined {
@@ -548,13 +567,14 @@ export async function fetchMediaSourceOrRespond(
   sourceUrl: URL,
   requestOrigin: string,
   kind: "image" | "video",
+  trustedLoopbackPort?: number,
 ) {
   try {
     return await fetchResuxMediaSource(sourceUrl, {
       requestOrigin,
       accept: firstHeaderValue(request.headers.accept),
       maxBytes: kind === "image" ? RESUX_IMAGE_MAX_SOURCE_BYTES : RESUX_VIDEO_MAX_SOURCE_BYTES,
-      trustedLoopbackPort: request.socket.localPort ?? undefined,
+      trustedLoopbackPort,
     });
   } catch (error) {
     const statusCode = error instanceof ResuxMediaFetchError ? error.statusCode : 502;
@@ -596,6 +616,7 @@ export async function fetchAndTransformMediaSource(
   transformFailureMessage: string | (() => string),
   fallbackContentType: string,
   fallbackUrl: URL | null = null,
+  trustedLoopbackPort?: number,
 ): Promise<{ body: Buffer; contentType: string } | null> {
   const upstream = await fetchMediaSourceOrRespond(
     request,
@@ -603,12 +624,13 @@ export async function fetchAndTransformMediaSource(
     sourceUrl,
     requestOrigin,
     kind,
+    trustedLoopbackPort,
   );
   if (!upstream) {
     return null;
   }
   if (!upstream.response.ok) {
-    if (fallbackUrl && await serveResuxImageFallback(request, response, fallbackUrl, requestOrigin)) {
+    if (fallbackUrl && await serveResuxImageFallback(request, response, fallbackUrl, requestOrigin, trustedLoopbackPort)) {
       return null;
     }
     respondMediaJsonError(
@@ -623,7 +645,7 @@ export async function fetchAndTransformMediaSource(
   const sourceContentType = upstream.response.headers.get("content-type");
   const transformed = await transform(sourceBuffer, sourceContentType);
   if (needsTransform && !transformed) {
-    if (fallbackUrl && await serveResuxImageFallback(request, response, fallbackUrl, requestOrigin)) {
+    if (fallbackUrl && await serveResuxImageFallback(request, response, fallbackUrl, requestOrigin, trustedLoopbackPort)) {
       return null;
     }
     respondMediaJsonError(
@@ -647,6 +669,7 @@ export function fetchAndTransformImageSource(
   requestOrigin: string,
   options: ResuxImageRequestOptions,
   fallbackUrl: URL | null,
+  trustedLoopbackPort?: number,
 ): Promise<{ body: Buffer; contentType: string } | null> {
   return fetchAndTransformMediaSource(
     request,
@@ -661,6 +684,7 @@ export function fetchAndTransformImageSource(
     () => sharpFactoryLoadError ?? "Image transform failed. Verify source format and requested modifiers.",
     "application/octet-stream",
     fallbackUrl,
+    trustedLoopbackPort,
   );
 }
 
@@ -697,47 +721,45 @@ export async function serveResuxImageFallback(
   response: ServerResponse,
   fallbackUrl: URL,
   requestOrigin: string,
+  trustedLoopbackPort?: number,
 ): Promise<boolean> {
-  // The same guard the source path runs. `src=` is checked by assertSafeResuxMediaUrl before anything is fetched, and
-  // the fallback used to be the one fetch that skipped it - while its URL is resolved against an origin the request
-  // itself supplies through `x-forwarded-host`. A request could therefore name a loopback, private or metadata host as
-  // the forwarded host, hand `fallback=/...`, and receive that host's body as a 200 image. The guard resolves the host
-  // and refuses private targets; the loopback carve-out is passed through for the same reason the source path has it,
-  // so a development server's own fallback still works.
+  // The fallback goes through the same fetch the source path uses, not a fetch of its own. That is what closes the
+  // class rather than the case: the fallback URL is resolved against an origin the request supplies through
+  // `x-forwarded-host`, so validating it once and then fetching it again would leave the redirect and the second DNS
+  // answer outside the check. fetchResuxMediaSource validates every hop, pins the addresses it validated, drops the
+  // loopback carve-out after the first hop, and caps the body - the source path's rules, which the fallback used to
+  // skip entirely.
+  let fetched;
   try {
-    await assertSafeResuxMediaUrl(fallbackUrl, requestOrigin, undefined, request.socket.localPort ?? undefined);
+    fetched = await fetchResuxMediaSource(fallbackUrl, {
+      requestOrigin,
+      accept: "image/*",
+      maxBytes: RESUX_IMAGE_MAX_SOURCE_BYTES,
+      trustedLoopbackPort,
+    });
   } catch {
-    // Not a URL this endpoint may fetch: fall through so the caller reports the real error instead of a fallback.
+    // Not a URL this endpoint may fetch, or not one it could reach: fall through so the caller reports the real error.
     return false;
   }
-  try {
-    // A fallback that hangs must not hang the image response: give up and let the caller report the real error.
-    const fetched = await fetch(fallbackUrl.href, {
-      headers: { accept: "image/*" },
-      signal: AbortSignal.timeout(5_000),
-    });
-    if (!fetched.ok) {
-      return false;
-    }
-    const body = Buffer.from(await fetched.arrayBuffer());
-    if (body.length === 0) {
-      return false;
-    }
-    response.writeHead(200, {
-      "content-type": fetched.headers.get("content-type") ?? "application/octet-stream",
-      "cache-control": "public, max-age=60",
-      "x-resux-image-fallback": "1",
-      vary: "Accept",
-    });
-    if ((request.method ?? "GET") === "HEAD") {
-      response.end();
-      return true;
-    }
-    response.end(body);
+  if (!fetched.response.ok) {
+    return false;
+  }
+  const body = fetched.body ?? Buffer.alloc(0);
+  if (body.length === 0) {
+    return false;
+  }
+  response.writeHead(200, {
+    "content-type": fetched.response.headers.get("content-type") ?? "application/octet-stream",
+    "cache-control": "public, max-age=60",
+    "x-resux-image-fallback": "1",
+    vary: "Accept",
+  });
+  if ((request.method ?? "GET") === "HEAD") {
+    response.end();
     return true;
-  } catch {
-    return false;
   }
+  response.end(body);
+  return true;
 }
 
 export function fetchAndTransformVideoSource(
@@ -747,6 +769,7 @@ export function fetchAndTransformVideoSource(
   requestOrigin: string,
   options: ResuxVideoRequestOptions,
   sourceIdentity: string,
+  trustedLoopbackPort?: number,
 ): Promise<{ body: Buffer; contentType: string } | null> {
   return fetchAndTransformMediaSource(
     request,
@@ -762,6 +785,8 @@ export function fetchAndTransformVideoSource(
     mimeTypeFromVideoFormat(
       options.format ?? inferVideoFormatFromSource(sourceIdentity) ?? "mp4",
     ),
+    null,
+    trustedLoopbackPort,
   );
 }
 
@@ -3066,6 +3091,8 @@ export async function serveResuxImage(
   requestOrigin: string,
   serverOptions: { outDir: string; dev?: boolean },
 ): Promise<void> {
+  // Read before `options` below is rebound to the transform options: this is the request's socket, not the transform.
+  const loopbackPort = mediaLoopbackPort(request);
   if (rejectNonReadMethod(request, response)) {
     return;
   }
@@ -3098,6 +3125,7 @@ export async function serveResuxImage(
     requestOrigin,
     options,
     resolveResuxImageFallback(requestUrl.searchParams.get("fallback"), requestOrigin),
+    loopbackPort,
   );
   if (!media) {
     return;
@@ -3130,6 +3158,7 @@ export async function serveGeneratedResuxImage(
   requestOrigin: string,
   appRoot: string,
 ): Promise<void> {
+  const loopbackPort = mediaLoopbackPort(request);
   if (rejectNonReadMethod(request, response)) {
     return;
   }
@@ -3210,6 +3239,7 @@ export async function serveGeneratedResuxImage(
       requestOrigin,
       options,
       resolveResuxImageFallback(requestUrl.searchParams.get("fallback"), requestOrigin),
+      loopbackPort,
     ),
     (expiresAt): ResuxGeneratedImageCacheMetadata => ({
       version: 1,
@@ -3240,6 +3270,7 @@ export async function serveResuxVideo(
   requestOrigin: string,
   serverOptions: { outDir: string; dev?: boolean },
 ): Promise<void> {
+  const loopbackPort = mediaLoopbackPort(request);
   if (rejectNonReadMethod(request, response)) {
     return;
   }
@@ -3270,6 +3301,7 @@ export async function serveResuxVideo(
     requestOrigin,
     options,
     sourceParam || sourceUrl.pathname,
+    loopbackPort,
   );
   if (!media) {
     return;
@@ -3300,6 +3332,7 @@ export async function serveGeneratedResuxVideo(
   requestOrigin: string,
   appRoot: string,
 ): Promise<void> {
+  const loopbackPort = mediaLoopbackPort(request);
   if (rejectNonReadMethod(request, response)) {
     return;
   }
@@ -3373,6 +3406,7 @@ export async function serveGeneratedResuxVideo(
       requestOrigin,
       options,
       sourceParam || sourceUrl.pathname,
+      loopbackPort,
     ),
     (expiresAt): ResuxGeneratedVideoCacheMetadata => ({
       version: 1,

@@ -35,3 +35,55 @@ export function describeCompileEnd(outcome: { durationMs: number; error?: unknow
   const firstLine = message.split("\n", 1)[0]?.trim() ?? "";
   return `${PREFIX}compile failed after ${seconds}: ${firstLine}`;
 }
+
+/** The variable a test sets to have the dev server say when it has drained. Off by default; see below. */
+export const DEV_IDLE_LOG_ENV = "RESUX_DEV_IDLE_LOG";
+
+/**
+ * The line printed when the dev server has nothing left to build, and only when `RESUX_DEV_IDLE_LOG=1`.
+ *
+ * A test that wants to know when the server is idle has nothing to wait on otherwise: it can only sleep and hope, and a
+ * compile that lands after that sleep reads as "the server rebuilt with nothing edited". This says it once per drained
+ * build, so the answer to "is it idle" comes from the server instead of from a stopwatch.
+ *
+ * Off unless asked for, because a rebuild prints one completion line for a reason: an editor that saves on change
+ * rebuilds every few seconds while someone types, and a second line each time turns the terminal into a scroll. The
+ * person at the terminal gains nothing from it; the test gains everything.
+ */
+export function describeDevIdle(): string {
+  return `${PREFIX}dev idle`;
+}
+
+/** Whether this process was asked to log the drained line. */
+export function logsDevIdle(): boolean {
+  return process.env[DEV_IDLE_LOG_ENV] === "1";
+}
+
+/** The variable a test sets to have the dev server say what made it rebuild. Off by default. */
+export const DEV_DIRTY_LOG_ENV = "RESUX_DEV_DIRTY_LOG";
+
+/** Whether this process was asked to log why it rebuilds. */
+export function logsDevDirty(): boolean {
+  return process.env[DEV_DIRTY_LOG_ENV] === "1";
+}
+
+/** The line printed when a watcher event is queued for a rebuild, naming the watcher that delivered it. */
+export function describeDevChange(watcher: string, changedPath: string): string {
+  return `${PREFIX}dev change ${watcher} ${changedPath}`;
+}
+
+/** The line printed when a call decides it has something to build, and why. */
+export function describeDevBuildStart(reason: string, detail: string): string {
+  return `${PREFIX}dev build ${reason}${detail ? ` ${detail}` : ""}`;
+}
+
+/**
+ * The line printed when a lockfile changes.
+ *
+ * A dependency change is not a source change: the running server holds the old module graph and Vite's optimizer cache,
+ * so a compile cannot pick the new packages up, and rebuilding would only say that something happened. Saying it needs a
+ * restart turns a silently stale graph into a state the person knows about.
+ */
+export function describeDevLockfileChange(fileName: string): string {
+  return `${PREFIX}dev: ${fileName} changed, so the dependency tree did. Restart the dev server to pick it up.`;
+}

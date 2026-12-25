@@ -11,7 +11,13 @@ import { contentTypeFromImageBytes } from "../media/imageContentType.js";
 import { renderApp, renderDocument, renderDocumentAsync } from "../runtime/index.js";
 import type { HeadEntry, PageMeta, RenderResult, ResuxError, ResuxPlugin, RouteContext, RouteMiddlewareResult, RuntimeConfig } from "../runtime/index.js";
 import { normalizeRequestHeaders } from "../runtime/request-headers.js";
-import { describeCompileEnd } from "../dev-compile-progress.js";
+import {
+  describeCompileEnd,
+  describeDevBuildStart,
+  describeDevIdle,
+  logsDevDirty,
+  logsDevIdle,
+} from "../dev-compile-progress.js";
 import { RESUX_IMAGE_MAX_SOURCE_BYTES, RESUX_VIDEO_MAX_SOURCE_BYTES, ResuxMediaFetchError, fetchResuxMediaSource } from "../security/media-fetch.js";
 import { isPathWithinBoundary, isRealPathWithinBoundary, prepareSafeFileWriteWithinBoundary, resolveRequestPathWithinBoundary } from "../security/path-boundary.js";
 import { createServerHandlerErrorResponse, resolveErrorStatusCode, resolveErrorStatusMessage } from "../server-handler-error.js";
@@ -422,6 +428,9 @@ export async function fileContents(file: string): Promise<string | undefined> {
   }
 }
 
+/** The files whose change means the dependency tree moved, which a restart picks up and a compile cannot. */
+export const DEV_LOCKFILE_NAMES: ReadonlySet<string> = new Set(["package-lock.json", "npm-shrinkwrap.json"]);
+
 export function shouldSkipDevWatch(
   changedPath: string,
   appRoot: string,
@@ -440,13 +449,30 @@ export function shouldSkipDevWatch(
   ];
   const nitroDir = path.resolve(appRoot, ".nitro");
   const resuxNitroDir = path.resolve(appRoot, ".resux-nitro");
+  // The generated tree, by name. devWatchIgnored has always skipped it for the watchers, and the walk has to agree with
+  // them about what a source file is. No case reproduces a failure today: a build's writes there are followed by a
+  // baseline taken after the build, and nothing else writes into it. So this is consistency, not a fix - its real work
+  // is keeping latestSourceMtime and rootEntrySignature from counting a generated tree as source, which is what they did
+  // whenever the output directory was configured somewhere else.
+  const resuxGeneratedDir = path.resolve(appRoot, ".resux");
   return (
     isPathWithinBoundary(path.resolve(outDir), resolved) ||
+    isPathWithinBoundary(resuxGeneratedDir, resolved) ||
     isPathWithinBoundary(nitroDir, resolved) ||
     isPathWithinBoundary(resuxNitroDir, resolved) ||
     generatedMediaRoots.some((root) => isPathWithinBoundary(root, resolved)) ||
     // The build's own temp config, written at the app root and removed again on every compile.
     path.basename(resolved).startsWith(".resux-temp-config-") ||
+    // A lockfile is watched for its notice, not for a build: the dev server cannot act on it without a restart, so
+    // counting it as source would compile the app for a change the compile cannot see.
+    DEV_LOCKFILE_NAMES.has(path.basename(resolved)) ||
+    // The dependency tree, including the directory entry itself. devWatchIgnored keeps it out of the events by segment;
+    // the walk has to agree, or anything that adds or removes an entry in node_modules - an install, or Vite writing
+    // node_modules/.vite on a cold start - moves the directory's own mtime and reads as a source change. That is how a
+    // runner compiled the app twice before anyone had edited anything. `.git` for the same reason: a checkout or a
+    // commit moves files in there, and none of them is source.
+    isPathWithinBoundary(path.join(path.resolve(appRoot), "node_modules"), resolved) ||
+    isPathWithinBoundary(path.join(path.resolve(appRoot), ".git"), resolved) ||
     resolved.includes(`${path.sep}node_modules${path.sep}`) ||
     resolved.includes(`${path.sep}dist${path.sep}`) ||
     !isPathWithinBoundary(path.resolve(appRoot), resolved)
@@ -505,6 +531,55 @@ export function latestSourceMtime(root: string, outDir: string): number {
  * had moved. The set of names catches both, and the build's temp config is excluded by the predicate, so the set stays
  * stable across compiles and cannot re-open the loop the root's mtime used to open.
  */
+/**
+ * Every source path the tree holds right now, relative to the app root, as the watch predicate sees them.
+ *
+ * The watcher reports every existing file as an `add` when it starts watching a tree, and each of those events names a
+ * file that existed before it started. This set is that fact made checkable: an event for a path still in it is the
+ * watcher's first look at a file that was already there, and the one thing the dev server has to tell apart from a
+ * save. One walk of the tree, the same walk the poller makes every 500 ms - no timer, and nothing that can be slow.
+ */
+export function devSourceSnapshot(targets: string[], appRoot: string, outDir: string): Set<string> {
+  const snapshot = new Set<string>();
+  const visit = (current: string): void => {
+    if (shouldSkipDevWatch(current, appRoot, outDir)) {
+      return;
+    }
+    let stats;
+    try {
+      stats = statSync(current);
+    } catch {
+      return;
+    }
+    snapshot.add(devSourceKey(appRoot, current));
+    if (!stats.isDirectory()) {
+      return;
+    }
+    let entries;
+    try {
+      entries = readdirSync(current);
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      visit(path.join(current, entry));
+    }
+  };
+  // Only the paths the watchers actually cover: a path outside them never produces an event, so an entry for one would
+  // sit in the set forever and the first save to it - whenever it came - would be judged by mtime. The watchers and
+  // this set have to describe the same tree.
+  for (const target of targets) {
+    visit(target);
+  }
+  return snapshot;
+}
+
+/** The key a snapshot entry and an event are compared by. Windows reports a path in the case it was created with. */
+export function devSourceKey(appRoot: string, candidate: string): string {
+  const relative = path.relative(path.resolve(appRoot), path.resolve(candidate));
+  return process.platform === "win32" ? relative.toLowerCase() : relative;
+}
+
 export function rootEntrySignature(root: string, outDir: string): string {
   let entries: string[];
   try {
@@ -4461,6 +4536,63 @@ export function mimeType(file: string): string {
   return types[ext] ?? "application/octet-stream";
 }
 
+/**
+ * Take the tree as it is now as built: nothing is dirty, and the baseline every later call compares against is the
+ * current state of the files.
+ *
+ * The dev server builds once before it listens, and then writes generated directories, placeholders and nitro files at
+ * the app root. Those writes land above the baseline the first `ensureDevBuild` call would take on its own, so the call
+ * that follows startup - the first request - read them as a save and compiled the app a second time with nothing
+ * edited. Marking the tree built once those writes are done is what makes the first request a request.
+ */
+export function markDevBuildClean(appRoot: string, outDir: string): void {
+  devState.lastBuildSourceMtime = latestSourceMtime(appRoot, outDir);
+  devState.lastRootEntries = rootEntrySignature(appRoot, outDir);
+  devState.dirty = false;
+}
+
+/**
+ * Diagnostic only: the source paths whose mtime is above a threshold, newest first, as `path@mtime`.
+ *
+ * Used by the dev dirty log, which has to name what moved rather than only that something did: "source-mtime" alone
+ * says a file was newer than the baseline and nothing about which one.
+ */
+export function devSourcePathsAbove(root: string, outDir: string, threshold: number, limit = 5): string[] {
+  const rootPath = path.resolve(root);
+  const found: Array<{ relative: string; mtime: number }> = [];
+  const visit = (current: string): void => {
+    if (shouldSkipDevWatch(current, root, outDir) && path.resolve(current) !== rootPath) {
+      return;
+    }
+    let stats;
+    try {
+      stats = statSync(current);
+    } catch {
+      return;
+    }
+    if (path.resolve(current) !== rootPath && stats.mtimeMs > threshold) {
+      found.push({ relative: path.relative(rootPath, current), mtime: stats.mtimeMs });
+    }
+    if (!stats.isDirectory()) {
+      return;
+    }
+    let entries;
+    try {
+      entries = readdirSync(current);
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      visit(path.join(current, entry));
+    }
+  };
+  visit(rootPath);
+  return found
+    .sort((left, right) => right.mtime - left.mtime)
+    .slice(0, limit)
+    .map((entry) => `${entry.relative}@${Math.round(entry.mtime)}`);
+}
+
 export async function ensureDevBuild(
   appRoot: string,
   outDir: string,
@@ -4468,18 +4600,43 @@ export async function ensureDevBuild(
   vite?: ViteDevServer,
 ): Promise<boolean> {
   const startedAtRevision = devState.revision;
+  // Kept before the assignment below: the log has to be able to say what the baseline was, not what it became.
+  const previousBaseline = devState.lastBuildSourceMtime;
   const sourceMtime = latestSourceMtime(appRoot, outDir);
   // The entry set as well as the mtime: a deletion at the root cannot raise a maximum, so the set is what notices it.
   const rootEntries = rootEntrySignature(appRoot, outDir);
-  if (sourceMtime > devState.lastBuildSourceMtime || rootEntries !== devState.lastRootEntries) {
+  const dirtyOnEntry = devState.dirty;
+  const newerSource = sourceMtime > previousBaseline;
+  const changedEntries = rootEntries !== devState.lastRootEntries;
+  if (newerSource || changedEntries) {
     devState.lastBuildSourceMtime = sourceMtime;
     devState.lastRootEntries = rootEntries;
     devState.dirty = true;
   }
 
+  let builtThisCall = false;
   while (devState.dirty || devState.activeBuild) {
     if (!devState.activeBuild) {
+      builtThisCall = true;
       devState.dirty = false;
+      if (logsDevDirty()) {
+        const reason = dirtyOnEntry
+          ? "flag"
+          : newerSource
+            ? "source-mtime"
+            : changedEntries
+              ? "root-entries"
+              : "build-in-flight";
+        const newerPaths = newerSource
+          ? devSourcePathsAbove(appRoot, outDir, previousBaseline)
+          : [];
+        console.log(
+          describeDevBuildStart(
+            reason,
+            `baseline=${Math.round(previousBaseline)} sourceMtime=${Math.round(sourceMtime)} newer=${newerPaths.length > 0 ? newerPaths.join(",") : "none"}`,
+          ),
+        );
+      }
       // A rebuild prints one completion line, not a start line: an editor that saves on change rebuilds every few
       // seconds while someone types, and a pair each time turns the terminal into a scroll. A rebuild that never
       // completes prints no completion line at all, which is the signal that matters.
@@ -4510,6 +4667,30 @@ export async function ensureDevBuild(
     }
 
     await devState.activeBuild;
+  }
+
+  // A build's own output is not an edit: taking the baseline after the build is what stops the next caller from reading
+  // the build's work as a save. This is defence in depth and it is not anchored by a test - the watch predicate names
+  // every generated tree the build writes, so nothing in the fixtures trips it. What it protects is the next caller
+  // from a build that writes somewhere that predicate does not name, which is a case nobody has produced yet. An edit
+  // that lands while the build is running does not depend on it: that edit's watcher event is queued before this point
+  // and asks for a build of its own.
+  if (builtThisCall) {
+    devState.lastBuildSourceMtime = latestSourceMtime(appRoot, outDir);
+    devState.lastRootEntries = rootEntrySignature(appRoot, outDir);
+  }
+
+  // Nothing is dirty and nothing is building, and this call finished a build: that is the drained point. A call that
+  // found nothing to build says nothing - a request is not a build, and a line per request would be noise for anyone
+  // who turns the variable on. The startup compile prints its own, from the CLI, so a dev server announces that it is
+  // idle once at startup and then once per rebuild. Off unless asked for.
+  if (builtThisCall && logsDevIdle()) {
+    // Deferred by one turn so the caller's own `then` - which sends the reload frame - runs first. A client that waits
+    // for this line and then counts frames must never be able to see the line before the frame it is owed, and the
+    // line still describes the same drained point.
+    setImmediate(() => {
+      console.log(describeDevIdle());
+    });
   }
 
   return devState.revision !== startedAtRevision;

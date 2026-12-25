@@ -34,6 +34,10 @@ const DEV_WATCH_FILES = [
   "nitro.config.js",
   "nitro.config.mjs",
   "package.json",
+  // Watched so the dev server can say the dependency tree changed and a restart is needed. They never trigger a build:
+  // shouldSkipDevWatch excludes them from the walk for the same reason.
+  "package-lock.json",
+  "npm-shrinkwrap.json",
 ] as const;
 
 /**

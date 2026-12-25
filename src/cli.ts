@@ -71,7 +71,15 @@ import {
   devWatchIgnored,
   devWatchTargets,
 } from "./dev-watch.js";
-import { describeCompileEnd, describeCompileStart } from "./dev-compile-progress.js";
+import {
+  describeCompileEnd,
+  describeCompileStart,
+  describeDevChange,
+  describeDevLockfileChange,
+  describeDevIdle,
+  logsDevDirty,
+  logsDevIdle,
+} from "./dev-compile-progress.js";
 
 import {
   enforceBuildReportGuard,
@@ -113,7 +121,11 @@ import {
   devHalalOverlayScript,
   devReloadClients,
   encodingQuality,
+  DEV_LOCKFILE_NAMES,
+  devSourceKey,
+  devSourceSnapshot,
   ensureDevBuild,
+  markDevBuildClean,
   exists,
   fileContents,
   handleRequest,
@@ -675,6 +687,11 @@ async function runResuxCliCommand(args: string[]): Promise<void> {
       try {
         devBuildResult = await runCompilerBuild(appRoot, outDir, { ...buildOptions, vite: "dev" });
         console.log(describeCompileEnd({ durationMs: Date.now() - devCompileStartedAt }));
+        // The startup compile is a drained point like any other: when it returns, nothing is left to build. It is the
+        // one a test waits on before it can call the server idle, because the request that follows needs no build.
+        if (logsDevIdle()) {
+          console.log(describeDevIdle());
+        }
       } catch (error) {
         console.error(describeCompileEnd({ durationMs: Date.now() - devCompileStartedAt, error }));
         if (!isResuxCompileError(error)) {
@@ -3785,8 +3802,27 @@ function startDevWatcher(
   buildOptions: BuildOptions,
   devBuildState: { error?: string },
 ): void {
+  // The tree as the watchers find it, and as built: the startup compile and the generated files that follow it are done
+  // before this runs, so nothing here is a change the server still owes a build for.
+  markDevBuildClean(appRoot, outDir);
   let lastSourceMtime = latestSourceMtime(appRoot, outDir);
   let lastRootEntries = rootEntrySignature(appRoot, outDir);
+  // The paths that exist right now. The watcher's first look at one of these is its initial scan, not a save, and that
+  // is decided by the path being in this set rather than by a clock: a slow runner that takes a second to walk the tree
+  // has its adds judged the same way as a fast one, because the criterion is the file's existence at start, not the
+  // time it arrived. Each path is compared once and then dropped, so the set empties as the scan finishes and nothing
+  // is gated afterwards. A file created later is not in it, and neither is a path the first event already consumed.
+  const watchTargets = devWatchTargets(appRoot);
+  // One copy of the initial set per watcher. Two watchers report the same existing file at startup - Vite's chokidar
+  // watcher and the node watcher here - and a set shared between them is consumed by whichever speaks first, so the
+  // other one's report of a file that was already there looks exactly like a save and costs a compile nobody asked for.
+  // Each watcher consumes its own copy: the first event it delivers for a pre-existing path is judged by mtime, and
+  // everything it delivers after that rebuilds.
+  const initialSnapshot = devSourceSnapshot(watchTargets, appRoot, outDir);
+  const initialPaths = {
+    vite: new Set(initialSnapshot),
+    source: new Set(initialSnapshot),
+  };
   const handleChange = (changedPath: string) => {
     // A watcher event and the poller see the same save: the watcher first, the poller up to half a second later. Taking
     // the mtime here, before the rebuild, is what stops the poller counting the same edit a second time.
@@ -3798,6 +3834,11 @@ function startDevWatcher(
     void ensureDevBuild(appRoot, outDir, buildOptions, vite)
       .then((rebuilt) => {
         if (rebuilt) {
+          // The build's own writes are not edits: the watchers report them as they land, and a baseline left where it
+          // was before the build would read them as a second save. Moved to the tree the build left behind, so only a
+          // write that comes after it counts.
+          lastSourceMtime = Math.max(lastSourceMtime, latestSourceMtime(appRoot, outDir));
+          lastRootEntries = rootEntrySignature(appRoot, outDir);
           devBuildState.error = undefined;
           void buildOptions.hooks?.callHook("dev:reload", { appRoot, changedPath });
           notifyDevReloadClients("reload");
@@ -3817,7 +3858,36 @@ function startDevWatcher(
   // One save reaches this several times - two watchers, an atomic save's write and rename, and the poller - so the
   // events are coalesced before they cost a compile each.
   const changeQueue = createDevChangeQueue(handleChange, { delayMs: 80 });
-  const scheduleChange = (changedPath: string, fromPoller = false) => {
+  let lastLockfileNoticeAt = 0;
+  const announceLockfileChange = (fileName: string) => {
+    const now = Date.now();
+    if (now - lastLockfileNoticeAt <= 1000) {
+      return;
+    }
+    lastLockfileNoticeAt = now;
+    console.log(describeDevLockfileChange(fileName));
+  };
+  // The lockfiles are read on the poll as well as watched: a scaffold can create one after the watchers start, and a
+  // file that did not exist then is not watched by name. The poll is what makes the notice reliable rather than lucky.
+  const lockfileStamps = (): Map<string, number> => {
+    const stamps = new Map<string, number>();
+    for (const name of DEV_LOCKFILE_NAMES) {
+      try {
+        stamps.set(name, statSync(path.join(appRoot, name)).mtimeMs);
+      } catch {
+        // Not there; a lockfile that appears shows up as a new entry.
+      }
+    }
+    return stamps;
+  };
+  let lastLockfileStamps = lockfileStamps();
+  const scheduleChange = (changedPath: string, fromPoller = false, watcher: "vite" | "source" = "source") => {
+    // Before the skip check: these are skipped by the walk so they never cost a build, and that is exactly why the
+    // notice has to be printed here instead of falling through to it.
+    if (DEV_LOCKFILE_NAMES.has(path.basename(changedPath))) {
+      announceLockfileChange(path.basename(changedPath));
+      return;
+    }
     if (shouldSkipDevWatch(changedPath, appRoot, outDir)) {
       return;
     }
@@ -3829,6 +3899,22 @@ function startDevWatcher(
     // difference, because the temp config is filtered out of them: unchanged names mean the event was the build's temp
     // config and it is dropped, and a name that appeared or disappeared means a real change at the root - a file
     // deleted or a top-level directory renamed away - which is queued as before.
+    if (!fromPoller && path.resolve(changedPath) !== path.resolve(appRoot) && initialPaths[watcher].delete(devSourceKey(appRoot, changedPath))) {
+      // The first event for a path that was already in the tree is the watcher's initial scan, and it is judged by
+      // mtime: a file that has not changed since the last build is not an edit. Every other event rebuilds whatever its
+      // file's mtime says - a save that keeps an old mtime (`cp -p`, `rsync -t`, a restored backup) is a real save, and
+      // a watcher that compared mtimes for the whole session would drop it in silence. A path that is gone cannot be
+      // stat'd and is never skipped here: a deletion is a change the entry set alone would miss.
+      let stats: ReturnType<typeof statSync> | undefined;
+      try {
+        stats = statSync(changedPath);
+      } catch {
+        stats = undefined;
+      }
+      if (stats && stats.mtimeMs <= lastSourceMtime) {
+        return;
+      }
+    }
     if (!fromPoller && path.resolve(changedPath) === path.resolve(appRoot)) {
       const entries = rootEntrySignature(appRoot, outDir);
       if (entries === lastRootEntries) {
@@ -3836,20 +3922,23 @@ function startDevWatcher(
       }
       lastRootEntries = entries;
     }
+    if (logsDevDirty()) {
+      console.log(describeDevChange(fromPoller ? "poller" : watcher, changedPath));
+    }
     changeQueue.push(changedPath);
   };
 
   // Vite watches the project root itself, and the ignore predicate above keeps the dependency tree out of it. Adding
   // the root again with a "**/*" glob only re-walked it: chokidar 5 reads a glob as a literal path.
-  vite.watcher.add(devWatchTargets(appRoot));
+  vite.watcher.add(watchTargets);
   vite.watcher.on("all", (_event, changedPath) => {
-    scheduleChange(changedPath);
+    scheduleChange(changedPath, false, "vite");
   });
 
   // One recursive watcher per source target rather than one over the whole root, and an error from any of them is
   // reported instead of becoming an unhandled 'error' event that ends the dev server.
   const sourceWatcher = createDevSourceWatcher(appRoot, {
-    onChange: scheduleChange,
+    onChange: (changedPath) => scheduleChange(changedPath, false, "source"),
     onError: (error, target) => {
       console.warn(describeDevWatchError(error, target));
     },
@@ -3864,6 +3953,13 @@ function startDevWatcher(
   }
 
   const poller = setInterval(() => {
+    const nextLockfileStamps = lockfileStamps();
+    for (const [name, mtime] of nextLockfileStamps) {
+      if (lastLockfileStamps.get(name) !== mtime) {
+        announceLockfileChange(name);
+      }
+    }
+    lastLockfileStamps = nextLockfileStamps;
     const nextSourceMtime = latestSourceMtime(appRoot, outDir);
     // A deletion at the root cannot raise a maximum, so the entry set is what notices it: without this, deleting
     // app.vue or renaming pages/ away silently stopped the rebuild in the mode this poller exists for.

@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -80,6 +80,10 @@ beforeAll(async () => {
       NODE_ENV: "development",
       RESUX_HALAL_REPORT_SIGNING_SECRET: "resux-dev-one-compile-secret-0123456789",
       APP_ORIGIN: baseUrl,
+      // The drained line is off by default so a rebuild keeps printing one line; this test is the reason it exists.
+      RESUX_DEV_IDLE_LOG: "1",
+      // Why it rebuilt, with the watcher and the path, so a red on a runner nobody can log into says it in the failure.
+      RESUX_DEV_DIRTY_LOG: "1",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -213,6 +217,20 @@ const waitForQuiet = async (counter: { count: () => number }, quietMs: number, l
   throw new Error(`${label}: the server never stopped rebuilding, ${seen} rebuilds and still counting. Server output:\n${output.slice(-2500)}`);
 };
 
+/** Compiles the server has reported, whatever triggered them. */
+const compileCount = () => (output.match(/\[resux\] compiled in /g) ?? []).length;
+
+/** Drained points the server has reported: a build finished and nothing was left to build. */
+const idleCount = () => (output.match(/\[resux\] dev idle/g) ?? []).length;
+
+const waitForIdleAbove = async (above: number, label: string) => {
+  const deadline = Date.now() + 30_000;
+  while (idleCount() <= above && Date.now() < deadline) {
+    await sleep(100);
+  }
+  expect(idleCount(), `${label}. Server output:\n${output.slice(-2500)}`).toBeGreaterThan(above);
+};
+
 const waitForCountAbove = async (counter: { count: () => number }, above: number, label: string) => {
   const deadline = Date.now() + 30_000;
   while (counter.count() <= above && Date.now() < deadline) {
@@ -224,28 +242,44 @@ const waitForCountAbove = async (counter: { count: () => number }, above: number
 it("rebuilds once for one save, and not at all while nothing changes", async () => {
   const counter = reloads!;
   try {
-    // The first request builds the app once. That build is asserted on the line the server prints, not on the reload
-    // channel: notifyDevReloadClients("reload") has one call site, inside the file-change path, so a build triggered by a
-    // request sends no frame by construction and waiting for one here would fail on every machine.
+    // The startup compile is the only one the app gets before anyone edits anything, and the request is served from
+    // it. It is asserted on the line the server prints, not on the reload channel: notifyDevReloadClients("reload") has
+    // one call site, inside the file-change path, so a build triggered by a request sends no frame by construction.
     const response = await fetch(`${baseUrl}/`).then((result) => result.text());
     expect(response).toContain("one compile per save");
     await waitForOutput(() => /\[resux\] compiled in /.test(output), "the first build ran");
 
-    // Nothing is edited and nothing is requested: no rebuild may happen. This is the loop that made the dev server
-    // rebuild twice a second forever.
-    await waitForQuiet(counter, 3000, "the server settles after the first request");
+    // The server says when it has drained, and that is the point the window starts from. It used to start from a sleep:
+    // on CI a compile landed inside that sleep and the counter went 0 then 1, which reads as "rebuilt with nothing
+    // edited" and was in fact a build that had not finished when the window opened. A drained point cannot be followed
+    // by a build the server had already started. The line itself comes from the startup compile, which is the drained
+    // point the first request is served from.
+    await waitForIdleAbove(0, "the server reports the startup build has drained");
+
+    // One compile, and the request did not add one. The dev server used to compile the app twice before anyone had
+    // touched it: the startup build never recorded the tree it had just built, so the first call - whichever it was -
+    // found the whole app newer than a baseline of zero and built it again. This is the assertion that catches that
+    // coming back, and it costs one line because the count is already being taken.
+    expect(compileCount(), `the startup build is the only compile before an edit. Server output:\n${output.slice(-2500)}`).toBe(1);
     const afterFirstBuild = counter.count();
+    const idlesAfterFirst = idleCount();
+    const compilesAfterFirst = compileCount();
+    // Nothing is edited and nothing is requested: no build may happen at all. A build prints a completion line and a
+    // drained line, so either one moving is the loop this test guards - and the compile count catches a build that
+    // sends no reload frame, which the counter alone cannot see.
     await sleep(2000);
-    // The server output is in the message because this assertion has now failed on CI twice with a single reload and
-    // no other evidence: the captured log is what says whether a second compile happened and what it printed.
+    expect(compileCount(), `no compile without an edit or a request. Server output:\n${output.slice(-2500)}`).toBe(compilesAfterFirst);
+    expect(idleCount(), `no build without an edit or a request. Server output:\n${output.slice(-2500)}`).toBe(idlesAfterFirst);
     expect(counter.count(), `no rebuild without an edit or a request. Server output:\n${output.slice(-2500)}`).toBe(afterFirstBuild);
 
-    // One save.
+    // One save, one rebuild, and the save is the only thing that can have caused it: the window opens at a drained
+    // point and closes at the next one, so nothing else can land inside it.
     await writeFile(path.join(appRoot, "pages", "index.vue"), `${PAGE}\n<!-- one save -->\n`, "utf8");
-    await waitForCountAbove(counter, afterFirstBuild, "one save rebuilds");
-    const afterSave = counter.count();
-    await sleep(2000);
-    expect(counter.count() - afterFirstBuild, `one save, one rebuild (saw ${afterSave - afterFirstBuild})`).toBe(1);
+    await waitForIdleAbove(idlesAfterFirst, "the server reports it is idle after the save");
+    const compiles = compileCount() - compilesAfterFirst;
+    const rebuilds = counter.count() - afterFirstBuild;
+    expect(compiles, `one save, one compile (saw ${compiles}). Server output:\n${output.slice(-2500)}`).toBe(1);
+    expect(rebuilds, `one save, one reload (saw ${rebuilds}). Server output:\n${output.slice(-2500)}`).toBe(1);
   } finally {
     // The stream is shared, so it is closed once in afterAll rather than per test.
     void counter;
@@ -255,6 +289,62 @@ it("rebuilds once for one save, and not at all while nothing changes", async () 
 // A mtime is a maximum, so a deletion can only lower it: once the root's own mtime stopped counting, a file deleted at
 // the app root and a top-level directory renamed away both left every remaining entry where it was and the poller saw
 // nothing. These two are the cases that regression broke, end to end, on the path this poller exists for.
+
+// A save is a save whatever the clock says. `cp -p`, `rsync -t` and restoring a backup all write new content and leave
+// the file's old mtime in place. A watcher that decides by mtime drops those silently, and the person is left with a
+// page that never updates - a worse outcome than a rebuild too many, because nothing on screen says anything happened.
+// This writes new content over a page and then puts its old mtime back, which is the shape those tools produce.
+it("rebuilds once for a save that keeps the file's old mtime", async () => {
+  const counter = reloads!;
+  const pagePath = path.join(appRoot, "pages", "index.vue");
+  await fetch(`${baseUrl}/`).then((response) => response.text());
+  await sleep(2000);
+  const before = counter.count();
+  const beforeStat = await stat(pagePath);
+  const content = await readFile(pagePath, "utf8");
+  await writeFile(pagePath, `${content}\n<!-- preserved mtime -->\n`, "utf8");
+  const olderTime = new Date(beforeStat.mtimeMs - 60_000);
+  await utimes(pagePath, olderTime, olderTime);
+  const afterStat = await stat(pagePath);
+  expect(afterStat.mtimeMs, "the save kept an mtime older than the one before it").toBeLessThan(beforeStat.mtimeMs);
+  await waitForCountAbove(counter, before, "a save that keeps the old mtime still rebuilds");
+  await sleep(2000);
+  expect(counter.count() - before, `one save, one rebuild (saw ${counter.count() - before})`).toBe(1);
+}, 120_000);
+
+// A dependency tree is not source. The watcher's ignore predicate keeps node_modules out of the events; the walk that
+// decides whether a call needs a build was letting the directory entry itself in, so anything that added or removed an
+// entry inside it - an install, or Vite writing node_modules/.vite on a cold start - moved its mtime and read as a save.
+// That is the shape that compiled the app twice on CI before anyone had edited anything.
+it("does not rebuild when node_modules' own mtime moves and nothing else changes", async () => {
+  const counter = reloads!;
+  await fetch(`${baseUrl}/`).then((response) => response.text());
+  await sleep(2000);
+  const before = counter.count();
+  const compilesBefore = compileCount();
+  const modules = path.join(appRoot, "node_modules");
+  const now = new Date();
+  await utimes(modules, now, now);
+  await sleep(2000);
+  expect(counter.count() - before, `no rebuild for a node_modules mtime (saw ${counter.count() - before})`).toBe(0);
+  expect(compileCount(), `no compile for a node_modules mtime. Server output:\n${output.slice(-2500)}`).toBe(compilesBefore);
+}, 120_000);
+
+// A dependency change is not a source change. The running server holds the old module graph and Vite's optimizer cache,
+// so a compile cannot pick new packages up - rebuilding would only say that something happened. The dev server says the
+// dependency tree changed and a restart is what picks it up, and it does not build for it.
+it("says the dependency tree changed instead of rebuilding when a lockfile moves", async () => {
+  const counter = reloads!;
+  await fetch(`${baseUrl}/`).then((response) => response.text());
+  await sleep(2000);
+  const before = counter.count();
+  const compilesBefore = compileCount();
+  await writeFile(path.join(appRoot, "package-lock.json"), JSON.stringify({ lockfileVersion: 3, changed: Date.now() }), "utf8");
+  await waitForOutput(() => /package-lock\.json changed/.test(output), "the lockfile notice printed");
+  await sleep(2000);
+  expect(compileCount(), `no compile for a lockfile change. Server output:\n${output.slice(-2500)}`).toBe(compilesBefore);
+  expect(counter.count() - before, `no rebuild for a lockfile change (saw ${counter.count() - before})`).toBe(0);
+}, 120_000);
 
 it("rebuilds once when a file at the app root is deleted", async () => {
   const counter = reloads!;

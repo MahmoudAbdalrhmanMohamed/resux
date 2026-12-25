@@ -143,17 +143,25 @@ export interface FontScanConfig {
   /** Family names the scanner must leave alone, for a font you self-host or never want fetched. */
   ignore?: string[];
   /**
-   * What to do when a discovered family cannot be resolved or downloaded. `"error"` (the default) fails the build;
-   * `"warn"` keeps building and leaves the family to a runtime stylesheet link.
+   * What to do when a family the scan discovered cannot be resolved or downloaded. `"warn"` (the default) keeps
+   * building: the family is left to a runtime stylesheet link, and the build says which family, where it is used and
+   * what the page will do. `"error"` fails the build instead, for a project that would rather stop than serve a page
+   * whose font is not the one it names.
+   *
+   * The default is a warning because the scan reads a family out of CSS the project wrote for other reasons: a
+   * provider outage is not a defect in the project, and a build that stops on one cannot be fixed by the person
+   * running it. A family the project declares in its own fonts config is the opposite case and is refused, not
+   * warned about: that declaration is a demand, and it is not satisfied by a page that falls back to a system font.
    */
   onError?: "error" | "warn";
   /**
-   * What to do when a provider that publishes licence text does not have it for a family. `"error"` (the default)
-   * fails the build, because files we redistribute without their licence are a compliance gap; `"warn"` writes a
-   * licence file naming the family, the provider and its terms page and keeps building. Providers that publish no
-   * licence text at all always take the warning path.
+   * What to do when a provider that publishes licence text does not have it for a family. `"skip"` (the default)
+   * leaves that family out of the output - no font files are written, because files redistributed without their
+   * licence are a compliance gap - and keeps building, with a warning that says why and how to self-host it. `"error"`
+   * fails the build instead; `"warn"` writes a licence file naming the family, the provider and its terms page and
+   * ships the files. Providers that publish no licence text at all always take the warning path.
    */
-  onLicenceMissing?: "error" | "warn";
+  onLicenceMissing?: "error" | "warn" | "skip";
   /** Where downloaded files are cached between builds. Defaults to `node_modules/.cache/resux-fonts`. */
   cacheDir?: string;
 }
@@ -283,6 +291,21 @@ export class ResuxFontScanError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "ResuxFontScanError";
+  }
+}
+
+/**
+ * A family whose files arrived and whose licence text did not. Its own class because the caller decides what that
+ * means: a project that declared the family stops, and a family the scan found is left out of the output rather than
+ * shipped without the terms it is redistributed under.
+ */
+export class ResuxFontLicenceMissingError extends ResuxFontScanError {
+  /** What was checked and why it matters, without the paragraph that says what this build did about it. */
+  readonly details: string;
+  constructor(details: string, outcome: string) {
+    super(`${details}\n${outcome}`);
+    this.name = "ResuxFontLicenceMissingError";
+    this.details = details;
   }
 }
 
@@ -759,7 +782,7 @@ async function resolveFamilyLicence(
   family: string,
   fetchFont: FontFetcher,
   warn: (message: string) => void,
-  options: { onLicenceMissing?: "error" | "warn"; where: string },
+  options: { onLicenceMissing?: "error" | "warn" | "skip"; where: string },
 ): Promise<FamilyLicence> {
   const name = `${slugifyFamily(family)}-LICENSE.txt`;
   const sources = LICENCE_SOURCES[provider]?.(family) ?? [];
@@ -782,12 +805,14 @@ async function resolveFamilyLicence(
 
   const page = LICENCE_URLS[provider] ?? "the provider's site";
   if (sources.length > 0 && options.onLicenceMissing !== "warn") {
-    throw new ResuxFontScanError([
+    const details = [
       `[resux:fonts] Cannot find the licence text for the font family "${family}" from ${provider}, used in ${options.where}.`,
       `The ${provider} provider publishes a licence for every family it serves, so the files for "${family}" cannot be written without it.`,
       `Checked ${sources.length} path${sources.length === 1 ? "" : "s"}, all missing:`,
       ...sources.map((url) => `  ${url}`),
       "A miss here usually means the family's directory in the provider's repository is named differently from the name this build derives from the family name.",
+    ].join("\n");
+    throw new ResuxFontLicenceMissingError(details, [
       "The build stopped rather than ship the font files without the licence they are redistributed under. Do one of these:",
       `  - self-host it: add { name: "${family}", provider: "local", src: "/fonts/your-file.woff2" } to the fonts families in resux.config.ts, with its licence file next to it`,
       `  - ship without the text: set scan.onLicenceMissing: "warn" in the resuxjs/fonts module options in resux.config.ts to write a licence file naming the source instead`,
@@ -931,7 +956,7 @@ export interface EmitScannedFontsOptions {
   request: FontResolutionRequest;
   cacheDir?: string;
   onError?: "error" | "warn";
-  onLicenceMissing?: "error" | "warn";
+  onLicenceMissing?: "error" | "warn" | "skip";
   fetchFont?: FontFetcher;
   warn?: (message: string) => void;
   log?: (message: string) => void;
@@ -949,6 +974,15 @@ function leftToBrowserMessage(scanned: ScannedFontFamily, reason: string): strin
   ].join("\n");
 }
 
+function licenceLeftOutMessage(scanned: ScannedFontFamily, details: string): string {
+  return [
+    details,
+    `The build continued without "${scanned.family}": its files are not written, because the scan does not ship a font it has no licence to redistribute.`,
+    "The page requests that family from the provider at runtime instead, as it would without the scan.",
+    `To self-host it anyway: add { name: "${scanned.family}", provider: "local", src: "/fonts/your-file.woff2" } with its licence file next to it, or set scan.onLicenceMissing: "warn" to ship the files with a licence file that names the source.`,
+  ].join("\n");
+}
+
 function unresolvedMessage(
   scanned: ScannedFontFamily,
   reason: string,
@@ -958,11 +992,12 @@ function unresolvedMessage(
   return [
     `[resux:fonts] Cannot self-host the font family "${scanned.family}" used in ${places}.`,
     reason,
-    "The build stopped because the page would otherwise request that family from the provider at runtime.",
+    "The build continues and the page requests that family from the provider at runtime, so it renders in whatever the browser falls back to until that request answers.",
     "Do one of these:",
     `  - self-host it: add { name: "${scanned.family}", provider: "local", src: "/fonts/your-file.woff2" } to the fonts families in resux.config.ts`,
     `  - leave it to a fallback: add "${scanned.family}" to fonts.scan.ignore in resux.config.ts (the resuxjs/fonts module option scan.ignore)`,
     "  - stop scanning: set autoScan: false in the resuxjs/fonts module options in resux.config.ts",
+    "To stop the build on a family the scan cannot self-host instead, set scan.onError: \"error\" in the resuxjs/fonts module options in resux.config.ts.",
     details,
   ].filter(Boolean).join("\n");
 }
@@ -979,8 +1014,8 @@ export async function emitScannedFonts(options: EmitScannedFontsOptions): Promis
     fingerprint,
     version,
     request,
-    onError = "error",
-    onLicenceMissing = "error",
+    onError = "warn",
+    onLicenceMissing = "skip",
     fetchFont = defaultFontFetcher,
     warn = (message: string) => console.warn(message),
     log = () => {},
@@ -1019,6 +1054,19 @@ export async function emitScannedFonts(options: EmitScannedFontsOptions): Promis
           // says which family, where it is used and how to silence it, then leaves the name to the browser.
           warn(leftToBrowserMessage(scanned, reason));
           leftToBrowser.push(scanned.family);
+          continue;
+        }
+        if (error instanceof ResuxFontLicenceMissingError) {
+          // The bytes arrived and the terms did not. Shipping a font without the licence it is redistributed under is
+          // the one thing this scan must not do quietly, and stopping a build over a provider's missing text is not
+          // something the person running it can fix. The default leaves the family out and says so; "error" is the
+          // project asking for the stop, and "warn" never reaches here (it writes the naming licence file instead).
+          if (onLicenceMissing === "error") {
+            failures.push(error.message);
+            continue;
+          }
+          warn(licenceLeftOutMessage(scanned, error.details));
+          unresolved.push(scanned.family);
           continue;
         }
         if (onError === "warn") {
@@ -1107,7 +1155,7 @@ async function downloadFamily(options: {
   fingerprint: string;
   cacheDirectory: string;
   warn: (message: string) => void;
-  onLicenceMissing?: "error" | "warn";
+  onLicenceMissing?: "error" | "warn" | "skip";
 }): Promise<FontCacheEntry> {
   const { scanned, request, resolve, fetchFont, fingerprint, cacheDirectory, warn } = options;
   const resolved = await resolve(scanned.family, request);

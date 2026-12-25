@@ -54,7 +54,7 @@ describe("a deployment refuses an artifact that would render no island", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {
       await expect(ensureResuxServerBundle(build.root, [build.target])).resolves.toBeUndefined();
-      expect(warn.mock.calls.map((call) => String(call[0])).join("\n")).toMatch(/islands\.server: "client-only" asks/);
+      expect(warn.mock.calls.map((call) => String(call[0])).join("\n")).toMatch(/the build continued because islands\.server is "client-only"/);
     } finally {
       warn.mockRestore();
       await build.cleanup();

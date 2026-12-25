@@ -512,10 +512,11 @@ export async function ensureResuxServerBundle(
   // artifact that answers 200 with an empty container: the build produced no island renderer at all, or it produced
   // renderers and the bundle that carries them is not in the build output.
   if (islands > 0 && !hasRenderers && clientOnly) {
-    // Deliberate, and recorded by the build: this app's islands run in the browser only, so there is no renderer to
-    // ship and nothing was lost. Say it once so a deploy log shows the trade rather than hiding it.
+    // Deliberate, and recorded by the build: the app asked the build to continue without island server rendering, so
+    // there is no renderer to ship and nothing was lost. Say it once so a deploy log shows the trade rather than hiding
+    // it.
     console.warn(
-      `[resux] Warning: deploying ${islands} island(s) with no server renderer, as islands.server: "client-only" asks. Every island is served from the browser and no island markup is rendered on the server.`,
+      `[resux] Warning: deploying ${islands} island(s) with no server renderer: the build continued because islands.server is "client-only". Every island is served from the browser and no island markup is rendered on the server.`,
     );
   }
   if (islands > 0 && !hasRenderers && !clientOnly) {
@@ -529,7 +530,7 @@ export async function ensureResuxServerBundle(
     if (islands > 0) {
       throw new Error(
         clientOnly
-          ? `Resux deployment is missing ${source}: the app asks for browser-only islands, and the bundle that serves its routes is not in the build output. ` +
+          ? `Resux deployment is missing ${source}: the app asked the build to continue without island server rendering, and the bundle that serves its routes is not in the build output. ` +
             "Rebuild with `resux build` and check that the build is not skipping the server bundle."
           : `Resux deployment is missing ${source}: the build compiled a server renderer for its Vue islands and the bundle that carries them is not in the build output, so every island would be served as an empty container. ` +
             "Rebuild with `resux build` and check that the build is not skipping the server bundle.",

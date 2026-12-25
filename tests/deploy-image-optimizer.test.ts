@@ -55,6 +55,11 @@ async function scaffold(options: { imageUse: "server-route" | "none" }): Promise
   // installed under those names, and `cp` refuses to copy a symlinked directory into the artifact, which is what a
   // symlinked node_modules would hand it.
   const carried = ["sharp", "detect-libc", "semver", path.join("@img", "colour")];
+  // The platform binary too: sharp without it cannot load, and the deploy refuses to ship that, so a fixture that
+  // carries sharp alone is a fixture for the refusal rather than for the carry.
+  for (const entry of await readdir(path.join(repoRoot, "node_modules", "@img")).catch(() => [])) {
+    if (entry.startsWith("sharp-")) carried.push(path.join("@img", entry));
+  }
   const carriedNames = new Set(["resuxjs", "sharp", "detect-libc", "semver", "@img"]);
   for (const entry of await readdir(path.join(repoRoot, "node_modules"))) {
     if (carriedNames.has(entry)) continue;
@@ -69,6 +74,56 @@ async function scaffold(options: { imageUse: "server-route" | "none" }): Promise
   return root;
 }
 
+/**
+ * The same app with the framework installed the way a workspace installs it: at the workspace root, one directory above
+ * the app, with nothing under the app's own node_modules. That is the layout npm produces for a workspace and for any
+ * app in a subdirectory of a repository, and it is the one where a copy step that reads `<app root>/node_modules` finds
+ * no optimizer to carry.
+ */
+async function scaffoldHoisted(options: { imageUse: "server-route" | "none"; binaries?: boolean }): Promise<{ root: string; app: string }> {
+  const root = await mkdtemp(path.join(os.tmpdir(), "resux-image-deploy-hoisted-"));
+  roots.push(root);
+  await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "workspace", private: true }), "utf8");
+  const modules = path.join(root, "node_modules");
+  await mkdir(modules, { recursive: true });
+  // The repository's own package and dist, copied: a symlinked checkout takes a different path in the build and would
+  // not exercise this one.
+  await mkdir(path.join(modules, "resuxjs"), { recursive: true });
+  await cp(path.join(repoRoot, "package.json"), path.join(modules, "resuxjs", "package.json"));
+  await cp(path.join(repoRoot, "dist"), path.join(modules, "resuxjs", "dist"), { recursive: true });
+  // The optimizer and what it needs, where a hoisted install puts them: beside the framework, not beside the app.
+  const carried = ["sharp", "detect-libc", "semver", path.join("@img", "colour")];
+  if (options.binaries !== false) {
+    for (const entry of await readdir(path.join(repoRoot, "node_modules", "@img")).catch(() => [])) {
+      if (entry.startsWith("sharp-")) carried.push(path.join("@img", entry));
+    }
+  }
+  for (const name of carried) {
+    await cp(path.join(repoRoot, "node_modules", name), path.join(modules, name), {
+      recursive: true,
+      dereference: true,
+    }).catch(() => undefined);
+  }
+  const app = path.join(root, "app");
+  await mkdir(path.join(app, "pages"), { recursive: true });
+  await mkdir(path.join(app, "server", "api"), { recursive: true });
+  await writeFile(path.join(app, "package.json"), JSON.stringify({ name: "image-app", private: true, type: "module" }), "utf8");
+  await writeFile(path.join(app, "pages", "index.vue"), "<template><main><h1>hi</h1></main></template>\n", "utf8");
+  await writeFile(
+    path.join(app, "server", "api", "thumb.ts"),
+    options.imageUse === "server-route"
+      ? 'import { useResuxImage } from "resuxjs/runtime";\n\nexport default defineEventHandler(() => ({ src: String(useResuxImage("/logo.svg", { width: 8 })) }));\n'
+      : "export default defineEventHandler(() => ({ ok: true }));\n",
+    "utf8",
+  );
+  await writeFile(
+    path.join(app, "resux.config.ts"),
+    'export default defineResuxConfig({ deploy: { target: "node" } });\n',
+    "utf8",
+  );
+  return { root, app };
+}
+
 function buildApp(root: string): void {
   const result = spawnSync(process.execPath, [cliBin, "build"], {
     cwd: root,
@@ -78,6 +133,18 @@ function buildApp(root: string): void {
     env: { ...process.env, RESUX_HALAL_REPORT_SIGNING_SECRET: "0123456789abcdef0123456789abcdef" },
   });
   expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+}
+
+function buildExpectingFailure(root: string): string {
+  const result = spawnSync(process.execPath, [cliBin, "build"], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 180_000,
+    maxBuffer: 16 * 1024 * 1024,
+    env: { ...process.env, RESUX_HALAL_REPORT_SIGNING_SECRET: "0123456789abcdef0123456789abcdef" },
+  });
+  expect(result.status, `${result.stdout}\n${result.stderr}`).not.toBe(0);
+  return `${result.stdout}\n${result.stderr}`;
 }
 
 const optimizerPath = (root: string): string => path.join(root, ".output", "server", "node_modules", "sharp");
@@ -102,6 +169,26 @@ it("carries the optimizer when the only image use is a server route", async () =
   await deploy(root);
   // The behaviour: the artifact this deploy produced can transform an image.
   expect(await exists(optimizerPath(root))).toBe(true);
+}, 240_000);
+
+it("carries the optimizer when the framework is installed above the app", async () => {
+  const { app } = await scaffoldHoisted({ imageUse: "server-route" });
+  buildApp(app);
+  // The deploy reads the build's decision and copies from the install Node resolves, not from a path under the app that
+  // a hoisted install never fills.
+  await deploy(app);
+  expect(await exists(optimizerPath(app))).toBe(true);
+}, 240_000);
+
+it("refuses to deploy sharp without the native binary it loads", async () => {
+  // A pnpm store keeps a transitive package inside the framework's own node_modules, so sharp resolves from the app root
+  // and the platform binary beside it does not. Copying the half that resolves deploys a sharp that cannot load, on a
+  // deploy that reported success, so the deploy refuses - and the build fails with a message that names the package and
+  // what to do.
+  const { app } = await scaffoldHoisted({ imageUse: "server-route", binaries: false });
+  const output = buildExpectingFailure(app);
+  expect(output).toMatch(/carried sharp but not the native binary/);
+  expect(output).toMatch(/@img\/sharp-/);
 }, 240_000);
 
 it("leaves the optimizer behind when the app does not use the image pipeline", async () => {

@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import path from "node:path";
 import { copyFile, cp, mkdir, readFile, readdir, rename, rm, stat } from "node:fs/promises";
 import {
@@ -44,15 +45,80 @@ function imageOptimizerPackages(): string[] {
   return packages;
 }
 
+/**
+ * Where an installed package is, resolved the way Node resolves it.
+ *
+ * The package is not always at `<app root>/node_modules`: npm hoists it to the nearest `node_modules` above the app,
+ * which is what a workspace or any app in a subdirectory of a repository has. Copying from the app-root path finds
+ * nothing there and ships an artifact with no optimizer, on a deploy that reported success.
+ */
+async function resolveInstalledPackageRoot(appRoot: string, name: string): Promise<string | null> {
+  const resolver = createRequire(path.join(appRoot, "package.json"));
+  try {
+    return path.dirname(resolver.resolve(`${name}/package.json`));
+  } catch {
+    // An install whose "exports" does not expose ./package.json: resolve the entry and walk up to its package root.
+  }
+  try {
+    let current = path.dirname(resolver.resolve(name));
+    while (true) {
+      const manifest = path.join(current, "package.json");
+      if (await pathExists(manifest)) {
+        try {
+          if ((JSON.parse(await readFile(manifest, "utf8")) as { name?: unknown }).name === name) {
+            return current;
+          }
+        } catch {
+          // A manifest that will not parse belongs to something else on the way up; keep walking.
+        }
+      }
+      const parent = path.dirname(current);
+      if (parent === current) break;
+      current = parent;
+    }
+  } catch {
+    // Not this one either: sharp's platform packages expose only ./sharp.node, so neither ./package.json nor the entry
+    // resolves, and they are still installed where Node would look for them - found below.
+  }
+  // The directory Node would look for, walking up from the app root: the answer that does not depend on the package
+  // publishing an entry point or an exports map a resolver can use.
+  let directory = path.resolve(appRoot);
+  while (true) {
+    const candidate = path.join(directory, "node_modules", ...name.split("/"));
+    if (await pathExists(path.join(candidate, "package.json"))) return candidate;
+    const parent = path.dirname(directory);
+    if (parent === directory) return null;
+    directory = parent;
+  }
+}
+
 async function copyImageOptimizer(appRoot: string, serverModules: string): Promise<string[]> {
   const copied: string[] = [];
   for (const name of imageOptimizerPackages()) {
-    const from = path.join(appRoot, "node_modules", ...name.split("/"));
-    if (!(await pathExists(from))) continue;
+    const from = await resolveInstalledPackageRoot(appRoot, name);
+    if (!from) continue;
     const to = path.join(serverModules, ...name.split("/"));
     await mkdir(path.dirname(to), { recursive: true });
     await cp(from, to, { recursive: true });
     copied.push(name);
+  }
+  // Said every time, not under a debug flag: what the deploy carried is the answer to "will the image endpoint work",
+  // and a deploy that ships half an optimizer in silence is the failure this list makes visible.
+  console.log(`[resux] deploy: image optimizer carried: ${copied.join(", ") || "(none)"}`);
+  // sharp without its platform binary is a sharp that cannot load: the deploy would report success and the image
+  // endpoint would fail on its first request. A store layout that keeps the binaries inside the framework's own
+  // node_modules - pnpm's default - produces exactly that, so it is refused here, where the reason can be named.
+  if (copied.includes("sharp")) {
+    const binaries = imageOptimizerPackages().filter((name) => name.startsWith("@img/sharp"));
+    const missing = binaries.filter((name) => !copied.includes(name));
+    if (missing.length > 0) {
+      throw new Error(
+        `Resux node deployment carried sharp but not the native binary it needs (${missing.join(", ")}), so the image `
+          + "endpoint would fail at request time. Nothing was deployed. This install keeps the platform packages where "
+          + `the deploy cannot reach them - a pnpm store does that by default. Add ${missing.join(", ")} as a direct `
+          + "dependency of the app, or set public-hoist-pattern[]=@img/* in .npmrc, and deploy again.",
+      );
+    }
   }
   return copied;
 }

@@ -29,7 +29,17 @@ function defineTTY(target: NodeJS.WriteStream | NodeJS.ReadStream, value: boolea
   Object.defineProperty(target, "isTTY", { value, configurable: true, writable: true });
 }
 
-async function driveToCtrlD(answers: string[]): Promise<DriveResult> {
+/** Waits until the wizard has written `needle`, or gives up: the wait is the prompt, not a delay. */
+async function waitForOutput(written: string[], needle: string, timeoutMs = 20_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (written.join("").includes(needle)) return true;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  return false;
+}
+
+async function driveToCtrlD(answers: string[], targetPrompt: string): Promise<DriveResult> {
   defineTTY(process.stdin, true);
   defineTTY(process.stdout, true);
 
@@ -48,17 +58,22 @@ async function driveToCtrlD(answers: string[]): Promise<DriveResult> {
     logs.push(values.map((value) => String(value)).join(" "));
   };
 
+  let timer: ReturnType<typeof setInterval> | undefined;
   try {
     const run = runCreateResux(["aborted-app"]);
+    // The answers keep their cadence - they only advance the wizard - and the abort is anchored to the prompt this case
+    // names rather than to the timer: on a slow runner the timer raced the wizard and the Ctrl+D landed a prompt early,
+    // which is how this failed on windows-latest while passing everywhere else.
     let index = 0;
-    const timer = setInterval(() => {
+    timer = setInterval(() => {
       if (index < answers.length) {
         process.stdin.push(answers[index++]);
-        return;
       }
-      clearInterval(timer);
-      process.stdin.push("\x04");
     }, 60);
+    // The wait is asserted, not advisory: a wizard that drifts away from the prompt fails here, with the output, instead
+    // of sending the abort anyway and passing because the prompt showed up in the capture afterwards.
+    expect(await waitForOutput(written, targetPrompt)).toBe(true);
+    process.stdin.push("\x04");
     let outcome: "resolved" | "rejected" = "resolved";
     let error = "";
     try {
@@ -67,7 +82,6 @@ async function driveToCtrlD(answers: string[]): Promise<DriveResult> {
       outcome = "rejected";
       error = String(thrown);
     }
-    clearInterval(timer);
     return {
       outcome,
       error,
@@ -77,6 +91,9 @@ async function driveToCtrlD(answers: string[]): Promise<DriveResult> {
       createdFiles: await readdir(dir),
     };
   } finally {
+    // Cleared here, not on the happy path: anything that throws between starting the timer and clearing it would leave
+    // an interval pushing answers into a restored stdin.
+    if (timer) clearInterval(timer);
     console.log = originalLog;
     (process.stdout as unknown as { write: unknown }).write = originalWrite;
     process.chdir(cwd);
@@ -109,9 +126,10 @@ const cases: Array<{ name: string; answers: string[]; prompt: string }> = [
 describe("Ctrl+D at a prompt", () => {
   for (const entry of cases) {
     it(`cancels cleanly at ${entry.name}`, async () => {
-      const result = await driveToCtrlD(entry.answers);
+      const result = await driveToCtrlD(entry.answers, entry.prompt);
 
-      // The prompt the case is about really was on screen when the abort happened.
+      // The prompt the case is about really was on screen when the abort happened: the driver waits for it, and this
+      // asserts the wait did not time out on a wizard that had drifted somewhere else.
       expect(result.written).toContain(entry.prompt);
       // Nothing threw, and nothing was created: every prompt runs before the target directory is touched.
       expect(result.error).toBe("");

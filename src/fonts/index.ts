@@ -7,9 +7,15 @@ import {
   scanDeclaredWeights,
   scanFontDeclarations,
   scannedFontRequest,
+  ResuxFontScanError,
   type FontScanConfig,
 } from "./scan.js";
-import { googleFamilySegment, probeVariableWeightRange } from "./variable-range.js";
+import {
+  classifyDeclaredGoogleFamilies,
+  googleFamilySegment,
+  probeGoogleStylesheet,
+  probeVariableWeightRange,
+} from "./variable-range.js";
 
 // fontaine and fontless are build-time libraries. Static imports made every
 // runtime import of this entry (for example `googleFont` in a page) require them
@@ -97,7 +103,13 @@ export interface ResuxFontsModuleOptions {
   /**
    * Scan the app's CSS and templates for `font-family` declarations and self-host what they use. Defaults to true.
    * A discovered family is resolved through the configured providers, downloaded once, and served from
-   * `public/_resux/fonts`; a family that cannot be fetched fails the build unless `scan.onError` says otherwise.
+   * `public/_resux/fonts`; a family that cannot be fetched leaves the build running and is served from the provider at
+   * runtime instead, with a warning that names it, unless `scan.onError: "error"` asks for the build to stop.
+   *
+   * The two cases are deliberately different. A family declared in `families` below is a demand: the build stops when
+   * the provider cannot produce it, because a page that quietly falls back to a system font is not the page the
+   * project asked for. A family the scan read out of CSS is a discovery: a provider outage is not a defect in the
+   * project, and the page keeps the runtime link it had before the scan existed.
    */
   autoScan?: boolean;
 
@@ -322,6 +334,7 @@ async function warnAboutGoogleHostedFamilies(
   families: ResuxFontFamilyInput[],
   appRoot: string,
   outDir: string,
+  queries: Map<string, string>,
 ): Promise<void> {
   const path = await import("node:path");
   const remoteFamilies = families.filter(
@@ -330,15 +343,40 @@ async function warnAboutGoogleHostedFamilies(
   if (!remoteFamilies.length) return;
   const built = await listFontFiles(path.join(outDir, "public"));
   const shipped = new Set(await listFontFiles(path.join(appRoot, "public")));
+  // The build self-hosted files for the declared families, so the runtime link is not the route the page takes and
+  // there is nothing to check.
   if (built.some((file) => !shipped.has(file))) return;
   const names = remoteFamilies
     .map((family) => sanitizeFontFamilyName(family.name))
     .filter((name): name is string => Boolean(name));
   if (!names.length) return;
+
+  // The runtime link is the only route left for these families, so whether Google serves it decides whether the
+  // declaration is honoured at all. A family Google does not serve is a declaration the page cannot keep - a typo, or a
+  // family the provider retired - and it is refused rather than warned about: the page would fall back to a system font
+  // with nothing said, which is the substitution honour-or-refuse forbids. A probe that could not reach Google is not
+  // evidence about the family, and an outage on Google's side must not stop a build that serves the right font once it
+  // is back, so that case keeps the link and says the check could not run.
+  const probes = await Promise.all(names.map(async (name) => ({
+    name,
+    probe: await probeGoogleStylesheet(queries.get(name) ?? googleFamilySegment(name)),
+  })));
+  const { unserved, unchecked } = classifyDeclaredGoogleFamilies(probes);
+  if (unserved.length > 0) {
+    throw new ResuxFontScanError([
+      `[resux:fonts] Google does not serve the font ${unserved.length === 1 ? "family" : "families"} ${unserved.map((name) => `"${name}"`).join(", ")}, declared in the fonts families in resux.config.ts.`,
+      "This build self-hosted no font files for it, so the page would request it from fonts.googleapis.com at runtime and get nothing back, rendering in whatever the browser falls back to.",
+      "Check the spelling of the family name against Google Fonts. If it is right and Google no longer serves it, self-host the files with { name: ..., provider: \"local\", src: ... }, or remove the family.",
+    ].join("\n"));
+  }
+
   const label = names.length === 1 ? "family" : "families";
   const pronoun = names.length === 1 ? "it" : "them";
   console.warn(
-    `[resux] Warning: font ${label} ${names.map((name) => `"${name}"`).join(", ")} ${names.length === 1 ? "is" : "are"} Google-hosted and this build self-hosted no font files, so the page will request ${pronoun} from fonts.googleapis.com at runtime. To serve the fonts from your own origin, declare the family in the CSS the scan reads, or self-host the files and configure the family with provider: 'local' and src.`,
+    `[resux] Warning: font ${label} ${names.map((name) => `"${name}"`).join(", ")} ${names.length === 1 ? "is" : "are"} Google-hosted and this build self-hosted no font files, so the page will request ${pronoun} from fonts.googleapis.com at runtime. To serve the fonts from your own origin, declare the family in the CSS the scan reads, or self-host the files and configure the family with provider: 'local' and src.`
+    + (unchecked.length > 0
+      ? ` This build could not reach fonts.googleapis.com to check that it serves ${unchecked.length === 1 ? "it" : "them"}, so the link is kept and the page loads ${unchecked.length === 1 ? "that family" : "those families"} once Google answers.`
+      : ""),
   );
 }
 
@@ -1056,7 +1094,7 @@ export default /* @__PURE__ */ defineResuxModule<ResuxFontsModuleOptions>({
 
     if (googleFamilies.length > 0) {
       const familiesToCheck = [...googleFamilies];
-      resux.hook("build:done", ({ appRoot, outDir }) => warnAboutGoogleHostedFamilies(familiesToCheck, appRoot, outDir));
+      resux.hook("build:done", ({ appRoot, outDir }) => warnAboutGoogleHostedFamilies(familiesToCheck, appRoot, outDir, googleQueries));
     }
 
     const allFamilies = [...legacyGoogleFamilies, ...configuredFamilies];

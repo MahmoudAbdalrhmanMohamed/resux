@@ -234,6 +234,37 @@ describe("font-family scanning", () => {
     });
   });
 
+  it("leaves a family out of the output when its licence text is missing", async () => {
+    // The bytes arrived and the terms did not. Shipping the files anyway is a compliance gap, and stopping the build
+    // over a provider's missing text is not something the person running it can fix, so the default writes nothing for
+    // that family and says why. No font file reaches public/, which is the part that matters.
+    await withAppRoot(async (root) => {
+      const warnings: string[] = [];
+      const result = await emitScannedFonts({
+        rootDir: root,
+        families: [interFamily()],
+        resolve: resolveInter,
+        fingerprint: "google",
+        version: "1",
+        request,
+        warn: (message) => warnings.push(message),
+        fetchFont: async (url) => {
+          if (url.endsWith(".txt")) {
+            throw new FontFetchError("raw.githubusercontent.com responded 404", 404);
+          }
+          return { bytes: WOFF2_BYTES, finalUrl: url };
+        },
+      });
+      expect(result.unresolved).toEqual(["Inter"]);
+      expect(result.files).toEqual([]);
+      await expect(readFile(path.join(root, "public/_resux/fonts/inter-LICENSE.txt"), "utf8")).rejects.toThrow();
+      const said = warnings.join("\n");
+      expect(said).toContain('Cannot find the licence text for the font family "Inter"');
+      expect(said).toContain('The build continued without "Inter"');
+      expect(said).toContain("The page requests that family from the provider at runtime instead");
+    });
+  });
+
   it("fails the build when the provider publishes licence text and none of it is there", async () => {
     await withAppRoot(async (root) => {
       const error = await emitScannedFonts({
@@ -243,6 +274,7 @@ describe("font-family scanning", () => {
         fingerprint: "google",
         version: "1",
         request,
+        onLicenceMissing: "error",
         fetchFont: async (url) => {
           if (url.endsWith(".txt")) {
             throw new FontFetchError("raw.githubusercontent.com responded 404", 404);
@@ -397,23 +429,32 @@ describe("font-family scanning", () => {
     });
   });
 
-  it("stops the build for a family a provider has but cannot download", async () => {
-    // The change is only about a family no provider serves. A family the provider does serve, whose download fails,
-    // still fails the build: that is a real fetch problem the project can fix.
+  it("keeps building when a family a provider has cannot be downloaded", async () => {
+    // A family the scan read out of CSS is a discovery, so a provider outage is not a defect in the project and does
+    // not stop it: the family is left to a runtime stylesheet link, and the warning names it and says so. A build that
+    // stopped here is what took CI down on a provider's 503.
     await withAppRoot(async (root) => {
-      await expect(emitScannedFonts({
+      const warnings: string[] = [];
+      const result = await emitScannedFonts({
         rootDir: root,
         families: [interFamily("assets/theme.css", 7)],
         resolve: resolveInter,
         fingerprint: "google",
         version: "1",
         request,
+        warn: (message) => warnings.push(message),
         fetchFont: async () => new Response("not found", { status: 404 }),
-      })).rejects.toThrow(/Inter/);
+      });
+      expect(result.unresolved).toEqual(["Inter"]);
+      expect(result.files).toEqual([]);
+      expect(warnings.join("\n")).toContain('Cannot self-host the font family "Inter"');
+      expect(warnings.join("\n")).toContain("assets/theme.css:7");
+      // The sentence has to match what happens now: the build carried on, and the page asks the provider at runtime.
+      expect(warnings.join("\n")).toContain("The build continues and the page requests that family from the provider at runtime");
     });
   });
 
-  it("names the provider's response when the download fails", async () => {
+  it("stops the build for a family the scan found when the project asks it to", async () => {
     await withAppRoot(async (root) => {
       await expect(emitScannedFonts({
         rootDir: root,
@@ -422,6 +463,7 @@ describe("font-family scanning", () => {
         fingerprint: "google",
         version: "1",
         request,
+        onError: "error",
         fetchFont: async () => {
           throw new Error("fonts.gstatic.com responded 503");
         },

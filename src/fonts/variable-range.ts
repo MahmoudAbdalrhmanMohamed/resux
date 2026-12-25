@@ -27,9 +27,75 @@ export function variableRangeProbeUrl(family: string): string {
   return `https://fonts.googleapis.com/css2?family=${googleFamilySegment(family)}:wght@${VARIABLE_WEIGHT_RANGE}&display=swap`;
 }
 
-/** Drops the per-build probe cache. Tests call it between cases. */
+/** Drops the per-build probe caches. Tests call it between cases. */
 export function resetVariableRangeProbes(): void {
   probes.clear();
+  stylesheetProbes.clear();
+}
+
+/** The stylesheet URL a Google-hosted family is linked from at runtime, for the query the build will use. */
+export function googleStylesheetUrl(query: string): string {
+  return `https://fonts.googleapis.com/css2?family=${query}&display=swap`;
+}
+
+export interface GoogleStylesheetProbe {
+  /** Whether Google served a stylesheet for this exact query, which is the URL the page will request. */
+  served: boolean;
+  /** Whether Google answered at all. A probe that could not reach Google is not evidence about the family. */
+  reachable: boolean;
+}
+
+const stylesheetProbes = new Map<string, Promise<GoogleStylesheetProbe>>();
+
+/**
+ * Whether Google serves the stylesheet a Google-hosted family would be linked from at runtime. A family the project
+ * declared and this build did not self-host is delivered by that link, so whether the link answers decides whether the
+ * declaration can be honoured at all: a 400 there is a name Google does not serve, and the page would fall back to a
+ * system font with nothing said. A probe that cannot reach Google is not evidence either way, and says so.
+ */
+export async function probeGoogleStylesheet(query: string): Promise<GoogleStylesheetProbe> {
+  const key = query.trim().toLowerCase();
+  const cached = stylesheetProbes.get(key);
+  if (cached) {
+    return cached;
+  }
+  const probe = (async () => {
+    try {
+      const probed = await fetchResuxGuardedUrl(new URL(googleStylesheetUrl(query)), {
+        protocols: ["https:"],
+        maxBytes: 256 * 1024,
+        timeoutMs: probeTimeoutMs,
+        noun: "Font stylesheet probe",
+        accept: "text/css",
+        headers: { "user-agent": PROBE_USER_AGENT },
+      });
+      return { served: probed.response.ok, reachable: true };
+    } catch {
+      return { served: false, reachable: false };
+    }
+  })();
+  stylesheetProbes.set(key, probe);
+  return probe;
+}
+
+/**
+ * Sorts the Google-hosted families a build declared into the ones Google does not serve (the declaration cannot be
+ * honoured, and the page would fall back to a system font) and the ones the build could not check (Google did not
+ * answer, which is not the project's problem and must not stop it). Pure, so the rule is testable without the network.
+ */
+export function classifyDeclaredGoogleFamilies(
+  families: Array<{ name: string; probe: GoogleStylesheetProbe }>,
+): { unserved: string[]; unchecked: string[] } {
+  const unserved: string[] = [];
+  const unchecked: string[] = [];
+  for (const family of families) {
+    if (!family.probe.reachable) {
+      unchecked.push(family.name);
+    } else if (!family.probe.served) {
+      unserved.push(family.name);
+    }
+  }
+  return { unserved, unchecked };
 }
 
 export interface VariableWeightProbe {

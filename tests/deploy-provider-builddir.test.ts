@@ -59,6 +59,20 @@ async function scaffoldFramework(root: string): Promise<void> {
     "utf8",
   );
   await writeFile(path.join(sharpRoot, "index.js"), "export default function sharp() {}\n", "utf8");
+
+  // sharp without its platform binary is not an install npm makes: `npm i sharp` pulls `@img/sharp-<platform>-<arch>` and,
+  // off Windows, `@img/sharp-libvips-<platform>-<arch>` as optional dependencies for the host, and that is the pair the
+  // deploy copies. They are here so the fixture models an install that works. Without them the deploy refuses the
+  // fixture for the fixture's own reason - sharp carried, binary missing - which says nothing about the provider this
+  // file is testing. They carry no code: the deploy copies the directories, it does not load them.
+  const platform = process.platform === "win32" ? "win32" : process.platform;
+  const binaryPackages = [`@img/sharp-${platform}-${process.arch}`];
+  if (platform !== "win32") binaryPackages.push(`@img/sharp-libvips-${platform}-${process.arch}`);
+  for (const name of binaryPackages) {
+    const packageRoot = path.join(root, "node_modules", ...name.split("/"));
+    await mkdir(packageRoot, { recursive: true });
+    await writeFile(path.join(packageRoot, "package.json"), JSON.stringify({ name, version: "1.0.0" }, null, 2), "utf8");
+  }
 }
 
 interface Fixture {

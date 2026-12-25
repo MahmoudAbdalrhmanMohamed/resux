@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, realpath, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -73,5 +73,62 @@ describe("framework install shape", () => {
     await writeAppPackage(appRoot);
 
     expect(resolveFrameworkInstallShape(appRoot)).toBeNull();
+  });
+});
+
+/**
+ * A package whose "exports" does not expose ./package.json: the shape the shared resolver reaches through its entry and
+ * a package-root walk, and the shape this check used to return null for. Written once because both cases below need the
+ * same package and only the way it is installed may differ.
+ */
+async function writePackageHidingItsManifest(directory: string): Promise<void> {
+  await mkdir(directory, { recursive: true });
+  await writeFile(
+    path.join(directory, "package.json"),
+    JSON.stringify({ name: "resuxjs", version: "0.0.0", type: "module", exports: { ".": "./index.js" } }),
+  );
+  await writeFile(path.join(directory, "index.js"), "export default 1;\n");
+}
+
+describe("a framework whose exports map hides ./package.json", () => {
+  it("flags a symlinked checkout of that shape, after proving the install is a symlink", async () => {
+    // Newly warned: this install is not found through ./package.json, so the old check returned null and said nothing
+    // while Nitro bundled the checkout anyway. The warning is only honest if what it fires on is really a symlinked
+    // checkout, so the fixture builds one and the test proves the link and its target before asserting the warning.
+    const appRoot = await mkdtemp(path.join(os.tmpdir(), "resux-symlinked-hidden-manifest-"));
+    await writeAppPackage(appRoot);
+    const checkout = await mkdtemp(path.join(os.tmpdir(), "resux-hidden-manifest-checkout-"));
+    await writePackageHidingItsManifest(checkout);
+    await mkdir(path.join(appRoot, "node_modules"), { recursive: true });
+    const link = path.join(appRoot, "node_modules", "resuxjs");
+    await symlink(checkout, link, "dir");
+    expect((await lstat(link)).isSymbolicLink(), "the fixture is not a symlink, so it proves nothing").toBe(true);
+    expect(await realpath(link)).toBe(await realpath(checkout));
+
+    const shape = resolveFrameworkInstallShape(appRoot);
+
+    expect(
+      shape?.outsideNodeModules,
+      "a symlinked checkout whose exports hides ./package.json was not reported at all",
+    ).toBe(true);
+    expect(shape?.packageRoot).toBe(await realpath(checkout));
+  });
+
+  it("stays quiet for a real install of that shape, which is not a symlink", async () => {
+    // The other half of the same change: the identical package, copied into node_modules instead of linked. If the new
+    // resolution path made this warn, the warning would be firing on a normal install, which is worse than missing one.
+    const appRoot = await mkdtemp(path.join(os.tmpdir(), "resux-installed-hidden-manifest-"));
+    await writeAppPackage(appRoot);
+    const packageRoot = path.join(appRoot, "node_modules", "resuxjs");
+    await writePackageHidingItsManifest(packageRoot);
+    expect((await lstat(packageRoot)).isSymbolicLink()).toBe(false);
+
+    const shape = resolveFrameworkInstallShape(appRoot);
+
+    expect(
+      shape?.outsideNodeModules,
+      "a real install whose exports hides ./package.json was not resolved at all, so the quiet case proves nothing",
+    ).toBe(false);
+    expect(shape?.packageRoot).toBe(await realpath(packageRoot));
   });
 });

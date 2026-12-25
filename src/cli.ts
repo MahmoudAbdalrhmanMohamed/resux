@@ -1,4 +1,5 @@
 import { robotsBypassAgents } from "./geo/crawlers.js";
+import { resolveInstalledPackage } from "./installed-package.js";
 import { contentTypeFromImageBytes } from "./media/imageContentType.js";
 import { createDeploymentGuide, createDockerfile, createDockerignore } from "./deploy/files.js";
 import { formatAiDeliveryReport, scanAiDelivery } from "./geo/delivery.js";
@@ -2325,25 +2326,29 @@ export type FrameworkInstallShape = {
  * bundles the framework runtime into the server build instead of importing it: the build gets slow and memory-hungry,
  * and on a small machine it is killed outright. Resolving is the only way to tell, because package.json looks the
  * same in both shapes.
+ *
+ * The install is resolved through `resolveInstalledPackage`, the same answer the compiler's subpath check, the deploy's
+ * optimizer copy and the halal scan read. That finds an install whose "exports" hides ./package.json, which this
+ * resolve alone did not: the warning then fires for a symlinked checkout of that shape too, and `tests/framework-
+ * install-shape.test.ts` builds that checkout and asserts it is a symlink before it asserts the warning.
+ *
+ * An install whose manifest will not parse keeps today's silence. There is no shape to report - the realpath of a
+ * package whose manifest is broken proves nothing about how the build will treat it - so it is left out rather than
+ * guessed at.
  */
 export function resolveFrameworkInstallShape(appRoot: string): FrameworkInstallShape | null {
-  let resolved: string;
-  try {
-    resolved = createRequire(path.join(appRoot, "package.json")).resolve("resuxjs/package.json");
-  } catch {
-    // Not resolvable from the app root at all: the app does not depend on resuxjs, or a linker this resolver cannot
-    // follow from here. There is no path to report, so say nothing. A framework checkout building its own app
-    // resolves through package self-reference to the checkout root, which is outside node_modules, and warns.
-    return null;
-  }
+  const installed = resolveInstalledPackage(appRoot, "resuxjs");
+  // Not resolvable from the app root at all: the app does not depend on resuxjs, or a linker this resolver cannot
+  // follow from here. There is no path to report, so say nothing. A framework checkout building its own app resolves
+  // through package self-reference to the checkout root, which is outside node_modules, and warns.
+  if (installed.status !== "found") return null;
   let real: string;
   try {
-    real = realpathSync(resolved);
+    real = realpathSync(installed.root);
   } catch {
     return null;
   }
-  const packageRoot = path.dirname(real);
-  return { packageRoot, outsideNodeModules: !RESUX_NODE_MODULES_SEGMENT.test(packageRoot) };
+  return { packageRoot: real, outsideNodeModules: !RESUX_NODE_MODULES_SEGMENT.test(real) };
 }
 
 export function formatFrameworkSymlinkWarning(shape: FrameworkInstallShape): string {

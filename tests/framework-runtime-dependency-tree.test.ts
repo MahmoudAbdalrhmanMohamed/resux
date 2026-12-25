@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -113,5 +113,37 @@ describe("framework runtime dependency tree", () => {
     expect(await exists(path.join(functionRoot, "node_modules", "uncrypto", "package.json"))).toBe(true);
     expect(await exists(path.join(functionRoot, "node_modules", "typescript", "package.json"))).toBe(false);
     expect(await exists(path.join(functionRoot, "node_modules", "fontaine", "package.json"))).toBe(false);
+  });
+});
+
+describe("the framework install this copies from", () => {
+  it("finds an install whose exports exposes neither ./package.json nor a root entry", async () => {
+    // The shape sharp's platform packages have, and a package can have: "exports" lists subpaths and nothing else, so
+    // neither `resuxjs/package.json` nor `resuxjs` resolves. This step had its own require and its own entry walk, so it
+    // threw where every other reader of an install finds it through the directory Node would look in.
+    const { appRoot, packageRoot } = await scaffoldMonorepoApp();
+    const manifest = JSON.parse(await readFile(path.join(packageRoot, "package.json"), "utf8")) as Record<string, unknown>;
+    await writeFile(
+      path.join(packageRoot, "package.json"),
+      JSON.stringify({ ...manifest, exports: { "./runtime": "./dist/runtime/index.js" } }, null, 2),
+      "utf8",
+    );
+    const functionRoot = path.join(appRoot, ".vercel", "output", "functions", "[...].func");
+    await mkdir(functionRoot, { recursive: true });
+
+    await ensureResuxFrameworkRuntime(appRoot, [functionRoot]);
+
+    expect(await exists(path.join(functionRoot, "node_modules", "resuxjs", "dist", "runtime", "index.js"))).toBe(true);
+  });
+
+  it("says which package it could not find, instead of surfacing a resolver error", async () => {
+    const { appRoot } = await scaffoldMonorepoApp();
+    await rm(path.join(appRoot, "node_modules", "resuxjs"), { force: true });
+    const functionRoot = path.join(appRoot, ".vercel", "output", "functions", "[...].func");
+    await mkdir(functionRoot, { recursive: true });
+
+    await expect(ensureResuxFrameworkRuntime(appRoot, [functionRoot])).rejects.toThrow(
+      /could not find "resuxjs" installed from/,
+    );
   });
 });

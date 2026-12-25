@@ -1,6 +1,6 @@
 import { cp, mkdir, rm } from "node:fs/promises";
-import { createRequire } from "node:module";
 import path from "node:path";
+import { resolveInstalledPackage } from "../installed-package.js";
 import { pathExists, readJsonRecord } from "./common.js";
 import {
   collectRuntimeEntryDependencyNames,
@@ -14,45 +14,33 @@ interface PackageRecord extends Record<string, unknown> {
   name?: unknown;
 }
 
-async function findPackageJsonFromEntry(
-  packageName: string,
-  entryPath: string,
-): Promise<string | null> {
-  let currentDirectory = path.dirname(entryPath);
-
-  while (true) {
-    const candidate = path.join(currentDirectory, "package.json");
-    const packageJson = (await readJsonRecord(candidate)) as PackageRecord | null;
-    if (packageJson?.name === packageName) {
-      return candidate;
-    }
-
-    const parentDirectory = path.dirname(currentDirectory);
-    if (parentDirectory === currentDirectory) {
-      return null;
-    }
-    currentDirectory = parentDirectory;
-  }
-}
-
+/**
+ * The framework install's manifest, resolved through `resolveInstalledPackage`: the same answer the compiler's subpath
+ * check, the deploy's optimizer copy and the halal scan read. This had its own require, its own entry walk and its own
+ * error sentence, so an install whose "exports" exposes neither ./package.json nor a "." entry was found here by nothing
+ * while every other reader found it through the directory Node would look in - and the root it handed the function copy
+ * was whatever form its own arithmetic produced rather than the canonical one.
+ */
 async function resolvePackageJsonPath(
   appRoot: string,
   packageName: string,
 ): Promise<string> {
-  const resolver = createRequire(path.join(appRoot, "package.json"));
-
-  try {
-    return resolver.resolve(`${packageName}/package.json`);
-  } catch {
-    const entryPath = resolver.resolve(packageName);
-    const packageJsonPath = await findPackageJsonFromEntry(packageName, entryPath);
-    if (packageJsonPath) {
-      return packageJsonPath;
-    }
+  const installed = resolveInstalledPackage(appRoot, packageName);
+  if (installed.status === "found") {
+    return path.join(installed.root, "package.json");
+  }
+  // Present but unreadable is not absent: the manifest is what says which dependencies are build-only, so a deploy that
+  // cannot read it cannot decide what to copy, and saying so is better than copying everything or nothing.
+  if (installed.status === "unreadable") {
     throw new Error(
-      `Resux deployment could resolve "${packageName}" to ${entryPath}, but could not locate its package root.`,
+      `Resux deployment found "${packageName}" at ${installed.manifestPath ?? installed.root ?? appRoot}, but its `
+        + "package.json could not be read, so the runtime dependencies it declares cannot be decided.",
     );
   }
+  throw new Error(
+    `Resux deployment could not find "${packageName}" installed from ${appRoot}: it does not resolve, and no package `
+      + "directory under a node_modules above the app carries its name.",
+  );
 }
 
 export async function ensureResuxFrameworkRuntime(

@@ -71,6 +71,7 @@ it("runs the app's tailwindcss CLI when its exports does not expose ./package.js
   expect(output, "the build could not resolve a tailwindcss whose exports hides ./package.json").not.toMatch(
     /could not resolve the tailwindcss CLI/,
   );
-  expect(output).toMatch(/Tailwind build .*assets\/css\/tailwind\.css -> public\/tailwind\.css/);
+  // Separator-agnostic: the CLI prints path.relative, which is backslashes on Windows.
+  expect(output).toMatch(/Tailwind build .*assets[\\/]css[\\/]tailwind\.css -> public[\\/]tailwind\.css/);
   expect(await readFile(path.join(root, "public", "tailwind.css"), "utf8")).toContain("stub tailwind cli");
 }, 240_000);

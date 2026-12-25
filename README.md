@@ -62,7 +62,7 @@ You can also scaffold through the framework CLI:
 npx resuxjs@latest init my-app
 ```
 
-`next` does not follow `latest`: a stable release leaves it where it was, so it can point at an older stable. Read the live dist-tags, `npm view resuxjs dist-tags`, rather than this page.
+`next` tracks every release: a stable release moves it to the same version as `latest`, a prerelease takes it ahead, and the publish job refuses any move that would lower it, so `next` is never older than `latest`. Read the live dist-tags, `npm view resuxjs dist-tags`, rather than this page.
 
 Resux requires Node.js `>=22.19.0` (0.5 and newer). The 0.4 line runs on Node `>=20.19.0`.
 

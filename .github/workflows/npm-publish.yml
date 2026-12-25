@@ -686,8 +686,11 @@ jobs:
           node scripts/verify-published-package.mjs --name "$PACKAGE_NAME" --version "$PACKAGE_VERSION" --dist-tag "$DIST_TAG" --attempts 40 --delay-ms 30000
           node scripts/verify-published-package.mjs --name "$CREATE_PACKAGE_NAME" --version "$CREATE_PACKAGE_VERSION" --dist-tag "$DIST_TAG" --attempts 40 --delay-ms 30000
 
-  # The `next` dist-tag never moves on its own: the publish job picks its tag from the version string (`next` only for a
-  # prerelease), so a stable release leaves `next` where it was. npm manages dist-tags over the same OIDC trusted
+  # The `next` dist-tag tracks every published release. `latest` is what `npm i resuxjs` resolves, and a stable release
+  # used to leave `next` where it was, so `npm i resuxjs@next` could install a version several releases older than
+  # `latest` - a tag that resolves backwards is a trap, and the README had to warn about it. This job moves `next` to
+  # the released version on every release, stable or prerelease, and the guard below refuses any move that would lower
+  # it, so `next` is never behind `latest` and a prerelease still takes it ahead. npm manages dist-tags over the same OIDC trusted
   # publishing the release uses, so this needs no token - only the trusted publisher for this workflow file to have
   # "Allow npm dist-tag" enabled in the package settings on npmjs.com. With that off, the job fails on the first
   # `npm dist-tag add` and changes nothing.
@@ -700,7 +703,10 @@ jobs:
     # point at it, and publish is the job that puts it there. A dist-tag-only dispatch skips publish, and a skipped
     # dependency has to run this job rather than stop it, which is what the result check is for.
     needs: publish
-    if: always() && github.event_name == 'workflow_dispatch' && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
+    # A release event is the stable path: publish sets `latest`, and this job moves `next` to the same version, so the
+    # tag can never point at something older than latest. A dispatch is the repair path for a release whose run stopped
+    # before this job, and `dist-tag-only` moves the tag without publishing anything.
+    if: always() && (github.event_name == 'release' || github.event_name == 'workflow_dispatch') && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
@@ -797,6 +803,34 @@ jobs:
             throw new Error(`Node ${process.versions.node} is too old for trusted publishing; require >=22.14.0`);
           }
           NODE
+
+      # Read the tag before touching it, and refuse to lower it: the same guard the release tag goes through. A release
+      # re-run, or a dispatch from an older tag, would otherwise move `next` backwards in a green run, which is the
+      # failure this job exists to prevent. A read that fails is told apart from a tag that is absent by the exit
+      # status, because reading a failure as "nothing there" is how a guard waves through the case it exists for.
+      - name: Refuse to move next backwards
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          read_current_next() {
+            CURRENT_FRAMEWORK="$(node scripts/npm-bounded.mjs --seconds 45 -- npm view resuxjs dist-tags.next --fetch-timeout=20000 --fetch-retries=1 2>/dev/null)" || {
+              echo "could not read the next tag for resuxjs; refusing to move anything" >&2
+              exit 1
+            }
+            CURRENT_CREATE="$(node scripts/npm-bounded.mjs --seconds 45 -- npm view create-resuxjs dist-tags.next --fetch-timeout=20000 --fetch-retries=1 2>/dev/null)" || {
+              echo "could not read the next tag for create-resuxjs; refusing to move anything" >&2
+              exit 1
+            }
+          }
+          read_current_next
+          node scripts/guard-release-dist-tag.mjs \
+            --tag next \
+            --version "${VERSION}" \
+            --name resuxjs \
+            --current "${CURRENT_FRAMEWORK}" \
+            --create-name create-resuxjs \
+            --create-current "${CURRENT_CREATE}"
 
       # latest is recorded before and compared after, rather than assumed to equal this version: the job must be able to
       # run against a version that is not the current latest, and it must never move latest in any case.

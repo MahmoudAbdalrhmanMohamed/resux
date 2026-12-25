@@ -13,9 +13,13 @@ import { createResuxNodeHandler } from "resuxjs/node";
 // local goes through `unref`, in an interpolation, a dynamic attribute, v-if, v-for, v-show, v-text, v-html and a
 // handler, including a member of a member and a member that is called.
 
-function compile(template: string, setup: string): string {
+function compileComponent(template: string, setup: string) {
   const source = `<script setup lang="ts">\n${setup}\n</script>\n<template><main>${template}</main></template>`;
-  return compileVueSource(source, { file: "ExpressionProbe.vue", id: "c0", name: "ExpressionProbe" }).serverSource;
+  return compileVueSource(source, { file: "ExpressionProbe.vue", id: "c0", name: "ExpressionProbe" });
+}
+
+function compile(template: string, setup: string): string {
+  return compileComponent(template, setup).serverSource;
 }
 
 const composableSetup = [
@@ -73,8 +77,53 @@ describe("a read of a composable ref is unwrapped wherever it appears", () => {
     expect(compile('<i v-html="studio + 1"></i>', composableSetup)).toContain("unref(studio) + 1");
   });
 
-  it("unwraps a v-model member target", () => {
-    expect(compile('<input v-model="studio.label">', composableSetup)).toContain("unref(studio).label");
+  it("unwraps a v-model member target on both sides, read and write", () => {
+    const source = compile('<input v-model="studio.label">', composableSetup);
+    // The read puts the value in the input; the write mutates the object the ref holds. Asserting only the read let a
+    // broken write pass every test in this file while a real browser showed the field never updating.
+    expect(source).toContain("return (unref(studio).label)");
+    expect(source).toContain("unref(studio).label = $event.target");
+  });
+
+  it("binds the alias a checkbox's :value reads, and the model", () => {
+    // The read text quotes the `:value` expression, so its identifiers belong to the entry too. Registering the read with
+    // only the model's identifiers left `o` unbound in the generated function, and the runtime threw while collecting the
+    // element's attributes - the whole page, not the one control.
+    const setup = "const tags = ref<string[]>([]);\nconst options = [{ code: 'a', n: 1 }];";
+    const entry = compileComponent('<input v-for="o in options" :key="o.code" type="checkbox" v-model="tags" :value="o.n" />', setup)
+      .expressions.find((candidate) => candidate.original === "tags");
+    expect(entry?.transformed).toContain("includes((o.n))");
+    expect(entry?.locals).toEqual(expect.arrayContaining(["o", "tags"]));
+  });
+
+  it("binds the alias a radio's :value reads, and the model", () => {
+    const setup = "const picked = ref('a');\nconst options = [{ code: 'a', n: 1 }];";
+    const entry = compileComponent('<input v-for="o in options" :key="o.code" type="radio" v-model="picked" :value="o.code" />', setup)
+      .expressions.find((candidate) => candidate.original === "picked");
+    expect(entry?.transformed).toContain("String((o.code))");
+    expect(entry?.locals).toEqual(expect.arrayContaining(["o", "picked"]));
+  });
+
+  it("keeps the authored expression in `original` for both v-model shapes", () => {
+    // `original` is what the author typed; everything that reads it (a diagnostic, a source map, an error message, a test
+    // looking the entry up) assumes that. The read text is transformed, so registering it as the expression made
+    // `original` hold the compiler's output - `form.value.name` where the template said `form.name`.
+    for (const [template, authored, transformed] of [
+      ['<input v-model="studio">', "studio", "unref(studio)"],
+      ['<input v-model="studio.label">', "studio.label", "unref(studio).label"],
+    ] as const) {
+      const entry = compileComponent(template, composableSetup).expressions.find((candidate) => candidate.original === authored);
+      expect(entry?.transformed).toBe(transformed);
+    }
+  });
+
+  it("keeps a bare v-model target a write to the ref, not to a call result", () => {
+    // The write target is not a read: `unref(title) = value` assigns to the result of a call and reaches nothing, which
+    // is what a browser caught on the first attempt at this rule (`bt-vmodel-ref`).
+    const source = compile('<input v-model="studio">', composableSetup);
+    expect(source).toContain("if (isRef(studio)) {");
+    expect(source).toContain("studio.value = $event.target");
+    expect(source).not.toContain("unref(studio) =");
   });
 
   it("leaves an explicit .value read exactly as written", () => {
@@ -130,6 +179,9 @@ describe("a page serving those reads prints values", () => {
         'import { useStudio } from "../composables/useStudio";',
         "const studio = useStudio();",
         "const pick = (value: { label: string }) => [value.label];",
+        "const choices = [{ code: 'a' }, { code: 'b' }];",
+        "const picked = ref<string[]>(['a']);",
+        "const chosen = ref('b');",
         "</script>",
         "<template>",
         "  <main>",
@@ -138,6 +190,8 @@ describe("a page serving those reads prints values", () => {
         '    <span id="attr" :data-x="studio.label + \'!\'"></span>',
         '    <span id="condition">{{ pick(studio) ? "yes" : "no" }}</span>',
         '    <span id="loop" v-for="item in pick(studio)" :key="item">{{ item }}</span>',
+        '    <input id="cb" v-for="choice in choices" :key="choice.code" type="checkbox" v-model="picked" :value="choice.code" />',
+        '    <input id="rd" v-for="choice in choices" :key="choice.code" type="radio" v-model="chosen" :value="choice.code" />',
         "  </main>",
         "</template>",
       ].join("\n"),
@@ -161,5 +215,10 @@ describe("a page serving those reads prints values", () => {
     expect(textOf("condition")).toBe("yes");
     expect(textOf("loop")).toBe("Studio");
     expect(html).not.toContain("[object Object]");
+    // A checkbox and a radio whose :value reads a v-for alias: the read text names the alias, so the entry has to bind
+    // it. Without that the page threw while collecting attributes and no check ran at all.
+    expect(html).toContain('id="cb"');
+    expect(html).toContain("checked");
+    expect(html).toContain('id="rd"');
   });
 });

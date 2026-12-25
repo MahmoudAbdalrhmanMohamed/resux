@@ -123,6 +123,18 @@ function scenarios() {
       ],
     },
     {
+      // v-model on a member of a composable ref: the read has to come off the ref's value (the input showed "[object
+      // Object]" or nothing before) and the write has to reach the object the ref holds. A write that lands while the
+      // read stays undefined is invisible until a reload, which is why the echo is read before and after.
+      route: "bt-vmodel-ref-member",
+      ready: "#echo",
+      steps: [
+        ["text", "#echo", "seed", "the member renders the value inside the ref"],
+        ["fill", "#m", "typed", "type into the bound input"],
+        ["text", "#echo", "typed", "the write reached the object the composable's ref holds"],
+      ],
+    },
+    {
       // The argument, not the call: the page writes what the handler received, so a handler that ran with the ref
       // object reads "ref-object" here even though the click itself worked.
       route: "bt-handler-ref",

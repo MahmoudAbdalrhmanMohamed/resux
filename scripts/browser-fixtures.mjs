@@ -23,7 +23,12 @@ export const fixtureFiles = {
   // v-model on a ref a composable returned. The compiler cannot classify the local by its initializer name, so this page
   // typed into the input and printed the model: before, the handler assigned to the const binding and the model never
   // changed, and the input rendered the ref object as its value.
+  "composables/useEchoStudio.ts": "import { useState } from 'resuxjs/runtime'\nexport function useEchoStudio() {\n  return useState('echo-studio', () => ({ label: 'seed' }))\n}\n",
   "pages/bt-vmodel-ref.vue": "<script setup lang=\"ts\">\nimport { useEchoTitle } from '../composables/useEchoTitle'\nconst title = useEchoTitle()\n</script>\n<template>\n  <main>\n    <input id=\"m\" v-model=\"title\" />\n    <span id=\"echo\">{{ title }}</span>\n  </main>\n</template>\n",
+  // v-model on a member of a ref a composable returned: the write has to reach the object the ref holds, and the input
+  // has to read the property off that object rather than off the ref. Both halves are visible here - the input's value
+  // and the echo - because a write that lands while the read stays undefined looks like a working field until a reload.
+  "pages/bt-vmodel-ref-member.vue": "<script setup lang=\"ts\">\nimport { useEchoStudio } from '../composables/useEchoStudio'\nconst studio = useEchoStudio()\n</script>\n<template>\n  <main>\n    <input id=\"m\" v-model=\"studio.label\" />\n    <span id=\"echo\">{{ studio.label }}</span>\n  </main>\n</template>\n",
   // A handler whose argument is a ref a composable returned. The page records whether the handler received the ref
   // object or the value, because a handler that ran is not a handler that ran with the right argument: before, this
   // click wrote "ref-object" while every other control on the page worked.

@@ -2538,7 +2538,7 @@ function compileTemplateChildren(children: TemplateChildNode[], state: CompileTe
           state.file,
           conditionalDirective.directive,
           state.refPropertyBindings,
-          { locals: state.allLocals, plainValues: state.plainValues, bareRead: true }
+          { locals: state.allLocals, plainValues: state.plainValues, unwrapReads: true }
         );
         conditionalChainExpressions = [expressionResult.transformed];
         const compiledNode = compileTemplateNode(child, state, { ifExpressionOverride: expressionResult.transformed });
@@ -2562,7 +2562,7 @@ function compileTemplateChildren(children: TemplateChildNode[], state: CompileTe
           state.file,
           conditionalDirective.directive,
           state.refPropertyBindings,
-          { locals: state.allLocals, plainValues: state.plainValues, bareRead: true }
+          { locals: state.allLocals, plainValues: state.plainValues, unwrapReads: true }
         );
         const expression = `${buildConditionalChainGuard(conditionalChainExpressions)} && (${branchExpressionResult.transformed})`;
         conditionalChainExpressions.push(branchExpressionResult.transformed);
@@ -2888,9 +2888,10 @@ function compileTemplateNode(
         throw new ResuxCompileError("v-if needs an expression.", locationFromVueNode(state.file, prop));
       }
       // A v-if condition is transformed by compileTemplateChildren and arrives here as ifExpressionOverride, which skips
-      // this branch. The plain registration stays for any other caller and matches the chain's read.
+      // this branch. The plain registration stays for any other caller and matches the chain's read: a condition is a
+      // value read, so a local the compiler cannot classify unwraps here the same way it does in the chain.
       element.if = {
-        expression: registerTemplateExpression(expression, state.templateRefBindings, state.file, prop, state),
+        expression: registerTemplateExpression(expression, state.templateRefBindings, state.file, prop, state, true),
         blockId: nextBindingId(state)
       };
       continue;
@@ -2923,7 +2924,7 @@ function compileTemplateNode(
       }
       // The negated form is built here, so the bare read has to be unwrapped before the `!` is added: `!unref(x)`, not
       // `unref(!x)`.
-      const shown = transformTemplateExpressionCode(expression, state.templateRefBindings, state.file, prop, state.refPropertyBindings, { locals: state.allLocals, plainValues: state.plainValues, bareRead: true });
+      const shown = transformTemplateExpressionCode(expression, state.templateRefBindings, state.file, prop, state.refPropertyBindings, { locals: state.allLocals, plainValues: state.plainValues, unwrapReads: true });
       attrs.push({
         kind: "dynamic",
         name: "hidden",
@@ -2978,7 +2979,10 @@ function compileTemplateNode(
       attrs.push({
         kind: "dynamic",
         name: model.attribute,
-        value: registerTemplateExpression(model.value, state.templateRefBindings, state.file, prop, state),
+        // The read text is already transformed, so it is registered as written. The second argument stays the authored
+        // expression: `original` is what the author typed, and everything that reads it - a diagnostic, a source map, an
+        // error message, a test looking the entry up - assumes that.
+        value: registerRawTemplateExpression(model.value, expression, model.valueIdentifiers, state),
         bindingId: nextBindingId(state)
       });
       const event: TemplateEvent = {
@@ -3516,7 +3520,7 @@ function createInlineEventHandler(
     state.file,
     node ?? ({} as any),
     state.refPropertyBindings,
-    { locals: state.allLocals, plainValues: state.plainValues, valueReads: true }
+    { locals: state.allLocals, plainValues: state.plainValues, unwrapReads: true }
   );
   const capturedLocals = selectReferencedActiveLocals(state.activeLocals, transformed.identifiers);
   const localBindings = capturedLocals
@@ -3544,7 +3548,7 @@ function createModelBinding(
   expression: string,
   state: CompileTemplateState,
   node?: VueCompilerNode
-): { attribute: string; value: string; event: string; handler: string; locals: string[] } {
+): { attribute: string; value: string; valueIdentifiers: string[]; event: string; handler: string; locals: string[] } {
   const normalizedTag = tag.toLowerCase();
   const inputType = normalizedTag === "input" ? staticAttributeValue(props, "type")?.toLowerCase() : undefined;
   const isCheckbox = inputType === "checkbox";
@@ -3560,10 +3564,20 @@ function createModelBinding(
     state.file,
     node ?? ({} as any),
     state.refPropertyBindings,
-    { locals: state.allLocals, plainValues: state.plainValues }
+    // This transform produces an assignment target, not a read, and the two differ: a bare target has to stay bare
+    // (`title`, which the `isRef` branch below writes through `title.value`) while the root of a member target is
+    // unwrapped (`unref(form).name`, which writes the property of the object the ref holds). Passing `unwrapReads` here
+    // wrapped the bare target too, and the page wrote to `unref(title)`, which is an assignment to a call result and
+    // reaches nothing - a real browser said so after every compile-level test was green.
+    { locals: state.allLocals, plainValues: state.plainValues, writeTarget: true }
   );
   const assignmentExpression = transformedExpression.transformed;
   const identifiers = transformedExpression.identifiers.slice();
+  // The identifiers the read text names. It starts as the read transform's own and grows with the `:value` expression,
+  // which the read text quotes for a checkbox and a radio: registering the read with only the first set left the alias a
+  // `:value` reads (`v-for="n in items"` with `:value="n"`) unbound in the generated function, which threw while the
+  // runtime collected the element's attributes and took the whole page down.
+  const readIdentifiers: string[] = [];
   // The value a checkbox or radio stands for: its static value attribute, its :value expression, or "on" like the browser.
   let optionValue = JSON.stringify(staticAttributeValue(props, "value") ?? "on");
   let optionValueTemplate = optionValue;
@@ -3571,15 +3585,18 @@ function createModelBinding(
     const boundValue = props.find((prop): prop is DirectiveNode => prop.type === NodeTypes.DIRECTIVE && prop.name === "bind" && expressionContent(prop.arg) === "value");
     const boundExpression = boundValue ? expressionContent(boundValue.exp) : "";
     if (boundExpression) {
-      const transformedValue = transformTemplateExpressionCode(boundExpression, state.templateRefBindings, state.file, node ?? ({} as any), state.refPropertyBindings, { locals: state.allLocals, plainValues: state.plainValues });
+      const transformedValue = transformTemplateExpressionCode(boundExpression, state.templateRefBindings, state.file, node ?? ({} as any), state.refPropertyBindings, { locals: state.allLocals, plainValues: state.plainValues, unwrapReads: true });
       optionValue = `(${transformedValue.transformed})`;
-      optionValueTemplate = `(${boundExpression})`;
+      // The read text quotes this expression too, so it has to be transformed here rather than by a second pass over the
+      // whole read: that pass is what used to rewrite the entry's `original`.
+      optionValueTemplate = `(${transformedValue.transformed})`;
       identifiers.push(...transformedValue.identifiers);
+      readIdentifiers.push(...transformedValue.identifiers);
     }
   }
   // The read side of the model has the same problem the interpolation does: a bare local the compiler cannot classify
   // may be a ref a composable returned, and reading it raw puts the ref object on the element (`value="[object Object]"`).
-  // `bareRead` is the same switch the interpolation uses, so the composable form reads through `unref`, a classified
+  // `unwrapReads` is the same switch the interpolation uses, so the composable form reads through `unref`, a classified
   // ref still reads through `.value`, and a plain value is untouched.
   const refAwareModelTarget = isUnclassifiedModelTarget(expression, state);
   // The read side is the same expression the write side targets: `assignmentExpression` has already been through the
@@ -3587,16 +3604,19 @@ function createModelBinding(
   // text here instead made `Array.isArray(tags)` false for a ref, so a checkbox took the boolean branch and overwrote the
   // array model. The unclassified local is the one case that needs the bare-read transform, which is what gives it
   // `unref(title)`.
-  const modelRead = refAwareModelTarget
-    ? transformTemplateExpressionCode(
-      expression,
-      state.templateRefBindings,
-      state.file,
-      node ?? ({} as any),
-      state.refPropertyBindings,
-      { locals: state.allLocals, plainValues: state.plainValues, bareRead: true }
-    ).transformed
-    : assignmentExpression;
+  // The read side is always its own transform, never the write target: a member target's root has to unwrap for the
+  // read (`unref(form).name` puts the value in the input) while a bare target's read is `unref(title)`, and neither is
+  // the assignment the write side emits.
+  const modelReadResult = transformTemplateExpressionCode(
+    expression,
+    state.templateRefBindings,
+    state.file,
+    node ?? ({} as any),
+    state.refPropertyBindings,
+    { locals: state.allLocals, plainValues: state.plainValues, unwrapReads: true }
+  );
+  const modelRead = modelReadResult.transformed;
+  readIdentifiers.push(...modelReadResult.identifiers);
   // The write side cannot go through `unref`: a bare local the compiler cannot classify is written through `.value` when
   // it turns out to be a ref, and assigned directly when it does not. `isRef` decides that at runtime, so a plain local
   // keeps the assignment it always had, and a ref no longer gets an assignment to the const binding, which threw inside
@@ -3617,9 +3637,9 @@ function createModelBinding(
   };
   let assignment: string;
   let boundAttribute = "value";
-  // A plain expression is registered as the template wrote it and the caller transforms it; the unclassified local has
-  // already been transformed here, because that transform is the one that adds `unref`.
-  let boundExpressionText = refAwareModelTarget ? modelRead : expression;
+  // The read is already transformed here, by the transform that adds `unref` and `.value`; the caller registers it as
+  // written so a second pass cannot move it.
+  let boundExpressionText = modelRead;
   if (isCheckbox) {
     // Like Vue: when the model holds an array, the box adds or removes its value; otherwise the model is a boolean.
     // The array is copied and assigned back, so a change is seen by everything that reads the model.
@@ -3651,6 +3671,10 @@ function createModelBinding(
   return {
     attribute: boundAttribute,
     value: boundExpressionText,
+    // The identifiers the read text actually reads, so the caller can register the read without transforming it a second
+    // time: a second pass over already-transformed text is how `original` came to hold the compiler's output instead of
+    // the author's expression.
+    valueIdentifiers: [...new Set(readIdentifiers)],
     event: isCheckbox || isRadio || normalizedTag === "select" ? "change" : "input",
     handler,
     locals: capturedLocals
@@ -3687,9 +3711,9 @@ function registerTemplateExpression(
   file: string,
   node: VueCompilerNode,
   state: CompileTemplateState,
-  bareRead = false
+  unwrapReads = false
 ): string {
-  const result = transformTemplateExpressionCode(expression, templateRefBindings, file, node, state.refPropertyBindings, { locals: state.allLocals, plainValues: state.plainValues, bareRead });
+  const result = transformTemplateExpressionCode(expression, templateRefBindings, file, node, state.refPropertyBindings, { locals: state.allLocals, plainValues: state.plainValues, unwrapReads });
   return registerRawTemplateExpression(result.transformed, expression, result.identifiers, state);
 }
 
@@ -3720,20 +3744,26 @@ function transformTemplateExpressionCode(
   knownPlain: {
     locals?: ReadonlySet<string>;
     plainValues?: ReadonlySet<string>;
-    bareRead?: boolean;
-    valueReads?: boolean;
+    unwrapReads?: boolean;
+    /**
+     * The expression is a `v-model` write target rather than a read. Its bare root is the thing being assigned, so it is
+     * never wrapped - `unref(title) = value` is an assignment to a call result and writes nothing - while the base of a
+     * member target is wrapped, because `unref(form).name = value` writes the property of the object the ref holds.
+     */
+    writeTarget?: boolean;
   } = {}
 ): { transformed: string; identifiers: string[] } {
   if (expression.trim() === "") {
     return { transformed: expression, identifiers: [] };
   }
 
-  // A text interpolation that is one bare name, read off a setup local the compiler cannot classify. Classification is
-  // by initializer name, so a ref returned by a composable prints as the ref object. `unref` is the same answer the
-  // member read gives: it returns a non-ref unchanged, so a local that really is an object still prints as before.
+  // A template expression that is one bare name, read off a setup local the compiler cannot classify. Classification is
+  // by initializer name, so a ref returned by a composable prints as the ref object. `unref` is the same answer every
+  // other read gets: it returns a non-ref unchanged, so a local that really is an object still prints as before. This
+  // is the fast path for the commonest shape; every other shape goes through the visitor below.
   const bareName = expression.trim();
   if (
-    knownPlain.bareRead === true
+    knownPlain.unwrapReads === true
     && /^[A-Za-z_$][\w$]*$/.test(bareName)
     && !["undefined", "NaN", "Infinity", "arguments", "this", "true", "false", "null"].includes(bareName)
     && !templateRefBindings.has(bareName)
@@ -3751,8 +3781,7 @@ function transformTemplateExpressionCode(
   }
 
   const insertions: number[] = [];
-  const memberReads: { start: number; end: number; text: string }[] = [];
-  const valueReads: { start: number; end: number; text: string }[] = [];
+  const wraps: { start: number; end: number; text: string }[] = [];
   const identifiers = new Set<string>();
 
   const visit = (current: ts.Node): void => {
@@ -3793,60 +3822,16 @@ function transformTemplateExpressionCode(
       } else if (
         shouldAutoUnwrapTemplateIdentifier(current)
         && !isShadowedByFunctionParameter(current)
-        && !templateRefBindings.has(current.text)
-        && !(knownPlain.locals?.has(current.text) ?? false)
-        && !(knownPlain.plainValues?.has(current.text) ?? false)
-        && parent !== undefined
-        && ts.isPropertyAccessExpression(parent)
-        && parent.expression === current
-        && parent.name.text !== "value"
-        && !isCalleeOfPropertyAccess(parent)
-        && !isObjectOfPropertyAccess(parent)
-      ) {
-        // A setup local the compiler cannot classify, read as a member. Classification is by initializer name, so a
-        // ref that comes back out of a composable is not in templateRefBindings and the member read would hit the
-        // ref object and render nothing. `unref` is already exported by both runtimes and returns a non-ref unchanged,
-        // so this costs no new runtime surface and no new bytes, and a plain object local renders what it always did.
-        // It reaches the expression from the setup destructure (COMPONENT_SETUP_GLOBALS), which is also why a handler
-        // body carrying this expression compiles: the handler is emitted inside the setup, after that destructure.
-        const start = current.getStart(sourceFile) - 1;
-        const end = parent.end - 1;
-        if (start >= 0 && end > start && end <= expression.length) {
-          memberReads.push({ start, end, text: `unref(${current.text}).${parent.name.text}` });
-        }
-      } else if (
-        shouldAutoUnwrapTemplateIdentifier(current)
-        && !isShadowedByFunctionParameter(current)
         && templateRefBindings.has(current.text)
       ) {
+        // A classified ref reads through `.value`. The insertion goes after the name, so a member chain and a call on
+        // the value (`count.a.b`, `count.trim()`) read the value too, not only a bare name.
         const position = current.end - 1;
         if (position >= 0 && position <= expression.length) {
           insertions.push(position);
         }
       } else if (
-        knownPlain.valueReads === true
-        && shouldAutoUnwrapTemplateIdentifier(current)
-        && !isShadowedByFunctionParameter(current)
-        && !templateRefBindings.has(current.text)
-        && !(knownPlain.locals?.has(current.text) ?? false)
-        && !(knownPlain.plainValues?.has(current.text) ?? false)
-        && !refPropertyBindings.has(current.text)
-        && isValueReadPosition(current)
-        && !isInsideAssignmentTargetPattern(current)
-      ) {
-        // A bare local the compiler cannot classify, read as a value rather than as the object of a member read. In a
-        // handler that value is handed to the component's own code, so a ref a composable returned reached it as the ref
-        // object: `@click="pick(title)"` called `pick` with the ref, while `@click="pick(title.value)"` passed the value
-        // and the classified `@click="pick(count)"` passed `count.value`. `unref` returns a non-ref unchanged, so a plain
-        // value and a template local are untouched, and it is the same function the member read and the bare
-        // interpolation already go through, so it costs no new runtime surface.
-        const start = current.getStart(sourceFile) - 1;
-        const end = current.end - 1;
-        if (start >= 0 && end > start && end <= expression.length) {
-          valueReads.push({ start, end, text: `unref(${current.text})` });
-        }
-      } else if (
-        knownPlain.valueReads === true
+        knownPlain.unwrapReads === true
         && isShorthandPropertyName(current)
         && !isShadowedByFunctionParameter(current)
         && !(knownPlain.locals?.has(current.text) ?? false)
@@ -3865,7 +3850,34 @@ function transformTemplateExpressionCode(
         const end = current.end - 1;
         if (start >= 0 && end > start && end <= expression.length) {
           const read = templateRefBindings.has(current.text) ? `${current.text}.value` : `unref(${current.text})`;
-          valueReads.push({ start, end, text: `${current.text}: ${read}` });
+          wraps.push({ start, end, text: `${current.text}: ${read}` });
+        }
+      } else if (
+        (knownPlain.unwrapReads === true || knownPlain.writeTarget === true)
+        && shouldAutoUnwrapTemplateIdentifier(current)
+        && !isShadowedByFunctionParameter(current)
+        && !templateRefBindings.has(current.text)
+        && !(knownPlain.locals?.has(current.text) ?? false)
+        && !(knownPlain.plainValues?.has(current.text) ?? false)
+        && !refPropertyBindings.has(current.text)
+        && (isBaseOfMemberRead(current) || (knownPlain.unwrapReads === true && isValueReadPosition(current)))
+        && !isInsideAssignmentTargetPattern(current)
+      ) {
+        // A setup local the compiler cannot classify, read anywhere in the expression: as a value handed to a call or
+        // compared (`pick(title)`, `title + 1`, `v-if="title"`), or as the base of a member read (`title.a`,
+        // `title.a.b`, `title[0]`, `title.trim()`). Classification is by initializer name, so a ref that comes back out
+        // of a composable is not in templateRefBindings, and every one of those reads hit the ref object instead of its
+        // value: an interpolation printed `[object Object]`, a member read found `undefined`, and a condition tested a
+        // ref that is always truthy. `unref` is already exported by both runtimes and returns a non-ref unchanged, so a
+        // plain object local reads what it always did and this costs no new runtime surface and no new bytes. It reaches
+        // the expression from the setup destructure (COMPONENT_SETUP_GLOBALS), which is also why a handler body carrying
+        // this expression compiles: the handler is emitted inside the setup, after that destructure.
+        // The write positions keep their plain read: the target of an assignment or of a `++` is not a value read, and a
+        // callee (`format(title)`) is code rather than data, so `unref` would add a call for nothing.
+        const start = current.getStart(sourceFile) - 1;
+        const end = current.end - 1;
+        if (start >= 0 && end > start && end <= expression.length) {
+          wraps.push({ start, end, text: `unref(${current.text})` });
         }
       }
 
@@ -3901,12 +3913,11 @@ function transformTemplateExpressionCode(
   // binding.
   // Every edit goes in one descending pass. Spans and `.value` insertions used to be applied in two passes, and the
   // second measured its positions on the original text: a span that grew the string - a shorthand written out as
-  // `title: unref(title)`, or a member read wrapped in `unref(...)` - moved every position after it, so a `.value` that
+  // `title: unref(title)`, or a read wrapped in `unref(...)` - moved every position after it, so a `.value` that
   // came later landed in the wrong place and the handler the page shipped was not the one the template meant. One list,
   // sorted once, keeps every offset valid, because each edit only touches text after the edits already applied.
   const edits = [
-    ...memberReads,
-    ...valueReads,
+    ...wraps,
     ...[...new Set(insertions)].map((position) => ({ start: position, end: position, text: ".value" })),
   ].sort((a, b) => b.start - a.start || b.end - a.end);
   for (const edit of edits) {
@@ -3918,16 +3929,17 @@ function transformTemplateExpressionCode(
 
 // A type is erased when the component compiles, so a name inside one (`Shop` in
 // `(shop as Shop).name` or `pick<Shop>(shop)`) is not a value the expression reads.
-// `helper.format()` calls the member, and reading it through the helper would call it with no receiver. A member that
-// is itself read off the result (`a.b.c`) is left alone too: this rule covers one member read on one local.
-function isCalleeOfPropertyAccess(node: ts.PropertyAccessExpression): boolean {
+// The base of a member or element read (`title.a`, `title.a.b`, `title[0]`, `title.trim()`) is a value read: the member
+// is read off what the local holds, so the local unwraps the same way a bare read does. Wrapping only the name keeps
+// the receiver of a called member (`unref(helper).format()` still calls `format` on the helper) and the rest of the
+// chain reading off the unwrapped value.
+function isBaseOfMemberRead(node: ts.Identifier): boolean {
   const parent = node.parent;
-  return parent !== undefined && ts.isCallExpression(parent) && parent.expression === node;
-}
-
-function isObjectOfPropertyAccess(node: ts.PropertyAccessExpression): boolean {
-  const parent = node.parent;
-  return parent !== undefined && ts.isPropertyAccessExpression(parent) && parent.expression === node;
+  if (parent === undefined) {
+    return false;
+  }
+  return (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent))
+    && parent.expression === node;
 }
 
 function isInsideTypeNode(node: ts.Node): boolean {
@@ -4989,7 +5001,23 @@ function plainValueNamesOf(declaration: ts.VariableDeclaration): string[] {
   const initializer = unwrapAwaitExpression(declaration.initializer);
   const callee = initializer && ts.isCallExpression(initializer) ? calleeNameOf(initializer) : "";
   const isProps = callee === "defineProps";
-  return isProps || isPlainValueInitializer(initializer) ? declaredNames(declaration.name) : [];
+  return isProps || isPlainValueInitializer(initializer) || isPlainFactoryCall(initializer)
+    ? declaredNames(declaration.name)
+    : [];
+}
+
+// A factory whose result is always a proxy of the object it was handed, never a ref: `reactive()` returns
+// `createReactiveObject(target, false, ...)`, so reading the local needs no `unref`. Without this, every read of a
+// `reactive()` local carried an `unref(...)` that returns the same proxy it was given - correct, and seven bytes per
+// read for nothing.
+// `readonly()` is deliberately not here. It proxies whatever it is handed, and `readonly(someRef)` is a ref: `unref`
+// unwraps it, while a plain read would print the ref object, which is the defect this rule exists to remove.
+const PLAIN_FACTORY_CALLS = new Set<string>(["reactive"]);
+
+function isPlainFactoryCall(initializer: ts.Expression | undefined): boolean {
+  return initializer !== undefined
+    && ts.isCallExpression(initializer)
+    && PLAIN_FACTORY_CALLS.has(calleeNameOf(initializer));
 }
 
 /**

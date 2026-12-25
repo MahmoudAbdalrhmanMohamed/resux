@@ -108,6 +108,8 @@ describe("resumable template event locals", () => {
     expect(input?.events[0]?.locals).toEqual(["item"]);
     expect(component?.clientSource).toContain("function __rx_inline_0($event, __rx_event_locals = {})");
     expect(component?.clientSource).toContain('const item = __rx_event_locals["item"]');
+    // `selected` is a `reactive()` local, which the compiler now classifies as a plain value, so its member target is
+    // written as it was before the expression rule widened.
     expect(component?.clientSource).toContain("selected[item.code] = $event.target ? $event.target.value : \"\"");
   }, 30000);
 

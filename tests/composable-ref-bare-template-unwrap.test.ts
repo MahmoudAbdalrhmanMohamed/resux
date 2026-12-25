@@ -36,8 +36,9 @@ describe("a bare read of a ref returned by a composable is unwrapped", () => {
     expect(source).not.toContain("unref(config)");
   });
 
-  it("leaves a bare read inside a larger expression alone", () => {
-    expect(compile("{{ title + '!' }}", composableSetup)).not.toContain("unref(title)");
+  it("reads a bare local inside a larger expression too", () => {
+    // A bare name that is the whole interpolation and a bare name inside a larger one are the same read; both unwrap.
+    expect(compile("{{ title + '!' }}", composableSetup)).toContain("unref(title) + '!'");
   });
 
   it("leaves a v-for alias as the plain read", () => {

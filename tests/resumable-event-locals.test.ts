@@ -108,10 +108,9 @@ describe("resumable template event locals", () => {
     expect(input?.events[0]?.locals).toEqual(["item"]);
     expect(component?.clientSource).toContain("function __rx_inline_0($event, __rx_event_locals = {})");
     expect(component?.clientSource).toContain('const item = __rx_event_locals["item"]');
-    // `selected` is a `reactive()` local, which the compiler cannot classify from its initializer, so the member target
-    // unwraps its root like any other read. `unref` returns a reactive proxy unchanged, so the write lands on the same
-    // object it did before.
-    expect(component?.clientSource).toContain("unref(selected)[item.code] = $event.target ? $event.target.value : \"\"");
+    // `selected` is a `reactive()` local, which the compiler now classifies as a plain value, so its member target is
+    // written as it was before the expression rule widened.
+    expect(component?.clientSource).toContain("selected[item.code] = $event.target ? $event.target.value : \"\"");
   }, 30000);
 
   it("omits undefined event-local values during async SSR instead of failing serialization", async () => {

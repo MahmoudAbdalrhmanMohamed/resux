@@ -4975,7 +4975,23 @@ function plainValueNamesOf(declaration: ts.VariableDeclaration): string[] {
   const initializer = unwrapAwaitExpression(declaration.initializer);
   const callee = initializer && ts.isCallExpression(initializer) ? calleeNameOf(initializer) : "";
   const isProps = callee === "defineProps";
-  return isProps || isPlainValueInitializer(initializer) ? declaredNames(declaration.name) : [];
+  return isProps || isPlainValueInitializer(initializer) || isPlainFactoryCall(initializer)
+    ? declaredNames(declaration.name)
+    : [];
+}
+
+// A factory whose result is always a proxy of the object it was handed, never a ref: `reactive()` returns
+// `createReactiveObject(target, false, ...)`, so reading the local needs no `unref`. Without this, every read of a
+// `reactive()` local carried an `unref(...)` that returns the same proxy it was given - correct, and seven bytes per
+// read for nothing.
+// `readonly()` is deliberately not here. It proxies whatever it is handed, and `readonly(someRef)` is a ref: `unref`
+// unwraps it, while a plain read would print the ref object, which is the defect this rule exists to remove.
+const PLAIN_FACTORY_CALLS = new Set<string>(["reactive"]);
+
+function isPlainFactoryCall(initializer: ts.Expression | undefined): boolean {
+  return initializer !== undefined
+    && ts.isCallExpression(initializer)
+    && PLAIN_FACTORY_CALLS.has(calleeNameOf(initializer));
 }
 
 /**

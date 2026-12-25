@@ -463,10 +463,12 @@ export interface ResuxConfigInput extends Record<string, unknown> {
 
 export interface ResuxIslandsConfig {
   /**
-   * What a production build does when an island cannot be compiled for the server. "required" (the default) stops the
-   * build and names the islands: a page that renders server-side with its island silently gone would be a substitution
-   * nobody asked for. "client-only" builds anyway, warns, and serves every island from the browser, which is what an
-   * app whose islands are meant to run only in the browser asks for.
+   * Whether this app's islands are rendered on the server. "required" (the default) builds an island renderer and
+   * stops the build if one cannot be produced, naming the islands: a page that renders server-side with its island
+   * silently gone would be a substitution nobody asked for. "client-only" writes no island renderer at all, so every
+   * island is served as an empty container and mounted in the browser, and a build that would have failed the island
+   * server build has nothing to fail. The setting decides rendering, not what happens on a failure: a build that says
+   * "required" and cannot compile an island stops, whatever else the app would accept.
    */
   server?: "required" | "client-only";
 }

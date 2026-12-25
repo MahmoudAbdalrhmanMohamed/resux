@@ -33,13 +33,47 @@ const roots: string[] = [];
 const children: ChildProcess[] = [];
 
 afterEach(async () => {
-  for (const child of children.splice(0)) {
-    child.kill("SIGTERM");
-  }
+  // Killed and removed in the same tick, this file went red on windows-latest: the child's mapped files - the server
+  // bundle and sharp's native module under `node_modules` - hold the directory until the process has actually exited,
+  // so `rmdir` answered `EBUSY: resource busy or locked` on a test that had already passed. Linux unlinks whether the
+  // process is alive or not, which is why only the Windows runner saw it. Wait for the exit, then retry the removal
+  // while the OS still says the tree is in use.
+  await Promise.all(children.splice(0).map((child) => waitForExit(child)));
   for (const root of roots.splice(0)) {
-    await rm(root, { recursive: true, force: true });
+    await removeWhenFree(root);
   }
 });
+
+/** Waits for a killed child to be gone, so the removal that follows is not racing the process that held the files. */
+function waitForExit(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, 10_000);
+    child.once("exit", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    child.kill("SIGTERM");
+  });
+}
+
+/** Removes a tree, retrying while the OS still says it is in use. A file that is still locked is not a test failure. */
+async function removeWhenFree(target: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rm(target, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (attempt >= 20 || (code !== "EBUSY" && code !== "EPERM" && code !== "ENOTEMPTY")) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }
+}
 
 /** A port this test owns, taken before the build so the app can state its own origin. */
 async function freePort(): Promise<number> {

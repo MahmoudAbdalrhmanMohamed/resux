@@ -35,6 +35,18 @@ it("says nothing about a halal policy set in the main config", () => {
   expect(warn.text()).not.toContain("[resux] Warning:");
 });
 
+it("says nothing about the islands key the build reads", () => {
+  // The build reads `islands` to decide what a production build does when an island cannot be compiled for the server,
+  // and its error message tells people to set `islands: { server: "client-only" }`. A warning calling that key
+  // unrecognised would be telling a user the fix it just recommended is a typo. The unknown-key case is asserted in the
+  // same test so this proves the entry silenced it rather than the capture missing everything.
+  const warn = capture();
+  resolveResuxConfig({ islands: { server: "client-only" } });
+  expect(warn.text()).not.toContain("[resux] Warning:");
+  resolveResuxConfig({ islandsServer: "client-only" });
+  expect(warn.text()).toContain('[resux] Warning: "islandsServer" is not a recognised Resux config key.');
+});
+
 it("stays quiet for the keys the framework reads", () => {
   const warn = capture();
   resolveResuxConfig({

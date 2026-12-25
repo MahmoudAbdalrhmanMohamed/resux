@@ -143,8 +143,24 @@ async function postBuild(context: DeployBuildContext): Promise<void> {
   const serverModules = path.join(context.appRoot, ".output", "server", "node_modules");
   const manifestPath = path.join(context.appRoot, ".resux", "server", "manifest.mjs");
   const manifest = await readFile(manifestPath, "utf8").catch(() => "");
-  const usesImages = buildRecordedImagePipelineUse(manifest) ?? true;
+  const recordedImageUse = buildRecordedImagePipelineUse(manifest);
+  const usesImages = recordedImageUse ?? true;
   const carriedOptimizer = usesImages ? await copyImageOptimizer(context.appRoot, serverModules) : [];
+  // A build that recorded image use, deployed with none of the optimizer's packages reachable, ships an artifact whose
+  // image endpoint answers 501 on its first request - and the deploy reports success. The silence is the defect here,
+  // not the exit code: a deploy that succeeds today keeps succeeding, because refusing it is a behaviour decision that
+  // belongs to the owner of the app, not to this step. What must not happen is that the first evidence is a broken image
+  // in front of a visitor, so it is said here, loudly, naming the packages and where they were looked for.
+  if (recordedImageUse === true && carriedOptimizer.length === 0) {
+    console.warn(
+      "[resux] deploy: this build recorded that the app uses the image pipeline, and none of the optimizer's packages "
+        + `(${imageOptimizerPackages().join(", ")}) could be found from ${context.appRoot}. The artifact carries no `
+        + "optimizer, so the image endpoint will answer 501 on its first request. The deploy succeeded and nothing was "
+        + "changed. This is what a store layout that keeps those packages outside the walk from the app root looks like - "
+        + "add them as direct dependencies of the app, or set public-hoist-pattern[] entries for them in .npmrc, and "
+        + "deploy again.",
+    );
+  }
   if (process.env.RESUX_PRUNE_DEBUG) {
     console.error("[deploy-debug] image pipeline used:", usesImages, "carried:", carriedOptimizer.join(","));
   }

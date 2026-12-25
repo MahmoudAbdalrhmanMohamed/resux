@@ -39,15 +39,21 @@ export type InstalledPackage =
  * One place, because every report that names an installed file goes through it: the halal finding, the deploy's carried
  * list and the compiler's warning describe the same file, and three of them would drift.
  *
- * Both sides are normalised before they are compared, which is what the Windows failure was: a resolved location can
- * arrive as a file URL, or with the \\?\ namespace prefix, and either one defeats a comparison against a plain root.
+ * Both sides are normalised and canonicalised before they are compared, which is what the Windows failures were: a
+ * resolved location can arrive as a file URL, or with the \\?\ namespace prefix, and either one defeats a comparison
+ * against a plain root - and an app root in the 8.3 short form against a target in the long one makes relative() escape
+ * with ".." for a file that sits inside the app root, so a relative path is reported as an absolute one.
  * The namespace is stripped first, a file URL is converted with fileURLToPath, and the comparison runs under Windows
  * rules whenever either side is a Windows path - so C:\Users\X and c:\users\x are the same place, and the synthetic
  * cases can be proved on any platform.
  */
 export function describeInstalledPath(appRoot: string, target: string): string {
-  const root = toFilesystemPath(appRoot);
-  const filePath = toFilesystemPath(target);
+  // Both sides are canonicalised before they are compared. A caller can hand the app root in the 8.3 short form a Windows
+  // temp path arrives in while the target is already the long form, and relative() between the two escapes with ".."
+  // for a file that sits inside the app root - the same directory, two strings, and the reader gets an absolute path
+  // where a relative one was meant. A path that cannot be canonicalised is compared as it arrived.
+  const root = canonicalRoot(appRoot).path;
+  const filePath = canonicalRoot(target).path;
   const rules = isWindowsPath(root) || isWindowsPath(filePath) ? path.win32 : path.posix;
   const relative = rules.relative(root, filePath);
   const inside = relative.length > 0 && !relative.startsWith("..") && !rules.isAbsolute(relative);

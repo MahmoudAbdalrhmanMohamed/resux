@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promis
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { resolveInstalledPackage } from "../src/installed-package.ts";
+import { describeInstalledPath, resolveInstalledPackage } from "../src/installed-package.ts";
 
 // Every root this resolver returns is canonical: the realpath of the install, in the one form a caller can compare to a
 // realpath. Windows answers the same directory two ways - the 8.3 short form a temp path arrives in (C:\...\RUNNER~1\...)
@@ -50,4 +50,22 @@ it("reports an unreadable install's directory as its realpath too", async () => 
     "the unreadable root is not the realpath, so a caller comparing it to one gets a different string",
   ).toBe(await realpath(packageRoot));
   expect(installed.status === "unreadable" ? installed.root : null).not.toBe(path.join(appLink, "node_modules", "broken"));
+});
+
+it("names a file inside the app root relatively, whichever form the app root arrived in", async () => {
+  // The reviewer's note, and the CI red that made it: the app root arrives in the 8.3 short form a Windows temp path
+  // carries while the target is already canonical, relative() between the two escapes with ".." for a file that sits
+  // inside the app root, and the message prints an absolute path where a relative one was meant. The fixture makes the
+  // two forms differ on any platform by reaching the app through a link.
+  const realApp = await mkdtemp(path.join(os.tmpdir(), "resux-describe-root-"));
+  const linkParent = await mkdtemp(path.join(os.tmpdir(), "resux-describe-link-"));
+  roots.push(realApp, linkParent);
+  const appLink = path.join(linkParent, "app");
+  await symlink(realApp, appLink, "dir");
+  const target = path.join(realApp, "node_modules", "resuxjs", "dist", "not-shipped", "index.js");
+
+  expect(
+    describeInstalledPath(appLink, target),
+    "a file inside the app root was named absolutely because the two sides were not canonicalised",
+  ).toBe("node_modules/resuxjs/dist/not-shipped/index.js");
 });

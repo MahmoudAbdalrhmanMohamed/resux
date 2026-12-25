@@ -446,8 +446,8 @@ async function mountScope(scopeId, moduleId, serializedScope, payload) {
 // joins it instead of creating a second record. Two createScope calls leave two records and the cache holding whichever
 // finished last, so the trigger that arrives second works against a record the page no longer has.
 //
-// Through it: a reader interaction and a page that opted into resume-at-load (both through resumeScope), and the
-// pending-asyncData resume.
+// Through it: a reader interaction and a page that opted into resume-at-load (both through resumeScope), the
+// pending-asyncData resume, and a child's props refresh.
 //
 // Deliberately not through it:
 //   - refreshScopesForGlobalState (part-03): it writes the cache only after checking the payload is still the same
@@ -1547,16 +1547,14 @@ async function refreshClientChildProps(parentScopeId, patch) {
   if (!payload || !payload.scopes[childId]) return;
   const scopeRecord = payload.scopes[childId];
   try {
-    const component = await importComponent(scopeRecord.moduleId, payload.modules, devImportRevision);
-    // The import is async, and the same pass can drop this child's scope: a block it lives in may have
-    // re-rendered and released it while the module loaded. Creating a scope from a record that is gone is
-    // what threw, so the record is checked again here and the child is left to the block that owns it.
-    if (!payload.scopes[childId]) return;
-    let record = scopeCache.get(childId);
-    if (!record) {
-      record = await component.createScope(payload.scopes[childId], payload.route);
-      scopeCache.set(childId, record);
-    }
+    // Through the shared mount, so a click that resumes this same child while the refresh is importing joins it
+    // instead of creating a second record. The import is async, and the same pass can drop this child's scope: a block
+    // it lives in may have re-rendered and released it while the module loaded, so the record is checked again here and
+    // the child is left to the block that owns it.
+    const resumed = await mountScopeOnce(childId, scopeRecord.moduleId, payload.scopes[childId], payload);
+    if (!resumed || globalThis.__RESUX__ !== payload || !payload.scopes[childId]) return;
+    const component = resumed.component;
+    const record = resumed.record;
     const declared = Array.isArray(component.declaredProps)
       ? new Set(component.declaredProps.map((name) => String(name).replace(/-([a-zA-Z0-9])/g, (_, char) => char.toUpperCase())))
       : null;

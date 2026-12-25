@@ -83,3 +83,44 @@ describe("a scope reached by the pending-asyncData resume and a click at the sam
  expect(results.length).toBe(2);
  });
 });
+
+// A child's props refresh creates the child's scope, and a reader can click that same child while the refresh is still
+// importing. The refresh created the scope itself, so the click's resumeScope found the cache still empty and created a
+// second record.
+const childPropsProbe = `
+ globalThis.__mounts = 0;
+ globalThis.__runs = 0;
+ const component = {
+ createScope: async function (serialized) {
+ globalThis.__mounts = globalThis.__mounts + 1;
+ await new Promise(function (resolve) { setTimeout(resolve, 15); });
+ return { id: serialized.id, runs: 0, props: {}, pendingCompletions: [] };
+ },
+ run: function (record) { globalThis.__runs = globalThis.__runs + 1; record.runs = record.runs + 1; return []; },
+ render: function () { return []; },
+ serialize: function (record) { return { props: {}, state: { runs: record.runs }, asyncData: {} }; }
+ };
+ globalThis.importComponent = async function () { return component; };
+ globalThis.__RESUX__ = {
+ route: { path: "/" },
+ modules: { m1: "/m1.mjs" },
+ scopes: {
+ s1: { id: "s1", moduleId: "m1", props: {}, state: {}, globalStateKeys: [], asyncData: {} },
+ s2: { id: "s2", moduleId: "m1", props: {}, state: {}, globalStateKeys: [], asyncData: {}, parentScopeId: "s1", childOrdinal: 0, childTag: "Child" }
+ }
+ };
+ document.body.innerHTML = '<div id="c" data-rx-on-click="s2:m1:go">go</div>';
+ await Promise.all([
+ refreshClientChildProps("s1", { ordinal: 0, tag: "Child", props: { label: "new" } }),
+ handleDelegatedEvent("click", { target: document.getElementById("c"), preventDefault: function () {}, stopPropagation: function () {} })
+ ]);
+ t("mounts a child once when its props refresh and a click land together", globalThis.__mounts === 1, "createScope ran " + globalThis.__mounts + " times");
+`;
+
+describe("a scope reached by a props refresh and a click at the same time", () => {
+ it("mounts the child once", async () => {
+ const results = await runClientEngineProbe(childPropsProbe);
+ expectAllPass(results);
+ expect(results.length).toBe(1);
+ });
+});

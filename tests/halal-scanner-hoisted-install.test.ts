@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -133,10 +133,13 @@ describe("how an installed file is described in a report", () => {
     expect(describeInstalledPath(root, pathToFileURL(manifest).href)).toBe("node_modules/broken-pkg/package.json");
   });
 
-  it("is absolute and forward-slash normalised above the app root, which is where a hoisted install lives", () => {
+  it("is absolute and forward-slash normalised above the app root, which is where a hoisted install lives", async () => {
     const above = path.join(os.tmpdir(), "node_modules", "broken-pkg", "package.json");
-    // One form on every platform: a native separator here is the second spelling this round was about.
-    expect(describeInstalledPath(root, above)).toBe(forward(above));
+    // One form on every platform: a native separator here is the second spelling this round was about. Absolute because
+    // the file sits above the app root, and in the canonical form the helper compares in - a Windows runner hands the
+    // temp directory over in its 8.3 short form, and the report names the long one, which is the same directory.
+    const canonicalAbove = path.join(await realpath(os.tmpdir()), "node_modules", "broken-pkg", "package.json");
+    expect(describeInstalledPath(root, above)).toBe(forward(canonicalAbove));
   });
 
   // The Windows cases, with Windows inputs, proved on whatever platform runs this: the failure was a resolved path that

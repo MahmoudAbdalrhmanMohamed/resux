@@ -4,7 +4,7 @@ import { contentTypeFromImageBytes } from "./media/imageContentType.js";
 import { createDeploymentGuide, createDockerfile, createDockerignore } from "./deploy/files.js";
 import { formatAiDeliveryReport, scanAiDelivery } from "./geo/delivery.js";
 import { spawn, type ChildProcess } from "node:child_process";
-import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import {
   createServer as createHttpServer,
   type IncomingMessage,
@@ -2342,13 +2342,10 @@ export function resolveFrameworkInstallShape(appRoot: string): FrameworkInstallS
   // follow from here. There is no path to report, so say nothing. A framework checkout building its own app resolves
   // through package self-reference to the checkout root, which is outside node_modules, and warns.
   if (installed.status !== "found") return null;
-  let real: string;
-  try {
-    real = realpathSync(installed.root);
-  } catch {
-    return null;
-  }
-  return { packageRoot: real, outsideNodeModules: !RESUX_NODE_MODULES_SEGMENT.test(real) };
+  // The root the resolver returns is already the realpath of the install, in the one form every caller compares in, so
+  // this asks for the shape rather than canonicalising a second time.
+  const packageRoot = installed.root;
+  return { packageRoot, outsideNodeModules: !RESUX_NODE_MODULES_SEGMENT.test(packageRoot) };
 }
 
 export function formatFrameworkSymlinkWarning(shape: FrameworkInstallShape): string {

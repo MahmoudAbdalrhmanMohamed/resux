@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { formatFrameworkSymlinkWarning, resolveFrameworkInstallShape } from "../src/cli.ts";
+import { resolveInstalledPackage } from "../src/installed-package.ts";
 
 async function writeAppPackage(appRoot: string): Promise<void> {
   await writeFile(
@@ -131,4 +132,36 @@ describe("a framework whose exports map hides ./package.json", () => {
     ).toBe(false);
     expect(shape?.packageRoot).toBe(await realpath(packageRoot));
   });
+});
+
+it("reports the install's directory as its realpath, so a caller can compare it to one", async () => {
+  // Windows answers the same directory two ways: the 8.3 short form a temp path can arrive in (C:\...\RUNNER~1\...) and
+  // the long form realpath returns. The compiler and the deploy both compare a resolved root against a realpath, so a
+  // root in the short form is a comparison that fails for a directory that is right there - which is what the runner
+  // caught. The fixture makes the two forms differ on every platform: the app is reached through a link, and the
+  // package is one only the directory walk can find (an exports map with no "." entry), so the walk builds a path out
+  // of the link rather than resolving one. The assertion is on the resolver's own answer, because the cli realpaths
+  // what it is given and would hide the difference.
+  const realApp = await mkdtemp(path.join(os.tmpdir(), "resux-canonical-root-"));
+  const linkParent = await mkdtemp(path.join(os.tmpdir(), "resux-canonical-link-"));
+  const appLink = path.join(linkParent, "app");
+  await symlink(realApp, appLink, "dir");
+  await writeAppPackage(realApp);
+  const packageRoot = path.join(realApp, "node_modules", "resuxjs");
+  await mkdir(packageRoot, { recursive: true });
+  await writeFile(
+    path.join(packageRoot, "package.json"),
+    JSON.stringify({ name: "resuxjs", version: "0.0.0", type: "module", exports: { "./only": "./index.js" } }),
+  );
+  await writeFile(path.join(packageRoot, "index.js"), "export default 1;\n");
+
+  const installed = resolveInstalledPackage(appLink, "resuxjs");
+
+  expect(installed.status).toBe("found");
+  expect(
+    installed.status === "found" ? installed.root : null,
+    "the resolved root is not the realpath, so a caller cannot compare it to one",
+  ).toBe(await realpath(packageRoot));
+  expect(installed.status === "found" ? installed.root : null).not.toBe(path.join(appLink, "node_modules", "resuxjs"));
+  expect(resolveFrameworkInstallShape(appLink)?.outsideNodeModules).toBe(false);
 });

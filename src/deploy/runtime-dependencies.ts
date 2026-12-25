@@ -1,7 +1,8 @@
 import { cp, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
-import { builtinModules, createRequire } from "node:module";
+import { builtinModules } from "node:module";
 import path from "node:path";
 import ts from "typescript";
+import { resolveInstalledPackage, resolveInstalledPackageFrom } from "../installed-package.js";
 import { pathExists, readJsonRecord } from "./common.js";
 
 /**
@@ -319,104 +320,36 @@ async function readStaticSpecifierTargets(
   return { packages, relative };
 }
 
-function resolveResuxPackageRequire(
-  appRequire: ReturnType<typeof createRequire>,
-): ReturnType<typeof createRequire> | null {
-  for (const packageName of ["resuxjs", "resux"]) {
-    try {
-      return createRequire(appRequire.resolve(packageName));
-    } catch {
-      try {
-        return createRequire(appRequire.resolve(`${packageName}/package.json`));
-      } catch {
-        // Keep trying known package names.
-      }
-    }
-  }
-  return null;
-}
 
 function formatResolutionError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-async function findPackageJsonFromEntry(
-  dependency: string,
-  entryPath: string,
-): Promise<string | null> {
-  let currentDirectory = path.dirname(entryPath);
-
-  while (true) {
-    const candidate = path.join(currentDirectory, "package.json");
-    const packageJson = (await readJsonRecord(candidate)) as PackageRecord | null;
-    if (packageJson?.name === dependency) {
-      return candidate;
-    }
-
-    const parentDirectory = path.dirname(currentDirectory);
-    if (parentDirectory === currentDirectory) {
-      return null;
-    }
-    currentDirectory = parentDirectory;
-  }
-}
-
-async function findPackageJsonFromSearchPaths(
-  dependency: string,
-  resolver: ReturnType<typeof createRequire>,
-): Promise<string | null> {
-  const searchPaths = resolver.resolve.paths(dependency) ?? [];
-  for (const nodeModulesRoot of searchPaths) {
-    const candidate = path.join(
-      nodeModulesRoot,
-      ...dependency.split("/"),
-      "package.json",
-    );
-    const packageJson = (await readJsonRecord(candidate)) as PackageRecord | null;
-    if (packageJson?.name === dependency) {
-      return candidate;
-    }
-  }
-  return null;
-}
-
+/**
+ * A dependency's manifest, resolved from the directory that requires it.
+ *
+ * The ladder that used to live here was the shared resolver's algorithm written a second time: the entry, the walk up to
+ * a package root, the search-path walk over node_modules roots, and the ./package.json export fallback. It is now the
+ * shared resolver, anchored where the caller resolves from - the app root for the root dependency, the framework's own
+ * directory for the framework's dependencies, and the directory of each package just copied for its own. Two anchors,
+ * one ladder: the framework anchor is what finds a package sitting in the framework's own node_modules, which is the
+ * layout that started this, and it is not interchangeable with the app root.
+ */
 async function resolveDependencyPackageJsonPath(
   dependency: string,
-  resolver: ReturnType<typeof createRequire>,
+  anchorDirectory: string,
   resolutionErrors?: string[],
 ): Promise<string | null> {
-  let entryResolutionError: unknown = null;
-  try {
-    const entryPath = resolver.resolve(dependency);
-    const packageJsonPath = await findPackageJsonFromEntry(dependency, entryPath);
-    if (packageJsonPath) {
-      return packageJsonPath;
-    }
-    entryResolutionError = new Error(
-      `Resolved "${dependency}" to ${entryPath}, but its package root could not be located.`,
-    );
-  } catch (error) {
-    entryResolutionError = error;
+  const installed = resolveInstalledPackageFrom(anchorDirectory, dependency);
+  if (installed.status === "found") {
+    return path.join(installed.root, "package.json");
   }
-
-  // Native packages such as @img/sharp-linux-x64 intentionally expose only
-  // specific subpaths, so neither the package root nor ./package.json is
-  // necessarily resolvable through exports. Node still exposes the node_modules
-  // lookup roots; inspect those roots directly without bypassing package identity.
-  const searchPathPackageJson = await findPackageJsonFromSearchPaths(dependency, resolver);
-  if (searchPathPackageJson) {
-    return searchPathPackageJson;
-  }
-
-  // Preserve compatibility with packages that explicitly export package.json.
-  try {
-    return resolver.resolve(`${dependency}/package.json`);
-  } catch (packageJsonError) {
-    resolutionErrors?.push(
-      `${formatResolutionError(entryResolutionError)} | ${formatResolutionError(packageJsonError)}`,
-    );
-    return null;
-  }
+  resolutionErrors?.push(
+    installed.status === "unreadable"
+      ? `"${dependency}" was found at ${installed.manifestPath ?? installed.root ?? anchorDirectory}, but its package.json could not be read (${formatResolutionError(installed.error)}).`
+      : `"${dependency}" does not resolve from ${anchorDirectory}, and no node_modules above it carries the package.`,
+  );
+  return null;
 }
 
 export async function copyRuntimeDependencyTree(
@@ -425,16 +358,19 @@ export async function copyRuntimeDependencyTree(
   rootDependency: string,
   consumerLabel: string,
 ): Promise<void> {
-  const appRequire = createRequire(path.join(appRoot, "package.json"));
-  const resuxPackageRequire = resolveResuxPackageRequire(appRequire);
-  const rootResolvers = [appRequire, ...(resuxPackageRequire ? [resuxPackageRequire] : [])];
+  // The app root, then the framework's own install: a package in the framework's node_modules is found by the second and
+  // not by the first, and the framework is one of the two anchors this walks from.
+  const frameworkRoot = ["resuxjs", "resux"]
+    .map((name) => resolveInstalledPackage(appRoot, name))
+    .find((installed) => installed.status === "found");
+  const rootAnchors = [appRoot, ...(frameworkRoot?.status === "found" ? [frameworkRoot.root] : [])];
   const resolutionErrors: string[] = [];
   let rootDependencyPackageJsonPath: string | null = null;
 
-  for (const resolver of rootResolvers) {
+  for (const anchorDirectory of rootAnchors) {
     rootDependencyPackageJsonPath = await resolveDependencyPackageJsonPath(
       rootDependency,
-      resolver,
+      anchorDirectory,
       resolutionErrors,
     );
     if (rootDependencyPackageJsonPath) {
@@ -478,11 +414,10 @@ export async function copyRuntimeDependencyTree(
       continue;
     }
 
-    const dependencyResolver = createRequire(sourcePackageJsonPath);
     for (const dependency of runtimeDependencyNames(packageJson.dependencies)) {
       const dependencyPackageJsonPath = await resolveDependencyPackageJsonPath(
         dependency,
-        dependencyResolver,
+        sourcePackageRoot,
       );
       if (!dependencyPackageJsonPath) {
         throw new Error(
@@ -495,7 +430,7 @@ export async function copyRuntimeDependencyTree(
     for (const dependency of runtimeDependencyNames(packageJson.optionalDependencies)) {
       const dependencyPackageJsonPath = await resolveDependencyPackageJsonPath(
         dependency,
-        dependencyResolver,
+        sourcePackageRoot,
       );
       if (!dependencyPackageJsonPath) {
         continue;
@@ -511,7 +446,7 @@ export async function copyRuntimeDependencyTree(
     for (const dependency of runtimeDependencyNames(packageJson.peerDependencies)) {
       const dependencyPackageJsonPath = await resolveDependencyPackageJsonPath(
         dependency,
-        dependencyResolver,
+        sourcePackageRoot,
       );
       if (!dependencyPackageJsonPath) {
         continue;

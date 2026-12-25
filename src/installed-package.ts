@@ -162,8 +162,17 @@ function resolveThroughDeepestAncestor(
   }
 }
 
-export function resolveInstalledPackage(appRoot: string, name: string): InstalledPackage {
-  const resolver = createRequire(path.join(appRoot, "package.json"));
+/**
+ * Where a package is, resolved from a directory rather than from an app root.
+ *
+ * The app root is the usual anchor, and `resolveInstalledPackage` is this function called with it. A caller that resolves
+ * a dependency from the package that requires it - the deploy's copy ladder does exactly that, walking a package's own
+ * dependencies from the package it just copied, and resolving the framework's dependencies from the framework's own
+ * location - needs the same answer anchored somewhere else. Two anchors, one ladder: a package sitting in the framework's
+ * own node_modules is found by the second and not by the first, which is the layout that started this.
+ */
+export function resolveInstalledPackageFrom(anchorDirectory: string, name: string): InstalledPackage {
+  const resolver = createRequire(path.join(anchorDirectory, "package.json"));
   try {
     const manifestPath = resolver.resolve(`${name}/package.json`);
     // Node read and parsed the manifest to resolve it, but a caller is about to read it again, so the read is checked
@@ -173,12 +182,12 @@ export function resolveInstalledPackage(appRoot: string, name: string): Installe
       const canonical = canonicalRoot(path.dirname(manifestPath));
       return { status: "found", root: canonical.path, rootCanonical: canonical.canonical };
     } catch (error) {
-      return unreadable(appRoot, name, manifestPath, error);
+      return unreadable(anchorDirectory, name, manifestPath, error);
     }
   } catch (error) {
     const invalid = invalidPackageConfig(error);
     if (invalid) {
-      return unreadable(appRoot, name, invalid.manifestPath, error);
+      return unreadable(anchorDirectory, name, invalid.manifestPath, error);
     }
     // Not this one: an install whose "exports" does not expose ./package.json resolves through its entry instead.
   }
@@ -192,14 +201,14 @@ export function resolveInstalledPackage(appRoot: string, name: string): Installe
   } catch (error) {
     const invalid = invalidPackageConfig(error);
     if (invalid) {
-      return unreadable(appRoot, name, invalid.manifestPath, error);
+      return unreadable(anchorDirectory, name, invalid.manifestPath, error);
     }
     // Not this one either: an install whose "exports" exposes neither ./package.json nor the entry itself - sharp's
     // platform packages expose only ./sharp.node - still sits where Node would look for it, so it is found below.
   }
   // The directory Node would look for, walking up from the app root: the one answer that does not depend on a package
   // publishing an entry point or an exports map a resolver can use.
-  const directory = findInstalledPackageDirectory(appRoot, name);
+  const directory = findInstalledPackageDirectory(anchorDirectory, name);
   if (!directory) return { status: "absent" };
   const manifestPath = path.join(directory, "package.json");
   try {
@@ -207,7 +216,34 @@ export function resolveInstalledPackage(appRoot: string, name: string): Installe
     const canonical = canonicalRoot(directory);
     return { status: "found", root: canonical.path, rootCanonical: canonical.canonical };
   } catch (error) {
-    return unreadable(appRoot, name, manifestPath, error);
+    return unreadable(anchorDirectory, name, manifestPath, error);
+  }
+}
+
+/** The same answer, anchored on an app root: what almost every caller wants. */
+export function resolveInstalledPackage(appRoot: string, name: string): InstalledPackage {
+  return resolveInstalledPackageFrom(appRoot, name);
+}
+
+/**
+ * Whether the directory Node would look in actually holds the package that was asked for.
+ *
+ * `node_modules/<name>` is a directory name, not an identity: a stale install, a hand-made link or a badly packed tarball
+ * can put a different package there, and a caller that trusts the directory name copies or reads a package the app never
+ * asked for. The entry path compares the manifest's name on the way up for exactly this reason; the directory walk is the
+ * one answer that does not go through a resolver, so it compares here.
+ *
+ * A manifest that will not parse cannot be disproved, and the caller that reports an unreadable manifest needs its
+ * location, so it counts as this package's directory. The read that follows reports the failure.
+ */
+function manifestNamesPackage(directory: string, name: string): boolean {
+  const manifestPath = path.join(directory, "package.json");
+  if (!existsSync(manifestPath)) return false;
+  try {
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { name?: unknown };
+    return manifest?.name === name;
+  } catch {
+    return true;
   }
 }
 
@@ -233,7 +269,7 @@ function findInstalledPackageDirectory(appRoot: string, name: string): string | 
   let current = appRoot;
   while (true) {
     const candidate = path.join(current, "node_modules", ...name.split("/"));
-    if (existsSync(path.join(candidate, "package.json"))) return candidate;
+    if (manifestNamesPackage(candidate, name)) return candidate;
     const parent = path.dirname(current);
     if (parent === current) return null;
     current = parent;

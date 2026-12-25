@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -115,7 +115,6 @@ describe("framework runtime dependency tree", () => {
     expect(await exists(path.join(functionRoot, "node_modules", "fontaine", "package.json"))).toBe(false);
   });
 });
-
 describe("the framework install this copies from", () => {
   it("finds an install whose exports exposes neither ./package.json nor a root entry", async () => {
     // The shape sharp's platform packages have, and a package can have: "exports" lists subpaths and nothing else, so
@@ -145,5 +144,27 @@ describe("the framework install this copies from", () => {
     await expect(ensureResuxFrameworkRuntime(appRoot, [functionRoot])).rejects.toThrow(
       /could not find "resuxjs" installed from/,
     );
+  });
+});
+
+describe("a dependency that lives only in the framework's own node_modules", () => {
+  it("is found from the framework anchor, which is the layout that started this", async () => {
+    // pnpm keeps a framework's dependencies inside the framework's own node_modules, not beside the app. The copy ladder
+    // walks a package's dependencies from two anchors - the app root and the framework's own directory - and this is the
+    // case only the second one answers. Dropping the framework anchor for symmetry would close a duplicate by opening
+    // this hole again.
+    const { appRoot, packageRoot } = await scaffoldMonorepoApp();
+    for (const name of ["h3", "uncrypto"]) {
+      await mkdir(path.join(packageRoot, "node_modules"), { recursive: true });
+      await cp(path.join(appRoot, "node_modules", name), path.join(packageRoot, "node_modules", name), { recursive: true });
+      await rm(path.join(appRoot, "node_modules", name), { recursive: true, force: true });
+    }
+    const functionRoot = path.join(appRoot, ".vercel", "output", "functions", "[...].func");
+    await mkdir(functionRoot, { recursive: true });
+
+    await ensureResuxFrameworkRuntime(appRoot, [functionRoot]);
+
+    expect(await exists(path.join(functionRoot, "node_modules", "h3", "package.json"))).toBe(true);
+    expect(await exists(path.join(functionRoot, "node_modules", "uncrypto", "package.json"))).toBe(true);
   });
 });

@@ -10,6 +10,7 @@ import {
 import type { Stats } from "node:fs";
 import path from "node:path";
 import { neutralizeBlobs } from "./neutralizeBlobs.js";
+import { withoutBuildRootPath } from "../runtime/generatedShapes.js";
 import { foldDerivedStrings } from "./foldConstants.js";
 import { findDynamicConstructs, type DynamicConstructFinding } from "./dynamicConstructs.js";
 import { isAllowedDataFile, type DataAllowEntry, type DataAllowOutcome } from "./dataAllowlist.js";
@@ -162,6 +163,8 @@ interface IgnoreRule {
 
 interface ScanContext {
   realRoot: string;
+  /** The project root, which a build writes into what it produces; blanked where it appears, like a generated hash. */
+  appRoot: string;
   ignoreRules: IgnoreRule[];
   visitedDirectories: Set<string>;
   /** Real paths already read through a symlink, so one target is scanned once however many links reach it. */
@@ -209,6 +212,7 @@ export function scanContentFiles(
 
   const context: ScanContext = {
     realRoot: roots.realRoot,
+    appRoot: realAppRoot(appRoot),
     ignoreRules: [
       ...createIgnoreRules(ignoredPaths, "gitignored"),
       ...createIgnoreRules(options.generatedPaths ?? [], "generated output"),
@@ -310,6 +314,15 @@ function readDirectory(directory: string): string[] {
   }
 }
 
+/** The app root as one real path, so a build that wrote its symlinked spelling is blanked too. */
+function realAppRoot(appRoot: string): string {
+  try {
+    return realpathSync(appRoot);
+  } catch {
+    return appRoot;
+  }
+}
+
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -376,7 +389,15 @@ function scanEntry(realDirectory: string, file: string, context: ScanContext): v
   // prevent. A caller with no sink to record it in gets the old behaviour rather than a throw.
   const undecodableBlobs: string[] = [];
   let containsNonTextDataUri = false;
-  const neutralized = neutralizeBlobs(text, (detail) => undecodableBlobs.push(detail), () => { containsNonTextDataUri = true; });
+  // The build's own absolute paths are machine values, like the hashes the built-output pass blanks: a project root
+  // written into a chunk is not text the project wrote, and a temporary directory named at random has already matched
+  // the child-safety rule in 20 files of one clean build. Blanked here, so both passes - the source scan and the
+  // built-output scan, which reaches this through its text filter - read the same text.
+  const neutralized = withoutBuildRootPath(
+    neutralizeBlobs(text, (detail) => undecodableBlobs.push(detail), () => { containsNonTextDataUri = true; }),
+    context.appRoot,
+    context.realRoot,
+  );
   if (containsNonTextDataUri) context.skips.push({ path: relativePath, reason: "embedded non-text data URI" });
   for (const chunk of splitIntoChunks(neutralized)) {
     context.results.push({ file: relativePath, text: chunk });

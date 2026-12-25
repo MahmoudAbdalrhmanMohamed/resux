@@ -458,6 +458,17 @@ export interface ResuxConfigInput extends Record<string, unknown> {
   i18n?: Record<string, unknown>;
   packages?: ResuxPackagesConfig;
   video?: Record<string, unknown>;
+  islands?: ResuxIslandsConfig;
+}
+
+export interface ResuxIslandsConfig {
+  /**
+   * What a production build does when an island cannot be compiled for the server. "required" (the default) stops the
+   * build and names the islands: a page that renders server-side with its island silently gone would be a substitution
+   * nobody asked for. "client-only" builds anyway, warns, and serves every island from the browser, which is what an
+   * app whose islands are meant to run only in the browser asks for.
+   */
+  server?: "required" | "client-only";
 }
 
 export interface ResuxPackageCssMap {

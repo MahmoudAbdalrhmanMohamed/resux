@@ -46,6 +46,7 @@ const RESUX_KNOWN_CONFIG_KEYS = [
   "halalAI",
   "i18n",
   "image",
+  "islands",
   "modules",
   "packages",
   "projectType",

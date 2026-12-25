@@ -200,6 +200,13 @@ export interface AppSourceIdentifiers {
    * record is not used at all: a name missing from it would be blanked, which would excuse a hit rather than flag one.
    */
   names: Set<string> | null;
+  /**
+   * Which of the literals the caller asked the same walk to look for were found in a project source. A literal is not a
+   * name, so the map cannot carry it: a URL a template writes by hand is a string nobody can look up in a bundle. Read on
+   * the pass that already reads every file, and empty when the walk could not read the whole project, for the same reason
+   * `names` is null - a partial record cannot say a literal is absent.
+   */
+  markers: Set<string>;
   walk: IdentifierWalk;
 }
 
@@ -215,8 +222,10 @@ const emptyWalk = (): IdentifierWalk => ({ files: 0, skipped: [], unread: [], st
 export function readAppSourceIdentifiers(
   appRoot: string,
   limits: IdentifierWalkLimits = DEFAULT_WALK_LIMITS,
+  markers: readonly string[] = [],
 ): AppSourceIdentifiers {
   const names = new Set<string>();
+  const foundMarkers = new Set<string>();
   const walk = emptyWalk();
   walk.ran = true;
   let characters = 0;
@@ -269,20 +278,25 @@ export function readAppSourceIdentifiers(
       for (const match of text.matchAll(IDENTIFIER)) {
         names.add(match[0]);
       }
+      for (const marker of markers) {
+        if (marker.length > 0 && text.includes(marker)) {
+          foundMarkers.add(marker);
+        }
+      }
     }
   };
   try {
     walkDirectory(appRoot);
   } catch {
     walk.ran = false;
-    return { names: null, walk };
+    return { names: null, markers: foundMarkers, walk };
   }
   // A record that read nothing is not evidence that nobody wrote anything: a project whose sources all sit in a skipped
   // directory, or one with no sources at all, leaves the map leg deciding on its own, exactly as it did before this leg
   // existed. That keeps a build quieter only where there is a real project to read, which is the only place the fix
   // claims anything.
   const complete = walk.unread.length === 0 && walk.stoppedBy === null && walk.files > 0;
-  return { names: complete ? names : null, walk };
+  return { names: complete ? names : null, markers: foundMarkers, walk };
 }
 
 /** The identifier walk, in the one line the build prints, so what it did not read is named rather than assumed. */

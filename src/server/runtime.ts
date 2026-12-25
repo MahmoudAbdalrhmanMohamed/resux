@@ -2535,10 +2535,15 @@ export async function loadSharpFactory(): Promise<SharpFactory | null> {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       // A deployment that did not carry the optimizer must say what to do about it: this route is reachable in every
-      // app, and an app that never asked for images ships without sharp on purpose.
+      // app, and an app that never asked for images ships without sharp on purpose. The two ways out are the two causes:
+      // the packages are not installed where the deploy copies from, or nothing in the app ever asked for an image. The
+      // component named is the one this framework ships - <ResuxImage> was named here and is not a tag Resux renders, so
+      // a reader following this message got an unknown element instead of an image.
       sharpFactoryLoadError =
-        "This deployment does not carry the Resux image optimizer (sharp). Render images through <ResuxImage> or "
-        + `useResuxImage() so the build carries it, or declare sharp in the app's package.json. (${message})`;
+        "This deployment does not carry the Resux image optimizer (sharp), so an image request that asks for a "
+        + "transform cannot be served. Add sharp as a dependency of the app, or hoist the optimizer's packages with "
+        + `public-hoist-pattern[] in .npmrc, and deploy again: the build carries them for an app that renders images `
+        + `through <ResuxImg> or useResuxImage(). (${message})`;
       return null;
     }
   })();

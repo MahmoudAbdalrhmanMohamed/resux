@@ -3156,6 +3156,14 @@ const UNSUPPORTED_VUE_BUILTINS = new Set(["KeepAlive", "Suspense"]);
 // A literal media prop is checked while the page compiles, so a page that asks for something the runtime can never
 // honour fails the build instead of shipping an image or video that quietly differs from the request.
 const MEDIA_IMAGE_TAGS = new Set(["ResuxImg", "NuxtImg", "NuxtImage", "ResuxPicture", "NuxtPicture"]);
+// A URL that asks the stateless image endpoint for something, which a template can write by hand instead of rendering
+// through a component. It is a literal, not an identifier, so the name record cannot see it, and a request like this one
+// is the same request the optimizer serves.
+//
+// The query is part of the marker on purpose. The bare path is written into every app's generated nitro.config.ts as a
+// route rule, so matching it made every app record image use - measured: an app with no image in it at all recorded true
+// and carried the optimizer. A URL that actually asks for an image always carries `?src=`, and a route rule never does.
+const IMAGE_ENDPOINT_LITERAL = "/__resux/image?";
 const MEDIA_VIDEO_TAGS = new Set(["ResuxVideo", "NuxtVideo"]);
 const MEDIA_IMAGE_FORMATS = new Set(["avif", "gif", "jpeg", "jpg", "png", "webp"]);
 const MEDIA_IMAGE_FORMATS_LABEL = "webp, avif, png, jpeg, gif";
@@ -8202,13 +8210,30 @@ function buildsWithoutIslandServerRendering(runtimeConfig: Record<string, unknow
  * The walk here is the project walk the content scan already runs: every source file the project holds, with the build
  * directories and node_modules left out for the reasons it prints.
  *
+ * The names checked are the ones that make an image request at all, not the three the old grep happened to hold. The
+ * media components are the common case and the one the grep could not see: a page whose only image is `<ResuxImg
+ * width="64">` renders `<img src="/__resux/image?src=...&w=64">`, so it asks the endpoint for a transform, and a build
+ * that recorded no image use for it deployed with no optimizer and answered 501 on every image on the page. `<ResuxImage>`
+ * is not a component this framework ships - it is the name the old list carried - so matching only that list missed the
+ * components the docs teach.
+ *
+ * The record is component-based plus endpoint-literal, and it is worth knowing what that does and does not see. It sees
+ * every tag the compiler validates as an image, `useResuxImage`, and the literal `/__resux/image?` anywhere in a project
+ * source - a URL that asks the endpoint for something, written by hand instead of rendered through a component. It does
+ * not see a URL assembled at run time from pieces, and it does not see the generated-cache path, whose last segment is a
+ * content hash nobody writes by hand. A false positive here costs the optimizer being carried, which is 19 MB; a false
+ * negative costs images that answer 501 on a green deploy, so the record leans towards carrying.
+ *
  * A walk that cannot read the whole project answers true. Carrying the optimizer for an app that does not need it costs
  * 19 MB; leaving it out for one that does leaves a dead endpoint behind a green deploy.
  */
 function appUsesImagePipeline(appRoot: string): boolean {
-  const { names } = readAppSourceIdentifiers(appRoot);
+  const { names, markers } = readAppSourceIdentifiers(appRoot, undefined, [IMAGE_ENDPOINT_LITERAL]);
   if (!names) return true;
-  return names.has("useResuxImage") || names.has("ResuxImage") || names.has("resuxImage");
+  if (markers.has(IMAGE_ENDPOINT_LITERAL)) return true;
+  if (names.has("useResuxImage") || names.has("ResuxImage") || names.has("resuxImage")) return true;
+  // Every tag the compiler validates as an image, which is every tag the runtime renders through the builder.
+  return [...MEDIA_IMAGE_TAGS].some((tag) => names.has(tag));
 }
 
 /**

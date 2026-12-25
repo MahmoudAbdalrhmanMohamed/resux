@@ -55,3 +55,53 @@ export function withoutGeneratedNames(text: string): string {
   }
   return out;
 }
+
+// A build writes absolute paths into what it produces: a source map's `sources`, a manifest's app root, an error message
+// quoting a file. Those paths are machine values - the project's own directory name, and in CI whatever a temporary
+// directory was called - and a four-letter term inside one is not a word anybody wrote. A clean build has already
+// failed on exactly that: `/tmp/resux-browser-CsAmUf/browser-app` matched the child-safety rule in 20 server chunks,
+// because the rule is a bare substring and the directory had been named at random. The rule stays a bare substring -
+// narrowing it would stop matching `csamporn` and still match a mixed-case random suffix, which is what the failure
+// was - and the machine value is excluded instead, the same way the hashes above are.
+//
+// Only the root path itself is blanked, in every separator spelling and the escaped form a JavaScript string carries,
+// in place and at the same length so every reported offset stays where it was, and only where the match ends at a path
+// boundary - so `/app` does not eat `/application`. A project that names its folder after a flagged word is still read
+// wherever the project writes its own name: package.json, a page's text, a route. What is not read is a path the build
+// printed.
+// Where a path can end in text: a separator, a quote of either kind or the backtick of a template literal, whitespace,
+// the punctuation a sentence or a call puts after it, or the end of the string.
+const PATH_END = "(?=[\\\\/\"'`\\s);,\\]}]|$)";
+
+export function withoutBuildRootPath(text: string, ...roots: Array<string | undefined>): string {
+  let out = text;
+  for (const root of roots) {
+    if (!root || root.length < 3) {
+      continue;
+    }
+    // A cheap test first: most files never mention the root, and a regex per file per root is the whole cost of this.
+    const tail = root.split(/[\\/]/).filter(Boolean).pop();
+    if (!tail || !out.includes(tail)) {
+      continue;
+    }
+    for (const variant of rootSpellings(root)) {
+      if (!out.includes(variant)) {
+        continue;
+      }
+      const pattern = new RegExp(`${escapeForRegExp(variant)}${PATH_END}`, "g");
+      out = out.replace(pattern, "x".repeat(variant.length));
+    }
+  }
+  return out;
+}
+
+/** Every spelling the same root can take in text a build wrote: POSIX, Windows, and Windows as a JS string escapes it. */
+function rootSpellings(root: string): string[] {
+  const forward = root.replace(/\\/g, "/");
+  const backward = root.replace(/\//g, "\\");
+  return [...new Set([root, forward, backward, backward.replace(/\\/g, "\\\\")])];
+}
+
+function escapeForRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}

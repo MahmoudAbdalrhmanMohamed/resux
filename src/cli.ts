@@ -1755,9 +1755,11 @@ async function inspectResuxProject(appRoot: string): Promise<ResuxProjectMarkers
   const packageJsonPresent = await exists(packageFile);
   let packageJsonError: string | null = null;
   let declaresResuxjs = false;
+  let manifestName: string | null = null;
   if (packageJsonPresent) {
     try {
       const manifest = JSON.parse(await readFile(packageFile, "utf8")) as Record<string, unknown>;
+      manifestName = typeof manifest.name === "string" ? manifest.name : null;
       declaresResuxjs = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]
         .some((field) => {
           const declared = manifest[field];
@@ -1772,12 +1774,15 @@ async function inspectResuxProject(appRoot: string): Promise<ResuxProjectMarkers
   }
   let resolvesResuxjs = false;
   if (packageJsonPresent && packageJsonError === null) {
-    try {
-      createRequire(packageFile).resolve("resuxjs/package.json");
-      resolvesResuxjs = true;
-    } catch {
-      resolvesResuxjs = false;
-    }
+    // Asked through the shared resolver, the same answer the compiler and the deploy read. Resolving
+    // "resuxjs/package.json" through createRequire answered "not installed" for an install whose "exports" lists
+    // subpaths and nothing else, and that false refuses every writing command with "the package cannot be found from
+    // there" - an install misjudged by the shape of its exports field, one layer up from where the rest of the
+    // framework stopped making that assumption.
+    // Node's self-reference is kept beside it: a package resolves its own name through its own manifest, which is how
+    // this repository answers the question when the CLI runs inside it. That is not an install, so the resolver does not
+    // answer it, and dropping it here would refuse a directory that resolved before.
+    resolvesResuxjs = resolveInstalledPackage(appRoot, "resuxjs").status === "found" || manifestName === "resuxjs";
   }
   const configFile = await firstExistingPath(RESUX_CONFIG_FILE_NAMES.map((name) => path.join(appRoot, name)));
   const hasBuiltOutput = await exists(path.join(appRoot, ".resux"));

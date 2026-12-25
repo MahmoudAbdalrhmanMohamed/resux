@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promise
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { runResuxCli } from "../src/cli.ts";
+import { assertResuxProject, runResuxCli } from "../src/cli.ts";
 
 // A stranger with a folder of files and the CLI in hand: `npx resuxjs build` used to write a whole scaffold into that
 // folder - .gitignore, .npmrc, app.vue, assets, the generated Nitro files - and then die inside Nitro's resolver,
@@ -46,6 +46,25 @@ async function createForeignDirectory(prefix: string): Promise<string> {
   await writeFile(path.join(root, "pages", "index.vue"), "<template><main>Home</main></template>\n", "utf8");
   return root;
 }
+
+describe("a directory whose own package.json names itself resuxjs", () => {
+  it("is a Resux project, because a package resolving its own name is not an install", async () => {
+    // Node's self-reference: a manifest that names itself resolves that name through its own "exports", which is how the
+    // CLI answers the question when it runs inside the framework's own checkout. The resolver reaches the same answer
+    // through its entry step and the directory walk, so this pins the behaviour rather than a branch in the marker: a
+    // writing command must not refuse the framework's own repository as "not a Resux project".
+    const root = await mkdtemp(path.join(os.tmpdir(), "resux-self-named-"));
+    temps.push(root);
+    await writeFile(
+      path.join(root, "package.json"),
+      `${JSON.stringify({ name: "resuxjs", version: "0.0.0", private: true, exports: { "./package.json": "./package.json" } }, null, 2)}\n`,
+      "utf8",
+    );
+
+    // No node_modules, no config file and no build output: the self-reference is the only marker that answers.
+    await expect(assertResuxProject("build", root)).resolves.toBeUndefined();
+  }, 30000);
+});
 
 describe("a writing command in a directory that is not a Resux project", () => {
   it("refuses to build, names what is missing, and writes nothing", async () => {

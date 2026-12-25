@@ -1873,6 +1873,10 @@ const moduleDirectory = path.dirname(fileURLToPath(import.meta.url));
  * and nothing else has no such subpath, so this returned "" and the key lost the version it exists to carry - an upgrade
  * could then be served the runtime built from the version before it. `anchorDirectory` is the compiler's own directory
  * in production, and is a parameter so a test can point the same question at a fixture.
+ *
+ * Exported for that test, not for callers: the version of a package this module happens to bundle is not a promise the
+ * framework makes to anyone importing resuxjs/compiler.
+ * @internal
  */
 export function readPackageVersion(name: string, anchorDirectory: string = moduleDirectory): string {
   const installed = resolveInstalledPackageFrom(anchorDirectory, name);

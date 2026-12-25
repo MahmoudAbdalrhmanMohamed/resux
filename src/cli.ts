@@ -1755,11 +1755,9 @@ async function inspectResuxProject(appRoot: string): Promise<ResuxProjectMarkers
   const packageJsonPresent = await exists(packageFile);
   let packageJsonError: string | null = null;
   let declaresResuxjs = false;
-  let manifestName: string | null = null;
   if (packageJsonPresent) {
     try {
       const manifest = JSON.parse(await readFile(packageFile, "utf8")) as Record<string, unknown>;
-      manifestName = typeof manifest.name === "string" ? manifest.name : null;
       declaresResuxjs = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]
         .some((field) => {
           const declared = manifest[field];
@@ -1779,10 +1777,7 @@ async function inspectResuxProject(appRoot: string): Promise<ResuxProjectMarkers
     // subpaths and nothing else, and that false refuses every writing command with "the package cannot be found from
     // there" - an install misjudged by the shape of its exports field, one layer up from where the rest of the
     // framework stopped making that assumption.
-    // Node's self-reference is kept beside it: a package resolves its own name through its own manifest, which is how
-    // this repository answers the question when the CLI runs inside it. That is not an install, so the resolver does not
-    // answer it, and dropping it here would refuse a directory that resolved before.
-    resolvesResuxjs = resolveInstalledPackage(appRoot, "resuxjs").status === "found" || manifestName === "resuxjs";
+    resolvesResuxjs = resolveInstalledPackage(appRoot, "resuxjs").status === "found";
   }
   const configFile = await firstExistingPath(RESUX_CONFIG_FILE_NAMES.map((name) => path.join(appRoot, name)));
   const hasBuiltOutput = await exists(path.join(appRoot, ".resux"));
@@ -1796,7 +1791,11 @@ async function inspectResuxProject(appRoot: string): Promise<ResuxProjectMarkers
  * makes every writing command apply that same rule before the first byte lands. The message names each marker that is
  * missing rather than only the first, so a reader sees the whole shape of what is not there.
  */
-async function assertResuxProject(command: string, appRoot: string): Promise<void> {
+/**
+ * Exported for the tests: the marker read it performs is the only place the self-reference answer is observable, and a
+ * writing command that refused the framework's own checkout would be the defect this guard exists to prevent.
+ */
+export async function assertResuxProject(command: string, appRoot: string): Promise<void> {
   const project = await inspectResuxProject(appRoot);
   if (project.packageJsonError !== null) {
     throw new ResuxCliError(

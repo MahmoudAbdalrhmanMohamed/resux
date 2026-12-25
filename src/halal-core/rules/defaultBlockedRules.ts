@@ -7,6 +7,8 @@ import { checkCyberAbuse as rawCheckCyberAbuse } from "./cyberAbuseRules.js";
 import { checkViolenceExtremism as rawCheckViolenceExtremism } from "./violenceExtremismRules.js";
 import { checkPrivacyAbuse as rawCheckPrivacyAbuse } from "./privacyAbuseRules.js";
 import { checkChildSafety as rawCheckChildSafety } from "./childSafetyRules.js";
+import { readOneOf } from "../../core/config.js";
+import { HALAL_CATEGORY_ACTIONS } from "../config.js";
 import { checkSelfHarm as rawCheckSelfHarm } from "./selfHarmRules.js";
 import { checkHealthHarm as rawCheckHealthHarm } from "./healthHarmRules.js";
 import { checkEnvironmentalHarm as rawCheckEnvironmentalHarm } from "./environmentalHarmRules.js";
@@ -135,7 +137,14 @@ export function evaluateRules(
   }
 
   const addMatch = (categoryKey: string, matchText: string, file: string, reasonMsg: string) => {
-    const ruleAction = categoriesConfig[categoryKey] ?? getDefaultActionForCategory(categoryKey);
+    // Read through the reader, so the action the rules act on is the action that was validated: a value the reader
+    // would refuse can never reach `toUpperCase` or the flag checks, and an absent one takes the category's default.
+    const ruleAction = readOneOf(
+      categoriesConfig[categoryKey],
+      HALAL_CATEGORY_ACTIONS,
+      `halalAI.categories["${categoryKey}"]`,
+      getDefaultActionForCategory(categoryKey),
+    );
     if (ruleAction === "allow") {
       return;
     }

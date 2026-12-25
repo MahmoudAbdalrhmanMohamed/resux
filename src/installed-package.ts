@@ -226,6 +226,28 @@ export function resolveInstalledPackage(appRoot: string, name: string): Installe
 }
 
 /**
+ * Whether the directory Node would look in actually holds the package that was asked for.
+ *
+ * `node_modules/<name>` is a directory name, not an identity: a stale install, a hand-made link or a badly packed tarball
+ * can put a different package there, and a caller that trusts the directory name copies or reads a package the app never
+ * asked for. The entry path compares the manifest's name on the way up for exactly this reason; the directory walk is the
+ * one answer that does not go through a resolver, so it compares here.
+ *
+ * A manifest that will not parse cannot be disproved, and the caller that reports an unreadable manifest needs its
+ * location, so it counts as this package's directory. The read that follows reports the failure.
+ */
+function manifestNamesPackage(directory: string, name: string): boolean {
+  const manifestPath = path.join(directory, "package.json");
+  if (!existsSync(manifestPath)) return false;
+  try {
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { name?: unknown };
+    return manifest?.name === name;
+  } catch {
+    return true;
+  }
+}
+
+/**
  * An install whose manifest will not parse. The directory is still an answer worth having: Node names the file it
  * refused in its error, and when it names none the package directory is the one Node would look in. It goes through
  * `canonicalRoot` like every other root this module returns, so a caller that compares it to a realpath gets one answer
@@ -247,7 +269,7 @@ function findInstalledPackageDirectory(appRoot: string, name: string): string | 
   let current = appRoot;
   while (true) {
     const candidate = path.join(current, "node_modules", ...name.split("/"));
-    if (existsSync(path.join(candidate, "package.json"))) return candidate;
+    if (manifestNamesPackage(candidate, name)) return candidate;
     const parent = path.dirname(current);
     if (parent === current) return null;
     current = parent;

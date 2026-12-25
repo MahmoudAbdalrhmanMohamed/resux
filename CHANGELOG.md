@@ -6,6 +6,18 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+## [1.18.3] - 2026-12-25
+
+### Upgrade note
+
+- deploy: an artifact built before this release that has Vue islands and no island renderer used to deploy with a warning. It is now refused at the deploy step, and so is an artifact from a build the compiler ran with `BuildOptions.server` set to `"modules"`, a compiler mode rather than a `resux.config` key, which never writes a renderer. Both were shipping pages whose islands were empty containers while every route answered 200, which is why refusing them is the point. The consequence is that a pipeline which upgrades the CLI while deploying an artifact from an older build will stop at the deploy step. Rebuild the artifact with the CLI you deploy with, or, if the app can accept its islands being served from the browser when they cannot be compiled for the server, set `islands: { server: "client-only" }` and rebuild.
+
+### Fixed
+
+- compiler, deploy: a production build now stops when an island cannot be compiled for the server, names the island, and offers the opt-out. It used to warn and serve every island client-only, so the page rendered with its island silently gone and the build reported success: a substitution nobody asked for, shipped on a green run. The build throws with the island named and the reason attached, and the one way to accept a build whose islands cannot be compiled for the server is a setting the app writes down, `islands: { server: "client-only" }`. That setting decides what happens when the island server build fails, not how a build that succeeds renders: a build whose islands compile renders them on the server whatever it says. Only that setting runs the lossy build: the same warning as before, no island renderer, and `export const islandsServer = "client-only"` recorded in `.resux/server/manifest.mjs`. The deploy step reads that record: it refuses an artifact that has islands and no renderer, and one that has renderers and no bundle to carry them, naming what is missing and saying not to deploy it, while an artifact that recorded the opt-out deploys with one warning that says what it ships. At request time an island the manifest lists with no renderer in the loaded bundle warns once per island per process, naming what the manifest expected and what the bundle provided, instead of serving an empty container with no log line. Next.js, Nuxt and Astro all fail the build by default and make degrading an explicit, named choice (`typescript.ignoreBuildErrors`, a `.client` component, `client:only`), and this follows them. The record cannot outlive the build that wrote it: every non-incremental build cleans the output directory and rewrites the manifest before the island server build, so a project that drops the opt-out and then breaks its island stops and the deploy refuses the artifact.
+- release: the `next` dist-tag tracks every release. A stable release used to leave it where it was, so `npm i resuxjs@next` installed 1.18.0 while `latest` was 1.18.2, and the README carried a warning telling readers not to trust the tag. The publish workflow's dist-tag job now runs on the release event as well as on a dispatch, so every published version moves `next` to itself, and a guard step in front of the write refuses any move that would lower the tag for either package, so a re-run of an older release or a dispatch from an old tag is refused rather than silently moving it backwards. `latest` is still asserted unchanged after the move.
+
+
 ## [1.18.2] - 2026-12-24
 
 ### Fixed

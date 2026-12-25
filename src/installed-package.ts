@@ -162,8 +162,17 @@ function resolveThroughDeepestAncestor(
   }
 }
 
-export function resolveInstalledPackage(appRoot: string, name: string): InstalledPackage {
-  const resolver = createRequire(path.join(appRoot, "package.json"));
+/**
+ * Where a package is, resolved from a directory rather than from an app root.
+ *
+ * The app root is the usual anchor, and `resolveInstalledPackage` is this function called with it. A caller that resolves
+ * a dependency from the package that requires it - the deploy's copy ladder does exactly that, walking a package's own
+ * dependencies from the package it just copied, and resolving the framework's dependencies from the framework's own
+ * location - needs the same answer anchored somewhere else. Two anchors, one ladder: a package sitting in the framework's
+ * own node_modules is found by the second and not by the first, which is the layout that started this.
+ */
+export function resolveInstalledPackageFrom(anchorDirectory: string, name: string): InstalledPackage {
+  const resolver = createRequire(path.join(anchorDirectory, "package.json"));
   try {
     const manifestPath = resolver.resolve(`${name}/package.json`);
     // Node read and parsed the manifest to resolve it, but a caller is about to read it again, so the read is checked
@@ -173,12 +182,12 @@ export function resolveInstalledPackage(appRoot: string, name: string): Installe
       const canonical = canonicalRoot(path.dirname(manifestPath));
       return { status: "found", root: canonical.path, rootCanonical: canonical.canonical };
     } catch (error) {
-      return unreadable(appRoot, name, manifestPath, error);
+      return unreadable(anchorDirectory, name, manifestPath, error);
     }
   } catch (error) {
     const invalid = invalidPackageConfig(error);
     if (invalid) {
-      return unreadable(appRoot, name, invalid.manifestPath, error);
+      return unreadable(anchorDirectory, name, invalid.manifestPath, error);
     }
     // Not this one: an install whose "exports" does not expose ./package.json resolves through its entry instead.
   }
@@ -192,14 +201,14 @@ export function resolveInstalledPackage(appRoot: string, name: string): Installe
   } catch (error) {
     const invalid = invalidPackageConfig(error);
     if (invalid) {
-      return unreadable(appRoot, name, invalid.manifestPath, error);
+      return unreadable(anchorDirectory, name, invalid.manifestPath, error);
     }
     // Not this one either: an install whose "exports" exposes neither ./package.json nor the entry itself - sharp's
     // platform packages expose only ./sharp.node - still sits where Node would look for it, so it is found below.
   }
   // The directory Node would look for, walking up from the app root: the one answer that does not depend on a package
   // publishing an entry point or an exports map a resolver can use.
-  const directory = findInstalledPackageDirectory(appRoot, name);
+  const directory = findInstalledPackageDirectory(anchorDirectory, name);
   if (!directory) return { status: "absent" };
   const manifestPath = path.join(directory, "package.json");
   try {
@@ -207,8 +216,13 @@ export function resolveInstalledPackage(appRoot: string, name: string): Installe
     const canonical = canonicalRoot(directory);
     return { status: "found", root: canonical.path, rootCanonical: canonical.canonical };
   } catch (error) {
-    return unreadable(appRoot, name, manifestPath, error);
+    return unreadable(anchorDirectory, name, manifestPath, error);
   }
+}
+
+/** The same answer, anchored on an app root: what almost every caller wants. */
+export function resolveInstalledPackage(appRoot: string, name: string): InstalledPackage {
+  return resolveInstalledPackageFrom(appRoot, name);
 }
 
 /**

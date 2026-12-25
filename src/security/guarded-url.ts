@@ -29,7 +29,11 @@ export interface ResuxGuardedFetchPolicy {
   /** Defaults to GET. A body is sent only when one is given. */
   method?: string;
   body?: string | Uint8Array;
-  /** Granted to the first hop only, and only to a loopback host on that port. */
+  /**
+   * Granted to a loopback host on that port, on the first hop only. A redirect is not covered by this: a hop the project
+   * configured is trusted on any redirect through `trustedLoopbackOrigin` below, and a redirect to any other loopback
+   * port is refused.
+   */
   trustedLoopbackPort?: number;
   /**
    * The origin the project configured, when that origin is loopback. A hop on this origin is trusted on any redirect:

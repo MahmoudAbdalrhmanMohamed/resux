@@ -447,7 +447,7 @@ async function mountScope(scopeId, moduleId, serializedScope, payload) {
 // finished last, so the trigger that arrives second works against a record the page no longer has.
 //
 // Through it: a reader interaction and a page that opted into resume-at-load (both through resumeScope), the
-// pending-asyncData resume, and a child's props refresh.
+// pending-asyncData resume, a child's props refresh, and a child's emit draining into its parent.
 //
 // Deliberately not through it:
 //   - refreshScopesForGlobalState (part-03): it writes the cache only after checking the payload is still the same
@@ -617,13 +617,12 @@ async function drainComponentEmits(scopeId, record) {
     const [parentScopeId, parentModuleId, handlerName] = String(binding.handler).split(":");
     if (!parentScopeId || !parentModuleId || !handlerName || !payload.scopes[parentScopeId]) continue;
     try {
-      const component = await importComponent(parentModuleId, payload.modules, devImportRevision);
-      let parentRecord = scopeCache.get(parentScopeId);
-      if (!parentRecord) {
-        parentRecord = await component.createScope(payload.scopes[parentScopeId], payload.route);
-        scopeCache.set(parentScopeId, parentRecord);
-      }
-      await prepareSlotProviders(parentScopeId);
+      // Through the shared mount: the parent can be clicked while this emit is still importing it, and two createScope
+      // calls would leave the parent with two records - the emit running its handler against one and the click against
+      // the other. mountScope prepares the parent's slot providers, so the call that used to follow is inside it now.
+      const resumed = await mountScopeOnce(parentScopeId, parentModuleId, payload.scopes[parentScopeId], payload);
+      const component = resumed.component;
+      const parentRecord = resumed.record;
       const patches = await component.run(parentRecord, handlerName, entry.args[0], binding.locals || {}, entry.args);
       const serialized = component.serialize(parentRecord);
       payload.scopes[parentScopeId].props = serialized.props;

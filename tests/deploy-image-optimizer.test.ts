@@ -187,7 +187,7 @@ it("refuses to deploy sharp without the native binary it loads", async () => {
   // what to do.
   const { app } = await scaffoldHoisted({ imageUse: "server-route", binaries: false });
   const output = buildExpectingFailure(app);
-  expect(output).toMatch(/carried sharp but not the native binary/);
+  expect(output).toMatch(/carried sharp but not every package it loads/);
   expect(output).toMatch(/@img\/sharp-/);
 }, 240_000);
 

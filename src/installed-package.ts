@@ -10,7 +10,10 @@ import { fileURLToPath } from "node:url";
  * - `absent`: nothing resolves under that name, so there is nothing to read and a caller skips it.
  * - `unreadable`: the package is installed and its manifest cannot be parsed. A caller must not treat this as absent -
  *   a dependency judged absent is skipped silently, while one that is present and unreadable is judged by its name
- *   alone, and that is exactly the case a report has to show.
+ *   alone, and that is exactly the case a report has to show. `root` is the install's directory when it can be found:
+ *   the manifest will not parse, the package is still there, and a caller that needs the directory (the compiler's
+ *   subpath check) gets the same answer as one that only needs the failure. `manifestPath` is the file Node named in
+ *   its error, or null when it named none.
  *
  * The package is not always at `<app root>/node_modules/<name>`: npm hoists it to the nearest `node_modules` above the
  * app, which is what a workspace or any app in a subdirectory of a repository has. Resolution goes through Node so a
@@ -22,7 +25,7 @@ import { fileURLToPath } from "node:url";
 export type InstalledPackage =
   | { status: "found"; root: string }
   | { status: "absent" }
-  | { status: "unreadable"; manifestPath: string | null; error: Error };
+  | { status: "unreadable"; root: string | null; manifestPath: string | null; error: Error };
 
 /**
  * The path to show for a file inside an install, in one normalised form: forward slashes, relative to the app root when
@@ -91,12 +94,12 @@ export function resolveInstalledPackage(appRoot: string, name: string): Installe
       JSON.parse(readFileSync(manifestPath, "utf8"));
       return { status: "found", root: path.dirname(manifestPath) };
     } catch (error) {
-      return { status: "unreadable", manifestPath, error: asError(error) };
+      return unreadable(appRoot, name, manifestPath, error);
     }
   } catch (error) {
     const invalid = invalidPackageConfig(error);
     if (invalid) {
-      return { status: "unreadable", manifestPath: invalid.manifestPath, error: asError(error) };
+      return unreadable(appRoot, name, invalid.manifestPath, error);
     }
     // Not this one: an install whose "exports" does not expose ./package.json resolves through its entry instead.
   }
@@ -107,7 +110,7 @@ export function resolveInstalledPackage(appRoot: string, name: string): Installe
   } catch (error) {
     const invalid = invalidPackageConfig(error);
     if (invalid) {
-      return { status: "unreadable", manifestPath: invalid.manifestPath, error: asError(error) };
+      return unreadable(appRoot, name, invalid.manifestPath, error);
     }
     // Not this one either: an install whose "exports" exposes neither ./package.json nor the entry itself - sharp's
     // platform packages expose only ./sharp.node - still sits where Node would look for it, so it is found below.
@@ -121,8 +124,17 @@ export function resolveInstalledPackage(appRoot: string, name: string): Installe
     JSON.parse(readFileSync(manifestPath, "utf8"));
     return { status: "found", root: directory };
   } catch (error) {
-    return { status: "unreadable", manifestPath, error: asError(error) };
+    return unreadable(appRoot, name, manifestPath, error);
   }
+}
+
+/**
+ * An install whose manifest will not parse. The directory is still an answer worth having: Node names the file it
+ * refused in its error, and when it names none the package directory is the one Node would look in.
+ */
+function unreadable(appRoot: string, name: string, manifestPath: string | null, error: unknown): InstalledPackage {
+  const root = manifestPath ? path.dirname(manifestPath) : findInstalledPackageDirectory(appRoot, name);
+  return { status: "unreadable", root, manifestPath, error: asError(error) };
 }
 
 function findInstalledPackageDirectory(appRoot: string, name: string): string | null {

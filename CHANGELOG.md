@@ -6,6 +6,10 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+### Fixed
+
+- deploy, compiler: an app that renders images through `<ResuxImg>` carries the optimizer. Whether a node deployment carries sharp is recorded by the build, and the names it recorded use by were `useResuxImage`, `resuxImage` and `ResuxImage` - the last of which is not a tag the renderer draws. A page whose only image use was `<ResuxImg src="/hero.webp" />` or `<ResuxPicture>`, with no call to the composable anywhere in the project, recorded nothing, deployed without the optimizer and answered `501` at `/__resux/image` on a deploy that reported success. The record covers `ResuxImg` and `ResuxPicture` now and no longer names `ResuxImage`, and the 501 body names `<ResuxImg>` rather than the tag that does not exist. The decision itself comes from the build's walk of the project's own sources (`#1060`), so a call in `composables/`, `utils/`, `plugins/` or `server/` counts, which is what the documentation now says. Measured on the deploy fixture: the page that rendered `<ResuxImg>` alone and carried no optimizer now carries sharp, its own dependencies and this host's platform pair, the new test fails with the check reverted and passes with it, and an app that renders no image still records `usesImagePipeline = false` and carries none of it.
+
 ## [1.18.3] - 2026-12-25
 
 ### Upgrade note

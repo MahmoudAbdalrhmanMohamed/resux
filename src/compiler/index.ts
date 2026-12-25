@@ -8163,7 +8163,7 @@ function buildsWithoutIslandServerRendering(runtimeConfig: Record<string, unknow
  * directories a deploy step guessed at.
  *
  * The deploy step used to decide this by grepping six roots - pages, components, layouts, islands, app.vue, error.vue -
- * for `useResuxImage`, `<ResuxImage>` or `resuxImage(`. A server route that renders images is none of those, so its app
+ * for `useResuxImage`, `<ResuxImg>` or `resuxImage`. A server route that renders images is none of those, so its app
  * deployed without the optimizer and the image endpoint answered 501 at request time, on a deploy that reported success.
  * The walk here is the project walk the content scan already runs: every source file the project holds, with the build
  * directories and node_modules left out for the reasons it prints.
@@ -8174,7 +8174,15 @@ function buildsWithoutIslandServerRendering(runtimeConfig: Record<string, unknow
 function appUsesImagePipeline(appRoot: string): boolean {
   const { names } = readAppSourceIdentifiers(appRoot);
   if (!names) return true;
-  return names.has("useResuxImage") || names.has("ResuxImage") || names.has("resuxImage");
+  // The names that put an app on the pipeline: the composable, the `resuxImage` config key, and the tags the renderer
+  // draws. `ResuxImg` and `ResuxPicture` are the tags themselves, so a page that only writes
+  // `<ResuxImg src="/hero.webp" />` - the ordinary way to render an image - records use here. The check used to name
+  // `ResuxImage`, which is not a tag the renderer draws: an app that rendered images through the component and never
+  // called the composable recorded nothing, deployed without the optimizer, and answered 501 at the image endpoint.
+  return names.has("useResuxImage")
+    || names.has("resuxImage")
+    || names.has("ResuxImg")
+    || names.has("ResuxPicture");
 }
 
 /**

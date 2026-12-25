@@ -23,7 +23,7 @@ afterEach(async () => {
 
 const exists = (target: string): Promise<boolean> => access(target).then(() => true, () => false);
 
-async function scaffold(options: { imageUse: "server-route" | "none" }): Promise<string> {
+async function scaffold(options: { imageUse: "server-route" | "page-tag" | "none" }): Promise<string> {
   const root = await mkdtemp(path.join(os.tmpdir(), "resux-image-deploy-"));
   roots.push(root);
   await writeFile(
@@ -32,7 +32,15 @@ async function scaffold(options: { imageUse: "server-route" | "none" }): Promise
     "utf8",
   );
   await mkdir(path.join(root, "pages"), { recursive: true });
-  await writeFile(path.join(root, "pages", "index.vue"), "<template><main><h1>hi</h1></main></template>\n", "utf8");
+  // A page that renders `<ResuxImg>` is the ordinary way to ask for an image, and it is the app's own source: the build
+  // has to record that use with no composable call anywhere in the project.
+  await writeFile(
+    path.join(root, "pages", "index.vue"),
+    options.imageUse === "page-tag"
+      ? '<template><main><ResuxImg src="/logo.webp" width="8" /></main></template>\n'
+      : "<template><main><h1>hi</h1></main></template>\n",
+    "utf8",
+  );
   await mkdir(path.join(root, "server", "api"), { recursive: true });
   await writeFile(
     path.join(root, "server", "api", "thumb.ts"),
@@ -168,6 +176,17 @@ it("carries the optimizer when the only image use is a server route", async () =
   buildApp(root);
   await deploy(root);
   // The behaviour: the artifact this deploy produced can transform an image.
+  expect(await exists(optimizerPath(root))).toBe(true);
+}, 240_000);
+
+it("carries the optimizer when the only image use is a rendered <ResuxImg>", async () => {
+  // The tag the renderer draws is `ResuxImg`; `ResuxImage` is not a component. The build used to record image use by
+  // looking for `ResuxImage`, so an app whose pages rendered images through the component and never called the
+  // composable recorded nothing, deployed without the optimizer, and answered 501 at the image endpoint on a deploy
+  // that reported success.
+  const root = await scaffold({ imageUse: "page-tag" });
+  buildApp(root);
+  await deploy(root);
   expect(await exists(optimizerPath(root))).toBe(true);
 }, 240_000);
 

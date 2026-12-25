@@ -2462,7 +2462,7 @@ export async function loadSharpFactory(): Promise<SharpFactory | null> {
       // A deployment that did not carry the optimizer must say what to do about it: this route is reachable in every
       // app, and an app that never asked for images ships without sharp on purpose.
       sharpFactoryLoadError =
-        "This deployment does not carry the Resux image optimizer (sharp). Render images through <ResuxImage> or "
+        "This deployment does not carry the Resux image optimizer (sharp). Render images through <ResuxImg> or "
         + `useResuxImage() so the build carries it, or declare sharp in the app's package.json. (${message})`;
       return null;
     }

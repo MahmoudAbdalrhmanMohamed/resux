@@ -41,6 +41,12 @@ export interface HalalRuntimeGuardOptions {
    * or control - so charging it to the limit made a 200-character limit refuse a 21-character body.
    */
   bodyCharacters?: number;
+  /**
+   * The app root, when the caller knows it. A rendered body carries absolute paths - a source map's sources, a manifest
+   * field, an error message quoting a file - and a project root named at random has already matched a rule through one
+   * of them. The same blanking the source and built-output passes apply is applied here, where the body is scanned.
+   */
+  appRoot?: string;
 }
 
 export type HalalRuntimeDecisionSource =

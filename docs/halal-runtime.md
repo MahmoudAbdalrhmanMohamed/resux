@@ -72,7 +72,9 @@ A handler can also check its own body with `readHalalBody`, the halal-checked tw
 import { readHalalBody } from "resuxjs/halal";
 
 export default defineEventHandler(async (event) => {
-  const body = await readHalalBody(event); // throws a 451 error when flagged
+  // The app root is required: the scan blanks the build's own absolute paths out of the body before the rules read it,
+  // and only the server knows which directory it runs from.
+  const body = await readHalalBody(event, { appRoot: process.cwd() }); // throws a 451 error when flagged
   return { ok: true };
 });
 ```

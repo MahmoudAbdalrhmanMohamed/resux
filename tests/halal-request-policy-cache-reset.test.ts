@@ -32,14 +32,14 @@ describe("halal request-body scanning policy cache", () => {
     process.chdir(root);
     try {
       // The policy is unknown, so the body is refused through the framework's own 451, not thrown as a config error.
-      await expect(readHalalBody(eventWithBody({ note: "fresh bread" }))).rejects.toMatchObject({
+      await expect(readHalalBody(eventWithBody({ note: "fresh bread" }), { appRoot: root })).rejects.toMatchObject({
         statusCode: 451,
         message: expect.stringContaining("halal_config_error"),
       });
 
       await writeFile(configPath, 'export default { projectName: "Fixed" };\n');
 
-      await expect(readHalalBody(eventWithBody({ note: "fresh bread" }))).resolves.toEqual({ note: "fresh bread" });
+      await expect(readHalalBody(eventWithBody({ note: "fresh bread" }), { appRoot: root })).resolves.toEqual({ note: "fresh bread" });
     } finally {
       process.chdir(previousCwd);
     }

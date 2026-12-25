@@ -1,9 +1,10 @@
 import { robotsBypassAgents } from "./geo/crawlers.js";
+import { resolveInstalledPackage } from "./installed-package.js";
 import { contentTypeFromImageBytes } from "./media/imageContentType.js";
 import { createDeploymentGuide, createDockerfile, createDockerignore } from "./deploy/files.js";
 import { formatAiDeliveryReport, scanAiDelivery } from "./geo/delivery.js";
 import { spawn, type ChildProcess } from "node:child_process";
-import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import {
   createServer as createHttpServer,
   type IncomingMessage,
@@ -2325,24 +2326,28 @@ export type FrameworkInstallShape = {
  * bundles the framework runtime into the server build instead of importing it: the build gets slow and memory-hungry,
  * and on a small machine it is killed outright. Resolving is the only way to tell, because package.json looks the
  * same in both shapes.
+ *
+ * The install is resolved through `resolveInstalledPackage`, the same answer the compiler's subpath check, the deploy's
+ * optimizer copy and the halal scan read. That finds an install whose "exports" hides ./package.json, which this
+ * resolve alone did not: the warning then fires for a symlinked checkout of that shape too, and `tests/framework-
+ * install-shape.test.ts` builds that checkout and asserts it is a symlink before it asserts the warning.
+ *
+ * An install whose manifest will not parse keeps today's silence. There is no shape to report - the realpath of a
+ * package whose manifest is broken proves nothing about how the build will treat it - so it is left out rather than
+ * guessed at. The same goes for an install whose root could not be canonicalised: a path this check cannot compare is
+ * not a path it may describe, and saying nothing is the honest answer.
  */
 export function resolveFrameworkInstallShape(appRoot: string): FrameworkInstallShape | null {
-  let resolved: string;
-  try {
-    resolved = createRequire(path.join(appRoot, "package.json")).resolve("resuxjs/package.json");
-  } catch {
-    // Not resolvable from the app root at all: the app does not depend on resuxjs, or a linker this resolver cannot
-    // follow from here. There is no path to report, so say nothing. A framework checkout building its own app
-    // resolves through package self-reference to the checkout root, which is outside node_modules, and warns.
-    return null;
-  }
-  let real: string;
-  try {
-    real = realpathSync(resolved);
-  } catch {
-    return null;
-  }
-  const packageRoot = path.dirname(real);
+  const installed = resolveInstalledPackage(appRoot, "resuxjs");
+  // Not resolvable from the app root at all: the app does not depend on resuxjs, or a linker this resolver cannot
+  // follow from here. There is no path to report, so say nothing. A framework checkout building its own app resolves
+  // through package self-reference to the checkout root, which is outside node_modules, and warns.
+  if (installed.status !== "found") return null;
+  // A root the resolver could not canonicalise is a root this check cannot compare: on Windows it can still be the 8.3
+  // short form, which does not match the node_modules test below and would report a normal install as a symlinked
+  // checkout. A warning that fires on a normal install is worse than one that misses, so there is no shape to report.
+  if (!installed.rootCanonical) return null;
+  const packageRoot = installed.root;
   return { packageRoot, outsideNodeModules: !RESUX_NODE_MODULES_SEGMENT.test(packageRoot) };
 }
 

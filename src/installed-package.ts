@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -6,11 +6,15 @@ import { fileURLToPath } from "node:url";
 /**
  * What resolving an installed package found. Three answers, not two, because the callers act differently on each:
  *
- * - `found`: the package resolves and its manifest is readable; `root` is the package directory.
+ * - `found`: the package resolves and its manifest is readable; `root` is the package directory, realpath'd (see
+ *   `canonicalRoot`). `rootCanonical` says whether the platform's own realpath answered: a consumer that compares the
+ *   root to a realpath must not compare one it could not canonicalise, because on Windows that root can still be the 8.3
+ *   short form, which is a different string for the same directory.
  * - `absent`: nothing resolves under that name, so there is nothing to read and a caller skips it.
  * - `unreadable`: the package is installed and its manifest cannot be parsed. A caller must not treat this as absent -
  *   a dependency judged absent is skipped silently, while one that is present and unreadable is judged by its name
- *   alone, and that is exactly the case a report has to show. `root` is the install's directory when it can be found:
+ *   alone, and that is exactly the case a report has to show. `root` is the install's directory, realpath'd like every
+ *   other root here, when it can be found:
  *   the manifest will not parse, the package is still there, and a caller that needs the directory (the compiler's
  *   subpath check) gets the same answer as one that only needs the failure. `manifestPath` is the file Node named in
  *   its error, or null when it named none.
@@ -23,9 +27,9 @@ import { fileURLToPath } from "node:url";
  * are cheaper than threading a promise through either.
  */
 export type InstalledPackage =
-  | { status: "found"; root: string }
+  | { status: "found"; root: string; rootCanonical: boolean }
   | { status: "absent" }
-  | { status: "unreadable"; root: string | null; manifestPath: string | null; error: Error };
+  | { status: "unreadable"; root: string | null; rootCanonical: boolean; manifestPath: string | null; error: Error };
 
 /**
  * The path to show for a file inside an install, in one normalised form: forward slashes, relative to the app root when
@@ -35,15 +39,21 @@ export type InstalledPackage =
  * One place, because every report that names an installed file goes through it: the halal finding, the deploy's carried
  * list and the compiler's warning describe the same file, and three of them would drift.
  *
- * Both sides are normalised before they are compared, which is what the Windows failure was: a resolved location can
- * arrive as a file URL, or with the \\?\ namespace prefix, and either one defeats a comparison against a plain root.
+ * Both sides are normalised and canonicalised before they are compared, which is what the Windows failures were: a
+ * resolved location can arrive as a file URL, or with the \\?\ namespace prefix, and either one defeats a comparison
+ * against a plain root - and an app root in the 8.3 short form against a target in the long one makes relative() escape
+ * with ".." for a file that sits inside the app root, so a relative path is reported as an absolute one.
  * The namespace is stripped first, a file URL is converted with fileURLToPath, and the comparison runs under Windows
  * rules whenever either side is a Windows path - so C:\Users\X and c:\users\x are the same place, and the synthetic
  * cases can be proved on any platform.
  */
 export function describeInstalledPath(appRoot: string, target: string): string {
-  const root = toFilesystemPath(appRoot);
-  const filePath = toFilesystemPath(target);
+  // Both sides are canonicalised before they are compared. A caller can hand the app root in the 8.3 short form a Windows
+  // temp path arrives in while the target is already the long form, and relative() between the two escapes with ".."
+  // for a file that sits inside the app root - the same directory, two strings, and the reader gets an absolute path
+  // where a relative one was meant. A path that cannot be canonicalised is compared as it arrived.
+  const root = canonicalRoot(appRoot).path;
+  const filePath = canonicalRoot(target).path;
   const rules = isWindowsPath(root) || isWindowsPath(filePath) ? path.win32 : path.posix;
   const relative = rules.relative(root, filePath);
   const inside = relative.length > 0 && !relative.startsWith("..") && !rules.isAbsolute(relative);
@@ -84,6 +94,74 @@ function isWindowsPath(value: string): boolean {
   return /^[A-Za-z]:[\\/]/.test(value) || value.startsWith("\\\\");
 }
 
+/**
+ * The canonical form of a path: the realpath of it, or of its deepest existing ancestor with the rest re-appended.
+ *
+ * Exported for the tests, and for any caller that has to compare a path against what this module reports. The suite had
+ * no single way to do that, which is why one change that canonicalises paths turned four separate comparisons red on a
+ * runner: each one built its expectation from the raw path it happened to hold. A test that expects a path this module
+ * produced should build the expectation the same way this module does.
+ */
+export function canonicalInstalledPath(value: string): string {
+  return canonicalRoot(value).path;
+}
+
+/**
+ * The install's directory in the one form a caller can compare, and whether it really is that form.
+ *
+ * Windows answers the same directory two ways - `C:\Users\RUNNER~1\AppData\...` and `C:\Users\runneradmin\AppData\...` -
+ * depending on which API produced the string, and a root that is not realpath'd is a root the compiler and the deploy
+ * compare wrongly, because both compare a resolved root against a realpath. The namespace prefix and a file URL are
+ * stripped first, the same way `describeInstalledPath` reads a path.
+ *
+ * A path that does not exist is resolved through its deepest existing ancestor, with the rest re-appended. The compiler's
+ * warning is built from paths that are looked for and therefore usually absent, and a missing path left in its raw form
+ * is compared against a canonical app root - the same directory, two spaces, and the row flips from relative to absolute
+ * because the file is not there yet.
+ *
+ * `canonical` is the OS's own realpath answering, nothing less. The JavaScript realpath resolves links but leaves an 8.3
+ * short name alone on Windows, so it cannot promise the form this exists for: when it is the one that answered, or when
+ * nothing could, the caller gets a usable path and the truth that it is not comparable. A consumer that compares roots
+ * has to honour that - a comparison against a short form fails for a directory that is right there, or passes for one
+ * that is not.
+ */
+function canonicalRoot(directory: string): { path: string; canonical: boolean } {
+  const target = toFilesystemPath(directory);
+  const rules = isWindowsPath(target) ? path.win32 : path.posix;
+  // `realpathSync.native` is the platform's own realpath; the guard is for a runtime that does not have it, which is
+  // also why the JavaScript call below stays.
+  if (realpathSync.native) {
+    const viaNative = resolveThroughDeepestAncestor(target, rules, (value) => realpathSync.native(value));
+    if (viaNative) return { path: viaNative, canonical: true };
+  }
+  const viaJavaScript = resolveThroughDeepestAncestor(target, rules, (value) => realpathSync(value));
+  if (viaJavaScript) return { path: viaJavaScript, canonical: false };
+  return { path: target, canonical: false };
+}
+
+/**
+ * The realpath of a path, or of its deepest ancestor that exists with the rest of the path re-appended. Null only when
+ * no ancestor resolves either, which for an absolute path means the root itself does not.
+ */
+function resolveThroughDeepestAncestor(
+  target: string,
+  rules: path.PlatformPath,
+  realpath: (value: string) => string,
+): string | null {
+  const tail: string[] = [];
+  let current = target;
+  while (true) {
+    try {
+      return rules.join(realpath(current), ...tail);
+    } catch {
+      const parent = rules.dirname(current);
+      if (parent === current) return null;
+      tail.unshift(rules.basename(current));
+      current = parent;
+    }
+  }
+}
+
 export function resolveInstalledPackage(appRoot: string, name: string): InstalledPackage {
   const resolver = createRequire(path.join(appRoot, "package.json"));
   try {
@@ -92,7 +170,8 @@ export function resolveInstalledPackage(appRoot: string, name: string): Installe
     // here rather than assumed: a file that resolved can still be unreadable a moment later.
     try {
       JSON.parse(readFileSync(manifestPath, "utf8"));
-      return { status: "found", root: path.dirname(manifestPath) };
+      const canonical = canonicalRoot(path.dirname(manifestPath));
+      return { status: "found", root: canonical.path, rootCanonical: canonical.canonical };
     } catch (error) {
       return unreadable(appRoot, name, manifestPath, error);
     }
@@ -106,7 +185,10 @@ export function resolveInstalledPackage(appRoot: string, name: string): Installe
   try {
     const entry = resolver.resolve(name);
     const root = findPackageRoot(name, path.dirname(entry));
-    if (root) return { status: "found", root };
+    if (root) {
+      const canonical = canonicalRoot(root);
+      return { status: "found", root: canonical.path, rootCanonical: canonical.canonical };
+    }
   } catch (error) {
     const invalid = invalidPackageConfig(error);
     if (invalid) {
@@ -122,7 +204,8 @@ export function resolveInstalledPackage(appRoot: string, name: string): Installe
   const manifestPath = path.join(directory, "package.json");
   try {
     JSON.parse(readFileSync(manifestPath, "utf8"));
-    return { status: "found", root: directory };
+    const canonical = canonicalRoot(directory);
+    return { status: "found", root: canonical.path, rootCanonical: canonical.canonical };
   } catch (error) {
     return unreadable(appRoot, name, manifestPath, error);
   }
@@ -130,11 +213,20 @@ export function resolveInstalledPackage(appRoot: string, name: string): Installe
 
 /**
  * An install whose manifest will not parse. The directory is still an answer worth having: Node names the file it
- * refused in its error, and when it names none the package directory is the one Node would look in.
+ * refused in its error, and when it names none the package directory is the one Node would look in. It goes through
+ * `canonicalRoot` like every other root this module returns, so a caller that compares it to a realpath gets one answer
+ * whether the install parsed or not.
  */
 function unreadable(appRoot: string, name: string, manifestPath: string | null, error: unknown): InstalledPackage {
-  const root = manifestPath ? path.dirname(manifestPath) : findInstalledPackageDirectory(appRoot, name);
-  return { status: "unreadable", root, manifestPath, error: asError(error) };
+  const directory = manifestPath ? path.dirname(manifestPath) : findInstalledPackageDirectory(appRoot, name);
+  const canonical = directory ? canonicalRoot(directory) : null;
+  return {
+    status: "unreadable",
+    root: canonical?.path ?? null,
+    rootCanonical: canonical?.canonical ?? false,
+    manifestPath,
+    error: asError(error),
+  };
 }
 
 function findInstalledPackageDirectory(appRoot: string, name: string): string | null {

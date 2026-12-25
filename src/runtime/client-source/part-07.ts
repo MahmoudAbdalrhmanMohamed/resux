@@ -458,8 +458,6 @@ async function mountScope(scopeId, moduleId, serializedScope, payload) {
 //     inside mountScope, so joining it here needs a cycle guard for parent/child slot graphs. Until then it is a known
 //     remaining instance of the same unguarded shape: a click on that parent while its import is in flight can create
 //     it twice.
-//
-// Unguarded today, each fixed in its own follow-up: refreshClientChildProps, drainComponentEmits.
 async function mountScopeOnce(scopeId, moduleId, serializedScope, payload) {
   const inFlight = resumeInFlight.get(scopeId);
   if (inFlight) {

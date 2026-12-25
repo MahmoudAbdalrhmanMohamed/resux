@@ -106,5 +106,18 @@ export function scanDependencyMetadata(
       keywords: Array.isArray(pkg.keywords) ? pkg.keywords.filter((k: unknown) => typeof k === "string") : [],
     });
   }
+  // A project whose dependencies could not be read at all is judged by names alone, and that is a weaker gate: a
+  // description or a keyword the rules refuse is never seen. Yarn PnP is the layout that produces this - it keeps
+  // packages outside node_modules and resolves them through its own loader - and it is worth one line, because the
+  // report that follows looks exactly like a clean one.
+  if (names.length > 0 && found.length === 0) {
+    console.warn(
+      `[resux-halal-core] No dependency manifest could be read for ${appRoot}: ${names.length} declared `
+        + `dependenc${names.length === 1 ? "y is" : "ies are"} judged by name alone, so a description or keyword the `
+        + "rules refuse is not seen and the halal report is weaker than it looks. A Yarn PnP install reads this way, "
+        + "because its packages are not under node_modules. Install with node_modules, or vendor each dependency's "
+        + "metadata, if this report has to be complete.",
+    );
+  }
   return found;
 }

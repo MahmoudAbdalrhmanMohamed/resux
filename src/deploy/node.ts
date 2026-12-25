@@ -10,30 +10,21 @@ import { pruneUnreachableRuntimeDependencies } from "./runtime-dependencies.js";
 import type { DeployBuildContext, DeployTargetModule } from "./types.js";
 
 /**
- * Whether this app asks for the image pipeline.
+ * Whether the build said this app uses the image pipeline, or null when the artifact carries no such record.
  *
- * `/__resux/image` is wired into the server runtime for every app, so the route's presence says nothing about use. The
- * app's own source does: a page or component that calls `useResuxImage` or renders `<ResuxImage>` is the statement that
- * this build transforms images, and it is the closest marker to the truth - the client bundle carries the image helper
- * in every app, and a config flag would miss the app that renders images without setting one.
+ * The build writes the fact into the server manifest, from the project walk it already runs, so this reads a decision
+ * instead of making one: the grep that used to live here looked at six roots, and an app that renders images from a
+ * server route was none of them, so it deployed without the optimizer and its image endpoint answered 501 behind a
+ * green deploy.
+ *
+ * Null means an artifact from before the flag existed. That carries the optimizer, deliberately: 19 MB of insurance
+ * against a dead endpoint is the right side to err on, and a reader who finds this and thinks to save the space should
+ * note that the flag exists precisely so this branch is only ever taken by old artifacts.
  */
-async function appUsesImagePipeline(appRoot: string): Promise<boolean> {
-  const roots = ["pages", "components", "layouts", "islands", "app.vue", "error.vue"];
-  const pattern = /useResuxImage|<ResuxImage|resuxImage\(/;
-  const pending = roots.map((entry) => path.join(appRoot, entry));
-  while (pending.length > 0) {
-    const target = pending.pop()!;
-    const stats = await stat(target).catch(() => null);
-    if (!stats) continue;
-    if (stats.isDirectory()) {
-      for (const entry of await readdir(target)) pending.push(path.join(target, entry));
-      continue;
-    }
-    if (!/\.(vue|ts|js|mjs|tsx|jsx)$/.test(target)) continue;
-    const source = await readFile(target, "utf8").catch(() => "");
-    if (pattern.test(source)) return true;
-  }
-  return false;
+function buildRecordedImagePipelineUse(manifest: string): boolean | null {
+  const match = /export const usesImagePipeline = (true|false);/.exec(manifest);
+  if (!match) return null;
+  return match[1] === "true";
 }
 
 /**
@@ -84,7 +75,9 @@ async function postBuild(context: DeployBuildContext): Promise<void> {
   // An app that renders images needs the optimizer at request time; one that does not must not pay 19 MB for it. The
   // route exists either way, and the runtime says what to do when it is called without the optimizer present.
   const serverModules = path.join(context.appRoot, ".output", "server", "node_modules");
-  const usesImages = await appUsesImagePipeline(context.appRoot);
+  const manifestPath = path.join(context.appRoot, ".resux", "server", "manifest.mjs");
+  const manifest = await readFile(manifestPath, "utf8").catch(() => "");
+  const usesImages = buildRecordedImagePipelineUse(manifest) ?? true;
   const carriedOptimizer = usesImages ? await copyImageOptimizer(context.appRoot, serverModules) : [];
   if (process.env.RESUX_PRUNE_DEBUG) {
     console.error("[deploy-debug] image pipeline used:", usesImages, "carried:", carriedOptimizer.join(","));

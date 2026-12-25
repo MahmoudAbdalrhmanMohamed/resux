@@ -37,6 +37,7 @@ import type { ResuxIconsConfig } from "../icons/types.js";
 import { isPathWithinBoundary } from "../security/path-boundary.js";
 import { halalInlinedModuleGuard } from "./halalInlinedModuleGuard.js";
 import { isHalalScannedJsonFile } from "../halal-core/scanner/scanContent.js";
+import { readAppSourceIdentifiers } from "../halal-core/scanner/scanBuiltOutput.js";
 import {
   getClientRuntimeMediaSource,
   getClientRuntimeSource,
@@ -847,7 +848,7 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
     await hooks.callHook("build:manifest", { manifest: runtimeArtifacts.manifest as Record<string, unknown>, outDir: absoluteOut });
     const writeServerManifest = (serverIslands: VueIslandRecord[]) => writeFile(
       path.join(absoluteOut, "server", "manifest.mjs"),
-      createServerManifestSource(routes, components, layouts, plugins, middleware, serverMiddleware, serverHandlers, serverIslands, vueIslands, app, error, runtimeConfig, buildOptions, absoluteRoot, runtimeClientSrc, entrySrc, islandCss, siteOrigin),
+      createServerManifestSource(routes, components, layouts, plugins, middleware, serverMiddleware, serverHandlers, serverIslands, vueIslands, app, error, runtimeConfig, buildOptions, absoluteRoot, runtimeClientSrc, entrySrc, islandCss, siteOrigin, appUsesImagePipeline(absoluteRoot)),
       "utf8"
     );
     await writeServerManifest(serverRendersIslands ? vueIslands : []);
@@ -5523,7 +5524,8 @@ function createServerManifestSource(
   runtimeClientSrc?: string,
   entrySrc?: Record<string, string>,
   islandCss?: Record<string, string[]>,
-  siteOrigin?: string
+  siteOrigin?: string,
+  usesImagePipeline = false
 ): string {
   const entryUrl = (kind: "handlers" | "plugins" | "middleware" | "vue-islands", name: string): string =>
     entrySrc?.[`${kind}/${name}`] ?? `/__resux/${kind}/${name}.mjs`;
@@ -5649,6 +5651,10 @@ ${vueIslandEntries}
 export const vueIslandCss = {
 ${vueIslandCssEntries}
 };
+// Whether this build's app uses the image pipeline, so a deploy step carries the image optimizer when it is needed and
+// leaves its 19 MB behind when it is not. Always written, false included: a deploy that finds no flag is reading an
+// artifact from before this export existed and has to guess, and "no flag" must never mean "this build needed nothing".
+export const usesImagePipeline = ${usesImagePipeline ? "true" : "false"};
 ${islandsServeFromTheBrowserOnly(runtimeConfig) ? 'export const islandsServer = "client-only";\n' : ""}${serverRenderedIslands.length > 0 ? `export const vueIslandRenderers = {\n${islandRendererEntries}\n};\n` : ""}
 export const resuxPlugins = [
 ${pluginEntries}
@@ -8114,6 +8120,25 @@ function islandsServeFromTheBrowserOnly(runtimeConfig: Record<string, unknown>):
   const islands = (runtimeConfig as ResuxConfig).islands;
   if (!isPlainObject(islands)) return false;
   return (islands as { server?: unknown }).server === "client-only";
+}
+
+/**
+ * Whether the app uses the image pipeline, read from the project the build is compiling rather than from a list of
+ * directories a deploy step guessed at.
+ *
+ * The deploy step used to decide this by grepping six roots - pages, components, layouts, islands, app.vue, error.vue -
+ * for `useResuxImage`, `<ResuxImage>` or `resuxImage(`. A server route that renders images is none of those, so its app
+ * deployed without the optimizer and the image endpoint answered 501 at request time, on a deploy that reported success.
+ * The walk here is the project walk the content scan already runs: every source file the project holds, with the build
+ * directories and node_modules left out for the reasons it prints.
+ *
+ * A walk that cannot read the whole project answers true. Carrying the optimizer for an app that does not need it costs
+ * 19 MB; leaving it out for one that does leaves a dead endpoint behind a green deploy.
+ */
+function appUsesImagePipeline(appRoot: string): boolean {
+  const { names } = readAppSourceIdentifiers(appRoot);
+  if (!names) return true;
+  return names.has("useResuxImage") || names.has("ResuxImage") || names.has("resuxImage");
 }
 
 function normalizeConfiguredPackageList(value: unknown): string[] {

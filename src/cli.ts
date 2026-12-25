@@ -1772,12 +1772,12 @@ async function inspectResuxProject(appRoot: string): Promise<ResuxProjectMarkers
   }
   let resolvesResuxjs = false;
   if (packageJsonPresent && packageJsonError === null) {
-    try {
-      createRequire(packageFile).resolve("resuxjs/package.json");
-      resolvesResuxjs = true;
-    } catch {
-      resolvesResuxjs = false;
-    }
+    // Asked through the shared resolver, the same answer the compiler and the deploy read. Resolving
+    // "resuxjs/package.json" through createRequire answered "not installed" for an install whose "exports" lists
+    // subpaths and nothing else, and that false refuses every writing command with "the package cannot be found from
+    // there" - an install misjudged by the shape of its exports field, one layer up from where the rest of the
+    // framework stopped making that assumption.
+    resolvesResuxjs = resolveInstalledPackage(appRoot, "resuxjs").status === "found";
   }
   const configFile = await firstExistingPath(RESUX_CONFIG_FILE_NAMES.map((name) => path.join(appRoot, name)));
   const hasBuiltOutput = await exists(path.join(appRoot, ".resux"));
@@ -1791,7 +1791,11 @@ async function inspectResuxProject(appRoot: string): Promise<ResuxProjectMarkers
  * makes every writing command apply that same rule before the first byte lands. The message names each marker that is
  * missing rather than only the first, so a reader sees the whole shape of what is not there.
  */
-async function assertResuxProject(command: string, appRoot: string): Promise<void> {
+/**
+ * Exported for the tests: the marker read it performs is the only place the self-reference answer is observable, and a
+ * writing command that refused the framework's own checkout would be the defect this guard exists to prevent.
+ */
+export async function assertResuxProject(command: string, appRoot: string): Promise<void> {
   const project = await inspectResuxProject(appRoot);
   if (project.packageJsonError !== null) {
     throw new ResuxCliError(

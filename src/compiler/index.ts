@@ -2,10 +2,10 @@ import { createHash } from "node:crypto";
 import { AUTO_IMPORTED_GLOBAL_NAMES, BUILTIN_AUTO_IMPORTS, RUNTIME_AUTO_IMPORT_NAMES } from "../auto-imports.js";
 import { resuxDocsUrl } from "../docs-links.js";
 import { bundleConfiguredCollectionIcons } from "../icons/collection-bundle.js";
-import { createRequire } from "node:module";
+
 import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync, realpathSync, statSync, writeFileSync, mkdirSync } from "node:fs";
-import { describeInstalledPath, resolveInstalledPackage } from "../installed-package.js";
+import { describeInstalledPath, resolveInstalledPackage, resolveInstalledPackageFrom } from "../installed-package.js";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { NodeTypes, parse as parseTemplate, type AttributeNode, type DirectiveNode, type ElementNode, type Node as VueCompilerNode, type SimpleExpressionNode, type TemplateChildNode } from "@vue/compiler-dom";
@@ -1863,11 +1863,29 @@ function packageNameFromSpecifier(specifier: string): string {
   return specifier.startsWith("@") ? parts.slice(0, 2).join("/") : (parts[0] ?? "");
 }
 
-const moduleRequire = createRequire(import.meta.url);
+/** The compiler's own directory: where a package the framework itself uses is resolved from. */
+const moduleDirectory = path.dirname(fileURLToPath(import.meta.url));
 
-function readPackageVersion(name: string): string {
+/**
+ * The version of a package the framework itself resolves, for the client runtime's cache key.
+ *
+ * Read from the install's directory rather than through `${name}/package.json`: a package whose "exports" lists subpaths
+ * and nothing else has no such subpath, so this returned "" and the key lost the version it exists to carry - an upgrade
+ * could then be served the runtime built from the version before it. `anchorDirectory` is the compiler's own directory
+ * in production, and is a parameter so a test can point the same question at a fixture.
+ *
+ * Exported for that test, not for callers: the version of a package this module happens to bundle is not a promise the
+ * framework makes to anyone importing resuxjs/compiler.
+ * @internal
+ */
+export function readPackageVersion(name: string, anchorDirectory: string = moduleDirectory): string {
+  const installed = resolveInstalledPackageFrom(anchorDirectory, name);
+  if (installed.status !== "found") {
+    return "";
+  }
   try {
-    return String((moduleRequire(`${name}/package.json`) as { version?: string }).version ?? "");
+    const manifest = JSON.parse(readFileSync(path.join(installed.root, "package.json"), "utf8")) as { version?: unknown };
+    return String(manifest.version ?? "");
   } catch {
     return "";
   }

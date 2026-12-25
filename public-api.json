@@ -517,6 +517,7 @@
     "isIslandServerBuildFailure",
     "normalizeResuxDirectiveSyntax",
     "normalizeResuxSfcSource",
+    "readPackageVersion",
     "resetUnroutablePageWarnings",
     "resolveClientEnhancementPackages",
     "setCompileIconsConfig",

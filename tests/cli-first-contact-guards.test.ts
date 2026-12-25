@@ -53,6 +53,22 @@ describe("a project that declares resuxjs but cannot resolve it", () => {
     await expect(assertFrameworkInstalled(root)).resolves.toBeUndefined();
   }, 30000);
 
+  it("is let through when the install's exports hides ./package.json", async () => {
+    // An install whose "exports" lists subpaths and nothing else has no "resuxjs/package.json" to resolve, and the guard
+    // read that as not installed - so every writing command refused a project that had done nothing wrong. The package
+    // is installed; only the way it was asked was wrong.
+    const root = await createProject("resux-guard-hidden-exports", declares);
+    const installed = path.join(root, "node_modules", "resuxjs");
+    await mkdir(installed, { recursive: true });
+    await writeFile(
+      path.join(installed, "package.json"),
+      JSON.stringify({ name: "resuxjs", version: "1.14.0", type: "module", exports: { "./runtime": "./dist/runtime/index.js" } }),
+      "utf8",
+    );
+
+    await expect(assertFrameworkInstalled(root)).resolves.toBeUndefined();
+  }, 30000);
+
   it("does not check a project that never declared resuxjs, which the project rule already refused or accepted", async () => {
     const root = await createProject("resux-guard-undeclared", doesNotDeclare);
 

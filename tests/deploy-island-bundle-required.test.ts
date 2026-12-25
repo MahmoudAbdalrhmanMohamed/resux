@@ -45,6 +45,40 @@ describe("a deployment refuses an artifact that would render no island", () => {
     }
   });
 
+  it("takes the island count the build wrote, not a count of the list it was written beside", async () => {
+    // The count is the build's own number. The list here is deliberately in a shape the reader cannot parse, so the two
+    // sources disagree on purpose: the parse answers "cannot read" and the count answers 2. A fixture whose list parsed
+    // to the same number would pass with the count branch deleted, which is a test measuring a proxy rather than the
+    // thing it names.
+    const build = await fakeBuild({
+      manifest: 'export const vueIslands = {\n  Checkout => "/__resux/vue-islands/Checkout.mjs",\n  Cart => "/__resux/vue-islands/Cart.mjs"\n};\n'
+        + "export const vueIslandCount = 2;\n",
+      withBundle: true,
+    });
+    try {
+      const refusal = await ensureResuxServerBundle(build.root, [build.target]).then(() => null, (error: Error) => error);
+      expect(refusal?.message).toMatch(/found 2 island\(s\)/);
+      expect(refusal?.message).not.toMatch(/cannot read the Vue island list/);
+    } finally {
+      await build.cleanup();
+    }
+  });
+
+  it("refuses an artifact whose island list it cannot read, instead of reading it as no islands", async () => {
+    // An older manifest with no count export is read by parsing its list. A list that is not empty but parses to no
+    // entries means the shape changed under the reader, and "no islands" is the one answer it must not give: that is
+    // the artifact this guard exists to stop, waved through by a parse that failed quietly.
+    const build = await fakeBuild({
+      manifest: 'export const vueIslands = {\n  Checkout => "/__resux/vue-islands/Checkout.mjs"\n};\n',
+      withBundle: true,
+    });
+    try {
+      await expect(ensureResuxServerBundle(build.root, [build.target])).rejects.toThrow(/cannot read the Vue island list/);
+    } finally {
+      await build.cleanup();
+    }
+  });
+
   it("deploys a browser-only app, and says what it ships, when the build recorded that opt-out", async () => {
     const build = await fakeBuild({
       manifest: islands('"Checkout": "/__resux/vue-islands/Checkout.mjs"')

@@ -5651,6 +5651,9 @@ ${moduleEntries}
 export const vueIslands = {
 ${vueIslandEntries}
 };
+// The number, written by the build that found them, so a consumer never has to count the list above by reading it: a
+// deploy step that reads zero on an artifact that has islands is the failure its guard exists to prevent.
+export const vueIslandCount = ${vueIslands.length};
 export const vueIslandCss = {
 ${vueIslandCssEntries}
 };

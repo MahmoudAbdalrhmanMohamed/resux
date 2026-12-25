@@ -416,6 +416,9 @@ describe("island server build", () => {
     const root = await buildApp("modules");
     const manifest = await readFile(path.join(root, ".resux", "server", "manifest.mjs"), "utf8");
     expect(manifest).not.toContain("vueIslandRenderers");
+    // The count comes from the build that found the islands, not from a reader counting the list afterwards, so it is
+    // there whether or not a renderer was written.
+    expect(manifest).toContain("export const vueIslandCount = 1;");
     await expect(readFile(path.join(root, ".resux", "server", "vue-islands", "Counter.mjs"), "utf8")).rejects.toThrow();
   }, 180_000);
 });

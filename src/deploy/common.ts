@@ -481,16 +481,46 @@ export async function ensureResuxServerPayload(
  * no renderer are served as an empty container with no server markup, and nothing fails, which is how a deployment can
  * answer 200 on every route and render nothing.
  */
-function readIslandCoverage(manifest: string): { islands: number; hasRenderers: boolean; clientOnly: boolean } {
-  const block = manifest.match(/export const vueIslands = \{([\s\S]*?)\n\};/);
-  const islands = block ? (block[1].match(/^\s*"/gm) ?? []).length : 0;
+function readIslandCoverage(manifest: string): { islands: number | null; hasRenderers: boolean; clientOnly: boolean } {
   return {
-    islands,
+    islands: readIslandCount(manifest),
     hasRenderers: /export const vueIslandRenderers\s*=/.test(manifest),
-    // The app said, in its own config, that its islands run in the browser only. The build wrote that here, so a
-    // deploy step can tell a deliberate browser-only app from an artifact whose island build failed.
+    // The app's config asked the build to continue when its islands could not be compiled for the server, and the build
+    // recorded that here, so a deploy step can tell a deliberate browser-only artifact from one whose island build
+    // failed. It is not a claim that the islands cannot be server rendered: a build whose island server build succeeded
+    // writes renderers as well, and then this marker means nothing.
     clientOnly: /export const islandsServer = "client-only";/.test(manifest),
   };
+}
+
+/**
+ * How many islands the manifest declares, or null when it declares an island list this cannot read.
+ *
+ * The number the build writes is the answer, because it cannot drift from the list beside it: counting that list by
+ * reading it means a change to how the list is written can turn a real artifact into a quiet zero, and a zero here is
+ * what lets an artifact that renders no island through. An artifact built before that export existed falls back to
+ * reading the list, and a list that is not empty but parses to no entries answers null - the shape changed under the
+ * reader, and a reader that says "no islands" about a list it could not parse is the failure this guard is for.
+ */
+function readIslandCount(manifest: string): number | null {
+  const declared = /export const vueIslandCount = (\d+);/.exec(manifest);
+  if (declared) {
+    return Number(declared[1]);
+  }
+  const block = /export const vueIslands = \{([\s\S]*?)\n\};/.exec(manifest);
+  if (!block) {
+    // No island list at all: an artifact from before the manifest carried one, which is the one case this has to let
+    // through unmeasured.
+    return /export const vueIslands\b/.test(manifest) ? null : 0;
+  }
+  const body = block[1].trim();
+  if (body.length === 0) {
+    return 0;
+  }
+  // An entry is a key and a colon: quoted, or a bare identifier a generator may emit. Anything else in the list is a
+  // comment or a shape this reader does not know, and either way the count is not proven.
+  const entries = body.match(/^\s*(?:"[^"\n]*"|'[^'\n]*'|[A-Za-z_$][\w$]*)\s*:/gm) ?? [];
+  return entries.length > 0 ? entries.length : null;
 }
 
 export async function ensureResuxServerBundle(
@@ -506,7 +536,15 @@ export async function ensureResuxServerBundle(
   const source = path.join(buildRoot, "server-bundle");
   const manifestPath = path.join(buildRoot, "server", "manifest.mjs");
   const manifest = await readFile(manifestPath, "utf8").catch(() => "");
-  const { islands, hasRenderers, clientOnly } = readIslandCoverage(manifest);
+  const { islands: declaredIslands, hasRenderers, clientOnly } = readIslandCoverage(manifest);
+  if (declaredIslands === null) {
+    throw new Error(
+      `Resux deployment cannot read the Vue island list from ${manifestPath}: the manifest declares islands in a shape this version does not recognise, `
+        + "so the check that refuses an artifact which would render no island cannot run. Nothing was deployed. "
+        + "Rebuild with this framework version and deploy that build output.",
+    );
+  }
+  const islands = declaredIslands;
 
   // A deployment target ships what it renders. Two ways to ship nothing, and both are errors here rather than an
   // artifact that answers 200 with an empty container: the build produced no island renderer at all, or it produced

@@ -14,6 +14,37 @@ import { describe, expect, it } from "vitest";
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const SECRET = "resux-vercel-island-verification-secret-0123456789";
 
+/** Waits for a killed child to be gone, so the removal that follows is not racing the process that held the files. */
+function waitForExit(child: { exitCode: number | null; signalCode: string | null; once: (event: "exit", listener: () => void) => unknown; kill: (signal?: NodeJS.Signals) => boolean }): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, 10_000);
+    child.once("exit", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    child.kill("SIGKILL");
+  });
+}
+
+/** Removes a tree, retrying while the OS still says it is in use. A file that is still locked is not a test failure. */
+async function removeWhenFree(target: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rm(target, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (attempt >= 20 || (code !== "EBUSY" && code !== "EPERM" && code !== "ENOTEMPTY")) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }
+}
+
 async function installedApp(): Promise<string> {
   const root = await mkdtemp(path.join(os.tmpdir(), "resux-vercel-island-"));
   const scaffold = spawnSync(
@@ -129,11 +160,15 @@ describe("a Vercel function and a server-rendered island", () => {
         expect(fallenHtml).toContain('data-rx-vue-island="ThrowIsland"');
         expect(log, "the fallback has to say why").toContain("could not be rendered on the server and is served client-only");
       } finally {
-        child.kill("SIGKILL");
-        await new Promise((resolve) => setTimeout(resolve, 200));
+        // Killed and then removed behind a 200 ms sleep, the removal is a guess about how long the OS takes to let go
+        // of the child's files. Windows keeps the function's tree busy until the process has actually exited - its
+        // mapped module holds the directory - so the removal raced it and the answer was `EBUSY: resource busy or
+        // locked`. Linux unlinks whether the process is alive or not, which is why only that runner would have seen
+        // it. Wait for the exit, then retry the removal while the OS still says the tree is in use.
+        await waitForExit(child);
       }
     } finally {
-      await rm(path.dirname(app), { recursive: true, force: true });
+      await removeWhenFree(path.dirname(app));
     }
   }, 240_000);
 });

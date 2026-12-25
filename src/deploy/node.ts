@@ -157,19 +157,23 @@ async function postBuild(context: DeployBuildContext): Promise<void> {
   const recordedImageUse = buildRecordedImagePipelineUse(manifest);
   const usesImages = recordedImageUse ?? true;
   const carriedOptimizer = usesImages ? await copyImageOptimizer(context.appRoot, serverModules) : [];
-  // A build that recorded image use, deployed with none of the optimizer's packages reachable, ships an artifact whose
-  // image endpoint answers 501 on its first request - and the deploy reports success. The silence is the defect here,
-  // not the exit code: a deploy that succeeds today keeps succeeding, because refusing it is a behaviour decision that
-  // belongs to the owner of the app, not to this step. What must not happen is that the first evidence is a broken image
-  // in front of a visitor, so it is said here, loudly, naming the packages and where they were looked for.
+  // A build that recorded image use, deployed with none of the optimizer's packages reachable, ships an artifact that
+  // answers 501 to every image request that asks for a transform - and the deploy reports success. The silence is the
+  // defect here, not the exit code: a deploy that succeeds today keeps succeeding, because refusing it is a behaviour
+  // decision that belongs to the owner of the app, not to this step, and it would be wrong for the apps that work
+  // without the optimizer. An image request that asks for no transform is served unchanged by the same endpoint, and an
+  // app whose image URLs are built for another provider never reaches it at all, so "broken" is not true of every
+  // deploy this catches. What must not happen is that the first evidence is a broken image in front of a visitor, so
+  // what breaks and what does not is said here, loudly, naming the packages and where they were looked for.
   if (recordedImageUse === true && carriedOptimizer.length === 0) {
     console.warn(
       "[resux] deploy: this build recorded that the app uses the image pipeline, and none of the optimizer's packages "
         + `(${imageOptimizerPackages().join(", ")}) could be found from ${context.appRoot}. The artifact carries no `
-        + "optimizer, so the image endpoint will answer 501 on its first request. The deploy succeeded and nothing was "
-        + "changed. This is what a store layout that keeps those packages outside the walk from the app root looks like - "
-        + "add them as direct dependencies of the app, or set public-hoist-pattern[] entries for them in .npmrc, and "
-        + "deploy again.",
+        + "optimizer, so every image request that asks for a transform - a width, a height, a quality or a format - "
+        + "answers 501, while a request that asks for none is served unchanged, and an app whose image URLs are built "
+        + "for another provider never reaches this endpoint. The deploy succeeded and nothing was changed. This is what a "
+        + "store layout that keeps those packages outside the walk from the app root looks like - add them as direct "
+        + "dependencies of the app, or set public-hoist-pattern[] entries for them in .npmrc, and deploy again.",
     );
   }
   if (process.env.RESUX_PRUNE_DEBUG) {

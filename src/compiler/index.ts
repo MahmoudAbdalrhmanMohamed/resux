@@ -687,6 +687,12 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
     const serverUtils = await collectServerUtilExports(absoluteRoot);
     const serverMiddleware = serverMiddlewareFiles.map((file, middlewareIndex) => compileServerMiddlewareFile(file, middlewareIndex, absoluteRoot, absoluteOut, cacheBust, serverUtils));
     const serverHandlers = uniqueServerHandlers(serverHandlerFiles).map((record, handlerIndex) => compileServerHandlerFile(record.file, handlerIndex, absoluteRoot, record.path, absoluteOut, cacheBust, record.method, serverUtils));
+    warnAboutServerImportsTheBuildCannotFollow(absoluteRoot, [
+      ...serverHandlerFiles.map((record) => record.file),
+      ...serverMiddlewareFiles,
+      // A plugin runs on the server too, and one that imports a name built at run time loses it the same way.
+      ...pluginFiles,
+    ]);
     const app = appFile ? compiledByFile.get(appFile) : undefined;
     const error = errorFile ? compiledByFile.get(errorFile) : undefined;
     await hooks.callHook("components:extend", { components: components as unknown as Array<Record<string, unknown>> });
@@ -8146,6 +8152,59 @@ function appUsesImagePipeline(appRoot: string): boolean {
   const { names } = readAppSourceIdentifiers(appRoot);
   if (!names) return true;
   return names.has("useResuxImage") || names.has("ResuxImage") || names.has("resuxImage");
+}
+
+/**
+ * Says, once per module, that a server module imports something by a name the build cannot see.
+ *
+ * A deployment carries the packages the build traced. `await import(name)` with a name built at run time is not one of
+ * them: the bundler leaves the call as it is, the package is not copied, and the route answers 500 at request time on a
+ * deploy that reported success. Nothing can be done for the module automatically - only the app knows which package a
+ * computed name may reach - so the build says it at the one moment the developer is looking: when they built it.
+ *
+ * A literal `import("./thing.js")` is not this: the build follows it. Warning about those would make the line noise, and
+ * a warning people learn to ignore is worse than none.
+ */
+function warnAboutServerImportsTheBuildCannotFollow(appRoot: string, files: string[]): void {
+  for (const file of new Set(files)) {
+    let source: string;
+    try {
+      source = readFileSync(file, "utf8");
+    } catch {
+      continue;
+    }
+    if (!hasComputedImport(source, file)) {
+      continue;
+    }
+    console.warn(
+      `[resux] Warning: ${path.relative(appRoot, file).split(path.sep).join("/")} imports a module by a name built at run time, `
+      + "so the build cannot tell which package it needs and a deployment will not carry it. Import it by a literal "
+      + 'specifier, or add the package to the app\'s dependencies so it is installed where the route runs.',
+    );
+  }
+}
+
+/** Whether a module has a dynamic import or a require whose specifier is not a literal the build can follow. */
+function hasComputedImport(source: string, fileName: string): boolean {
+  const file = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
+  let found = false;
+  const visit = (node: ts.Node): void => {
+    if (found) return;
+    if (
+      ts.isCallExpression(node)
+      && node.arguments.length > 0
+      && !ts.isStringLiteral(node.arguments[0]!)
+      && !ts.isNoSubstitutionTemplateLiteral(node.arguments[0]!)
+      && (node.expression.kind === ts.SyntaxKind.ImportKeyword
+        || (ts.isIdentifier(node.expression) && node.expression.text === "require"))
+    ) {
+      found = true;
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return found;
 }
 
 function normalizeConfiguredPackageList(value: unknown): string[] {

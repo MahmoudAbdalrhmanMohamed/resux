@@ -48,10 +48,25 @@ async function buildDefaultTemplate(): Promise<{ root: string; clientDir: string
   roots.push(root);
   await cp(path.join(REPO_ROOT, "templates", "default"), root, { recursive: true });
   await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "headline", private: true, type: "module" }));
+  // The template's stylesheet names Inter, and the fonts module self-hosts a named family by fetching it from its
+  // provider. That made this size check depend on the network: on 25 Dec 2026 a 503 from raw.githubusercontent.com
+  // turned the build red here, in the quality gate, for a budget that had not moved. What this test measures is the
+  // client chunk, so the fixture turns the scan off and the budget is proven without a network round trip. Everything
+  // else in the template's config stays exactly as shipped.
+  const configPath = path.join(root, "resux.config.ts");
+  const config = await readFile(configPath, "utf8");
+  await writeFile(
+    configPath,
+    config.replace('"resuxjs/fonts"', '["resuxjs/fonts", { autoScan: false }]'),
+    "utf8",
+  );
   await mkdir(path.join(root, "node_modules"), { recursive: true });
   await symlink(path.join(REPO_ROOT, "node_modules", "vue"), path.join(root, "node_modules", "vue"), "dir");
   await symlink(path.join(REPO_ROOT, "node_modules", "@vue"), path.join(root, "node_modules", "@vue"), "dir");
   await buildProject(root);
+  // The premise, asserted: nothing was fetched and nothing was self-hosted, so this build cannot fail because a font CDN
+  // had a bad minute. A family left to the browser is the documented outcome of the scan being off.
+  expect(await readdir(path.join(root, "public", "_resux", "fonts")).catch(() => [])).toEqual([]);
   return { root, clientDir: path.join(root, ".resux", "client") };
 }
 

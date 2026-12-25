@@ -867,23 +867,26 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
       try {
         await buildServerBundle(absoluteRoot, absoluteOut, vueIslands.length > 0);
       } catch (error) {
-        // Islands are a progressive enhancement, so an app whose islands cannot be compiled for the server still
-        // builds and serves every island client-only, exactly as it did before server rendering existed.
+        // Islands are a progressive enhancement, but shipping a page whose island is silently gone is a substitution
+        // nobody asked for, so a build that cannot compile them for the server stops and names them. The one way past
+        // that is the app's own islands.server: "client-only", and it decides this failure path and nothing else: a
+        // build whose island server build succeeds renders its islands on the server whatever the setting says.
         if (!serverRendersIslands) throw error;
         if ((error as { resuxUnsupportedAssetQuery?: boolean } | null)?.resuxUnsupportedAssetQuery) throw error;
         if (!isIslandServerBuildFailure(error, vueIslands, absoluteOut)) throw error;
         const names = vueIslands.map((island) => island.name).join(", ");
         const detail = error instanceof Error ? error.message : String(error);
-        // Shipping the app with every island silently gone is a substitution nobody asked for, so the default is to
-        // stop and name what failed. An app that means to serve its islands from the browser only says so in its
-        // config, and only then does the lossy build run, with the same warning as before.
-        if (!islandsServeFromTheBrowserOnly(runtimeConfig)) {
+        // The default is to stop and name what failed. An app that has decided this build may continue without island
+        // server rendering says so with islands.server: "client-only"; only that setting runs the lossy build, with the
+        // same warning as before.
+        if (!buildsWithoutIslandServerRendering(runtimeConfig)) {
           throw new ResuxCompileError(
             `The Vue islands could not be compiled for the server: ${detail} `
             + `Every island in this app (${names}) would be served as an empty container with nothing server rendered, `
             + "so the build stops rather than shipping a page whose island is silently missing. Fix the island build and "
-            + 'build again. An app that means to serve its islands from the browser only sets islands: { server: '
-            + '"client-only" } in resux.config.ts, which builds with a warning instead of stopping.',
+            + 'build again. To build anyway, with every island served from the browser and nothing server rendered, set '
+            + 'islands: { server: "client-only" } in resux.config.ts: that setting decides what happens when this build '
+            + 'fails, and it never forces islands to be browser-only when the island server build succeeds.',
           );
         }
         console.warn(
@@ -5655,7 +5658,7 @@ ${vueIslandCssEntries}
 // leaves its 19 MB behind when it is not. Always written, false included: a deploy that finds no flag is reading an
 // artifact from before this export existed and has to guess, and "no flag" must never mean "this build needed nothing".
 export const usesImagePipeline = ${usesImagePipeline ? "true" : "false"};
-${islandsServeFromTheBrowserOnly(runtimeConfig) ? 'export const islandsServer = "client-only";\n' : ""}${serverRenderedIslands.length > 0 ? `export const vueIslandRenderers = {\n${islandRendererEntries}\n};\n` : ""}
+${buildsWithoutIslandServerRendering(runtimeConfig) ? 'export const islandsServer = "client-only";\n' : ""}${serverRenderedIslands.length > 0 ? `export const vueIslandRenderers = {\n${islandRendererEntries}\n};\n` : ""}
 export const resuxPlugins = [
 ${pluginEntries}
 ];
@@ -8112,11 +8115,12 @@ function readConfiguredPackages(runtimeConfig: Record<string, unknown>): ResuxPa
 }
 
 /**
- * Whether the app has said, in its own config, that its islands are meant to run in the browser only. A build that
- * cannot compile an island for the server otherwise stops: serving the page with the island silently gone is a
- * substitution the user never asked for. Only this explicit setting runs the lossy build.
+ * Whether the app has asked, in its own config, that a build continue when its islands cannot be compiled for the
+ * server. This decides the failure path only: it never forces browser-only islands, and a build whose island server
+ * build succeeds renders them on the server whatever this says. Without it, such a build stops, because serving the
+ * page with the island silently gone is a substitution the user never asked for.
  */
-function islandsServeFromTheBrowserOnly(runtimeConfig: Record<string, unknown>): boolean {
+function buildsWithoutIslandServerRendering(runtimeConfig: Record<string, unknown>): boolean {
   const islands = (runtimeConfig as ResuxConfig).islands;
   if (!isPlainObject(islands)) return false;
   return (islands as { server?: unknown }).server === "client-only";

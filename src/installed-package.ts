@@ -1,0 +1,173 @@
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+/**
+ * What resolving an installed package found. Three answers, not two, because the callers act differently on each:
+ *
+ * - `found`: the package resolves and its manifest is readable; `root` is the package directory.
+ * - `absent`: nothing resolves under that name, so there is nothing to read and a caller skips it.
+ * - `unreadable`: the package is installed and its manifest cannot be parsed. A caller must not treat this as absent -
+ *   a dependency judged absent is skipped silently, while one that is present and unreadable is judged by its name
+ *   alone, and that is exactly the case a report has to show.
+ *
+ * The package is not always at `<app root>/node_modules/<name>`: npm hoists it to the nearest `node_modules` above the
+ * app, which is what a workspace or any app in a subdirectory of a repository has. Resolution goes through Node so a
+ * hoisted install, an exports map and a store layout all answer the same way they will at run time.
+ *
+ * Synchronous on purpose: the callers are a bundler callback and a copy loop over a handful of names, and a few stats
+ * are cheaper than threading a promise through either.
+ */
+export type InstalledPackage =
+  | { status: "found"; root: string }
+  | { status: "absent" }
+  | { status: "unreadable"; manifestPath: string | null; error: Error };
+
+/**
+ * The path to show for a file inside an install, in one normalised form: forward slashes, relative to the app root when
+ * it sits inside it, absolute when it does not - a hoisted install is above the app root, and a relative path there
+ * would be a row of "../" the reader has to resolve in their head.
+ *
+ * One place, because every report that names an installed file goes through it: the halal finding, the deploy's carried
+ * list and the compiler's warning describe the same file, and three of them would drift.
+ *
+ * Both sides are normalised before they are compared, which is what the Windows failure was: a resolved location can
+ * arrive as a file URL, or with the \\?\ namespace prefix, and either one defeats a comparison against a plain root.
+ * The namespace is stripped first, a file URL is converted with fileURLToPath, and the comparison runs under Windows
+ * rules whenever either side is a Windows path - so C:\Users\X and c:\users\x are the same place, and the synthetic
+ * cases can be proved on any platform.
+ */
+export function describeInstalledPath(appRoot: string, target: string): string {
+  const root = toFilesystemPath(appRoot);
+  const filePath = toFilesystemPath(target);
+  const rules = isWindowsPath(root) || isWindowsPath(filePath) ? path.win32 : path.posix;
+  const relative = rules.relative(root, filePath);
+  const inside = relative.length > 0 && !relative.startsWith("..") && !rules.isAbsolute(relative);
+  return (inside ? relative : filePath).split(/[\\/]/).join("/");
+}
+
+/**
+ * A filesystem path for a location that may arrive as a file URL or a namespaced Windows path.
+ *
+ * The namespace is stripped before anything else: `\\?\C:\dir` is `C:\dir`, and `\\?\UNC\server\share` is
+ * `\\server\share`. A file URL goes through fileURLToPath; on a platform whose fileURLToPath leaves the drive letter
+ * behind a slash - `file:///C:/x` on POSIX gives `/C:/x` - that slash is dropped so the same URL describes the same
+ * file everywhere, which is what makes the synthetic Windows cases testable off Windows.
+ */
+export function toFilesystemPath(target: string): string {
+  let value = target;
+  if (/^file:\/\//i.test(value)) {
+    try {
+      const asPath = fileURLToPath(value);
+      value = /^\/[A-Za-z]:[\\/]/.test(asPath) ? asPath.slice(1) : asPath;
+    } catch {
+      // Not a URL this platform can read; the caller gets the string it passed and can see what it is.
+    }
+  }
+  // The marker is matched without case: Windows writes UNC uppercase and Node's own resolution produces uppercase, so
+  // this shape arrives only through a path handed over by another tool - and the generic namespace strip below would
+  // turn `\\?\unc\server\share` into `unc\server\share`, a relative-looking path for something on a share.
+  if (/^\\\\\?\\unc\\/i.test(value)) {
+    return "\\\\" + value.slice(8);
+  }
+  if (value.startsWith("\\\\?\\")) {
+    return value.slice(4);
+  }
+  return value;
+}
+
+function isWindowsPath(value: string): boolean {
+  return /^[A-Za-z]:[\\/]/.test(value) || value.startsWith("\\\\");
+}
+
+export function resolveInstalledPackage(appRoot: string, name: string): InstalledPackage {
+  const resolver = createRequire(path.join(appRoot, "package.json"));
+  try {
+    const manifestPath = resolver.resolve(`${name}/package.json`);
+    // Node read and parsed the manifest to resolve it, but a caller is about to read it again, so the read is checked
+    // here rather than assumed: a file that resolved can still be unreadable a moment later.
+    try {
+      JSON.parse(readFileSync(manifestPath, "utf8"));
+      return { status: "found", root: path.dirname(manifestPath) };
+    } catch (error) {
+      return { status: "unreadable", manifestPath, error: asError(error) };
+    }
+  } catch (error) {
+    const invalid = invalidPackageConfig(error);
+    if (invalid) {
+      return { status: "unreadable", manifestPath: invalid.manifestPath, error: asError(error) };
+    }
+    // Not this one: an install whose "exports" does not expose ./package.json resolves through its entry instead.
+  }
+  try {
+    const entry = resolver.resolve(name);
+    const root = findPackageRoot(name, path.dirname(entry));
+    if (root) return { status: "found", root };
+  } catch (error) {
+    const invalid = invalidPackageConfig(error);
+    if (invalid) {
+      return { status: "unreadable", manifestPath: invalid.manifestPath, error: asError(error) };
+    }
+    // Not this one either: an install whose "exports" exposes neither ./package.json nor the entry itself - sharp's
+    // platform packages expose only ./sharp.node - still sits where Node would look for it, so it is found below.
+  }
+  // The directory Node would look for, walking up from the app root: the one answer that does not depend on a package
+  // publishing an entry point or an exports map a resolver can use.
+  const directory = findInstalledPackageDirectory(appRoot, name);
+  if (!directory) return { status: "absent" };
+  const manifestPath = path.join(directory, "package.json");
+  try {
+    JSON.parse(readFileSync(manifestPath, "utf8"));
+    return { status: "found", root: directory };
+  } catch (error) {
+    return { status: "unreadable", manifestPath, error: asError(error) };
+  }
+}
+
+function findInstalledPackageDirectory(appRoot: string, name: string): string | null {
+  let current = appRoot;
+  while (true) {
+    const candidate = path.join(current, "node_modules", ...name.split("/"));
+    if (existsSync(path.join(candidate, "package.json"))) return candidate;
+    const parent = path.dirname(current);
+    if (parent === current) return null;
+    current = parent;
+  }
+}
+
+function asError(error: unknown): Error {
+  return error instanceof Error ? error : new Error(String(error));
+}
+
+/**
+ * Node reports an unparseable package.json as ERR_INVALID_PACKAGE_CONFIG with the manifest path inside the message and
+ * no `path` field, so the path is read out of the message. Without it the caller still knows the package is installed
+ * and unreadable, which is the part that decides what to do.
+ */
+function invalidPackageConfig(error: unknown): { manifestPath: string | null } | null {
+  if (typeof error !== "object" || error === null) return null;
+  if ((error as { code?: unknown }).code !== "ERR_INVALID_PACKAGE_CONFIG") return null;
+  const message = typeof (error as { message?: unknown }).message === "string" ? (error as { message: string }).message : "";
+  const match = /^Invalid package config (.+?)\.?$/.exec(message);
+  return { manifestPath: match ? match[1] : null };
+}
+
+function findPackageRoot(name: string, startDirectory: string): string | null {
+  let current = startDirectory;
+  while (true) {
+    const manifest = path.join(current, "package.json");
+    if (existsSync(manifest)) {
+      try {
+        if ((JSON.parse(readFileSync(manifest, "utf8")) as { name?: unknown }).name === name) {
+          return current;
+        }
+      } catch {
+        // A manifest that will not parse belongs to something else on the way up; keep walking.
+      }
+    }
+    const parent = path.dirname(current);
+    if (parent === current) return null;
+    current = parent;
+  }
+}

@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { resolveInstalledPackage } from "../src/installed-package.ts";
+import { canonicalInstalledPath, resolveInstalledPackage } from "../src/installed-package.ts";
 
 // node_modules/<name> is a directory name, not an identity. A stale install, a hand-made link or a badly packed tarball
 // can put a different package there, and the directory walk - the one answer that does not go through a resolver - used
@@ -51,5 +51,9 @@ it("still finds an install whose manifest names the package that was asked for",
   const installed = resolveInstalledPackage(root, "resuxjs");
 
   expect(installed.status).toBe("found");
-  expect(installed.status === "found" ? installed.root : null).toBe(path.join(root, "node_modules", "resuxjs"));
+  // The resolver reports the canonical directory. On Windows os.tmpdir() hands back the short form (RUNNER~1), so the
+  // expectation is built the same way the module builds its own answers.
+  expect(installed.status === "found" ? installed.root : null).toBe(
+    canonicalInstalledPath(path.join(root, "node_modules", "resuxjs")),
+  );
 });

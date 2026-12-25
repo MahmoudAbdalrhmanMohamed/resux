@@ -43,3 +43,43 @@ describe("a scope that is still resuming is mounted once", () => {
     expect(results.length).toBe(3);
   });
 });
+
+// The same scope, reached by two different triggers that do not go through resumeScope: the pending-asyncData resume
+// that runs when the runtime module loads, and a click on a handler for the same scope. Only resumeScope joins an
+// in-flight mount; a call site that creates the scope itself does not, so the page gets two records and the cache keeps
+// whichever finished last - the reader's click then runs its handler against a record the cache no longer holds.
+const pendingAsyncDataProbe = `
+ globalThis.__mounts = 0;
+ globalThis.__runs = 0;
+ const component = {
+ createScope: async function (serialized) {
+ globalThis.__mounts = globalThis.__mounts + 1;
+ await new Promise(function (resolve) { setTimeout(resolve, 15); });
+ return { id: serialized.id, runs: 0, pendingCompletions: [] };
+ },
+ run: function (record) { globalThis.__runs = globalThis.__runs + 1; record.runs = record.runs + 1; return []; },
+ render: function () { return []; },
+ serialize: function (record) { return { props: {}, state: { runs: record.runs }, asyncData: {} }; }
+ };
+ globalThis.importComponent = async function () { return component; };
+ globalThis.__RESUX__ = {
+ route: { path: "/" },
+ modules: { m1: "/m1.mjs" },
+ scopes: { s1: { id: "s1", moduleId: "m1", props: {}, state: {}, globalStateKeys: [], asyncData: { feed: { pending: true } } } }
+ };
+ document.body.innerHTML = '<div id="c" data-rx-on-click="s1:m1:go">go</div>';
+ const click = function () {
+ return handleDelegatedEvent("click", { target: document.getElementById("c"), preventDefault: function () {}, stopPropagation: function () {} });
+ };
+ await Promise.all([resumePendingAsyncData(), click()]);
+ t("mounts the scope once when a click lands during the pending-asyncData resume", globalThis.__mounts === 1, "createScope ran " + globalThis.__mounts + " times");
+ t("the click still runs its handler against that one record", globalThis.__runs === 1, "run ran " + globalThis.__runs + " times");
+`;
+
+describe("a scope reached by the pending-asyncData resume and a click at the same time", () => {
+ it("mounts it once, and the click runs against that record", async () => {
+ const results = await runClientEngineProbe(pendingAsyncDataProbe);
+ expectAllPass(results);
+ expect(results.length).toBe(2);
+ });
+});

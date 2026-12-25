@@ -442,6 +442,38 @@ async function mountScope(scopeId, moduleId, serializedScope, payload) {
   return { component: component, record: record };
 }
 
+// The one mount sequence, joined per scope: a second trigger for the same scope while the first is still importing
+// joins it instead of creating a second record. Two createScope calls leave two records and the cache holding whichever
+// finished last, so the trigger that arrives second works against a record the page no longer has.
+//
+// Through it: a reader interaction and a page that opted into resume-at-load (both through resumeScope), and the
+// pending-asyncData resume.
+//
+// Deliberately not through it:
+//   - refreshScopesForGlobalState (part-03): it writes the cache only after checking the payload is still the same
+//     page, because a record created for a page that navigated away must not be cached under the arriving page's scope
+//     id - that was a shipped bug, documented there. A shared mount caches inside the mount, before that check, so
+//     joining it here would reintroduce the bug. It needs a mount that returns a record without caching.
+//   - prepareSlotProviders (part-03): it creates a parent scope while preparing a child's slots, and it is called from
+//     inside mountScope, so joining it here needs a cycle guard for parent/child slot graphs. Until then it is a known
+//     remaining instance of the same unguarded shape: a click on that parent while its import is in flight can create
+//     it twice.
+//
+// Unguarded today, each fixed in its own follow-up: refreshClientChildProps, drainComponentEmits.
+async function mountScopeOnce(scopeId, moduleId, serializedScope, payload) {
+  const inFlight = resumeInFlight.get(scopeId);
+  if (inFlight) {
+    return inFlight;
+  }
+  const started = mountScope(scopeId, moduleId, serializedScope, payload);
+  resumeInFlight.set(scopeId, started);
+  try {
+    return await started;
+  } finally {
+    resumeInFlight.delete(scopeId);
+  }
+}
+
 // The one mount sequence. A scope is created against its server-rendered markup here, whether the trigger is a
 // reader interaction or a page that opted into resume-at-load. Callers own what happens after the mount.
 async function resumeScope(scopeId, moduleIdOverride) {
@@ -457,17 +489,7 @@ async function resumeScope(scopeId, moduleIdOverride) {
   // A second trigger while the first is still importing or creating the scope has to join that work: two createScope
   // calls would leave two records and the cache holding whichever finished last, so a click during a resume-at-load
   // could run its handler against a record the cache no longer holds.
-  const inFlight = resumeInFlight.get(scopeId);
-  if (inFlight) {
-    return inFlight;
-  }
-  const started = mountScope(scopeId, moduleId, serializedScope, payload);
-  resumeInFlight.set(scopeId, started);
-  try {
-    return await started;
-  } finally {
-    resumeInFlight.delete(scopeId);
-  }
+  return mountScopeOnce(scopeId, moduleId, serializedScope, payload);
 }
 
 // Resume-at-load trigger: every scope the page server-rendered, mounted through resumeScope() with no handler run.
@@ -707,15 +729,15 @@ async function resumePendingAsyncData() {
       return;
     }
 
-    const component = await importComponent(serializedScope.moduleId, payload.modules, devImportRevision).catch(() => null);
-    if (!component) {
+    // Through resumeScope, not createScope: the reader can click a handler for this same scope while the pending
+    // asyncData is still importing, and two independent createScope calls leave two records with the cache holding
+    // whichever finished last. resumeScope joins the in-flight mount, so both triggers share one record.
+    const resumed = await resumeScope(scopeId).catch(() => null);
+    if (!resumed) {
       return;
     }
-    let scopeRecord = scopeCache.get(scopeId);
-    if (!scopeRecord) {
-      scopeRecord = await component.createScope(serializedScope, payload.route);
-      scopeCache.set(scopeId, scopeRecord);
-    }
+    const component = resumed.component;
+    const scopeRecord = resumed.record;
 
     const completions = scopeRecord.pendingCompletions ?? [];
     if (completions.length === 0) {

@@ -344,9 +344,10 @@ describe("island server build", () => {
     );
   }, 180_000);
 
-  it("builds the same app, warning instead of stopping, when the config asks for browser-only islands", async () => {
-    // The opt-out is on the island, not on the build: a client-only island is never compiled for the server, so the
-    // rest of the app renders and this one is deliberately browser-only.
+  it("builds the same app, writing no renderer, when the config asks for browser-only islands", async () => {
+    // The app has said its islands are client-only, so the build does not compile one for the server at all: this
+    // island could never compile for the server anyway, and a build that asked for client-only islands must not fail
+    // on a renderer it was never going to write.
     const root = path.join(os.tmpdir(), `resux-island-ssr-client-only-${Date.now()}-${Math.random().toString(16).slice(2)}`);
     await mkdir(path.join(root, "pages"), { recursive: true });
     await mkdir(path.join(root, "islands", "vue"), { recursive: true });
@@ -364,7 +365,7 @@ describe("island server build", () => {
     try {
       await buildProject(root, path.join(root, ".resux"), { server: "bundle" } as never);
       const said = warn.mock.calls.map((call) => String(call[0])).join("\n");
-      expect(said).toMatch(/every island \(Counter\) is served client-only/);
+      expect(said).toMatch(/islands\.server is "client-only"[\s\S]*every island in this app \(Counter\) is served as an empty container/);
       const manifest = await readFile(path.join(root, ".resux", "server", "manifest.mjs"), "utf8");
       expect(manifest).not.toContain("vueIslandRenderers");
       const bundle = await readFile(path.join(root, ".resux", "server-bundle", "index.mjs"), "utf8");

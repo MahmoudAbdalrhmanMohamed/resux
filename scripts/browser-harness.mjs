@@ -4,7 +4,7 @@
 // (CHROME_BIN, or google-chrome-stable / chromium on PATH).
 import { spawn, spawnSync } from "node:child_process";
 import { applySiteUrlToProject } from "./lib/site-url-config.mjs";
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
 import { existsSync, mkdirSync, readdirSync, symlinkSync } from "node:fs";
 import { createServer } from "node:net";
 import os from "node:os";
@@ -111,7 +111,13 @@ export async function startBrowserApp(files, readyRoute, options = {}) {
   }
   const tarballName = (pack.stdout ?? "").split(/\r?\n/).map((line) => line.trim()).findLast(Boolean);
   const tarballPath = path.resolve(repoRoot, tarballName);
-  const tempRoot = await mkdtemp(path.join(os.tmpdir(), "resux-browser-"));
+  // A fixed name with the process id, not mkdtemp: mkdtemp appends six random characters, and one draw can spell a
+  // substring the halal scanner refuses. The build root lands in every server chunk, so a random name made the
+  // child-safety rule a coin flip on this harness - on 25 Dec 2026 a draw spelled it, 29 files matched, and the build
+  // refused over a directory it had just created. The id keeps two runs apart; it is digits, so it cannot spell a word.
+  const tempRoot = path.join(os.tmpdir(), `resux-browser-harness-${process.pid}`);
+  await rm(tempRoot, { recursive: true, force: true });
+  await mkdir(tempRoot, { recursive: true });
   // A check that renders the starter itself passes its template and project name, so the app it measures is the one
   // the scaffolder gives a stranger rather than a fixture written to look like it.
   const template = options.template ?? "minimal";

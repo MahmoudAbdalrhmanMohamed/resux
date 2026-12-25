@@ -3,7 +3,7 @@ import { evaluateRules } from "../rules/defaultBlockedRules.js";
 import { scanDomains } from "../scanner/scanDomains.js";
 import { blankGeneratedRuns } from "../scanner/neutralizeBlobs.js";
 import type { HalalCheckResult, HalalGuardStatus } from "../status.js";
-import { withoutAssetEtags, withoutGeneratedNames } from "./generatedShapes.js";
+import { withoutAssetEtags, withoutBuildRootPath, withoutGeneratedNames } from "./generatedShapes.js";
 import {
   createRuntimeContentFingerprint,
   findReviewedRuntimeDecision,
@@ -105,6 +105,10 @@ export async function evaluateHalalRuntimeContent(
   // import them without loading the built-output scanner, which imports typescript at module scope.
   serialized.localText = withoutGeneratedNames(withoutAssetEtags(serialized.localText));
   serialized.localText = blankGeneratedRuns(serialized.localText);
+  // The build's own absolute paths are machine values here for the same reason they are in the source and built-output
+  // passes, and this pass is the one a rendered page goes through: a project root named at random has already refused a
+  // clean page at request time, and the fix that closes that class belongs in every pass that reads a body.
+  serialized.localText = withoutBuildRootPath(serialized.localText, options.appRoot);
   const fingerprint = createRuntimeContentFingerprint(content);
   const file = `runtime:${content.kind}:${content.id || content.route || "anonymous"}`;
   const scannedResult = evaluateRules({

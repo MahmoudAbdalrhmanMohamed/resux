@@ -57,7 +57,7 @@ describe("request-body scanning in a deployment", () => {
     const previousCwd = process.cwd();
     process.chdir(root);
     try {
-      await expect(readHalalBody(eventWithBody({ note: "casino night" }))).rejects.toThrow(
+      await expect(readHalalBody(eventWithBody({ note: "casino night" }), { appRoot: root })).rejects.toThrow(
         /did not pass the Resux halal compliance check/,
       );
     } finally {
@@ -72,7 +72,7 @@ describe("request-body scanning in a deployment", () => {
     const previousCwd = process.cwd();
     process.chdir(root);
     try {
-      await expect(readHalalBody(eventWithBody({ note: "casino night" }))).resolves.toEqual({ note: "casino night" });
+      await expect(readHalalBody(eventWithBody({ note: "casino night" }), { appRoot: root })).resolves.toEqual({ note: "casino night" });
     } finally {
       process.chdir(previousCwd);
     }

@@ -44,7 +44,9 @@ describe("halal request-body scanning", () => {
     );
     await writeFile(
       path.join(root, "server", "api", "vetted.post.ts"),
-      `import { readHalalBody } from "resuxjs/halal";\nexport default defineEventHandler(async (event) => ({ received: await readHalalBody(event) }));\n`,
+      // The app root is passed the way a deployed handler passes it: the server's own directory, not one resolved from
+      // the framework's module, which in a bundled deployment is a different directory.
+      `import { readHalalBody } from "resuxjs/halal";\nexport default defineEventHandler(async (event) => ({ received: await readHalalBody(event, { appRoot: ${JSON.stringify(root)} }) }));\n`,
     );
     await buildProject(root);
     // A build without a signing secret signs its report with an ephemeral one and leaves that secret in the process

@@ -105,3 +105,22 @@ function rootSpellings(root: string): string[] {
 function escapeForRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
+
+/**
+ * A masked window around one hit in the text it was found in: the characters either side, with the matched letters
+ * replaced by asterisks. The built-output pass prints this, so a refusal names the file, the offset and the shape of
+ * what tripped it without printing the letters; the runtime response scan printed only the pattern, which is why one CI
+ * failure needed a probe round to learn that the match was the inside of a generated name.
+ */
+export function maskedHitWindow(text: string, offset: number, length: number, context = 40): string {
+  const start = Math.max(0, offset - context);
+  const end = Math.min(text.length, offset + length + context);
+  const before = printableWindow(text.slice(start, offset));
+  const after = printableWindow(text.slice(offset + length, end));
+  return `${start > 0 ? "\u2026" : ""}${before}${"*".repeat(length)}${after}${end < text.length ? "\u2026" : ""}`;
+}
+
+/** Control characters would break the log line, so a window prints them as spaces. */
+function printableWindow(value: string): string {
+  return value.replace(/[\u0000-\u001f\u007f]/g, " ");
+}

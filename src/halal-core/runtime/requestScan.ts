@@ -13,6 +13,14 @@ import { evaluateHalalRuntimeContent } from "./guard.js";
  */
 
 export interface ReadHalalBodyOptions {
+  /**
+   * The directory this server was started for. Required, and not resolved here on purpose: the guard blanks the build's
+   * own absolute paths out of a body before the rules read it, and the root that matters is the one the server runs
+   * from. Resolving it from the framework's own module finds a different directory in a bundled deployment - which is
+   * exactly the deployment the blanking exists for - so a caller that does not pass it is refused rather than scanned
+   * against the wrong root.
+   */
+  appRoot: string;
   /** Skip the project config lookup (tests). */
   policy?: ResuxHalalPolicy;
   /** Bodies longer than this are not fully inspectable and are rejected. */
@@ -20,14 +28,23 @@ export interface ReadHalalBodyOptions {
 }
 
 let defaultPolicyPromise: Promise<ResuxHalalPolicy> | null = null;
+let defaultAppRoot: string | null = null;
+
+/**
+ * The app root a deployment belongs to, found from this module rather than from the working directory: the request scan
+ * and the response scan have to enforce the same policy and read the same paths, and the response scan resolves its own
+ * that way. Resolved once and kept, so both callers see one answer.
+ */
+function loadAppRoot(): string {
+  defaultAppRoot ??= findApplicationRootFromModule() ?? process.cwd();
+  return defaultAppRoot;
+}
 
 function loadDefaultPolicy(): Promise<ResuxHalalPolicy> {
   if (!defaultPolicyPromise) {
     // A rejected promise cached for the life of the process would keep scanning broken after the config is fixed,
     // so a failure clears the cache and the next call tries again.
-    // The app root a deployment belongs to, found from this module rather than from the working directory: the request
-    // scan and the response scan have to enforce the same policy, and the response scan resolves its own that way.
-    defaultPolicyPromise = loadProjectPolicy(findApplicationRootFromModule() ?? process.cwd()).catch((error: unknown) => {
+    defaultPolicyPromise = loadProjectPolicy(loadAppRoot()).catch((error: unknown) => {
       defaultPolicyPromise = null;
       throw error;
     });
@@ -37,8 +54,23 @@ function loadDefaultPolicy(): Promise<ResuxHalalPolicy> {
 
 export async function readHalalBody<T = unknown>(
   event: EventHandlerEvent,
-  options: ReadHalalBodyOptions = {},
+  options: ReadHalalBodyOptions,
 ): Promise<T> {
+  // The option is required in the type, and refused here for a caller the type cannot reach: a body scanned without the
+  // server's own root is a body the rules read with the wrong paths blanked, and that is a rule applied to some bodies
+  // and not others, which is the shape this guard exists to remove.
+  // `options?.` rather than `options.`: the old call shape is `readHalalBody(event)` with no second argument at all, and
+  // a caller the type cannot reach has to hear this refusal rather than a TypeError about reading a property of
+  // undefined. A missing option is the case this check exists for, so it cannot assume the option object is there.
+  const appRoot = (options as { appRoot?: unknown } | undefined)?.appRoot;
+  if (typeof appRoot !== "string" || appRoot.length === 0) {
+    throw new Error(
+      "[resux-halal] readHalalBody needs the app root: call it as readHalalBody(event, { appRoot }) with the directory "
+      + "this server was started for. The scan blanks the build's own paths out of a body before the rules read it, and "
+      + "a root resolved from the framework's own module is a different directory in a bundled deployment, so a scan "
+      + "without it would judge the body against paths it did not mean to read.",
+    );
+  }
   const body = await readBody<T>(event);
   const text =
     typeof body === "string"
@@ -86,6 +118,7 @@ export async function readHalalBody<T = unknown>(
       {
         policy,
         ai: { enabled: false },
+        appRoot,
         maxContentCharacters: options.maxContentCharacters,
         // The ceiling counts the body, the same way the response scan reads it.
         bodyCharacters: text.length,

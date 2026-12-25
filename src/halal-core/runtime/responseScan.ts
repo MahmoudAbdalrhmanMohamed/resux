@@ -5,6 +5,7 @@ import type { HalalRefusal } from "./refusal.js";
 import { createRuntimeContentFingerprint } from "./reviewedMemory.js";
 import type { HalalRuntimeContent, HalalRuntimeDecision } from "./types.js";
 import { compareCodeUnits } from "../../core/text.js";
+import { maskedHitWindow } from "./generatedShapes.js";
 
 /**
  * Runtime response scanning (keyword layer).
@@ -133,6 +134,43 @@ function verdictFor(decision: HalalRuntimeDecision | null, cached: boolean, dura
  * never echoes the content, so the server log is the only place that question can be answered from. The snippets are
  * the text the rules already report, quoted and capped so one refusal cannot flood the log.
  */
+const HIT_WINDOW = 40;
+const MAX_HITS_PER_SNIPPET = 2;
+
+/**
+ * Where each matched term sits in the body, as the built-output pass prints it: the offset and a window with the
+ * matched letters masked. The line already named the pattern, which was not enough to answer a refusal on a runner -
+ * four characters, no file, no offset - so the next red names the shape around it, and a match inside a generated name
+ * reads as one without a probe round. A snippet that only matched through a normalized variant is counted and not
+ * located, because the body does not contain it literally.
+ */
+function describeHitLocations(body: string, snippets: readonly string[]): string {
+  const haystack = body.toLowerCase();
+  const parts: string[] = [];
+  for (const snippet of snippets.slice(0, 3)) {
+    if (!snippet) {
+      continue;
+    }
+    const needle = snippet.toLowerCase();
+    const offsets: number[] = [];
+    for (let at = haystack.indexOf(needle); at !== -1; at = haystack.indexOf(needle, at + needle.length)) {
+      offsets.push(at);
+      if (offsets.length > MAX_HITS_PER_SNIPPET) {
+        break;
+      }
+    }
+    if (offsets.length === 0) {
+      parts.push(`${JSON.stringify(snippet)} matched through a normalized variant, so it is not at a literal offset in the body`);
+      continue;
+    }
+    const shown = offsets.slice(0, MAX_HITS_PER_SNIPPET)
+      .map((at) => `offset ${at}: ${JSON.stringify(maskedHitWindow(body, at, snippet.length, HIT_WINDOW))}`);
+    const rest = offsets.length > shown.length ? ` (+${offsets.length - shown.length} more)` : "";
+    parts.push(`${JSON.stringify(snippet)} at ${shown.join("; ")}${rest}`);
+  }
+  return parts.length > 0 ? `, hits: ${parts.join("; ")}` : "";
+}
+
 function describeMatchedSnippets(snippets: readonly string[]): string {
   const shown = snippets
     .slice(0, 3)
@@ -265,6 +303,7 @@ export function createHalalResponseScanner(
         {
           policy,
           ai: { enabled: false },
+          appRoot: options.appRoot,
           maxContentCharacters,
           // The ceiling counts the body, which is what the project set and what a user can measure.
           bodyCharacters: input.body.length,
@@ -280,7 +319,9 @@ export function createHalalResponseScanner(
           (verdict.refusal?.reason === "content_too_large"
             ? `; body ${input.body.length} characters, over the ${maxContentCharacters}-character limit from halalAI.runtimeScanMaxCharacters`
             : "") +
-          (decision.matchedSnippets.length > 0 ? `, matched: ${describeMatchedSnippets(decision.matchedSnippets)}` : "") +
+          (decision.matchedSnippets.length > 0
+            ? `, matched: ${describeMatchedSnippets(decision.matchedSnippets)}${describeHitLocations(input.body, decision.matchedSnippets)}`
+            : "") +
           ").",
         );
       }

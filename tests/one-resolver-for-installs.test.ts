@@ -69,6 +69,9 @@ it("the halal scan reads a dependency manifest through the shared resolver", asy
   // A dependency whose name says nothing and whose manifest says everything: only a reader of that manifest can refuse
   // it. A copy of the resolver inside the scanner finds spins and hands its description to the keyword rules; the shared
   // resolver says nothing is installed, and the scanner is allowed only that answer.
+  // The fixture installs it where a copy would find it on purpose: with nothing installed, a copy and the shared
+  // resolver would both answer "absent" and this test would pass on the copy - a proxy, which is what it is here to
+  // avoid. Both answers have to be reachable for the assertion to mean anything.
   await installPackage(path.join(root, "node_modules"), "spins", {
     name: "spins",
     version: "1.0.0",
@@ -92,6 +95,8 @@ it("the deploy copies the image optimizer through the shared resolver", async ()
   const platform = process.platform === "win32" ? "win32" : process.platform;
   const names = ["sharp", "@img/colour", "detect-libc", "semver", `@img/sharp-${platform}-${process.arch}`];
   if (platform !== "win32") names.push(`@img/sharp-libvips-${platform}-${process.arch}`);
+  // Installed where a copy would find them, for the same reason as the halal fixture: a copy would return these six
+  // names and a copy of the artifact's sharp, so "carried nothing" can only come from the shared answer.
   for (const name of names) await installPackage(modules, name, { name, version: "1.0.0" });
 
   const artifact = path.join(root, ".output", "server", "node_modules");
@@ -111,6 +116,8 @@ it("the compiler reads the framework install through the shared resolver", async
   // The framework is installed above the app - a workspace, or any app in a subdirectory of a repository - and its dist
   // ships no such subpath. A copy of the resolver inside the compiler finds that install and warns; the shared resolver
   // says the framework is not installed at all, so the check has nothing to report.
+  // Installed where a copy would find it on purpose: a copy warns about this install, so a silent build can only mean
+  // the compiler asked the shared resolver, which is the one thing this test is measuring.
   const frameworkRoot = path.join(root, "node_modules", "resuxjs");
   await mkdir(frameworkRoot, { recursive: true });
   await cp(path.join(repoRoot, "package.json"), path.join(frameworkRoot, "package.json"));

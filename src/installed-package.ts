@@ -102,26 +102,51 @@ function isWindowsPath(value: string): boolean {
  * compare wrongly, because both compare a resolved root against a realpath. The namespace prefix and a file URL are
  * stripped first, the same way `describeInstalledPath` reads a path.
  *
+ * A path that does not exist is resolved through its deepest existing ancestor, with the rest re-appended. The compiler's
+ * warning is built from paths that are looked for and therefore usually absent, and a missing path left in its raw form
+ * is compared against a canonical app root - the same directory, two spaces, and the row flips from relative to absolute
+ * because the file is not there yet.
+ *
  * `canonical` is the OS's own realpath answering, nothing less. The JavaScript realpath resolves links but leaves an 8.3
  * short name alone on Windows, so it cannot promise the form this exists for: when it is the one that answered, or when
- * neither could, the caller gets a usable path and the truth that it is not comparable. A consumer that compares roots
- * has to honour that - a comparison against a short form is a comparison that fails for a directory that is right there,
- * or worse, one that passes for a directory that is not.
+ * nothing could, the caller gets a usable path and the truth that it is not comparable. A consumer that compares roots
+ * has to honour that - a comparison against a short form fails for a directory that is right there, or passes for one
+ * that is not.
  */
 function canonicalRoot(directory: string): { path: string; canonical: boolean } {
   const target = toFilesystemPath(directory);
-  try {
-    // `realpathSync.native` is the platform's own realpath; the guard is for a runtime that does not have it, which is
-    // also why the JavaScript call below stays.
-    if (realpathSync.native) return { path: realpathSync.native(target), canonical: true };
-  } catch {
-    // A path the platform's own realpath refuses. The JavaScript implementation may still answer for it.
+  const rules = isWindowsPath(target) ? path.win32 : path.posix;
+  // `realpathSync.native` is the platform's own realpath; the guard is for a runtime that does not have it, which is
+  // also why the JavaScript call below stays.
+  if (realpathSync.native) {
+    const viaNative = resolveThroughDeepestAncestor(target, rules, (value) => realpathSync.native(value));
+    if (viaNative) return { path: viaNative, canonical: true };
   }
-  try {
-    return { path: realpathSync(target), canonical: false };
-  } catch {
-    // Nothing could canonicalise it: the caller gets the path it resolved, and the truth about it.
-    return { path: target, canonical: false };
+  const viaJavaScript = resolveThroughDeepestAncestor(target, rules, (value) => realpathSync(value));
+  if (viaJavaScript) return { path: viaJavaScript, canonical: false };
+  return { path: target, canonical: false };
+}
+
+/**
+ * The realpath of a path, or of its deepest ancestor that exists with the rest of the path re-appended. Null only when
+ * no ancestor resolves either, which for an absolute path means the root itself does not.
+ */
+function resolveThroughDeepestAncestor(
+  target: string,
+  rules: path.PlatformPath,
+  realpath: (value: string) => string,
+): string | null {
+  const tail: string[] = [];
+  let current = target;
+  while (true) {
+    try {
+      return rules.join(realpath(current), ...tail);
+    } catch {
+      const parent = rules.dirname(current);
+      if (parent === current) return null;
+      tail.unshift(rules.basename(current));
+      current = parent;
+    }
   }
 }
 

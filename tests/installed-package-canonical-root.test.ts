@@ -69,3 +69,26 @@ it("names a file inside the app root relatively, whichever form the app root arr
     "a file inside the app root was named absolutely because the two sides were not canonicalised",
   ).toBe("node_modules/resuxjs/dist/not-shipped/index.js");
 });
+
+it("names a file that does not exist yet in the same space as one that does", async () => {
+  // The compiler's warning is built from the paths it looked for, which by definition are usually not there. A missing
+  // path that keeps its raw form is compared against a canonical app root, so the same file is named relatively when it
+  // exists and absolutely when it does not - which is what the reviewer measured against the built dist. The link in the
+  // app root makes the two spaces differ on any platform.
+  const realApp = await mkdtemp(path.join(os.tmpdir(), "resux-missing-root-"));
+  const linkParent = await mkdtemp(path.join(os.tmpdir(), "resux-missing-link-"));
+  roots.push(realApp, linkParent);
+  const appLink = path.join(linkParent, "app");
+  await symlink(realApp, appLink, "dir");
+  await mkdir(path.join(realApp, "dist"), { recursive: true });
+  await writeFile(path.join(realApp, "dist", "exists.mjs"), "export {};\n", "utf8");
+
+  // The three rows the reviewer measured: the file that exists, the same file missing, and the same file missing with a
+  // canonical app root. All three name the same file, so all three have to come back as the same string.
+  expect(describeInstalledPath(appLink, path.join(appLink, "dist", "exists.mjs"))).toBe("dist/exists.mjs");
+  expect(
+    describeInstalledPath(appLink, path.join(appLink, "dist", "missing.mjs")),
+    "a missing file was named absolutely while the same file existing would be named relatively",
+  ).toBe("dist/missing.mjs");
+  expect(describeInstalledPath(await realpath(realApp), path.join(realApp, "dist", "missing.mjs"))).toBe("dist/missing.mjs");
+});

@@ -5,21 +5,29 @@ import { describe, expect, it, vi } from "vitest";
 import { formatFrameworkSymlinkWarning, resolveFrameworkInstallShape } from "../src/cli.ts";
 import { resolveInstalledPackage } from "../src/installed-package.ts";
 
-// One case below is about a root that cannot be canonicalised: the platform's own realpath refuses it, and the JavaScript
-// one gives back a path that is not the long form. Nothing else in this file can produce that state on a machine that
-// realpaths normally, so the failure is injected for paths that say so, and every other path is the real thing.
+// One case below is about a root that cannot be canonicalised at all: the platform's own realpath refuses it and every
+// ancestor of it, which on a real filesystem is a path on a drive that is not there. Nothing on this box produces that
+// state, so it is injected for the fixture's own directory while that test sets `refuseUnder`, and every other path - and
+// every other test in this file - gets the real thing.
+let refuseUnder: string | null = null;
+
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
-  const refuse = (target: Parameters<typeof actual.realpathSync>[0]): boolean => String(target).includes("uncanonical");
+  const refuses = (target: unknown): boolean => {
+    if (refuseUnder === null) return false;
+    const value = String(target).replace(/[\\/]+$/, "");
+    return value === refuseUnder || value.startsWith(`${refuseUnder}${path.sep}`)
+      || refuseUnder.startsWith(`${value}${path.sep}`);
+  };
   const invalid = (): Error => Object.assign(new Error("EINVAL: invalid argument, realpath"), { code: "EINVAL" });
   const realpathSync = Object.assign(
     (target: Parameters<typeof actual.realpathSync>[0], options?: Parameters<typeof actual.realpathSync>[1]) => {
-      if (refuse(target)) throw invalid();
+      if (refuses(target)) throw invalid();
       return actual.realpathSync(target, options as never);
     },
     {
       native: (target: Parameters<typeof actual.realpathSync>[0], options?: Parameters<typeof actual.realpathSync>[1]) => {
-        if (refuse(target)) throw invalid();
+        if (refuses(target)) throw invalid();
         return actual.realpathSync.native(target, options as never);
       },
     },
@@ -192,8 +200,7 @@ it("reports the install's directory as its realpath, so a caller can compare it 
 it("reports nothing for a root it could not canonicalise, rather than a warning it cannot stand behind", async () => {
   // The last resort in canonicalRoot returns the path it resolved. On Windows that can still be the 8.3 short form, which
   // does not match the node_modules test this warning is built on, so a normal install would be reported as a symlinked
-  // checkout. A warning that fires on a normal install is worse than one that misses: no shape, no warning. The fixture's
-  // path says "uncanonical", which is where the mock above makes both realpaths refuse.
+  // checkout. A warning that fires on a normal install is worse than one that misses: no shape, no warning.
   const appRoot = await mkdtemp(path.join(os.tmpdir(), "resux-uncanonical-"));
   await writeAppPackage(appRoot);
   const packageRoot = path.join(appRoot, "node_modules", "resuxjs");
@@ -204,11 +211,15 @@ it("reports nothing for a root it could not canonicalise, rather than a warning 
   );
   await writeFile(path.join(packageRoot, "index.js"), "export default 1;\n");
 
-  const installed = resolveInstalledPackage(appRoot, "resuxjs");
-
-  expect(
-    installed.status === "found" ? installed.rootCanonical : null,
-    "the fixture canonicalised, so it proves nothing about the case it is here for",
-  ).toBe(false);
-  expect(resolveFrameworkInstallShape(appRoot), "a root that could not be canonicalised was reported as a shape").toBeNull();
+  refuseUnder = appRoot;
+  try {
+    const installed = resolveInstalledPackage(appRoot, "resuxjs");
+    expect(
+      installed.status === "found" ? installed.rootCanonical : null,
+      "the fixture canonicalised, so it proves nothing about the case it is here for",
+    ).toBe(false);
+    expect(resolveFrameworkInstallShape(appRoot), "a root that could not be canonicalised was reported as a shape").toBeNull();
+  } finally {
+    refuseUnder = null;
+  }
 });

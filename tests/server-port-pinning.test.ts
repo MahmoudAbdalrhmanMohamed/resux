@@ -146,6 +146,28 @@ describe("the default port when the platform refuses the bind", () => {
   });
 });
 
+describe("the default port at the top of the range", () => {
+  it("stops at 65535 with the message it exists to give, instead of asking for 65536", async () => {
+    // 65535 is the last port a socket can take. The walk used to add one to it, net threw ERR_SOCKET_BAD_PORT, and
+    // that was rethrown - so "No available port found from ...", the reason the walk gives up, could never be reached.
+    const blocker = await occupy(65535);
+    try {
+      const error = await serve(65535).then(() => null, (thrown: unknown) => thrown);
+      expect(error).toBeInstanceOf(ResuxCliError);
+      expect((error as Error).message).toMatch(/No available port found from 65535 to 65535/);
+      expect((error as NodeJS.ErrnoException).code).toBeUndefined();
+    } finally {
+      await release(blocker);
+    }
+  });
+
+  it("names the range it accepts when the port asked for is not one", async () => {
+    const error = await serve(70000).then(() => null, (thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(ResuxCliError);
+    expect((error as Error).message).toMatch(/outside the range 1-65535/);
+  });
+});
+
 describe("resux dev with an explicit port", () => {
   it("exits non-zero and names the taken port", async () => {
     const scaffoldRoot = await mkdtemp(path.join(os.tmpdir(), "resux-port-pin-app-"));

@@ -3986,28 +3986,36 @@ export function bindsToLoopbackOnly(host?: string): boolean {
   return value === "localhost" || value === "127.0.0.1" || value === "::1" || value === "[::1]";
 }
 
+/** The highest port a socket can take. */
+const MAX_PORT = 65535;
+
 async function listenOnAvailablePort(
   server: ReturnType<typeof createHttpServer>,
   requestedPort: number,
   host?: string,
 ): Promise<number> {
   const maxAttempts = 20;
+  if (requestedPort < 1 || requestedPort > MAX_PORT) {
+    throw new ResuxCliError(`Port ${requestedPort} is outside the range 1-${MAX_PORT}.`);
+  }
+  // The walk stops at the top of the range instead of adding one to it. With 65535 taken it used to ask for 65536,
+  // net threw ERR_SOCKET_BAD_PORT, and that was rethrown - so the message below, which is the whole point of the walk
+  // failing, could never be reached. Every attempt that found its port unavailable now falls through to it.
+  const lastPort = Math.min(requestedPort + maxAttempts - 1, MAX_PORT);
 
-  for (let offset = 0; offset < maxAttempts; offset++) {
-    const portToTry = requestedPort + offset;
-
+  for (let portToTry = requestedPort; portToTry <= lastPort; portToTry++) {
     try {
       await listen(server, portToTry, host);
       return portToTry;
     } catch (error) {
-      if (!isPortUnavailable(error) || offset === maxAttempts - 1) {
+      if (!isPortUnavailable(error)) {
         throw error;
       }
     }
   }
 
   throw new ResuxCliError(
-    `No available port found from ${requestedPort} to ${requestedPort + maxAttempts - 1}.`,
+    `No available port found from ${requestedPort} to ${lastPort}.`,
   );
 }
 

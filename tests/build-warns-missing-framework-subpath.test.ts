@@ -3,7 +3,7 @@ import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { describeInstalledPath } from "../dist/installed-package.js";
+import { canonicalInstalledPath } from "../dist/installed-package.js";
 
 // A `resuxjs/<subpath>` import is left out of the server bundle and resolved from the app's framework install when the
 // route runs, so the build says so when that install does not ship the subpath. The install is not always under the app
@@ -101,8 +101,9 @@ it("warns about a subpath the install does not ship, naming the files it looked 
   // computed by the shipped helper rather than typed with this host's separator, so it is the same form on every
   // platform - a native expectation is what the Windows run failed on.
   const installRoot = path.dirname(app);
-  expect(output).toContain(
-    describeInstalledPath(app, path.join(installRoot, "node_modules", "resuxjs", "dist", "not-shipped", "index.js")),
-  );
+  // The expectation is the canonical form of the file, built the way the product builds it, rather than describeInstalledPath
+  // applied to a raw root: that compared the product's answer to itself and hid a form the runner disagreed about.
+  const lookedFor = path.join(installRoot, "node_modules", "resuxjs", "dist", "not-shipped", "index.js");
+  expect(output).toContain(canonicalInstalledPath(lookedFor).split(/[\\/]/).join("/"));
   expect(output).not.toContain("\\?\\");
 }, 240_000);

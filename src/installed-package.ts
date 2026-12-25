@@ -95,6 +95,18 @@ function isWindowsPath(value: string): boolean {
 }
 
 /**
+ * The canonical form of a path: the realpath of it, or of its deepest existing ancestor with the rest re-appended.
+ *
+ * Exported for the tests, and for any caller that has to compare a path against what this module reports. The suite had
+ * no single way to do that, which is why one change that canonicalises paths turned four separate comparisons red on a
+ * runner: each one built its expectation from the raw path it happened to hold. A test that expects a path this module
+ * produced should build the expectation the same way this module does.
+ */
+export function canonicalInstalledPath(value: string): string {
+  return canonicalRoot(value).path;
+}
+
+/**
  * The install's directory in the one form a caller can compare, and whether it really is that form.
  *
  * Windows answers the same directory two ways - `C:\Users\RUNNER~1\AppData\...` and `C:\Users\runneradmin\AppData\...` -

@@ -41,19 +41,18 @@ describe("a member read on a ref returned by a composable is unwrapped", () => {
     expect(source).not.toContain("unref(studio).value");
   });
 
-  it("does not wrap a member that is called, so method receivers keep their this", () => {
+  it("wraps only the local of a member that is called, so the method keeps its receiver", () => {
     const setup = "function useHelper() { return { format() { return 'x'; } }; }\nconst helper = useHelper();";
     const source = compile("{{ helper.format() }}", setup);
-    expect(source).toContain("helper.format()");
-    expect(source).not.toContain("unref(helper");
+    // The receiver is what `unref` returns, which is the object holding the method, so `this` is the helper either way.
+    expect(source).toContain("unref(helper).format()");
   });
 
-  it("leaves a member of a member as the plain read it is today", () => {
-    // The outer read is the one that would have to unwrap, and this rule covers one member read on one local, so the
-    // emitted text is asserted positively: the chain must still be there, not merely free of a helper.
+  it("unwraps the local at the root of a member of a member", () => {
+    // One member read was the old limit: the chain beyond it read the property off the ref object and found
+    // `undefined`. The local unwraps once, at the root, and the whole chain reads off the value.
     const source = compile("{{ studio.label.length }}", composableSetup);
-    expect(source).toContain("studio.label.length");
-    expect(source).not.toContain("unref(studio).label.length");
+    expect(source).toContain("unref(studio).label.length");
   });
 
   it("leaves a member read on a known plain value exactly as it is today", () => {

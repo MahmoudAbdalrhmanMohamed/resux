@@ -88,10 +88,11 @@ describe("a shorthand property in a handler argument", () => {
     expect(source).not.toContain("unref(title)");
   });
 
-  it("does not move the render-expression rule, which is pinned elsewhere", () => {
+  it("spells the shorthand out in a dynamic attribute, which is a render expression", () => {
+    // A dynamic attribute reads its expression the same way a handler argument does, so the shorthand is written out
+    // here too: the attribute value is built from the ref's value, not from the ref object.
     const source = compile('<p :data-x="{ title }">x</p>', setup);
-    expect(source).toContain("{ title }");
-    expect(source).not.toContain("title: unref(title)");
+    expect(source).toContain("{ title: unref(title) }");
   });
 });
 

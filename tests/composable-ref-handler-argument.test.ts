@@ -96,12 +96,11 @@ describe("a handler argument that is a bare ref from a composable", () => {
     expect(source).not.toContain("pick({ title })");
   });
 
-  it("does not move the interpolation's boundary, which is pinned elsewhere", () => {
-    // The handler read is the one that was wrong. A bare local inside a larger render expression keeps the emission it
-    // has today, so this change cannot silently widen the interpolation rule.
+  it("reads the same local inside a larger render expression, which is the same rule", () => {
+    // The render side and the handler side are one rule now: a local the compiler cannot classify is read as its value
+    // wherever it appears, so an interpolation in a larger expression unwraps too.
     const source = compile('{{ title + "!" }}', composableSetup);
-    expect(source).toContain('return (title + "!")');
-    expect(source).not.toContain("unref(title)");
+    expect(source).toContain('return (unref(title) + "!")');
   });
 });
 

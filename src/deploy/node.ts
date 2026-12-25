@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { copyFile, cp, mkdir, readFile, readdir, rename, rm, stat } from "node:fs/promises";
 import { resolveInstalledPackage } from "../installed-package.js";
@@ -46,6 +48,40 @@ function imageOptimizerPackages(): string[] {
 }
 
 /**
+ * Whether a package sharp loads is in the artifact, asked the way Node will ask it: beside the other packages in the
+ * artifact's node_modules, or nested in sharp's own node_modules, which sharp's copy carries with it.
+ *
+ * Asking what resolves from the app root is a different question, and it answered "missing" for packages that travel.
+ * npm hoists a dependency to the top level and nests it inside its parent when versions conflict, and a store layout
+ * keeps it beside the parent rather than inside it - so the copy can carry a package the app root cannot resolve, and
+ * the artifact is the only place that answers what the server will actually load.
+ */
+function carriedInArtifact(serverModules: string, name: string): boolean {
+  const sharpRoot = path.join(serverModules, "sharp");
+  if (name === "sharp") return existsSync(path.join(sharpRoot, "package.json"));
+  // Asked from sharp's own directory, the way the server will ask it when sharp loads: a dependency nested in sharp's
+  // node_modules travels with sharp's copy, and a hoisted one was copied beside sharp.
+  const resolver = createRequire(path.join(sharpRoot, "package.json"));
+  for (const request of [`${name}/package.json`, name]) {
+    try {
+      // Bounded to the artifact on purpose: the artifact sits inside the app, so a resolver that walks up from it
+      // reaches the app's own node_modules and would call a package carried that this deploy never copied.
+      if (isInsideDirectory(serverModules, resolver.resolve(request))) return true;
+    } catch {
+      // A platform package exposes only its native module, so neither ./package.json nor its entry resolves; the two
+      // directories Node would look in still answer below.
+    }
+  }
+  return existsSync(path.join(sharpRoot, "node_modules", ...name.split("/"), "package.json"))
+    || existsSync(path.join(serverModules, ...name.split("/"), "package.json"));
+}
+
+function isInsideDirectory(directory: string, target: string): boolean {
+  const relative = path.relative(directory, target);
+  return relative.length > 0 && !relative.startsWith("..") && !path.isAbsolute(relative);
+}
+
+/**
  * Copy the optimizer's packages into the artifact, and refuse an artifact that would carry a sharp it cannot load.
  *
  * The install is resolved through `resolveInstalledPackage`, the same answer the compiler and the halal scan read: the
@@ -56,6 +92,12 @@ export async function copyImageOptimizer(appRoot: string, serverModules: string)
   const packages = imageOptimizerPackages();
   const copied: string[] = [];
   for (const name of packages) {
+    // A package sharp already carries - nested in sharp's own node_modules - travels with sharp's copy: it is in the
+    // artifact, so it needs no copy of its own and is not missing.
+    if (carriedInArtifact(serverModules, name)) {
+      copied.push(name);
+      continue;
+    }
     const installed = resolveInstalledPackage(appRoot, name);
     if (installed.status === "absent" || installed.root === null) continue;
     const to = path.join(serverModules, ...name.split("/"));
@@ -67,12 +109,15 @@ export async function copyImageOptimizer(appRoot: string, serverModules: string)
   // and a deploy that ships half an optimizer in silence is the failure this list makes visible.
   console.log(`[resux] deploy: image optimizer carried: ${copied.join(", ") || "(none)"}`);
   // Every package sharp loads has to be in the artifact, not only the platform binary: sharp without its binary cannot
-  // load, and a binary without @img/colour, detect-libc or semver cannot either. A store layout that keeps some of them
-  // inside the framework's own node_modules - pnpm's default - produces exactly that, so it is refused here, where the
-  // reason can be named. Anything carried at all means the build said this app uses the image pipeline, so a partial set
-  // is a deploy that reports success and then fails on the first request.
+  // load, and a binary without @img/colour, detect-libc or semver cannot either. A store layout that keeps them beside
+  // the framework's own node_modules - pnpm's default, where sharp's copy does not reach them - produces exactly that,
+  // so it is refused here, where the reason can be named. Nested inside sharp they travel with sharp's copy and are not
+  // missing; beside it in a store they are. Anything carried at all means the build said this app uses the image
+  // pipeline, so a partial set is a deploy that reports success and then fails on the first request.
   if (copied.length > 0) {
-    const missing = packages.filter((name) => !copied.includes(name));
+    // Measured in the artifact, not in the list of what was copied: a nested package travels inside its parent and is
+    // carried, and a package that is in neither place is missing however it was resolved.
+    const missing = packages.filter((name) => !carriedInArtifact(serverModules, name));
     if (missing.length > 0) {
       const patterns = [...new Set(missing.map((name) => (name.startsWith("@img/") ? "@img/*" : name)))];
       const list = missing.join(", ");

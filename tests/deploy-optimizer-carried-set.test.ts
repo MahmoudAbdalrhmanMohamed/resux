@@ -46,6 +46,23 @@ async function appWithOptimizer(omit: string[] = []): Promise<string> {
 
 const artifactModules = (root: string): string => path.join(root, ".output", "server", "node_modules");
 
+/**
+ * sharp installed the way npm nests a dependency when versions conflict: sharp at the top level, its three dependencies
+ * inside sharp's own node_modules, and the platform binaries where npm puts optional platform packages. Nothing but
+ * sharp and the binaries resolves from the app root, and the copy of sharp carries the three with it.
+ */
+async function appWithNestedDependencies(): Promise<string> {
+  const root = await appWithOptimizer(["@img/colour", "detect-libc", "semver"]);
+  const sharpRoot = path.join(root, "node_modules", "sharp");
+  for (const name of ["@img/colour", "detect-libc", "semver"]) {
+    const directory = path.join(sharpRoot, "node_modules", ...name.split("/"));
+    await mkdir(directory, { recursive: true });
+    await writeFile(path.join(directory, "package.json"), JSON.stringify({ name, version: "1.0.0" }), "utf8");
+    await writeFile(path.join(directory, "index.js"), "module.exports = {};\n", "utf8");
+  }
+  return root;
+}
+
 it("carries every package sharp loads, not only the platform binaries", async () => {
   const root = await appWithOptimizer();
   const carried = await copyImageOptimizer(root, artifactModules(root));
@@ -70,5 +87,30 @@ it("refuses a set that is missing the platform binary", async () => {
   const root = await appWithOptimizer([binary]);
   await expect(copyImageOptimizer(root, artifactModules(root))).rejects.toThrow(
     new RegExp(`carried sharp but not every package it loads \\(${binary.replace(/[/]/g, "\\/")}`),
+  );
+}, 30_000);
+
+it("accepts packages that travel nested inside sharp, which is what the artifact is asked", async () => {
+  // The artifact is the question, not the app root: npm nests a dependency inside its parent when versions conflict, and
+  // sharp's copy carries sharp/node_modules with it. Asking the app root called those three missing and refused a deploy
+  // whose artifact loads - the CI red this case exists for.
+  const root = await appWithNestedDependencies();
+  const carried = await copyImageOptimizer(root, artifactModules(root));
+  expect(carried.sort()).toEqual(optimizerPackageNames().sort());
+  for (const name of ["@img/colour", "detect-libc", "semver"]) {
+    expect(
+      await exists(path.join(artifactModules(root), "sharp", "node_modules", ...name.split("/"), "package.json")),
+      `${name} was not carried inside sharp's copy`,
+    ).toBe(true);
+  }
+}, 30_000);
+
+it("refuses a package that is in neither place: not beside sharp in the artifact, not inside it", async () => {
+  // The other direction, on the same layout: nested dependencies travel, a dependency that is nested nowhere and
+  // resolvable nowhere does not, and the refusal names it.
+  const root = await appWithNestedDependencies();
+  await rm(path.join(root, "node_modules", "sharp", "node_modules", "semver"), { recursive: true, force: true });
+  await expect(copyImageOptimizer(root, artifactModules(root))).rejects.toThrow(
+    /carried sharp but not every package it loads \(semver\)/,
   );
 }, 30_000);

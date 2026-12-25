@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { describeInstalledPath, resolveInstalledPackage } from "../../installed-package.js";
 
 export function scanDependencies(appRoot: string): Record<string, string> {
   const pkgPath = path.join(appRoot, "package.json");
@@ -67,19 +68,33 @@ export function scanDependencyMetadata(
   const names = Object.keys(scanDependencies(appRoot));
   const found: DependencyMetadata[] = [];
   for (const name of names) {
-    const pkgPath = path.join(appRoot, "node_modules", name, "package.json");
+    // The manifest is read where the install is, not where the app root says it should be: npm hoists a package to the
+    // nearest node_modules above the app, and a hoisted dependency read from the app-root path looks uninstalled - so it
+    // is judged by its name alone, and a description that says what the rules refuse never reaches them.
+    const installed = resolveInstalledPackage(appRoot, name);
     // Not installed is not the same as installed and unreadable: there is nothing to judge, so it is skipped.
-    if (!existsSync(pkgPath)) {
+    if (installed.status === "absent") {
       continue;
     }
+    if (installed.status === "unreadable") {
+      // The failure is in a third-party install, not in the project, so it does not stop the build. It does mean this
+      // package would be judged by its name alone, which a person has to see.
+      onUnreadableManifest?.({
+        file: installed.manifestPath
+          ? describeInstalledPath(appRoot, installed.manifestPath)
+          : path.posix.join("node_modules", name, "package.json"),
+        construct: "dependency manifest the scanner could not read",
+        snippet: describeError(installed.error),
+      });
+      continue;
+    }
+    const pkgPath = path.join(installed.root, "package.json");
     let pkg: { description?: unknown; keywords?: unknown };
     try {
       pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
     } catch (error) {
-      // The failure is in a third-party install, not in the project, so it does not stop the build. It does mean this
-      // package would be judged by its name alone, which a person has to see.
       onUnreadableManifest?.({
-        file: path.posix.join("node_modules", name, "package.json"),
+        file: describeInstalledPath(appRoot, pkgPath),
         construct: "dependency manifest the scanner could not read",
         snippet: describeError(error),
       });

@@ -792,9 +792,20 @@ async function resolveTailwindPipeline(
 }
 
 async function resolveTailwindCliFile(appRoot: string): Promise<string> {
+  // The install is found through the shared resolver, so a tailwindcss whose "exports" does not expose ./package.json is
+  // found through its entry the way every other reader of an install finds it. This asked for ./package.json with
+  // nothing behind it, which is the assumption the rest of the framework stopped making.
+  const installed = resolveInstalledPackage(appRoot, "tailwindcss");
+  if (installed.status !== "found") {
+    const reason = installed.status === "unreadable"
+      ? `its package.json could not be read (${installed.manifestPath ?? installed.root ?? appRoot})`
+      : "it does not resolve from this app";
+    throw new ResuxCliError(
+      `Detected assets/css/tailwind.css but could not resolve the tailwindcss CLI from this app. Install it in the app's dependencies. ${reason}`,
+    );
+  }
+  const packageJsonPath = path.join(installed.root, "package.json");
   try {
-    const appRequire = createRequire(path.join(appRoot, "package.json"));
-    const packageJsonPath = appRequire.resolve("tailwindcss/package.json");
     const packageJson = JSON.parse(await readFile(packageJsonPath, "utf8")) as {
       bin?: string | Record<string, string>;
     };
@@ -809,7 +820,7 @@ async function resolveTailwindCliFile(appRoot: string): Promise<string> {
       throw new ResuxCliError("tailwindcss package does not expose a CLI binary.");
     }
 
-    return path.resolve(path.dirname(packageJsonPath), binValue);
+    return path.resolve(installed.root, binValue);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     throw new ResuxCliError(

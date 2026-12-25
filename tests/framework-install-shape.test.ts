@@ -1,9 +1,32 @@
 import { lstat, mkdir, mkdtemp, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { formatFrameworkSymlinkWarning, resolveFrameworkInstallShape } from "../src/cli.ts";
 import { resolveInstalledPackage } from "../src/installed-package.ts";
+
+// One case below is about a root that cannot be canonicalised: the platform's own realpath refuses it, and the JavaScript
+// one gives back a path that is not the long form. Nothing else in this file can produce that state on a machine that
+// realpaths normally, so the failure is injected for paths that say so, and every other path is the real thing.
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  const refuse = (target: Parameters<typeof actual.realpathSync>[0]): boolean => String(target).includes("uncanonical");
+  const invalid = (): Error => Object.assign(new Error("EINVAL: invalid argument, realpath"), { code: "EINVAL" });
+  const realpathSync = Object.assign(
+    (target: Parameters<typeof actual.realpathSync>[0], options?: Parameters<typeof actual.realpathSync>[1]) => {
+      if (refuse(target)) throw invalid();
+      return actual.realpathSync(target, options as never);
+    },
+    {
+      native: (target: Parameters<typeof actual.realpathSync>[0], options?: Parameters<typeof actual.realpathSync>[1]) => {
+        if (refuse(target)) throw invalid();
+        return actual.realpathSync.native(target, options as never);
+      },
+    },
+  );
+  return { ...actual, realpathSync };
+});
+
 
 async function writeAppPackage(appRoot: string): Promise<void> {
   await writeFile(
@@ -164,4 +187,28 @@ it("reports the install's directory as its realpath, so a caller can compare it 
   ).toBe(await realpath(packageRoot));
   expect(installed.status === "found" ? installed.root : null).not.toBe(path.join(appLink, "node_modules", "resuxjs"));
   expect(resolveFrameworkInstallShape(appLink)?.outsideNodeModules).toBe(false);
+});
+
+it("reports nothing for a root it could not canonicalise, rather than a warning it cannot stand behind", async () => {
+  // The last resort in canonicalRoot returns the path it resolved. On Windows that can still be the 8.3 short form, which
+  // does not match the node_modules test this warning is built on, so a normal install would be reported as a symlinked
+  // checkout. A warning that fires on a normal install is worse than one that misses: no shape, no warning. The fixture's
+  // path says "uncanonical", which is where the mock above makes both realpaths refuse.
+  const appRoot = await mkdtemp(path.join(os.tmpdir(), "resux-uncanonical-"));
+  await writeAppPackage(appRoot);
+  const packageRoot = path.join(appRoot, "node_modules", "resuxjs");
+  await mkdir(packageRoot, { recursive: true });
+  await writeFile(
+    path.join(packageRoot, "package.json"),
+    JSON.stringify({ name: "resuxjs", version: "0.0.0", type: "module", exports: { ".": "./index.js" } }),
+  );
+  await writeFile(path.join(packageRoot, "index.js"), "export default 1;\n");
+
+  const installed = resolveInstalledPackage(appRoot, "resuxjs");
+
+  expect(
+    installed.status === "found" ? installed.rootCanonical : null,
+    "the fixture canonicalised, so it proves nothing about the case it is here for",
+  ).toBe(false);
+  expect(resolveFrameworkInstallShape(appRoot), "a root that could not be canonicalised was reported as a shape").toBeNull();
 });

@@ -5,6 +5,7 @@ import { bundleConfiguredCollectionIcons } from "../icons/collection-bundle.js";
 import { createRequire } from "node:module";
 import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync, realpathSync, statSync, writeFileSync, mkdirSync } from "node:fs";
+import { describeInstalledPath } from "../installed-package.js";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { NodeTypes, parse as parseTemplate, type AttributeNode, type DirectiveNode, type ElementNode, type Node as VueCompilerNode, type SimpleExpressionNode, type TemplateChildNode } from "@vue/compiler-dom";
@@ -1236,21 +1237,79 @@ export function isIslandServerBuildFailure(error: unknown, islands: VueIslandRec
  */
 const warnedMissingFrameworkSubpaths = new Set<string>();
 
+/**
+ * Where the app's framework install is, resolved the way Node resolves it.
+ *
+ * The package is not always at `<app root>/node_modules/resuxjs`: npm hoists it to the nearest `node_modules` above the
+ * app, which is what a workspace or any app in a subdirectory of a repository has. Reading the app-root path alone finds
+ * no install in that layout and reports a subpath as missing for a file the install has, so the install is resolved from
+ * the app root and the check reads the package Node would load.
+ */
+function resolveFrameworkInstall(root: string): { packageJsonPath: string; distRoot: string } | null {
+  const resolver = createRequire(path.join(root, "package.json"));
+  try {
+    const packageJsonPath = resolver.resolve("resuxjs/package.json");
+    return { packageJsonPath, distRoot: path.join(path.dirname(packageJsonPath), "dist") };
+  } catch {
+    // An install whose "exports" does not expose ./package.json: resolve the entry and walk up to its package root.
+  }
+  try {
+    let current = path.dirname(resolver.resolve("resuxjs"));
+    while (true) {
+      const candidate = path.join(current, "package.json");
+      if (existsSync(candidate)) {
+        try {
+          if ((JSON.parse(readFileSync(candidate, "utf8")) as { name?: unknown }).name === "resuxjs") {
+            return { packageJsonPath: candidate, distRoot: path.join(current, "dist") };
+          }
+        } catch {
+          // A manifest that will not parse belongs to something else on the way up; keep walking.
+        }
+      }
+      const parent = path.dirname(current);
+      if (parent === current) break;
+      current = parent;
+    }
+  } catch {
+    // Neither the manifest nor the entry resolves; the package directory below is the last answer.
+  }
+  // The directory Node would look for, walking up from the app root.
+  let directory = path.resolve(root);
+  while (true) {
+    const candidate = path.join(directory, "node_modules", "resuxjs");
+    const packageJsonPath = path.join(candidate, "package.json");
+    if (existsSync(packageJsonPath)) {
+      return { packageJsonPath, distRoot: path.join(candidate, "dist") };
+    }
+    const parent = path.dirname(directory);
+    if (parent === directory) return null;
+    directory = parent;
+  }
+}
+
 function warnIfFrameworkSubpathIsNotInDist(specifier: string, root: string): void {
   if (specifier === "resuxjs" || warnedMissingFrameworkSubpaths.has(specifier)) return;
   const subpath = specifier.slice("resuxjs/".length);
   // A path into dist names the file it wants; it is not a package subpath this check can resolve.
   if (subpath.startsWith("dist/") || subpath.startsWith(".") || path.isAbsolute(subpath)) return;
-  const distRoot = path.join(root, "node_modules", "resuxjs", "dist");
-  const found = [`${subpath}.js`, `${subpath}/index.js`, `${subpath}.mjs`].some((candidate) =>
-    existsSync(path.join(distRoot, candidate)),
-  );
-  if (found) return;
+  const install = resolveFrameworkInstall(root);
+  // The framework does not resolve from the app root at all. That is a different failure, reported where the install is
+  // checked, and it is not this subpath's absence.
+  if (!install) return;
+  // Every shape a built subpath takes: a file, or a directory with an index. `.mjs` beside `.js` because a package that
+  // ships both names the one it means, and a reader that knows only `.js` calls a shipped subpath missing.
+  const candidates = [`${subpath}.js`, `${subpath}/index.js`, `${subpath}.mjs`, `${subpath}/index.mjs`];
+  if (candidates.some((candidate) => existsSync(path.join(install.distRoot, candidate)))) return;
   warnedMissingFrameworkSubpaths.add(specifier);
+  // Name the files that were looked for, in the place they were looked for, in the one normalised form the rest of the
+  // framework reports an installed path in: forward slashes, relative inside the app root, absolute outside it.
+  const looked = candidates.map((candidate) => describeInstalledPath(root, path.join(install.distRoot, candidate)));
+  const packageJson = describeInstalledPath(root, install.packageJsonPath);
   console.warn(
-    `[resux] "${specifier}" is external to the server bundle, but ${path.relative(root, distRoot) || distRoot} has no ` +
-      `${subpath}.js and no ${subpath}/index.js: the route that imports it fails at request time. Import a subpath the ` +
-      "framework ships.",
+    `[resux] "${specifier}" is external to the server bundle, and the installed framework ships none of ${looked.join(", ")}: ` +
+      `the route that imports it fails at request time with a module-not-found error naming that import. Import a subpath ` +
+      `the installed resuxjs exports (${packageJson} lists them), or upgrade resuxjs if this subpath is newer than the ` +
+      "installed version.",
   );
 }
 

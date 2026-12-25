@@ -1,5 +1,6 @@
 import { cp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { describeInstalledPath } from "../installed-package.js";
 import { pathToFileURL } from "node:url";
 import type { ResuxDeployConfig, ResuxDeployTarget } from "./types.js";
 
@@ -396,7 +397,7 @@ export function buildOutputDir(appRoot: string, outDir?: string): string {
  * separator for the same directory.
  */
 export function projectRelativePath(appRoot: string, target: string): string {
-  return path.relative(appRoot, target).split(path.sep).join("/") || target;
+  return describeInstalledPath(appRoot, target);
 }
 
 /** Names the directory that was searched, so a project with a custom buildDir is not told about ".resux". */

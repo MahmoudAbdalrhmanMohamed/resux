@@ -53,12 +53,23 @@ function listenOn(port: number): Promise<number> {
 async function freePortPair(): Promise<number> {
   for (;;) {
     const port = await listenOn(0);
+    let first: net.Server | null = null;
+    let neighbour: net.Server | null = null;
+    // Both ports are held at once, by the same bind the product uses, instead of proving the neighbour by listening
+    // and closing it. On Windows a port inside a range reserved by Hyper-V or WSL answers EACCES at bind time, and a
+    // listener that already closed is not evidence the next bind will be allowed - which is how this case failed on
+    // windows-latest with EACCES on a port its own probe had called free. EACCES counts exactly like "taken".
     try {
-      await listenOn(port + 1);
-      return port;
+      first = await occupy(port);
+      neighbour = await occupy(port + 1);
     } catch {
-      // The neighbour is taken; ask the kernel for another pair.
+      if (first) await release(first);
+      if (neighbour) await release(neighbour);
+      continue;
     }
+    await release(first);
+    await release(neighbour);
+    return port;
   }
 }
 
@@ -112,6 +123,25 @@ describe("the default port", () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       await release(blocker);
+    }
+  });
+});
+
+describe("the default port when the platform refuses the bind", () => {
+  // A port inside a Windows reserved range, and a privileged port off Unix root, answer EACCES rather than
+  // EADDRINUSE. The walk treated that as a failure to report, so `resux dev` could not start at all while a
+  // reservation covered the default port - the machine had free ports above it and was told no.
+  const canProduceEacces = process.platform !== "win32" && (process.getuid?.() ?? 0) !== 0;
+
+  it.skipIf(!canProduceEacces)("walks past a port it is not allowed to bind", async () => {
+    // The premise first: if 1023 can be bound here, this case measures nothing and has to say so.
+    const refused = await listenOn(1023).then(() => false, (error) => (error as NodeJS.ErrnoException).code === "EACCES");
+    expect(refused).toBe(true);
+    const server = await serve(1023);
+    try {
+      expect((server.address() as AddressInfo).port).toBeGreaterThan(1023);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
 });

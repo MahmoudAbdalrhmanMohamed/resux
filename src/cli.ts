@@ -4000,7 +4000,7 @@ async function listenOnAvailablePort(
       await listen(server, portToTry, host);
       return portToTry;
     } catch (error) {
-      if (!isAddressInUse(error) || offset === maxAttempts - 1) {
+      if (!isPortUnavailable(error) || offset === maxAttempts - 1) {
         throw error;
       }
     }
@@ -4036,6 +4036,23 @@ function isAddressInUse(error: unknown): boolean {
   return (
     error instanceof Error && "code" in error && error.code === "EADDRINUSE"
   );
+}
+
+/**
+ * Whether the default-port walk should try the next port rather than report the failure.
+ *
+ * EADDRINUSE is the ordinary case: something is listening. EACCES is the one that stopped `resux dev` from starting at
+ * all on some Windows machines - a port inside a range reserved by Hyper-V, WSL or another component refuses the bind
+ * instead of reporting it in use, and the walk threw where it should have moved on. A privileged port off Unix root
+ * answers the same way, so the same crash was one `--port 80` away here.
+ *
+ * The explicit-port branch above is deliberately left alone: a port someone named still fails, and still names it.
+ */
+function isPortUnavailable(error: unknown): boolean {
+  if (isAddressInUse(error)) {
+    return true;
+  }
+  return error instanceof Error && "code" in error && error.code === "EACCES";
 }
 
 /**

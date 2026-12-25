@@ -1,6 +1,8 @@
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { copyFile, cp, mkdir, readFile, readdir, rename, rm, stat } from "node:fs/promises";
+import { resolveInstalledPackage } from "../installed-package.js";
 import {
   assertResuxServerManifest,
   assertRuntimeClientAsset,
@@ -46,77 +48,86 @@ function imageOptimizerPackages(): string[] {
 }
 
 /**
- * Where an installed package is, resolved the way Node resolves it.
+ * Whether a package sharp loads is in the artifact, asked the way Node will ask it: beside the other packages in the
+ * artifact's node_modules, or nested in sharp's own node_modules, which sharp's copy carries with it.
  *
- * The package is not always at `<app root>/node_modules`: npm hoists it to the nearest `node_modules` above the app,
- * which is what a workspace or any app in a subdirectory of a repository has. Copying from the app-root path finds
- * nothing there and ships an artifact with no optimizer, on a deploy that reported success.
+ * Asking what resolves from the app root is a different question, and it answered "missing" for packages that travel.
+ * npm hoists a dependency to the top level and nests it inside its parent when versions conflict, and a store layout
+ * keeps it beside the parent rather than inside it - so the copy can carry a package the app root cannot resolve, and
+ * the artifact is the only place that answers what the server will actually load.
  */
-async function resolveInstalledPackageRoot(appRoot: string, name: string): Promise<string | null> {
-  const resolver = createRequire(path.join(appRoot, "package.json"));
-  try {
-    return path.dirname(resolver.resolve(`${name}/package.json`));
-  } catch {
-    // An install whose "exports" does not expose ./package.json: resolve the entry and walk up to its package root.
-  }
-  try {
-    let current = path.dirname(resolver.resolve(name));
-    while (true) {
-      const manifest = path.join(current, "package.json");
-      if (await pathExists(manifest)) {
-        try {
-          if ((JSON.parse(await readFile(manifest, "utf8")) as { name?: unknown }).name === name) {
-            return current;
-          }
-        } catch {
-          // A manifest that will not parse belongs to something else on the way up; keep walking.
-        }
-      }
-      const parent = path.dirname(current);
-      if (parent === current) break;
-      current = parent;
+function carriedInArtifact(serverModules: string, name: string): boolean {
+  const sharpRoot = path.join(serverModules, "sharp");
+  if (name === "sharp") return existsSync(path.join(sharpRoot, "package.json"));
+  // Asked from sharp's own directory, the way the server will ask it when sharp loads: a dependency nested in sharp's
+  // node_modules travels with sharp's copy, and a hoisted one was copied beside sharp.
+  const resolver = createRequire(path.join(sharpRoot, "package.json"));
+  for (const request of [`${name}/package.json`, name]) {
+    try {
+      // Bounded to the artifact on purpose: the artifact sits inside the app, so a resolver that walks up from it
+      // reaches the app's own node_modules and would call a package carried that this deploy never copied.
+      if (isInsideDirectory(serverModules, resolver.resolve(request))) return true;
+    } catch {
+      // A platform package exposes only its native module, so neither ./package.json nor its entry resolves; the two
+      // directories Node would look in still answer below.
     }
-  } catch {
-    // Not this one either: sharp's platform packages expose only ./sharp.node, so neither ./package.json nor the entry
-    // resolves, and they are still installed where Node would look for them - found below.
   }
-  // The directory Node would look for, walking up from the app root: the answer that does not depend on the package
-  // publishing an entry point or an exports map a resolver can use.
-  let directory = path.resolve(appRoot);
-  while (true) {
-    const candidate = path.join(directory, "node_modules", ...name.split("/"));
-    if (await pathExists(path.join(candidate, "package.json"))) return candidate;
-    const parent = path.dirname(directory);
-    if (parent === directory) return null;
-    directory = parent;
-  }
+  return existsSync(path.join(sharpRoot, "node_modules", ...name.split("/"), "package.json"))
+    || existsSync(path.join(serverModules, ...name.split("/"), "package.json"));
 }
 
-async function copyImageOptimizer(appRoot: string, serverModules: string): Promise<string[]> {
+function isInsideDirectory(directory: string, target: string): boolean {
+  const relative = path.relative(directory, target);
+  return relative.length > 0 && !relative.startsWith("..") && !path.isAbsolute(relative);
+}
+
+/**
+ * Copy the optimizer's packages into the artifact, and refuse an artifact that would carry a sharp it cannot load.
+ *
+ * The install is resolved through `resolveInstalledPackage`, the same answer the compiler and the halal scan read: the
+ * package is not always at `<app root>/node_modules`, and a copy step that reads the app-root path ships an artifact
+ * with no optimizer on a deploy that reported success.
+ */
+export async function copyImageOptimizer(appRoot: string, serverModules: string): Promise<string[]> {
+  const packages = imageOptimizerPackages();
   const copied: string[] = [];
-  for (const name of imageOptimizerPackages()) {
-    const from = await resolveInstalledPackageRoot(appRoot, name);
-    if (!from) continue;
+  for (const name of packages) {
+    // A package sharp already carries - nested in sharp's own node_modules - travels with sharp's copy: it is in the
+    // artifact, so it needs no copy of its own and is not missing.
+    if (carriedInArtifact(serverModules, name)) {
+      copied.push(name);
+      continue;
+    }
+    const installed = resolveInstalledPackage(appRoot, name);
+    if (installed.status === "absent" || installed.root === null) continue;
     const to = path.join(serverModules, ...name.split("/"));
     await mkdir(path.dirname(to), { recursive: true });
-    await cp(from, to, { recursive: true });
+    await cp(installed.root, to, { recursive: true });
     copied.push(name);
   }
   // Said every time, not under a debug flag: what the deploy carried is the answer to "will the image endpoint work",
   // and a deploy that ships half an optimizer in silence is the failure this list makes visible.
   console.log(`[resux] deploy: image optimizer carried: ${copied.join(", ") || "(none)"}`);
-  // sharp without its platform binary is a sharp that cannot load: the deploy would report success and the image
-  // endpoint would fail on its first request. A store layout that keeps the binaries inside the framework's own
-  // node_modules - pnpm's default - produces exactly that, so it is refused here, where the reason can be named.
-  if (copied.includes("sharp")) {
-    const binaries = imageOptimizerPackages().filter((name) => name.startsWith("@img/sharp"));
-    const missing = binaries.filter((name) => !copied.includes(name));
+  // Every package sharp loads has to be in the artifact, not only the platform binary: sharp without its binary cannot
+  // load, and a binary without @img/colour, detect-libc or semver cannot either. A store layout that keeps them beside
+  // the framework's own node_modules - pnpm's default, where sharp's copy does not reach them - produces exactly that,
+  // so it is refused here, where the reason can be named. Nested inside sharp they travel with sharp's copy and are not
+  // missing; beside it in a store they are. Anything carried at all means the build said this app uses the image
+  // pipeline, so a partial set is a deploy that reports success and then fails on the first request.
+  if (copied.length > 0) {
+    // Measured in the artifact, not in the list of what was copied: a nested package travels inside its parent and is
+    // carried, and a package that is in neither place is missing however it was resolved.
+    const missing = packages.filter((name) => !carriedInArtifact(serverModules, name));
     if (missing.length > 0) {
+      const patterns = [...new Set(missing.map((name) => (name.startsWith("@img/") ? "@img/*" : name)))];
+      const list = missing.join(", ");
+      const hoist = patterns.map((pattern) => `public-hoist-pattern[]=${pattern}`).join(" ");
       throw new Error(
-        `Resux node deployment carried sharp but not the native binary it needs (${missing.join(", ")}), so the image `
-          + "endpoint would fail at request time. Nothing was deployed. This install keeps the platform packages where "
-          + `the deploy cannot reach them - a pnpm store does that by default. Add ${missing.join(", ")} as a direct `
-          + "dependency of the app, or set public-hoist-pattern[]=@img/* in .npmrc, and deploy again.",
+        `Resux node deployment carried sharp but not every package it loads (${list}), so the image endpoint would `
+          + `fail at request time. Nothing was deployed. This install keeps ${missing.length === 1 ? "that package" : "those packages"} `
+          + "where the deploy cannot reach them - a pnpm store does that by default. Add "
+          + `${list} as ${missing.length === 1 ? "a direct dependency" : "direct dependencies"} of the app, or set ${hoist} `
+          + "in .npmrc, and deploy again.",
       );
     }
   }

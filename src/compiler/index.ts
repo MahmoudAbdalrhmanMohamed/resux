@@ -5,7 +5,7 @@ import { bundleConfiguredCollectionIcons } from "../icons/collection-bundle.js";
 import { createRequire } from "node:module";
 import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync, realpathSync, statSync, writeFileSync, mkdirSync } from "node:fs";
-import { describeInstalledPath } from "../installed-package.js";
+import { describeInstalledPath, resolveInstalledPackage } from "../installed-package.js";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { NodeTypes, parse as parseTemplate, type AttributeNode, type DirectiveNode, type ElementNode, type Node as VueCompilerNode, type SimpleExpressionNode, type TemplateChildNode } from "@vue/compiler-dom";
@@ -1240,51 +1240,15 @@ const warnedMissingFrameworkSubpaths = new Set<string>();
 /**
  * Where the app's framework install is, resolved the way Node resolves it.
  *
- * The package is not always at `<app root>/node_modules/resuxjs`: npm hoists it to the nearest `node_modules` above the
- * app, which is what a workspace or any app in a subdirectory of a repository has. Reading the app-root path alone finds
- * no install in that layout and reports a subpath as missing for a file the install has, so the install is resolved from
- * the app root and the check reads the package Node would load.
+ * The resolution itself is `resolveInstalledPackage`, the same one the deploy step and the halal scan ask: three copies
+ * of this answer - a hoisted install, an exports map that hides ./package.json, a store layout - drifted apart once
+ * already, and a fix that reached one of them left the other two reporting an install that was right there.
  */
 function resolveFrameworkInstall(root: string): { packageJsonPath: string; distRoot: string } | null {
-  const resolver = createRequire(path.join(root, "package.json"));
-  try {
-    const packageJsonPath = resolver.resolve("resuxjs/package.json");
-    return { packageJsonPath, distRoot: path.join(path.dirname(packageJsonPath), "dist") };
-  } catch {
-    // An install whose "exports" does not expose ./package.json: resolve the entry and walk up to its package root.
-  }
-  try {
-    let current = path.dirname(resolver.resolve("resuxjs"));
-    while (true) {
-      const candidate = path.join(current, "package.json");
-      if (existsSync(candidate)) {
-        try {
-          if ((JSON.parse(readFileSync(candidate, "utf8")) as { name?: unknown }).name === "resuxjs") {
-            return { packageJsonPath: candidate, distRoot: path.join(current, "dist") };
-          }
-        } catch {
-          // A manifest that will not parse belongs to something else on the way up; keep walking.
-        }
-      }
-      const parent = path.dirname(current);
-      if (parent === current) break;
-      current = parent;
-    }
-  } catch {
-    // Neither the manifest nor the entry resolves; the package directory below is the last answer.
-  }
-  // The directory Node would look for, walking up from the app root.
-  let directory = path.resolve(root);
-  while (true) {
-    const candidate = path.join(directory, "node_modules", "resuxjs");
-    const packageJsonPath = path.join(candidate, "package.json");
-    if (existsSync(packageJsonPath)) {
-      return { packageJsonPath, distRoot: path.join(candidate, "dist") };
-    }
-    const parent = path.dirname(directory);
-    if (parent === directory) return null;
-    directory = parent;
-  }
+  const installed = resolveInstalledPackage(root, "resuxjs");
+  // Not resolvable from the app root at all. That is a different failure, reported where the install is checked.
+  if (installed.status === "absent" || installed.root === null) return null;
+  return { packageJsonPath: path.join(installed.root, "package.json"), distRoot: path.join(installed.root, "dist") };
 }
 
 function warnIfFrameworkSubpathIsNotInDist(specifier: string, root: string): void {

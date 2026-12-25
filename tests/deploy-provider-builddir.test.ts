@@ -59,6 +59,15 @@ async function scaffoldFramework(root: string): Promise<void> {
     "utf8",
   );
   await writeFile(path.join(sharpRoot, "index.js"), "export default function sharp() {}\n", "utf8");
+  // sharp's own dependencies, nested the way npm nests a dependency when versions conflict: they travel inside sharp's
+  // copy, so the deploy must find them in the artifact rather than from the app root. Without them the fixture models an
+  // install npm never produces - a sharp with no dependencies - and the deploy refuses it for the fixture's own reason,
+  // which says nothing about the provider this file is testing.
+  for (const name of ["@img/colour", "detect-libc", "semver"]) {
+    const dependencyRoot = path.join(sharpRoot, "node_modules", ...name.split("/"));
+    await mkdir(dependencyRoot, { recursive: true });
+    await writeFile(path.join(dependencyRoot, "package.json"), JSON.stringify({ name, version: "1.0.0" }, null, 2), "utf8");
+  }
 
   // sharp without its platform binary is not an install npm makes: `npm i sharp` pulls `@img/sharp-<platform>-<arch>` and,
   // off Windows, `@img/sharp-libvips-<platform>-<arch>` as optional dependencies for the host, and that is the pair the

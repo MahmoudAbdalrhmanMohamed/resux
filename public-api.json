@@ -723,7 +723,9 @@
     "RESUX_RUNTIME_CLIENT_CACHE_CONTROL",
     "RESUX_RUNTIME_CLIENT_PATH",
     "RESUX_VUE_ISLAND_MODULES_PATH",
+    "assertOneOf",
     "isOneEditApart",
+    "readOneOf",
     "warnOnUnknownConfigKeys"
    ]
   },
@@ -763,6 +765,7 @@
     "verifySignedHalalRuntimeDecision"
    ],
    "internal": [
+    "HALAL_CATEGORY_ACTIONS",
     "POLICY_PROVENANCE_FILE",
     "SHIPPED_CONFIG_RELATIVE",
     "createHalalResponseScanner",

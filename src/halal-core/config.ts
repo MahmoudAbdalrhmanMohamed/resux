@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { assertOneOf } from "../core/config.js";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -14,6 +15,12 @@ function loadTypeScript(): TypeScriptModule {
   typeScriptModule ??= createRequire(import.meta.url)("typescript") as TypeScriptModule;
   return typeScriptModule;
 }
+
+/**
+ * The actions a policy may set for a category. Fixed: a value outside it is a mistake, not a variant.
+ * @internal
+ */
+export const HALAL_CATEGORY_ACTIONS = ["block", "warn", "review", "allow"] as const;
 
 export interface ReviewContact {
   name: string;
@@ -98,6 +105,20 @@ export function validatePolicyConfig(config: Record<string, any>): ResuxHalalPol
   }
 
   if (config.halalAI) {
+    // A category action is a compliance decision, and a typo in one used to be read as "neither allow nor block nor
+    // review nor warn": the match was recorded, the reason printed `[BLOKC] ...`, and the verdict stayed allowed. The
+    // action set is fixed, so a value outside it stops the build naming the value and the set.
+    const categoryActions = config.halalAI.categories;
+    if (categoryActions !== undefined && categoryActions !== null) {
+      if (typeof categoryActions !== "object" || Array.isArray(categoryActions)) {
+        throw new Error(
+          '[resux-halal-core] Invalid configuration: "halalAI.categories" must be an object mapping a category to an action, e.g. { gambling: "block" }.',
+        );
+      }
+      for (const [category, action] of Object.entries(categoryActions)) {
+        assertOneOf(action, HALAL_CATEGORY_ACTIONS, `halalAI.categories["${category}"]`);
+      }
+    }
     if (config.halalAI.enabled === false) {
       throw new Error(
         `[resux-halal-core] Invalid configuration: "halalAI.enabled" cannot be set to false. You are not permitted to disable, bypass, or weaken the core safety and halal guidelines of ResuxJS.`

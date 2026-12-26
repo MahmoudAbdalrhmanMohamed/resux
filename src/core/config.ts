@@ -117,19 +117,51 @@ export function warnOnUnknownConfigKeys(
 const RESUX_SUPPORTED_BUILDERS = ["vite"] as const;
 const RESUX_SUPPORTED_SERVER_BUILDERS = ["nitro"] as const;
 
+/**
+ * Refuses a value that is not one of the accepted ones, naming the field, the value and the set.
+ *
+ * Absent means absent: `undefined` and `null` (a JS config writes `null` for "unset") take the caller's default. Every
+ * other value is a decision the project made, and a decision the build cannot act on stops it. An empty string and a
+ * number are decisions too - `gambling: ""` used to be read as "not set" by the rules and left the verdict at allowed,
+ * and `gambling: 123` crashed the rule with `toUpperCase is not a function` - so they are refused here rather than
+ * passed through to whatever reads them next.
+ * @internal
+ */
+export function assertOneOf<T extends string>(value: unknown, accepted: readonly T[], field: string): void {
+  if (value === undefined || value === null) {
+    return;
+  }
+  if (typeof value === "string" && accepted.includes(value as T)) {
+    return;
+  }
+  const shown = typeof value === "string" ? JSON.stringify(value) : String(value);
+  throw new Error(
+    `[resux] Unsupported ${field} ${shown}. Resux supports ${accepted.map((entry) => `"${entry}"`).join(", ")}.`,
+  );
+}
+
+/**
+ * Reads a value that has a fixed accepted set, or the fallback when the field is absent. The value returned is the one
+ * that was validated, so a consumer can never act on a raw value the reader never saw.
+ * @internal
+ */
+export function readOneOf<T extends string>(
+  value: unknown,
+  accepted: readonly T[],
+  field: string,
+  fallback: T,
+): T {
+  assertOneOf(value, accepted, field);
+  return value === undefined || value === null ? fallback : (value as T);
+}
+
 function readSupportedValue(
   value: unknown,
   supported: readonly string[],
   field: string,
   fallback: string,
 ): string {
-  const resolved = readString(value, fallback);
-  if (!supported.includes(resolved)) {
-    throw new Error(
-      `[resux] Unsupported ${field} "${resolved}". Resux supports ${supported.map((entry) => `"${entry}"`).join(", ")}.`,
-    );
-  }
-  return resolved;
+  return readOneOf(value, supported, field, fallback);
 }
 
 export function resolveResuxConfig(

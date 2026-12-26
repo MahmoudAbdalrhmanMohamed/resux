@@ -125,6 +125,7 @@ const RESUX_SUPPORTED_SERVER_BUILDERS = ["nitro"] as const;
  * number are decisions too - `gambling: ""` used to be read as "not set" by the rules and left the verdict at allowed,
  * and `gambling: 123` crashed the rule with `toUpperCase is not a function` - so they are refused here rather than
  * passed through to whatever reads them next.
+ * @internal
  */
 export function assertOneOf<T extends string>(value: unknown, accepted: readonly T[], field: string): void {
   if (value === undefined || value === null) {
@@ -142,6 +143,7 @@ export function assertOneOf<T extends string>(value: unknown, accepted: readonly
 /**
  * Reads a value that has a fixed accepted set, or the fallback when the field is absent. The value returned is the one
  * that was validated, so a consumer can never act on a raw value the reader never saw.
+ * @internal
  */
 export function readOneOf<T extends string>(
   value: unknown,

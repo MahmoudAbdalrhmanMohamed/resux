@@ -16,7 +16,10 @@ function loadTypeScript(): TypeScriptModule {
   return typeScriptModule;
 }
 
-/** The actions a policy may set for a category. Fixed: a value outside it is a mistake, not a variant. */
+/**
+ * The actions a policy may set for a category. Fixed: a value outside it is a mistake, not a variant.
+ * @internal
+ */
 export const HALAL_CATEGORY_ACTIONS = ["block", "warn", "review", "allow"] as const;
 
 export interface ReviewContact {

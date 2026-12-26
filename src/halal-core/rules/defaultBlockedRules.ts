@@ -319,6 +319,14 @@ export function evaluateRules(
     }
   }
 
+  // How much of the gate ran on names alone, computed here from the two lists the caller already has to supply rather
+  // than handed in as a third: `dependencies` is required, so a caller that builds its own scan data still cannot
+  // produce a report that is silent about this. Only dependencies and devDependencies are counted, because those are
+  // the ones the rules read; optionalDependencies and peerDependencies never reach the gate, and a number that included
+  // them would claim coverage the rules do not have.
+  const declaredDependencyCount = Object.keys(scannedData.dependencies ?? {}).length;
+  const dependencyMetadataRead = (scannedData.dependencyMetadata ?? []).length;
+
   return {
     status,
     riskLevel,
@@ -336,6 +344,11 @@ export function evaluateRules(
     // Always present, empty or not: a report that carries no skip list cannot be told apart from one whose scan
     // recorded nothing, and the difference is the whole point of recording them.
     scanSkips: scannedData.scanSkips ?? [],
+    // Only when the project declares one: a pass with no project dependencies has nothing to say here, and a zero would
+    // say it looked and found none.
+    ...(declaredDependencyCount > 0
+      ? { dependencyMetadata: { declared: declaredDependencyCount, read: dependencyMetadataRead } }
+      : {}),
     // Only when the scan produced one: the built-output and runtime passes read no project catalogs, and an empty list
     // there would say they looked and found none.
     ...(scannedData.translationCatalogs ? { translationCatalogs: scannedData.translationCatalogs } : {}),

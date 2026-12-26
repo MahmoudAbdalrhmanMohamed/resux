@@ -93,6 +93,10 @@ ${finalReport.translationCatalogs.source === "config"
 ${finalReport.translationCatalogs.read.map((catalog) => `- read: ${catalog}`).join("\n")}
 ${finalReport.translationCatalogs.notRead.map((catalog) => `- not read: ${catalog.path} (${catalog.reason})`).join("\n")}
 `
+    : ""}${finalReport.dependencyMetadata && finalReport.dependencyMetadata.read < finalReport.dependencyMetadata.declared
+    ? `## Dependency Metadata
+${finalReport.dependencyMetadata.declared - finalReport.dependencyMetadata.read} of ${finalReport.dependencyMetadata.declared} dependencies and devDependencies had no manifest this scan could read, so each was judged by its name alone: a description or keyword the rules refuse was not seen. A dependency is in this count when it is not installed in this tree - a devDependency pruned from a production install, for instance, or a Yarn PnP install, which keeps its packages outside node_modules - or when its installed manifest could not be read, which the build log names. optionalDependencies and peerDependencies are not read by this check at all, so they are in neither number.
+`
     : ""}${finalReport.scanSkips?.length
     ? `## Content Scan Scope Exclusions
 These paths or parts of files were not checked by the content scan. A row names the reason; it does not say the excluded content was inspected or cleared.

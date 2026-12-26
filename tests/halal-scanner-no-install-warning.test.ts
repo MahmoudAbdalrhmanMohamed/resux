@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -73,4 +73,22 @@ it("stays silent for a normal install", async () => {
   const root = await app({ install: true });
   const output = build(root);
   expect(output).not.toContain("No dependency manifest could be read");
+}, 240_000);
+
+it("records the unread dependency metadata in the signed report, not only in the log", async () => {
+  const root = await app({ install: false });
+  build(root);
+  // The artifact a person checks. Declared dependencies with none read is the weaker gate, and a report that says
+  // nothing about it is indistinguishable from a clean one.
+  const report = JSON.parse(await readFile(path.join(root, ".resux", "halal-report.json"), "utf8"));
+  expect(report.dependencyMetadata).toEqual({ declared: expect.any(Number), read: 0 });
+  expect(report.dependencyMetadata.declared).toBeGreaterThan(0);
+}, 240_000);
+
+it("records how many manifests it did read for a normal install", async () => {
+  const root = await app({ install: true });
+  build(root);
+  const report = JSON.parse(await readFile(path.join(root, ".resux", "halal-report.json"), "utf8"));
+  expect(report.dependencyMetadata.declared).toBeGreaterThan(0);
+  expect(report.dependencyMetadata.read).toBe(report.dependencyMetadata.declared);
 }, 240_000);

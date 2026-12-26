@@ -21,6 +21,17 @@ export interface HalalCheckResult {
    */
   scanSkips?: Array<{ path: string; reason: string }>;
   /**
+   * How many dependencies and devDependencies the project declares, and how many of their manifests the scan could
+   * read. Those two fields are the whole of what the dependency rules judge; optionalDependencies and
+   * peerDependencies never reach them, so they are in neither number. When the count read is short the gate judged the
+   * rest by name alone, and a description or keyword the rules refuse was never seen - a package that is not installed
+   * reads this way, and so does a Yarn PnP install, whose packages are not under node_modules. Recorded because the
+   * warning about it goes to the build log, and the artifact a person checks said nothing: a report that is silent
+   * about this is indistinguishable from a clean one. Part of the signed report, written only when the project
+   * declares one.
+   */
+  dependencyMetadata?: { declared: number; read: number };
+  /**
    * The translation catalogs the scan read for the review sample, and the ones it found in `i18n/` or `locales/` and
    * did not read, with the reason. Part of the signed report: a sample with no translations and no line here reads as
    * a project that has none, and a catalog the scan found but could not parse is the one case that must never be

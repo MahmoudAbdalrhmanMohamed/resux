@@ -1566,4 +1566,72 @@ export default createClientComponent({ id: "layoutDeferred", name: "LayoutDeferr
     expect(window.document.querySelector("[data-rx-teleport-fallback='true']")?.id).toBe("teleports");
     delete (globalThis as any).__RESUX_LAYOUT_DEFERRED_SCOPE_CREATIONS__;
   });
+
+  // A lazy font stylesheet ships as media="print" and is switched to media="all" by a one-shot loader script on window
+  // load. A client navigation re-applies that head entry from the route payload, so the link comes back as media="print"
+  // while the loader script is matched by its attributes and never runs a second time. The stylesheet then stays switched
+  // off for every page after the first, and the page renders in the fallback face - the font looks lost.
+  it("keeps a lazy font stylesheet switched on after a client navigation", async () => {
+    const tempDir = path.join(os.tmpdir(), `resux-font-lazy-nav-${Date.now()}`);
+    await mkdir(tempDir, { recursive: true });
+    const runtimeFile = path.join(tempDir, "runtime-client.mjs");
+    await writeClientRuntimeModule(runtimeFile);
+
+    const window = new Window({ url: "http://localhost/" });
+    window.document.body.innerHTML = `
+      <div id="__resux">
+        <a href="/second">Second</a>
+        <main>Home</main>
+      </div>
+    `;
+    const fontHref = "https://fonts.googleapis.com/css2?family=Inter:wght@400&display=swap";
+    // The head the first page shipped, in the state the loader script leaves it in: the link switched on.
+    window.document.head.innerHTML = `
+      <link rel="stylesheet" href="${fontHref}" media="all" data-resux-font-lazy="true" data-rx-head="true">
+      <script data-resux-font-loader="true" data-rx-head="true">(function(){})();</script>
+    `;
+
+    Object.assign(globalThis, {
+      document: window.document,
+      window,
+      location: window.location,
+      history: window.history,
+      scrollTo: () => undefined,
+      fetch: async () => {
+        return new Response(
+          JSON.stringify({
+            html: "<main>Second</main>",
+            head: {
+              title: "Second",
+              link: [{ rel: "stylesheet", href: fontHref, media: "print", "data-resux-font-lazy": "true" }],
+              script: [{ "data-resux-font-loader": "true", innerHTML: "(function(){})();" }]
+            },
+            payload: {
+              route: { path: "/second", params: {}, query: {} },
+              scopes: {},
+              modules: {}
+            }
+          }),
+          {
+            status: 200,
+            headers: { "content-type": "application/json" }
+          }
+        );
+      },
+      __RESUX__: {
+        route: { path: "/", params: {}, query: {} },
+        scopes: {},
+        modules: {}
+      },
+      __RESUX_INSTALLED__: false
+    });
+
+    await import(`${pathToFileURL(runtimeFile).href}?test=${nextRuntimeImportQuery()}`);
+    window.document.querySelector("a")!.dispatchEvent(new window.MouseEvent("click", { bubbles: true, button: 0 }));
+    await waitForHtml(window, "<main>Second</main>");
+
+    const fontLinks = Array.from(window.document.querySelectorAll('link[data-resux-font-lazy="true"]'));
+    expect(fontLinks).toHaveLength(1);
+    expect(fontLinks[0].getAttribute("media")).toBe("all");
+  });
 });

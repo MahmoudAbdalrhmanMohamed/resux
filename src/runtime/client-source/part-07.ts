@@ -408,6 +408,25 @@ function applyHead(head) {
       element.remove();
     }
   });
+
+  activateDeferredFontLinks();
+}
+
+// A lazy font stylesheet is declared media="print" and switched on by a one-shot loader script that runs on window load.
+// A client navigation re-applies that link from the route payload in its declared state, while the loader script is
+// matched by its attributes and never runs a second time, so the sheet would stay switched off for every page after the
+// first and the text would render in the fallback face. The document is interactive by now, so switch it on here.
+function activateDeferredFontLinks() {
+  if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") {
+    return;
+  }
+  document.querySelectorAll('link[data-resux-font-lazy="true"]').forEach((link) => {
+    const media = String(link.getAttribute?.("media") || "").trim().toLowerCase();
+    if (!media || media === "all") {
+      return;
+    }
+    link.setAttribute("media", "all");
+  });
 }
 
 function headElementKey(element) {

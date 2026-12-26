@@ -132,6 +132,16 @@ describe("project build manifest", () => {
           typeof entry.id === "string" && typeof entry.name === "string" && typeof entry.src === "string" && !("file" in entry),
       ),
     ).toBe(true);
+    // The invariant the path assertions used to carry, kept without a path: every module the build found that the
+    // browser can load appears in the client records, in the build's order, with the same id. A count and a shape cannot
+    // see the two lists drift, and a page that renders while the browser never loads a middleware the server knows about
+    // is exactly what that drift looks like.
+    expect(manifest.clientPlugins.map((entry: { id: string }) => entry.id)).toEqual(
+      result.plugins.filter((entry) => entry.mode !== "server").map((entry) => entry.id),
+    );
+    expect(manifest.clientMiddleware.map((entry: { id: string }) => entry.id)).toEqual(
+      result.middleware.filter((entry) => entry.mode !== "server").map((entry) => entry.id),
+    );
     expect(manifest.middleware.map((entry: { file: string }) => path.relative(root, entry.file).replaceAll("\\", "/"))).toEqual([
       "middleware/auth.ts",
       "middleware/log.global.ts",

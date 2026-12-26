@@ -65,12 +65,31 @@ describe("generated nitro.config.ts compatibilityDate", () => {
     }
     expect(process.exitCode).toBe(1);
     expect(lines.join("\n")).toContain('[resux] Unsupported compatibilityDate "soon"');
-    // Whatever `prepare` managed to write before it stopped, the value Nitro is handed is never the one that is not a
-    // date: the refusal is the last word, and nothing downstream sees "soon".
-    const written = existsSync(path.join(root, "nitro.config.ts"))
-      ? await readNitroConfig(root)
-      : "";
-    expect(written).not.toContain("soon");
+    // A refusal that leaves its own output behind is not a refusal: the file is not written at all, so the next command
+    // cannot read a date the project never asked for and treat it as the project's.
+    expect(existsSync(path.join(root, "nitro.config.ts"))).toBe(false);
+  }, 120_000);
+
+  it("keeps an existing nitro.config.ts on its own date when the value is refused", async () => {
+    // The separate case, named rather than folded into the one above: a `nitro.config.ts` from an earlier run is
+    // already there. The file keeps the date it has - the upgrade pass that every prepare runs still brings it up to
+    // date - and the refused value never replaces it with the framework default on the way out.
+    const root = await createProject("resux-compat-invalid-existing", 'export default defineResuxConfig({ compatibilityDate: "soon" })\n');
+    await writeFile(path.join(root, "nitro.config.ts"), 'export default { compatibilityDate: "2023-03-03" }\n', "utf8");
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, "error").mockImplementation((...values: unknown[]) => {
+      lines.push(values.map((value) => String(value)).join(" "));
+    });
+    try {
+      await expect(runResuxCli(["prepare", root])).resolves.toBeUndefined();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(process.exitCode).toBe(1);
+    expect(lines.join("\n")).toContain('[resux] Unsupported compatibilityDate "soon"');
+    const after = await readNitroConfig(root);
+    expect(after).toContain('compatibilityDate: "2023-03-03"');
+    expect(after).not.toContain("2026-05-02");
   }, 120_000);
 
   it("never rewrites a nitro.config.ts the project already has", async () => {

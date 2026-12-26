@@ -8,7 +8,7 @@ import { checkViolenceExtremism as rawCheckViolenceExtremism } from "./violenceE
 import { checkPrivacyAbuse as rawCheckPrivacyAbuse } from "./privacyAbuseRules.js";
 import { checkChildSafety as rawCheckChildSafety } from "./childSafetyRules.js";
 import { readOneOf } from "../../core/config.js";
-import { HALAL_CATEGORY_ACTIONS } from "../config.js";
+import { HALAL_CATEGORY_ACTIONS, HALAL_EXEMPT_PROJECT_TYPES } from "../config.js";
 import { checkSelfHarm as rawCheckSelfHarm } from "./selfHarmRules.js";
 import { checkHealthHarm as rawCheckHealthHarm } from "./healthHarmRules.js";
 import { checkEnvironmentalHarm as rawCheckEnvironmentalHarm } from "./environmentalHarmRules.js";
@@ -69,11 +69,8 @@ export function evaluateRules(
   const matchedCategories = new Set<string>();
 
   const isEducationOrNewsOrRecovery =
-    policy.projectType === "education" ||
-    policy.projectType === "news" ||
-    policy.projectType === "recovery" ||
-    policy.projectType === "academic" ||
-    policy.projectType === "cybersecurity_training";
+    typeof policy.projectType === "string" &&
+    (HALAL_EXEMPT_PROJECT_TYPES as readonly string[]).includes(policy.projectType);
 
   const halalConfig = policy.halalAI ?? {};
   const categoriesConfig = halalConfig.categories ?? {};

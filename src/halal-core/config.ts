@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { assertOneOf } from "../core/config.js";
+import { assertOneOf, isOneEditApart } from "../core/config.js";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -56,6 +56,13 @@ export interface HalalAIConfig {
   /** Optional model second opinion on ambiguous warnings. Off by default. It can only escalate a warning to review_required. */
   secondOpinion?: { enabled?: boolean; model?: string; timeoutMs?: number; minConfidence?: number };
 }
+
+/**
+ * The project types that carry the education exemption. The list is what the rules test against, and the type stays a
+ * plain string because a project may describe itself in its own words; an unknown one is reported, not refused.
+ * @internal
+ */
+export const HALAL_EXEMPT_PROJECT_TYPES = ["education", "news", "recovery", "academic", "cybersecurity_training"] as const;
 
 export interface ResuxHalalPolicy {
   projectName?: string;
@@ -140,6 +147,21 @@ export function validatePolicyConfig(config: Record<string, any>): ResuxHalalPol
   }
   if (config.projectType && typeof config.projectType !== "string") {
     throw new Error("[resux-halal-core] 'projectType' must be a string.");
+  }
+  // Not a refusal: the field is the project's own words, and a type that is simply another word - "ecommerce",
+  // "website", "portfolio" - is a project that never wanted the exemption, so it hears nothing. What is worth a line is
+  // a value one edit from one of the five: that project meant to claim the exemption and lost it to a spelling, and
+  // the rules it relaxes are being enforced against it. The near-miss test is the framework's own, the one the config
+  // key warning uses, so a suggestion is computed the same way everywhere.
+  const projectType = typeof config.projectType === "string" ? config.projectType.trim() : "";
+  // A value that is one of the five is not a near miss of itself, which the edit test would otherwise call one.
+  const nearMiss = projectType.length > 0 && !(HALAL_EXEMPT_PROJECT_TYPES as readonly string[]).includes(projectType)
+    ? HALAL_EXEMPT_PROJECT_TYPES.find((type) => isOneEditApart(projectType, type))
+    : undefined;
+  if (nearMiss) {
+    console.warn(
+      `[resux-halal-core] "projectType" is ${JSON.stringify(config.projectType)}, which is one edit from ${JSON.stringify(nearMiss)} and not one of the types that carry the education exemption (${HALAL_EXEMPT_PROJECT_TYPES.join(", ")}). The build carries on and the exemption does not apply: content the exemption relaxes is enforced. If the project is one of those, correct the spelling.`
+    );
   }
   if (config.description && typeof config.description !== "string") {
     throw new Error("[resux-halal-core] 'description' must be a string.");

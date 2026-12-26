@@ -27,7 +27,7 @@ The built-output pass checks the bundled application. It reports counts for the 
 - The human review request carries a redacted sample for context, not a scan result or an approval. It has no status, it says in the file that nothing in it can allow or block a build, and it names what it left out: the characters past the first 100 of each file, the translations past the first 50, the paths the content scan skipped with the reason for each, the data files the project owner allowed, and the kinds of file it never contains. The optional build-time model second opinion can ask for review on an existing warning, but cannot clear it. If the excerpts exceed its budget, it reports that the opinion could not be completed.
 - The build cannot inspect content that only exists at request time. See [Automatic response scanning](#automatic-response-scanning) below for its separate coverage and limits.
 
-For false positives in data-only files, see the [documented owner review and data-file mechanism](https://mahmoudabdalrhmanmohamed.github.io/resux-docs/guide/halal-core). Changing the report does not fix a finding and invalidates its signature.
+For false positives in data-only files, see the [documented owner review and data-file mechanism](https://resux-docs.vercel.app/guide/halal-core). Changing the report does not fix a finding and invalidates its signature.
 
 ## Automatic response scanning
 

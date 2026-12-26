@@ -6,7 +6,7 @@ import { RESUX_DOCS_BASE, resuxDocsUrl } from "../src/docs-links.js";
 
 // Every user-facing message that pointed at https://resux.dev pointed at a host with no DNS record: a resumability
 // compile error or a Halal Core build failure sent the user to a dead link. The docs are published from the resux-docs
-// repository on GitHub Pages, where /guide/resumability-handlers and /guide/getting-started both exist.
+// repository on Vercel, where /guide/resumability-handlers and /guide/getting-started both exist.
 
 function compileMessage(template: string): string {
   try {
@@ -36,13 +36,13 @@ async function sourceFiles(directory: string): Promise<string[]> {
 
 describe("a message that points at the docs", () => {
   it("uses the published docs URL", () => {
-    expect(RESUX_DOCS_BASE).toBe("https://mahmoudabdalrhmanmohamed.github.io/resux-docs");
+    expect(RESUX_DOCS_BASE).toBe("https://resux-docs.vercel.app");
     expect(resuxDocsUrl("guide/getting-started")).toBe(`${RESUX_DOCS_BASE}/guide/getting-started`);
   });
 
   it("sends a resumability compile error to the real resumability page", () => {
     const text = compileMessage(`<button @click="missing()">Go</button>`);
-    expect(text).toContain("https://mahmoudabdalrhmanmohamed.github.io/resux-docs/guide/resumability-handlers");
+    expect(text).toContain("https://resux-docs.vercel.app/guide/resumability-handlers");
     expect(text).not.toContain("resux.dev");
   });
 

@@ -37,17 +37,16 @@ describe("Resux generated path branding", () => {
   });
 
   it("accepts real compatibility dates and rejects impossible calendar dates", () => {
+    // A real leap day is a date and reaches Nitro unchanged.
     expect(resolveResuxConfig({ compatibilityDate: "2028-02-29" }).compatibilityDate).toBe(
       "2028-02-29",
     );
-    expect(resolveResuxConfig({ compatibilityDate: "2026-02-29" }).compatibilityDate).toBe(
-      "2026-05-20",
-    );
-    expect(resolveResuxConfig({ compatibilityDate: "2026-13-01" }).compatibilityDate).toBe(
-      "2026-05-20",
-    );
-    expect(resolveResuxConfig({ compatibilityDate: "2026-00-10" }).compatibilityDate).toBe(
-      "2026-05-20",
-    );
+    // An impossible date is a mistake in the project's config, not an unset field: it is refused with the value named,
+    // where it used to be replaced by the framework default and the project's choice silently dropped.
+    for (const value of ["2026-02-29", "2026-13-01", "2026-00-10"]) {
+      expect(() => resolveResuxConfig({ compatibilityDate: value })).toThrow(
+        `[resux] Unsupported compatibilityDate "${value}"`,
+      );
+    }
   });
 });

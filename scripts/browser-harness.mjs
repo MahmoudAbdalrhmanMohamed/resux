@@ -40,6 +40,106 @@ const npmExecutable = "npm";
 export const HARNESS_SETUP_EXIT_CODE = 78;
 
 /**
+ * The page the resume preflight drives: one button, one number, nothing else. It is written into every app this harness
+ * builds, because the preflight has to run on every invocation and a check that a script has to remember to call is a
+ * check that one script will not.
+ *
+ * A page, not a marker: `window.__RESUX__` exists as soon as the inline bootstrap parses the payload, so a page whose
+ * hydration never happens still has it. The only honest signal that the client runtime attached is that something a
+ * visitor can do changes what they see.
+ */
+const RESUME_PROBE_ROUTE = "harness-resume-probe";
+const RESUME_PROBE_FILE = `pages/${RESUME_PROBE_ROUTE}.vue`;
+const RESUME_PROBE_SELECTOR = "#resume-probe";
+const RESUME_PROBE_SOURCE = `<script setup lang="ts">
+const count = ref(0)
+function bump() { count.value++ }
+</script>
+<template><main><button id="resume-probe" @click="bump">{{ count }}</button></main></template>
+`;
+
+/**
+ * Proves the client runtime attaches in this environment before any check runs, and proves it the way a visitor would:
+ * click a button and watch the number change.
+ *
+ * This exists because a run on a machine where the runtime never attaches produced ten red interaction cases that read
+ * as a broken framework. The distinction it makes is the whole point:
+ *
+ * - An environment that cannot run page scripts, or cannot fetch the runtime at all, is a setup failure (78): no check
+ *   ran, so nothing in the job is a verdict on the code.
+ * - A runtime that is reachable and still does nothing is the code, and stays red. A preflight that swallowed that would
+ *   be worse than no preflight: it would turn a real hydration defect into a silent skip.
+ *
+ * Cheap on purpose - one page and at most two clicks on an app that is already built and served. A preflight that costs
+ * enough to be worth disabling is worse than none.
+ */
+export async function assertResumeWorks(browser, port, options = {}) {
+  const route = `/${RESUME_PROBE_ROUTE}`;
+  const context = await browser.newContext(options.context ?? {});
+  const page = await context.newPage();
+  const pageErrors = [];
+  const blockedRequests = [];
+  page.on("pageerror", (error) => pageErrors.push(String(error)));
+  page.on("console", (message) => {
+    if (message.type() === "error") pageErrors.push(message.text());
+  });
+  page.on("requestfailed", (request) => {
+    if (request.url().includes("/__resux/runtime/")) {
+      blockedRequests.push({ url: request.url(), failure: request.failure()?.errorText ?? "failed" });
+    }
+  });
+  try {
+    // Can this browser run the document's own scripts at all? Playwright's own evaluate() works either way, so the
+    // answer has to come from the page itself. A page that executes nothing makes every check meaningless, and it is
+    // the one case that says nothing about the code.
+    await page.setContent("<!doctype html><script>window.__harnessScriptable = 1<\/script>");
+    const scriptable = await page.evaluate(() => window.__harnessScriptable === 1);
+    if (!scriptable) {
+      throw new HarnessSetupError(
+        "resume",
+        "this browser ran no page script at all, so a page that ignores a click here says nothing about the code.\n"
+          + "JavaScript is disabled for the page, or the browser profile blocks it. Enable it, or do not read this run as a verdict.",
+      );
+    }
+    await page.goto(`http://127.0.0.1:${port}${route}`, { waitUntil: "load" });
+    await page.waitForSelector(RESUME_PROBE_SELECTOR, { timeout: 15_000 });
+    const before = (await page.textContent(RESUME_PROBE_SELECTOR))?.trim() ?? "";
+    const changed = async () => {
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        const now = (await page.textContent(RESUME_PROBE_SELECTOR))?.trim() ?? "";
+        if (now !== before) return now;
+        await page.waitForTimeout(100);
+      }
+      return null;
+    };
+    await page.click(RESUME_PROBE_SELECTOR);
+    let after = await changed();
+    if (after === null) {
+      // The first click may have been the interaction that loads the runtime rather than one it handled: a page in the
+      // deferred boot mode wires itself up on that click. A second click separates "slow to attach" from "did not".
+      await page.click(RESUME_PROBE_SELECTOR);
+      after = await changed();
+    }
+    if (after !== null) return;
+    if (blockedRequests.length > 0) {
+      throw new HarnessSetupError(
+        "resume",
+        "this environment could not fetch the client runtime, so nothing here can be a verdict on the code:\n"
+          + blockedRequests.map((entry) => `  ${entry.url} - ${entry.failure}`).join("\n"),
+      );
+    }
+    throw new Error([
+      `[browser] the resume preflight failed on ${route}: the page rendered "${before}" and two clicks did not change it.`,
+      "The client runtime was reachable from this environment, so this is the app, not the machine.",
+      pageErrors.length ? `page errors: ${pageErrors.join(" | ")}` : "no page error and no console error was reported.",
+      "No check ran: read this before anything else in this job.",
+    ].join("\n"));
+  } finally {
+    await context.close();
+  }
+}
+
+/**
  * `playwright-core` is not a dependency of this package: CI installs it with `--no-save` before the browser jobs run, so
  * a clean clone has `npm ci` and no Playwright. Importing it plainly answered that with a module-not-found stack from
  * inside node, which reads like a broken script rather than a missing install step - and the docs now tell a reader to
@@ -141,7 +241,9 @@ export async function startBrowserApp(files, readyRoute, options = {}) {
     if (create.status !== 0) {
       throw new HarnessSetupError("scaffold", setupFailureDetail("the scaffold", create, createElapsedMs));
     }
-    for (const [relativePath, source] of Object.entries(files)) {
+    // The preflight page goes in last, so a caller's own fixture cannot shadow it.
+    const probeFiles = options.resumeProbe === false ? files : { ...files, [RESUME_PROBE_FILE]: options.probeSource ?? RESUME_PROBE_SOURCE };
+    for (const [relativePath, source] of Object.entries(probeFiles)) {
       const target = path.join(projectRoot, relativePath);
       await mkdir(path.dirname(target), { recursive: true });
       await writeFile(target, source, "utf8");
@@ -151,7 +253,7 @@ export async function startBrowserApp(files, readyRoute, options = {}) {
       await mkdir(path.dirname(target), { recursive: true });
       await copyFile(sourcePath, target);
     }
-    console.log(`[browser] fixtures: ${Object.keys(files).join(", ")}`);
+    console.log(`[browser] fixtures: ${Object.keys(probeFiles).join(", ")}`);
     // The port is decided before the build: the app has to state its own origin, because the media endpoints resolve a
     // same-origin source against it. Serving a production build on loopback without that statement is a shape a
     // deployment does not have, and it used to work only because the loopback carve-out was open. The config it is added
@@ -191,6 +293,12 @@ export async function startBrowserApp(files, readyRoute, options = {}) {
       browser = await chromium.launch({ executablePath: chromePath, args: ["--no-sandbox"] });
     } catch (error) {
       throw new HarnessSetupError("browser launch", error instanceof Error ? error.message : String(error));
+    }
+    // Before any check runs, prove this environment can resume at all. `resumeProbe: false` exists for the one script
+    // whose subject is an app that must not resume (the strict-CSP control): it asserts that itself, and a preflight
+    // there would be asserting the opposite of what the case is for.
+    if (options.resumeProbe !== false) {
+      await assertResumeWorks(browser, port, { context: options.probeContext });
     }
     return { port, browser, close };
   } catch (error) {

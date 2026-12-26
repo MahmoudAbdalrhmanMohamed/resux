@@ -90,7 +90,9 @@ try {
   check(teleport.violations.length === 0 && teleport.reported.length === 0, "no CSP violations on the teleport page", [...teleport.violations, ...teleport.reported].join(" | "));
   console.log(`[strict-csp] info teleport page boot: ${teleport.html.includes('src="/__resux/runtime-client.mjs"') ? "eager" : "interaction"}`);
 
-  controlApp = await startBrowserApp(filesFor(control), "");
+  // The control app is built to NOT resume: its policy blocks the bootstrap, which is what the two checks below assert.
+  // The resume preflight would be asserting the opposite of this case's subject, so it is off here and nowhere else.
+  controlApp = await startBrowserApp(filesFor(control), "", { resumeProbe: false });
   const blocked = await visit(controlApp, "/", "#count", { selector: "#count", text: "1" });
   check(blocked.violations.length > 0 || blocked.reported.length > 0, "control: a policy without the hashes reports a violation");
   check(!blocked.text?.includes("1"), "control: and the counter does not resume", String(blocked.text));

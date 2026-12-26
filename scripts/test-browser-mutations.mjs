@@ -67,6 +67,7 @@ const flagValue = (name) => {
 };
 const filter = flagValue("--only");
 const skipPositive = args.includes("--skip-positive");
+const listOnly = process.argv.includes("--list");
 const verifyOnly = args.includes("--verify");
 
 let failed = 0;
@@ -335,7 +336,33 @@ function proveRed(mutation) {
   return detail.slice(detail.indexOf(": ") + 2);
 }
 
-const selected = mutations.filter((mutation) => !filter || mutation.check.includes(filter));
+// A check name is what the suite calls the behaviour, and one check can carry two properties worth removing
+// separately: the loading mark's show delay and its minimum visible time are two edits against one check name. So a
+// mutation needs an id of its own, or the log cannot say which one a line refers to and --only cannot pick one of them.
+for (const [index, mutation] of mutations.entries()) {
+  if (typeof mutation.id !== "string" || mutation.id.trim() === "") {
+    console.error(`[mutation] mutation ${index + 1} ("${mutation.check}") has no id, so a proof of it could not be told apart from a proof of another mutation with the same check name.`);
+    process.exit(1);
+  }
+}
+const byId = new Map();
+for (const mutation of mutations) {
+  const seen = byId.get(mutation.id);
+  if (seen) {
+    console.error(`[mutation] two mutations share the id "${mutation.id}" ("${seen.check}" and "${mutation.check}"), so the log could not say which one a line refers to. Give each its own id.`);
+    process.exit(1);
+  }
+  byId.set(mutation.id, mutation);
+}
+
+if (listOnly) {
+  const shown = mutations.filter((mutation) => !filter || mutation.id.includes(filter) || mutation.check.includes(filter));
+  for (const mutation of shown) console.log(`${mutation.id}\t${mutation.check}`);
+  console.log(`[mutation] ${shown.length} of ${mutations.length} mutation(s) selected by "${filter ?? ""}"`);
+  process.exit(0);
+}
+
+const selected = mutations.filter((mutation) => !filter || mutation.id.includes(filter) || mutation.check.includes(filter));
 if (selected.length === 0) {
   const known = mutations.map((entry) => `  ${entry.check}`).join("\n");
   console.error(`[mutation] no mutation matches "${filter}". Known checks:\n${known}`);
@@ -356,7 +383,7 @@ const controlled = skipPositive ? true : positiveControl(selected);
 
 let proven = 0;
 for (const [index, mutation] of selected.entries()) {
-  console.log(`\n[mutation] ${index + 1}/${selected.length} ${mutation.check}`);
+  console.log(`\n[mutation] ${index + 1}/${selected.length} [${mutation.id}] ${mutation.check}`);
   console.log(`[mutation]   guards: ${mutation.guard}`);
   console.log(`[mutation]   removes: ${mutation.removes}`);
   try {

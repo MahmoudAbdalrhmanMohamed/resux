@@ -144,14 +144,6 @@ function readHeadCommit() {
 }
 
 /**
- * What this run is about to measure, established rather than assumed, and printed so the log carries it.
- *
- * Two things a proof cannot survive: a working tree that is not the commit it claims (a proof of a dirty tree describes
- * code nobody is reviewing), and a dist that no completed build wrote (the mutation left by a killed run is the usual
- * cause, and the next run then measures the mutation as if it were the build). Both refuse here rather than warn,
- * because a run that continues has already produced evidence nobody can trust.
- */
-/**
  * Builds dist from this tree before anything is measured.
  *
  * The stamp check below proves a build completed; it cannot prove the files are still what that build wrote, and a run
@@ -172,6 +164,14 @@ function rebuildDist() {
   console.log(`[mutation] dist built in ${((Date.now() - started) / 1000).toFixed(1)}s`);
 }
 
+/**
+ * What this run is about to measure, established rather than assumed, and printed so the log carries it.
+ *
+ * Two things a proof cannot survive: a working tree that is not the commit it claims (a proof of a dirty tree describes
+ * code nobody is reviewing), and a dist that no completed build wrote (the mutation left by a killed run is the usual
+ * cause, and the next run then measures the mutation as if it were the build). Both refuse here rather than warn,
+ * because a run that continues has already produced evidence nobody can trust.
+ */
 function requireMeasurableTree() {
   const status = spawnSync("git", ["status", "--porcelain", "--untracked-files=no"], { cwd: repoRoot, encoding: "utf8" });
   if (status.error || status.status !== 0) {

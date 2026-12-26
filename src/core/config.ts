@@ -225,6 +225,7 @@ function readString(value: unknown, fallback: string): string {
  * the declared type - `RESUX_I18N_STRATEGIES` and `RESUX_PACKAGE_MODES` are the arrays their types derive from - so the
  * check and the type cannot drift. A field whose accepted set is not fixed does not belong here: `projectType` is an
  * open vocabulary, and a deploy target is checked against the deploy modules that exist, in the resolver that knows them.
+ * @internal
  */
 export function validateResolvedConfig(config: ResuxResolvedConfig): void {
   const i18n = config.i18n as { strategy?: unknown; locales?: unknown } | undefined;

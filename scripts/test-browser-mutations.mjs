@@ -67,6 +67,7 @@ const flagValue = (name) => {
 };
 const filter = flagValue("--only");
 const skipPositive = args.includes("--skip-positive");
+const listOnly = process.argv.includes("--list");
 const verifyOnly = args.includes("--verify");
 
 let failed = 0;
@@ -142,6 +143,60 @@ function readHeadCommit() {
   }
 }
 
+/**
+ * Builds dist from this tree before anything is measured.
+ *
+ * The stamp check below proves a build completed; it cannot prove the files are still what that build wrote, and a run
+ * killed with SIGKILL (which no handler can catch) leaves a mutated dist behind that the next run would then measure as
+ * if it were the tree. Building here makes the thing being measured the thing the run just produced, so a previous kill
+ * cannot poison a proof. Forty-five seconds is the price; a proof nobody can trust is not.
+ */
+function rebuildDist() {
+  console.log("[mutation] building dist from this tree first, so a mutation left behind by a killed run cannot be measured as the build");
+  const started = Date.now();
+  const npm = process.platform === "win32" ? "npm.cmd" : "npm";
+  const result = spawnSync(npm, ["run", "build"], { cwd: repoRoot, encoding: "utf8", stdio: "pipe", shell: process.platform === "win32" });
+  if (result.status !== 0) {
+    console.error(`[mutation] the build failed (exit ${result.status}), so there is nothing to measure:`);
+    console.error(`${result.stdout ?? ""}${result.stderr ?? ""}`.trim().split("\n").slice(-20).join("\n"));
+    process.exit(1);
+  }
+  console.log(`[mutation] dist built in ${((Date.now() - started) / 1000).toFixed(1)}s`);
+}
+
+/**
+ * What this run is about to measure, established rather than assumed, and printed so the log carries it.
+ *
+ * Two things a proof cannot survive: a working tree that is not the commit it claims (a proof of a dirty tree describes
+ * code nobody is reviewing), and a dist that no completed build wrote (the mutation left by a killed run is the usual
+ * cause, and the next run then measures the mutation as if it were the build). Both refuse here rather than warn,
+ * because a run that continues has already produced evidence nobody can trust.
+ */
+function requireMeasurableTree() {
+  // NOSONAR below: this is a developer script, run in the developer's own shell with their own PATH. Anyone who can put
+  // a different git earlier in that PATH can put a different node and npm there too, so resolving git to an absolute path
+  // here would add a PATH search of our own - one more thing that can be wrong - and buy no safety.
+  const status = spawnSync("git", ["status", "--porcelain", "--untracked-files=no"], { cwd: repoRoot, encoding: "utf8" }); // NOSONAR
+  if (status.error || status.status !== 0) {
+    console.error("[mutation] cannot read the working tree state with git, so this run cannot say what it measured. Fix the checkout and run this again.");
+    process.exit(1);
+  }
+  const dirty = (status.stdout ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
+  if (dirty.length > 0) {
+    console.error(`[mutation] the working tree has ${dirty.length} modified tracked file(s), so a proof here would describe code that is not the commit it names:`);
+    for (const line of dirty.slice(0, 10)) console.error(`  ${line}`);
+    console.error("[mutation] commit or discard them, rebuild, and run this again.");
+    process.exit(1);
+  }
+  const stampPath = path.join(repoRoot, "dist", "runtime-build-stamp.json");
+  if (!existsSync(stampPath)) {
+    console.error("[mutation] dist carries no runtime-build-stamp.json. Only a completed npm run build writes it, so this dist was not produced by this tree: a proof against it would describe something else. Run npm run build and run this again.");
+    process.exit(1);
+  }
+  const stamp = JSON.parse(readFileSync(stampPath, "utf8"));
+  return { commit: readHeadCommit(), builtAt: stamp.builtAt ?? "unknown", pid: stamp.pid ?? "unknown" };
+}
+
 function buildIdentity() {
   const pkg = JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8"));
   return `resuxjs ${pkg.version} at ${readHeadCommit()}, dist built from that tree`;
@@ -211,10 +266,15 @@ const restoreActive = () => {
   restore(activeOriginals);
   activeOriginals = new Map();
 };
-process.on("SIGINT", () => {
-  restoreActive();
-  process.exit(130);
-});
+// A mutation left behind is worse than a cut-short run: the next run measures the mutated build as if it were the tree,
+// and a reader cannot tell. SIGINT alone covered Ctrl-C; a `timeout`, a CI cancel and a closed terminal all send
+// something else, so every signal that ends a process without letting it finish has to restore.
+for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
+  process.on(signal, () => {
+    restoreActive();
+    process.exit(code);
+  });
+}
 
 function runCheck(name) {
   const result = spawnSync(process.execPath, [componentScript, "--only", name], { cwd: repoRoot, encoding: "utf8" });
@@ -279,7 +339,33 @@ function proveRed(mutation) {
   return detail.slice(detail.indexOf(": ") + 2);
 }
 
-const selected = mutations.filter((mutation) => !filter || mutation.check.includes(filter));
+// A check name is what the suite calls the behaviour, and one check can carry two properties worth removing
+// separately: the loading mark's show delay and its minimum visible time are two edits against one check name. So a
+// mutation needs an id of its own, or the log cannot say which one a line refers to and --only cannot pick one of them.
+for (const [index, mutation] of mutations.entries()) {
+  if (typeof mutation.id !== "string" || mutation.id.trim() === "") {
+    console.error(`[mutation] mutation ${index + 1} ("${mutation.check}") has no id, so a proof of it could not be told apart from a proof of another mutation with the same check name.`);
+    process.exit(1);
+  }
+}
+const byId = new Map();
+for (const mutation of mutations) {
+  const seen = byId.get(mutation.id);
+  if (seen) {
+    console.error(`[mutation] two mutations share the id "${mutation.id}" ("${seen.check}" and "${mutation.check}"), so the log could not say which one a line refers to. Give each its own id.`);
+    process.exit(1);
+  }
+  byId.set(mutation.id, mutation);
+}
+
+if (listOnly) {
+  const shown = mutations.filter((mutation) => !filter || mutation.id.includes(filter) || mutation.check.includes(filter));
+  for (const mutation of shown) console.log(`${mutation.id}\t${mutation.check}`);
+  console.log(`[mutation] ${shown.length} of ${mutations.length} mutation(s) selected by "${filter ?? ""}"`);
+  process.exit(0);
+}
+
+const selected = mutations.filter((mutation) => !filter || mutation.id.includes(filter) || mutation.check.includes(filter));
 if (selected.length === 0) {
   const known = mutations.map((entry) => `  ${entry.check}`).join("\n");
   console.error(`[mutation] no mutation matches "${filter}". Known checks:\n${known}`);
@@ -287,8 +373,12 @@ if (selected.length === 0) {
 }
 
 requireBuild();
+rebuildDist();
 const buildTime = requireFreshBuild();
-console.log(`[mutation] measuring ${buildIdentity()}, written ${new Date(buildTime).toISOString()}`);
+const measured = requireMeasurableTree();
+console.log(
+  `[mutation] measuring ${buildIdentity()} - tree ${measured.commit}, clean, dist written ${measured.builtAt} by build pid ${measured.pid}`,
+);
 verifyAnchors(selected);
 if (verifyOnly) process.exit(0);
 
@@ -296,7 +386,7 @@ const controlled = skipPositive ? true : positiveControl(selected);
 
 let proven = 0;
 for (const [index, mutation] of selected.entries()) {
-  console.log(`\n[mutation] ${index + 1}/${selected.length} ${mutation.check}`);
+  console.log(`\n[mutation] ${index + 1}/${selected.length} [${mutation.id}] ${mutation.check}`);
   console.log(`[mutation]   guards: ${mutation.guard}`);
   console.log(`[mutation]   removes: ${mutation.removes}`);
   try {

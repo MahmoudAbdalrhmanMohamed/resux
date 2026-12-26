@@ -1,5 +1,6 @@
 [
   {
+    "id": "no-video-carries-no-player-rules",
     "check": "a page that renders no video carries none of the player's rules",
     "guard": "a page that renders no player ships none of the player's 6.5 KB of rules",
     "removes": "the head's test for whether the rendered page contains a player: every page is treated as if it did",
@@ -12,6 +13,7 @@
     ]
   },
   {
+    "id": "video-carries-player-rules-once",
     "check": "a page that renders a video carries the player's rules once, and they apply to what it renders",
     "guard": "a page that renders a player ships its rules once, in their own element, and they lay the player out",
     "removes": "the rules from the page's head, so the player renders with no stylesheet at all",
@@ -24,6 +26,7 @@
     ]
   },
   {
+    "id": "video-decodes-and-plays",
     "check": "the player's video decodes, and plays",
     "guard": "the player's element reaches its source and decodes a frame, not just renders a <video> tag",
     "removes": "the src attribute from the rendered video element",
@@ -36,6 +39,7 @@
     ]
   },
   {
+    "id": "navigation-applies-rules-before-first-frame",
     "check": "a client navigation to a video page applies the rules before the first frame",
     "guard": "the player's rules are in the document before its markup, so no frame paints it unstyled",
     "removes": "that ordering: the stylesheet is appended a task after the markup is swapped in",
@@ -48,6 +52,7 @@
     ]
   },
   {
+    "id": "default-indicator-from-route-attribute",
     "check": "the default indicator draws from the route attribute and creates no element",
     "guard": "the default loading bar is the route attribute plus built-in CSS, and creates no element",
     "removes": "the built-in bar's ::before content, so the attribute is set and nothing is drawn from it",
@@ -60,6 +65,7 @@
     ]
   },
   {
+    "id": "slow-request-keeps-mark-up",
     "check": "a slow data request keeps the mark up after the router settles",
     "guard": "the mark outlives the router until the request that fills the page finishes",
     "removes": "the data-request half of the mark's condition, so it clears as soon as the router settles",
@@ -72,6 +78,7 @@
     ]
   },
   {
+    "id": "shipped-indicator-adopted-and-progresses",
     "check": "a shipped indicator is adopted, is the only bar, and its progress advances",
     "guard": "an app's own indicator is adopted, is the only bar, and its progress advances",
     "removes": "the document-root mark that stands the built-in bar down, so both bars are on screen",
@@ -84,6 +91,7 @@
     ]
   },
   {
+    "id": "member-read-inside-inline-handler",
     "check": "a member read inside an inline handler runs on click and records the unwrapped value",
     "guard": "an inline handler can reach the setup's unwrapped member read when it runs on click",
     "removes": "the handler from the setup's scope: it is emitted at module scope, where `unref` does not exist",
@@ -111,6 +119,7 @@
     ]
   },
   {
+    "id": "custom-controls-play-pause-mute",
     "check": "the player's custom controls play, pause and mute the video",
     "guard": "the player's own buttons reach the element and change what it does",
     "removes": "the toggle button's call that starts and stops playback, so the button renders and does nothing",
@@ -123,6 +132,7 @@
     ]
   },
   {
+    "id": "second-navigation-reuses-rules",
     "check": "a second client navigation to a video page reuses the player's rules instead of adding another copy",
     "guard": "the player's rules are added once per document, not once per navigation",
     "removes": "the test for a stylesheet already in the document, so every navigation to a player adds another copy",
@@ -135,6 +145,7 @@
     ]
   },
   {
+    "id": "mark-static-under-reduced-motion",
     "check": "the loading mark still shows, and does not animate, under prefers-reduced-motion",
     "guard": "a visitor who asked for reduced motion still sees the mark, without the sweep",
     "removes": "the reduced-motion rule's animation:none, so the mark sweeps anyway",
@@ -147,6 +158,7 @@
     ]
   },
   {
+    "id": "volume-control",
     "check": "the volume control sets the video's volume, and mutes it at zero",
     "guard": "the volume slider sets the level, and zero mutes",
     "removes": "the volume control's write to the element, so the slider moves and the video keeps its volume",
@@ -159,6 +171,7 @@
     ]
   },
   {
+    "id": "speed-control",
     "check": "the speed control changes the playback rate",
     "guard": "the speed control changes the rate the video plays at, not just its label",
     "removes": "the speed control's application of the next rate, so the button cycles a label over an unchanged video",
@@ -171,6 +184,7 @@
     ]
   },
   {
+    "id": "fullscreen-control",
     "check": "the fullscreen control puts the player in fullscreen and takes it out again",
     "guard": "the fullscreen control reaches the browser's fullscreen element and comes back out",
     "removes": "the fullscreen control's call into the browser, so the button renders and nothing goes fullscreen",
@@ -183,6 +197,7 @@
     ]
   },
   {
+    "id": "seek-control",
     "check": "the seek control moves the video to the point it is dragged to",
     "guard": "the seek control moves the playhead to where it is dragged",
     "removes": "the seek control's write to the element, so the slider moves and the video stays where it was",
@@ -195,6 +210,7 @@
     ]
   },
   {
+    "id": "skip-controls-move-playhead",
     "check": "the skip controls move the playhead to the bound they skip past",
     "guard": "the skip buttons move the playhead by the seconds they advertise",
     "removes": "the skip write to the element, so the buttons paint their labels over a playhead that does not move",
@@ -207,6 +223,7 @@
     ]
   },
   {
+    "id": "stage-zones-skip-and-toggle",
     "check": "the stage zones skip and toggle playback",
     "guard": "the stage thirds skip and toggle playback the way a click on the stage should",
     "removes": "the middle third's toggle, so the centre of the stage does nothing",
@@ -219,6 +236,7 @@
     ]
   },
   {
+    "id": "quality-selector",
     "check": "the quality selector changes the quality the video plays",
     "guard": "choosing a quality from the selector changes the source the video plays, not just the menu's own state",
     "removes": "the selector's call that applies the chosen quality, so the menu updates and the video keeps playing the quality it started with",
@@ -231,6 +249,7 @@
     ]
   },
   {
+    "id": "double-click-stage-fullscreen",
     "check": "double-clicking the middle of the stage enters fullscreen",
     "guard": "a double-click in the middle third of the stage puts the player in fullscreen, the way the fullscreen control does",
     "removes": "the stage's call into fullscreen, so a double-click shows the feedback icon and the player stays where it was",
@@ -243,6 +262,7 @@
     ]
   },
   {
+    "id": "shipped-indicator-announces-progress",
     "check": "the shipped indicator announces its progress while the page loads",
     "guard": "the bar a page ships with carries its progress as a value a screen reader can read, and the value advances",
     "removes": "the bar's accessible value and its text, so the bar moves and announces nothing",
@@ -255,6 +275,7 @@
     ]
   },
   {
+    "id": "loading-show-delay",
     "check": "the loading mark waits before it appears, and stays long enough to be seen",
     "guard": "the mark is held back for the delay a fast route would otherwise flash it through, and once shown it is kept up for the minimum time",
     "removes": "the show delay, so the mark appears on the first frame of a fast route and a visitor sees it flash",
@@ -267,6 +288,7 @@
     ]
   },
   {
+    "id": "loading-min-visible",
     "check": "the loading mark waits before it appears, and stays long enough to be seen",
     "guard": "the mark is held back for the delay a fast route would otherwise flash it through, and once shown it is kept up for the minimum time",
     "removes": "the minimum visible time, so a mark shown on a slow route is torn down the moment the route settles",
@@ -279,6 +301,7 @@
     ]
   },
   {
+    "id": "ui-modal-close-button",
     "check": "ui: the modal closes from its own button",
     "guard": "the modal's close button dismisses it; the backdrop closing it would not satisfy the check",
     "removes": "the close button's click handler, leaving the backdrop's handler in place",
@@ -291,6 +314,7 @@
     ]
   },
   {
+    "id": "ui-popover-keyboard",
     "check": "ui: the popover opens from the keyboard, and closes the same way",
     "guard": "the element that wraps the trigger slot toggles the popover on a real click, which is what Enter on the caller's own button produces",
     "removes": "the click handler on the trigger slot's wrapper, so Enter on the caller's own button opens nothing",
@@ -303,6 +327,7 @@
     ]
   },
   {
+    "id": "ui-tooltip-hover",
     "check": "ui: the tooltip shows its text on hover and takes it away on leave",
     "guard": "the tooltip opens on a real pointer entering it and closes when the pointer leaves",
     "removes": "the wrapper's mouseenter and mouseleave handlers, so hover shows nothing",
@@ -315,6 +340,7 @@
     ]
   },
   {
+    "id": "ui-accordion-disclose",
     "check": "ui: the accordion discloses its content on click, and hides it again",
     "guard": "the accordion's header button toggles its body",
     "removes": "the header button's click handler, so the body never appears",
@@ -327,6 +353,7 @@
     ]
   },
   {
+    "id": "ui-verification-code-paste",
     "check": "ui: the verification code takes typing and a real paste",
     "guard": "typed and pasted digits reach the model through the field's input handler",
     "removes": "the input element's onInput handler, so nothing the user types reaches the model",

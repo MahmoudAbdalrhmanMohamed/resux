@@ -477,7 +477,12 @@ export interface ResuxPackageCssMap {
   [packageName: string]: string[];
 }
 
-export type ResuxPackageMode = "ssr" | "clientOnly" | "serverOnly" | "progressive";
+/**
+ * The accepted package modes. The type derives from this list, so the check and the type cannot drift apart.
+ * @internal
+ */
+export const RESUX_PACKAGE_MODES = ["ssr", "clientOnly", "serverOnly", "progressive"] as const;
+export type ResuxPackageMode = (typeof RESUX_PACKAGE_MODES)[number];
 
 export interface ResuxPackageModeMap {
   [packageName: string]: ResuxPackageMode;

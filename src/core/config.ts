@@ -1,4 +1,5 @@
-import type { ResuxConfigInput } from "../runtime/index.js";
+import { RESUX_PACKAGE_MODES, type ResuxConfigInput } from "../runtime/index.js";
+import { RESUX_I18N_STRATEGIES } from "../i18n/shared.js";
 
 export interface ResuxResolvedConfig extends ResuxConfigInput {
   builder: string;
@@ -172,13 +173,15 @@ export function resolveResuxConfig(
     warnOnUnknownConfigKeys(input);
   }
   const base = { ...input } as ResuxResolvedConfig;
-  return {
+  const resolved = {
     ...base,
     builder: readSupportedValue(base.builder, RESUX_SUPPORTED_BUILDERS, "builder", "vite"),
     serverBuilder: readSupportedValue(base.serverBuilder, RESUX_SUPPORTED_SERVER_BUILDERS, "serverBuilder", "nitro"),
     buildDir: normalizeResuxGeneratedPath(readString(base.buildDir, DEFAULT_RESUX_BUILD_DIR)),
     compatibilityDate: readCompatibilityDate(base.compatibilityDate)
   };
+  validateResolvedConfig(resolved);
+  return resolved;
 }
 
 /**
@@ -186,24 +189,25 @@ export function resolveResuxConfig(
  * the input is missing, malformed, or not a real calendar date.
  */
 function readCompatibilityDate(value: unknown): string {
-  if (typeof value !== "string") {
+  if (value === undefined || value === null || value === "") {
     return DEFAULT_COMPATIBILITY_DATE;
   }
 
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (!match) {
-    return DEFAULT_COMPATIBILITY_DATE;
+  // Nitro's field is a calendar date in `YYYY-MM-DD`, and this accepts exactly that and nothing narrower: the framework
+  // default is not a range, and a date in the future is legitimate. A present value that cannot be that date used to
+  // become the default silently, which moved Nitro's behaviour without a word.
+  const match = typeof value === "string" ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(value) : null;
+  const year = match ? Number(match[1]) : 0;
+  const month = match ? Number(match[2]) : 0;
+  const day = match ? Number(match[3]) : 0;
+  const daysInMonth = month >= 1 && month <= 12 ? new Date(Date.UTC(year, month, 0)).getUTCDate() : 0;
+  if (!match || year < 1 || day < 1 || day > daysInMonth) {
+    throw new Error(
+      `[resux] Unsupported compatibilityDate ${typeof value === "string" ? JSON.stringify(value) : String(value)}. `
+      + `It is a calendar date in the form "YYYY-MM-DD", e.g. "${DEFAULT_COMPATIBILITY_DATE}".`,
+    );
   }
-
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  if (year < 1 || month < 1 || month > 12 || day < 1) {
-    return DEFAULT_COMPATIBILITY_DATE;
-  }
-
-  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
-  return day <= daysInMonth ? value : DEFAULT_COMPATIBILITY_DATE;
+  return value as string;
 }
 
 /**
@@ -211,4 +215,32 @@ function readCompatibilityDate(value: unknown): string {
  */
 function readString(value: unknown, fallback: string): string {
   return typeof value === "string" && value.length > 0 ? value : fallback;
+}
+
+/**
+ * Every framework-level value that has a fixed accepted set, checked in one place.
+ *
+ * The list is the point: a new field with a fixed set cannot be added without a line here, because a value read with
+ * `===` somewhere and quietly given the default on a miss is a typo that does not stop the build. Each set comes from
+ * the declared type - `RESUX_I18N_STRATEGIES` and `RESUX_PACKAGE_MODES` are the arrays their types derive from - so the
+ * check and the type cannot drift. A field whose accepted set is not fixed does not belong here: `projectType` is an
+ * open vocabulary, and a deploy target is checked against the deploy modules that exist, in the resolver that knows them.
+ * @internal
+ */
+export function validateResolvedConfig(config: ResuxResolvedConfig): void {
+  const i18n = config.i18n as { strategy?: unknown; locales?: unknown } | undefined;
+  assertOneOf(i18n?.strategy, RESUX_I18N_STRATEGIES, "i18n.strategy");
+  if (Array.isArray(i18n?.locales)) {
+    for (const locale of i18n.locales) {
+      const entry = locale as { code?: unknown; dir?: unknown } | null;
+      const label = typeof entry?.code === "string" && entry.code ? ` for "${entry.code}"` : "";
+      assertOneOf(entry?.dir, ["ltr", "rtl"], `i18n.locales[].dir${label}`);
+    }
+  }
+  const packages = config.packages as { mode?: unknown } | undefined;
+  if (packages?.mode && typeof packages.mode === "object" && !Array.isArray(packages.mode)) {
+    for (const [name, mode] of Object.entries(packages.mode as Record<string, unknown>)) {
+      assertOneOf(mode, RESUX_PACKAGE_MODES, `packages.mode["${name}"]`);
+    }
+  }
 }

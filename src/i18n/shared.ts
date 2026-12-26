@@ -1,5 +1,7 @@
 import { trimTrailingSlashes } from "../core/text.js";
-export type ResuxI18nStrategy = "prefix_except_default" | "prefix" | "no_prefix";
+/** The accepted strategies. The type derives from this list, so the check and the type cannot drift apart. */
+export const RESUX_I18N_STRATEGIES = ["prefix_except_default", "prefix", "no_prefix"] as const;
+export type ResuxI18nStrategy = (typeof RESUX_I18N_STRATEGIES)[number];
 
 export interface ResuxI18nLocale {
   code: string;

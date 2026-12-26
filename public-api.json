@@ -75,6 +75,7 @@
    ],
    "internal": [
     "RESPONSE_STATUS_SET",
+    "RESUX_PACKAGE_MODES",
     "evaluateExpression",
     "getBuiltinFrameworkStyleSource",
     "getClientRuntimeBootPlan",
@@ -388,6 +389,7 @@
    ],
    "internal": [
     "RESPONSE_STATUS_SET",
+    "RESUX_PACKAGE_MODES",
     "evaluateExpression",
     "getBuiltinFrameworkStyleSource",
     "getClientRuntimeBootPlan",
@@ -726,6 +728,7 @@
     "assertOneOf",
     "isOneEditApart",
     "readOneOf",
+    "validateResolvedConfig",
     "warnOnUnknownConfigKeys"
    ]
   },

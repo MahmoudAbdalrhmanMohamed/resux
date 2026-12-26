@@ -3298,13 +3298,21 @@ async function resolveConfiguredCompatibilityDate(appRoot: string): Promise<stri
       if (!(await exists(file))) {
         continue;
       }
+      let source: string;
       try {
-        const match = /compatibilityDate\s*:\s*["'`]([^"'`]+)["'`]/.exec(await readFile(file, "utf8"));
-        if (match?.[1]) {
-          return resolveResuxConfig({ compatibilityDate: match[1] }).compatibilityDate;
-        }
+        source = await readFile(file, "utf8");
       } catch {
-        // Fall back to the next file, then to the generated default.
+        // The catch covers a file that cannot be read - a broken link, a directory in the way, a permission the process
+        // does not have - and nothing else: fall back to the next file, then to the generated default.
+        continue;
+      }
+      const match = /compatibilityDate\s*:\s*["'`]([^"'`]+)["'`]/.exec(source);
+      if (match?.[1]) {
+        // A value the project wrote is checked here exactly as the resolver checks it, and a refusal propagates: the
+        // date that gets generated is either the project's own or the default it never had to fall back from, and a
+        // refused value stops the command before `nitro.config.ts` is written. Swallowing it here wrote the framework
+        // default into the file first, so a refusal left behind a config with a date the project never asked for.
+        return resolveResuxConfig({ compatibilityDate: match[1] }).compatibilityDate;
       }
     }
   }

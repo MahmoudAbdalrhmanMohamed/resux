@@ -6,6 +6,13 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+## [1.19.1] - 2026-12-26
+
+### Changed
+
+- docs: every documentation link in the README now points at the canonical documentation host, https://resux-docs.vercel.app, in place of the GitHub Pages site, which keeps working. Page paths are unchanged, so an existing bookmark or a link from an article still lands on the page it named, and the README the npm package ships carries the same links.
+- docs: the README's byte figures are the ones a 1.19.0 build produced (186,539 B and 40,943 B raw, 58,556 B and 9,403 B gzipped, about 182 KiB on disk for the runtime chunk), and the sentence about what moves them now says what was measured rather than what was expected.
+
 ## [1.19.0] - 2026-12-26
 
 ### Upgrade note

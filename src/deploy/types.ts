@@ -1,10 +1,6 @@
-export type ResuxDeployTarget =
-  | "auto"
-  | "node"
-  | "vercel"
-  | "netlify"
-  | "cloudflare"
-  | "static";
+/** The accepted deploy targets. The type derives from the list, so the check and the type cannot drift apart. */
+export const RESUX_DEPLOY_TARGETS = ["auto", "node", "vercel", "netlify", "cloudflare", "static"] as const;
+export type ResuxDeployTarget = (typeof RESUX_DEPLOY_TARGETS)[number];
 
 export type ResuxResolvedDeployTarget = Exclude<ResuxDeployTarget, "auto">;
 

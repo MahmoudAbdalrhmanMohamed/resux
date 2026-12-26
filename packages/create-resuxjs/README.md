@@ -2,7 +2,7 @@
 
 > Official scaffolding CLI to quickly create new [Resux](https://github.com/MahmoudAbdalrhmanMohamed/resux) applications.
 
-📖 **Official Documentation**: [https://mahmoudabdalrhmanmohamed.github.io/resux-docs/](https://mahmoudabdalrhmanmohamed.github.io/resux-docs/)
+📖 **Official Documentation**: [https://resux-docs.vercel.app/](https://resux-docs.vercel.app/)
 
 ---
 
@@ -111,7 +111,7 @@ Open `http://localhost:3000` to start developing!
 
 ## Resources
 
-- 📖 **Documentation**: [https://mahmoudabdalrhmanmohamed.github.io/resux-docs/](https://mahmoudabdalrhmanmohamed.github.io/resux-docs/)
+- 📖 **Documentation**: [https://resux-docs.vercel.app/](https://resux-docs.vercel.app/)
 - 📦 **NPM Package**: [https://www.npmjs.com/package/create-resuxjs](https://www.npmjs.com/package/create-resuxjs)
 - 🐙 **GitHub Repository**: [https://github.com/MahmoudAbdalrhmanMohamed/resux](https://github.com/MahmoudAbdalrhmanMohamed/resux)
 - 🐞 **Report Issues**: [https://github.com/MahmoudAbdalrhmanMohamed/resux/issues](https://github.com/MahmoudAbdalrhmanMohamed/resux/issues)

@@ -8,7 +8,7 @@ Resux is an HTML-first web framework with a custom resumable runtime. It uses fa
 
 **Working on the framework?** [AGENTS.md](https://github.com/MahmoudAbdalrhmanMohamed/resux/blob/main/AGENTS.md) states the rules a change has to follow.
 
-📖 **Documentation:** https://mahmoudabdalrhmanmohamed.github.io/resux-docs/
+📖 **Documentation:** https://resux-docs.vercel.app/
 
 ## Why Resux
 
@@ -153,7 +153,7 @@ Resux includes built-in resumable implementations of `<Teleport>` and `<Transiti
 
 The media runtime supports responsive image candidates, image transformation URLs/providers, placeholders, lazy/priority behavior, preloads, picture sources, video loading strategies, and optional image/video transformation paths. Image transformation uses Sharp; video transformation uses FFmpeg when requested.
 
-Deep reference: https://mahmoudabdalrhmanmohamed.github.io/resux-docs/media/
+Deep reference: https://resux-docs.vercel.app/media/
 
 ## UI components (`resuxjs/ui`)
 
@@ -179,9 +179,9 @@ The package also exports `defineUiTokens()`, `isReducedMotion()`, `useAnimate()`
 
 Important current limits are documented per component. For example, component names do not imply unimplemented behavior: `RxReveal` currently animates on mount rather than viewport visibility, and `RxAutoAnimate` currently performs one mount animation rather than mutation-aware layout animation.
 
-The simple controls are native elements or carry the ARIA they need: `RxButton`, `RxInput`, `RxTextarea`, `RxSelect` and `RxDatePicker` render native form controls, `RxAlert` is a `role="alert"` region, and `RxSwitch` is a native button with `role="switch"` and `aria-checked`. The complex widgets are not accessible widgets out of the box: `RxModal` is not a dialog (no `role`, no focus trap, no Escape) until you add that contract, and the tabs, accordion, popover, tooltip and dropdown add none of the ARIA or keyboard behaviour their pattern implies. The [UI accessibility limits](https://mahmoudabdalrhmanmohamed.github.io/resux-docs/reference/limits#ui-components-and-accessibility) page lists what each one does not provide; read it before you ship a component as a dialog, a menu or a tab set.
+The simple controls are native elements or carry the ARIA they need: `RxButton`, `RxInput`, `RxTextarea`, `RxSelect` and `RxDatePicker` render native form controls, `RxAlert` is a `role="alert"` region, and `RxSwitch` is a native button with `role="switch"` and `aria-checked`. The complex widgets are not accessible widgets out of the box: `RxModal` is not a dialog (no `role`, no focus trap, no Escape) until you add that contract, and the tabs, accordion, popover, tooltip and dropdown add none of the ARIA or keyboard behaviour their pattern implies. The [UI accessibility limits](https://resux-docs.vercel.app/reference/limits#ui-components-and-accessibility) page lists what each one does not provide; read it before you ship a component as a dialog, a menu or a tab set.
 
-Component catalog: https://mahmoudabdalrhmanmohamed.github.io/resux-docs/components/
+Component catalog: https://resux-docs.vercel.app/components/
 
 ## Icons (`resuxjs/icons`)
 
@@ -203,7 +203,7 @@ Key features:
 - **Custom Local SVGs:** Load custom SVG icons directly from your project's `./assets/icons` directory via `custom:*`.
 - **Nuxt Icon Parity:** Drop-in syntax compatibility with standard collection prefixes and shortcuts.
 
-Deep reference: https://mahmoudabdalrhmanmohamed.github.io/resux-docs/icons/
+Deep reference: https://resux-docs.vercel.app/icons/
 
 ## Fonts (`resuxjs/fonts`)
 
@@ -241,7 +241,7 @@ Key capabilities:
 
 Scanning requests a variable weight range (`100 900`) for each discovered family and the `latin` subset; set `defaults.weights`, `defaults.styles` and `defaults.subsets` to change that, for example `subsets: ['latin', 'arabic']`.
 
-Deep reference: https://mahmoudabdalrhmanmohamed.github.io/resux-docs/fonts/
+Deep reference: https://resux-docs.vercel.app/fonts/
 
 ## i18n (`resuxjs/i18n`)
 
@@ -291,7 +291,7 @@ resuxjs/globals
 
 Use the focused package entry point when it keeps server/compiler code out of client-facing code or makes an optional feature boundary explicit.
 
-Package/API coverage: https://mahmoudabdalrhmanmohamed.github.io/resux-docs/reference/coverage
+Package/API coverage: https://resux-docs.vercel.app/reference/coverage
 
 ## CLI
 
@@ -341,7 +341,7 @@ npm run build
 npm run start
 ```
 
-Keep it in the environment of both steps, not in the repository. See the [build-time scan scope](https://github.com/MahmoudAbdalrhmanMohamed/resux/blob/main/docs/halal-runtime.md#build-time-scan-scope) for what a passing report does and does not cover, or [Halal Core](https://mahmoudabdalrhmanmohamed.github.io/resux-docs/guide/halal-core) for the policy keys and what the scan covers.
+Keep it in the environment of both steps, not in the repository. See the [build-time scan scope](https://github.com/MahmoudAbdalrhmanMohamed/resux/blob/main/docs/halal-runtime.md#build-time-scan-scope) for what a passing report does and does not cover, or [Halal Core](https://resux-docs.vercel.app/guide/halal-core) for the policy keys and what the scan covers.
 
 ## Development
 

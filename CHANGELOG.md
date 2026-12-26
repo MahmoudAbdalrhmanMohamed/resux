@@ -10,8 +10,12 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ### Changed
 
-- docs: every documentation link in the README now points at the canonical documentation host, https://resux-docs.vercel.app, in place of the GitHub Pages site, which keeps working. Page paths are unchanged, so an existing bookmark or a link from an article still lands on the page it named, and the README the npm package ships carries the same links.
-- docs: the README's byte figures are the ones a 1.19.0 build produced (186,539 B and 40,943 B raw, 58,556 B and 9,403 B gzipped, about 182 KiB on disk for the runtime chunk), and the sentence about what moves them now says what was measured rather than what was expected.
+- docs: the README sends every documentation link to the canonical host, https://resux-docs.vercel.app, in place of the GitHub Pages site, which keeps working, and states the byte figures this build produces - 186,792 B and 40,943 B raw, 58,622 B and 9,404 B gzipped, about 182 KiB on disk for the runtime chunk, 228 KB raw together - in place of the ones the build before it left behind. Page paths are unchanged, so a bookmark or a link from an article still lands on the page it named, and the README the npm package ships carries both.
+
+### Fixed
+
+- fonts: a page reached by a client navigation keeps the font it was designed with. A self-hosted family in the lazy strategy ships as a stylesheet marked `media="print"` and switched on by a one-shot loader script on window load; a navigation re-applied that link in its declared state and the loader never ran a second time, so every page after the first rendered in the fallback face - measured on a live site, 44 font faces before the first navigation and 0 after it. The head sync switches deferred font links on itself now, which is what the loader would have done had it run. The first page is unchanged: the loader still owns its timing there, so nothing about the first paint moves.
+- halal: the signed report says how much of a project's dependency metadata the scan could read. `dependencyMetadata: { declared, read }` records how many dependencies the project declares and how many of their manifests were read; when the two differ, the rest were judged by package name alone, so a description or a keyword the rules refuse was never seen. The build log warned about that gap and the artifact a person checks said nothing, which left a report that looked clean where the gate was weaker than it reads. The human-readable report says it in words when the counts differ, and `docs/halal-runtime.md` documents the field.
 
 ## [1.19.0] - 2026-12-26
 

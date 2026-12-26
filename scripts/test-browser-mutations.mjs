@@ -150,6 +150,27 @@ function readHeadCommit() {
  * cause, and the next run then measures the mutation as if it were the build). Both refuse here rather than warn,
  * because a run that continues has already produced evidence nobody can trust.
  */
+/**
+ * Builds dist from this tree before anything is measured.
+ *
+ * The stamp check below proves a build completed; it cannot prove the files are still what that build wrote, and a run
+ * killed with SIGKILL (which no handler can catch) leaves a mutated dist behind that the next run would then measure as
+ * if it were the tree. Building here makes the thing being measured the thing the run just produced, so a previous kill
+ * cannot poison a proof. Forty-five seconds is the price; a proof nobody can trust is not.
+ */
+function rebuildDist() {
+  console.log("[mutation] building dist from this tree first, so a mutation left behind by a killed run cannot be measured as the build");
+  const started = Date.now();
+  const npm = process.platform === "win32" ? "npm.cmd" : "npm";
+  const result = spawnSync(npm, ["run", "build"], { cwd: repoRoot, encoding: "utf8", stdio: "pipe", shell: process.platform === "win32" });
+  if (result.status !== 0) {
+    console.error(`[mutation] the build failed (exit ${result.status}), so there is nothing to measure:`);
+    console.error(`${result.stdout ?? ""}${result.stderr ?? ""}`.trim().split("\n").slice(-20).join("\n"));
+    process.exit(1);
+  }
+  console.log(`[mutation] dist built in ${((Date.now() - started) / 1000).toFixed(1)}s`);
+}
+
 function requireMeasurableTree() {
   const status = spawnSync("git", ["status", "--porcelain", "--untracked-files=no"], { cwd: repoRoot, encoding: "utf8" });
   if (status.error || status.status !== 0) {
@@ -322,6 +343,7 @@ if (selected.length === 0) {
 }
 
 requireBuild();
+rebuildDist();
 const buildTime = requireFreshBuild();
 const measured = requireMeasurableTree();
 console.log(

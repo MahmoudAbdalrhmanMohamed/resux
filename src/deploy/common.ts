@@ -1,8 +1,9 @@
 import { cp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describeInstalledPath } from "../installed-package.js";
+import { assertOneOf } from "../core/config.js";
 import { pathToFileURL } from "node:url";
-import type { ResuxDeployConfig, ResuxDeployTarget } from "./types.js";
+import { RESUX_DEPLOY_TARGETS, type ResuxDeployConfig, type ResuxDeployTarget } from "./types.js";
 
 interface AssetCopyTarget {
   root: string;
@@ -42,23 +43,17 @@ export async function writeJson(file: string, value: unknown): Promise<void> {
 }
 
 export function normalizeDeployTarget(value: unknown): ResuxDeployTarget | null {
-  if (typeof value !== "string") {
+  if (value === undefined || value === null) {
     return null;
   }
 
-  const normalized = value.trim().toLowerCase();
-  if (
-    normalized === "auto"
-    || normalized === "node"
-    || normalized === "vercel"
-    || normalized === "netlify"
-    || normalized === "cloudflare"
-    || normalized === "static"
-  ) {
-    return normalized;
-  }
-
-  return null;
+  // A string outside the set used to return null here, and every caller read null as "the project named no target":
+  // `deploy.target: "vercel2"` was dropped, auto-detection picked the provider from the environment, and the build went
+  // somewhere the project had not chosen. Case and surrounding space are still accepted; a value the deploy cannot act
+  // on stops it, naming the field, the value and the six targets.
+  const normalized = typeof value === "string" ? value.trim().toLowerCase() : value;
+  assertOneOf(normalized, RESUX_DEPLOY_TARGETS, "deploy.target");
+  return normalized as ResuxDeployTarget;
 }
 
 function parseDeployConfig(value: unknown): ResuxDeployConfig {
@@ -303,9 +298,9 @@ async function readDeployConfigFromSource(appRoot: string): Promise<SourceDeploy
       continue;
     }
     sawDeployBlock = true;
-    const targetMatch = deployBlock.match(
-      /\btarget\s*:\s*["'](auto|node|vercel|netlify|cloudflare|static)["']/i,
-    );
+    // The alternation that used to be here was the same closed list as normalizeDeployTarget, so an unknown target
+    // matched nothing and was dropped without a word. Any quoted value is read now and the target check decides.
+    const targetMatch = deployBlock.match(/\btarget\s*:\s*["']([^"']*)["']/i);
     const presetMatch = deployBlock.match(
       /\b(?:nitroPreset|preset)\s*:\s*["']([^"']+)["']/i,
     );
@@ -561,7 +556,7 @@ export async function ensureResuxServerBundle(
   if (islands > 0 && !hasRenderers && !clientOnly) {
     throw new Error(
       `Resux deployment is missing the Vue island renderer: the build found ${islands} island(s) and compiled a server renderer for none of them, so every island would be served as an empty container. ` +
-        "This happens when the island server build fails (the build log carries the reason) or when the build runs with `build.server: \"modules\"`. " +
+        "This happens when the island server build fails (the build log carries the reason) or when the compiler runs with `BuildOptions.server: \"modules\"`, an argument to `buildProject` rather than a `resux.config` key, which writes no server bundle at all. " +
         "Fix the island build, then rebuild; do not deploy this artifact.",
     );
   }

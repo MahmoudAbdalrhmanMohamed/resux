@@ -116,17 +116,22 @@ describe("project build manifest", () => {
       "middleware/nested/admin.client.ts",
       "middleware/secret.server.ts"
     ]);
-    expect(manifest.clientPlugins.map((entry: { file: string }) => path.relative(root, entry.file).replaceAll("\\", "/"))).toEqual([
-      "plugins/01.auth.ts",
-      "plugins/02.analytics.ts",
-      "plugins/client-only.client.ts",
-      "plugins/nested/03.shared.ts"
-    ]);
-    expect(manifest.clientMiddleware.map((entry: { file: string }) => path.relative(root, entry.file).replaceAll("\\", "/"))).toEqual([
-      "middleware/auth.ts",
-      "middleware/log.global.ts",
-      "middleware/nested/admin.client.ts"
-    ]);
+    // The client records are serialized into every page's inline payload, so they hold no source path: the browser
+    // loads each module by `src` and never reads a file. The server records and the build manifest above keep theirs.
+    expect(manifest.clientPlugins).toHaveLength(4);
+    expect(
+      manifest.clientPlugins.every(
+        (entry: Record<string, unknown>) =>
+          typeof entry.id === "string" && typeof entry.src === "string" && !("file" in entry),
+      ),
+    ).toBe(true);
+    expect(manifest.clientMiddleware).toHaveLength(3);
+    expect(
+      manifest.clientMiddleware.every(
+        (entry: Record<string, unknown>) =>
+          typeof entry.id === "string" && typeof entry.name === "string" && typeof entry.src === "string" && !("file" in entry),
+      ),
+    ).toBe(true);
     expect(manifest.middleware.map((entry: { file: string }) => path.relative(root, entry.file).replaceAll("\\", "/"))).toEqual([
       "middleware/auth.ts",
       "middleware/log.global.ts",

@@ -6,6 +6,13 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ## [Unreleased]
 
+## [1.19.0] - 2026-12-26
+
+### Upgrade note
+
+- islands: `islands.server: "client-only"` no longer means what it meant in 1.18.3. It used to decide only what happened when the island server build failed; it now decides how every build renders islands. An app that set it to get past a failed island build gets no server-rendered islands at all after upgrading - re-read the setting before you upgrade.
+- halal: `readHalalBody(event)` is now `readHalalBody(event, { appRoot })`, usually `process.cwd()`. A call without the option is refused with a message naming what to pass rather than scanned against the wrong root. Every handler that reads a request body through it needs the second argument.
+
 ### Changed
 
 - islands: `islands.server: "client-only"` now decides how a build renders islands, not only what happens when the island server build fails. 1.18.3 shipped it as a failure-path switch: a build whose islands compiled still wrote a renderer and rendered them on the server, so an app that had written `"client-only"` got server-rendered islands and a setting that did nothing its name says. The build reads it where the renderer decision is made now: with the setting, no island server module is written, no island renderer is compiled, the manifest carries `export const islandsServer = "client-only"` and no `vueIslandRenderers`, and the build warns once, naming every island and saying each is served as an empty container and mounted in the browser. The fallback goes with it: a build that asks for server-rendered islands and cannot compile one still stops and names the islands, and no build tries to render islands and then degrades after the fact. A deploy of a client-only build warns once instead of refusing the artifact, as before. Proven in `tests/islands-server-client-only.test.ts`: a client-only build writes no `.resux/server/vue-islands`, and neither its manifest nor its server bundle carries a renderer while both carry the record; the same fixture without the setting still writes the renderer, which is the control that keeps the test from passing on a build that stopped rendering islands for everybody.

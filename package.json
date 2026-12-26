@@ -233,6 +233,7 @@
     "test:bundle": "node scripts/test-bundle.mjs && node scripts/report-runtime-metrics.mjs --check",
     "report:runtime": "node scripts/report-runtime-metrics.mjs",
     "check:runtime-size": "npm run build && npm run report:runtime -- --check",
+    "check:docs-numbers": "node scripts/check-docs-numbers.mjs",
     "check:runtime-regex": "node scripts/check-runtime-regexes.mjs",
     "verify:deploy-targets": "npm run build && node scripts/verify-deploy-targets.mjs",
     "verify:dependencies": "node scripts/verify-dependency-baseline.mjs",

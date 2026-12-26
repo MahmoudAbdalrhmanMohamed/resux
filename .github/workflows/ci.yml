@@ -499,6 +499,11 @@ jobs:
       # the files a first click fetches. Bytes are asserted; the millisecond figures are printed and never asserted.
       - name: Verify the published size and resume budgets
         run: npm run test:perf
+      # The byte figures README.md states, measured on one default-template app built from the packed framework rather
+      # than read: the runtime chunk raw, gzipped and brotli, the media chunk, the inline bootstrap and the headroom
+      # sentence. A figure the check cannot find fails rather than skipping, so a doc edit has to walk past this step.
+      - name: Verify the byte figures the README states
+        run: npm run check:docs-numbers
       # What a deployed node server carries, on the packed framework in a scaffold: the bytes under .output/server
       # (asserted), the TypeScript compiler's absence (asserted) and the framework import time (printed only, because a
       # CI runner's clock is not a stable ruler).

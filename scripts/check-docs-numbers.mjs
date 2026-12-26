@@ -1,0 +1,184 @@
+#!/usr/bin/env node
+// Every byte figure the published README states about a built app, measured on one build instead of read.
+//
+// The figures in README.md are the ones a reader trusts and the ones nobody notices going stale: on 26 Dec 2026 the
+// runtime and media chunk figures were 71 and 184 bytes out of date, and the sentence about what moves them named the
+// wrong cause, and all of it was found by building rather than by reading. This check turns that class of claim into
+// something a machine owns: it builds one default-template app, measures the artifacts the README talks about, and
+// compares them with the numbers written in the prose.
+//
+// Two rules, both deliberate:
+//   - A claim this check cannot find is a failure, not a skip. If a sentence is reworded or deleted, the check fails and
+//     names the file and the pattern it looked for, so a doc edit has to walk past this script.
+//   - A failure names the file, the sentence and both numbers. "Numbers differ" is a check people learn to ignore.
+//
+// Scope, stated rather than implied: this asserts what one built app can show - the chunk bytes the build writes, the
+// inline bootstrap the server sends, and the arithmetic of the headroom sentence. It does not assert the gzip figure of
+// the inline bootstrap (the docs quote the number the budget report prints, and a gzip of the same bytes with this
+// zlib and level 9 comes out 2 bytes different, which is a different measurement rather than a stale figure) and it
+// does not assert the minified-copy figures, which are printed by the framework's own report rather than written by an
+// app build.
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, readFileSync, rmSync, mkdirSync, statSync, readdirSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const npm = process.platform === "win32" ? "npm.cmd" : "npm";
+
+function run(command, args, options = {}) {
+  return execFileSync(command, args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...options });
+}
+
+function fail(message) {
+  console.error(`[docs-numbers] ${message}`);
+  process.exit(1);
+}
+
+/** The one file in a directory whose name matches, or a failure naming what was there. */
+function onlyMatch(directory, pattern) {
+  const found = readdirSync(directory).filter((name) => pattern.test(name));
+  if (found.length !== 1) {
+    fail(`${found.length} file(s) matching ${pattern} in ${path.relative(root, directory)} (${found.join(", ") || "none"}); the build changed shape, so this check cannot measure what the docs describe`);
+  }
+  return path.join(directory, found[0]);
+}
+
+function sizeOf(file) {
+  return existsSync(file) ? statSync(file).size : null;
+}
+
+/**
+ * The inline bootstrap the server sends, selected by what it is rather than by being the biggest block on the page.
+ *
+ * The page carries three script elements: the hydration payload (`id="__rx_payload"`), the bootstrap's JSON data block
+ * (`id="__rxb"`) and the bootstrap itself, which is the only `type="module"` block. Picking the largest block would be
+ * right today only because the payload happens to be smaller than the capped bootstrap; a page with more data would
+ * make this measure the payload and call it the bootstrap.
+ */
+async function inlineBootstrap(appRoot) {
+  const port = 44000 + (process.pid % 1000);
+  const server = spawn(process.execPath, [".output/server/index.mjs"], {
+    cwd: appRoot,
+    env: { ...process.env, PORT: String(port), NITRO_PORT: String(port) },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  try {
+    let body = null;
+    for (let attempt = 0; attempt < 60 && body === null; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      try {
+        const response = await fetch(`http://127.0.0.1:${port}/`);
+        if (response.ok) body = await response.text();
+      } catch {
+        // not listening yet
+      }
+    }
+    if (body === null) fail("the built app did not answer on its own port, so the inline bootstrap could not be measured");
+    for (const id of ["__rx_payload", "__rxb"]) {
+      if (!new RegExp(`<script[^>]*id="${id}"`).test(body)) {
+        fail(`the served page has no script with id="${id}", so the page is not the shape the README describes and the bootstrap figure would not mean what it says`);
+      }
+    }
+    const modules = [...body.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)]
+      .filter((match) => /\btype="module"/.test(match[1]))
+      .map((match) => match[2]);
+    if (modules.length !== 1) {
+      fail(`the served page carries ${modules.length} script(s) with type="module"; the inline bootstrap is the one, so this check cannot tell which block the README's figure describes`);
+    }
+    return modules[0];
+  } finally {
+    server.kill("SIGTERM");
+  }
+}
+
+const work = path.join(os.tmpdir(), `resux-docs-numbers-${process.pid}`);
+try {
+  console.log("[docs-numbers] building the framework and one default-template app");
+  run(npm, ["run", "build"]);
+  const packed = run(npm, ["pack"]).trim().split(/\r?\n/).filter(Boolean).pop();
+  const tarball = path.resolve(root, packed);
+  if (!existsSync(tarball)) fail(`npm pack reported ${packed} and it is not on disk`);
+
+  mkdirSync(work, { recursive: true });
+  const appRoot = path.join(work, "app");
+  execFileSync(process.execPath, [path.join(root, "dist", "create.js"), "app", "--template", "default", "--yes", "--no-install"], {
+    cwd: work,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  execFileSync(npm, ["install", tarball, "--no-audit", "--no-fund"], { cwd: appRoot, stdio: ["ignore", "pipe", "pipe"] });
+  execFileSync(npm, ["run", "build"], { cwd: appRoot, stdio: ["ignore", "pipe", "pipe"] });
+
+  const chunks = path.join(appRoot, ".output", "public", "__resux", "chunks");
+  const runtime = onlyMatch(chunks, /^runtime-client-.*\.mjs$/);
+  const media = onlyMatch(chunks, /^media-.*\.mjs$/);
+  const measured = {
+    runtimeRaw: sizeOf(runtime),
+    runtimeGzip: sizeOf(`${runtime}.gz`),
+    runtimeBrotli: sizeOf(`${runtime}.br`),
+    mediaRaw: sizeOf(media),
+    mediaGzip: sizeOf(`${media}.gz`),
+    bootstrapRaw: (await inlineBootstrap(appRoot)).length,
+  };
+  measured.togetherKb = Math.round((measured.runtimeRaw + measured.mediaRaw) / 1000);
+  measured.runtimeKib = Math.round(measured.runtimeRaw / 1024);
+  // The cap has one owner: runtime-size-budget.json, asserted by tests/runtime-budget-metric.test.ts. Reading it here
+  // means the day the budget moves, this check moves with it instead of measuring headroom against a number the
+  // framework no longer uses.
+  const budget = JSON.parse(readFileSync(path.join(root, "runtime-size-budget.json"), "utf8"));
+  const bootstrapCap = budget.generatedResumeBootstrapBytes;
+  if (typeof bootstrapCap !== "number") fail("runtime-size-budget.json has no generatedResumeBootstrapBytes, so the headroom sentence cannot be checked against the cap it names");
+  measured.headroom = bootstrapCap - measured.bootstrapRaw;
+
+  // Each claim is a sentence in a file and the measurement it states. `number` is what the sentence says, `key` is what
+  // this build measured, and `phrase` is the text that has to be there for the number to mean what the claim says.
+  const readme = readFileSync(path.join(root, "README.md"), "utf8");
+  const claims = [
+    { label: "runtime chunk raw, together with the media chunk", phrase: /about (\d+) KB raw together/, number: null, key: "togetherKb" },
+    { label: "runtime chunk raw in the same sentence", phrase: /about \d+ KB raw together on a default template build, ([\d,]+) B and [\d,]+ B raw/, number: null, key: "runtimeRaw" },
+    { label: "media chunk raw in the same sentence", phrase: /about \d+ KB raw together on a default template build, [\d,]+ B and ([\d,]+) B raw/, number: null, key: "mediaRaw" },
+    { label: "runtime chunk gzipped in the same sentence", phrase: /[\d,]+ B and [\d,]+ B raw, ([\d,]+) B and [\d,]+ B gzipped/, number: null, key: "runtimeGzip" },
+    { label: "media chunk gzipped in the same sentence", phrase: /[\d,]+ B and [\d,]+ B raw, [\d,]+ B and ([\d,]+) B gzipped/, number: null, key: "mediaGzip" },
+    { label: "runtime chunk on disk", phrase: /put ([\d,]+) B on disk/, number: null, key: "runtimeRaw" },
+    { label: "runtime chunk gzipped on disk", phrase: /put [\d,]+ B on disk, ([\d,]+) B gzipped/, number: null, key: "runtimeGzip" },
+    { label: "runtime chunk brotli on disk", phrase: /put [\d,]+ B on disk, [\d,]+ B gzipped and ([\d,]+) B brotli/, number: null, key: "runtimeBrotli" },
+    { label: "the page's weight in KiB", phrase: /carries about (\d+) KiB on disk/, number: null, key: "runtimeKib" },
+    { label: "the inline bootstrap's worst case", phrase: /worst case at ([\d,]+) B raw/, number: null, key: "bootstrapRaw" },
+    { label: "the bootstrap's raw headroom", phrase: /which leaves ([\d,]+) B of raw headroom/, number: null, key: "headroom" },
+    { label: "the bootstrap budget the README names", phrase: /budgeted at ([\d,]+) B raw/, number: null, owner: () => bootstrapCap },
+  ];
+
+  let checked = 0;
+  for (const claim of claims) {
+    const match = readme.match(claim.phrase);
+    if (!match) {
+      fail(
+        `README.md no longer states "${claim.label}" in the form this check knows: it looked for ${claim.phrase} and found nothing.\n`
+        + "  A claim that cannot be found is a failure, not a skip: either the sentence moved and this check goes with it, or the figure was removed and the check should be too.",
+      );
+    }
+    const stated = claim.number ?? Number(match[1].replace(/,/g, ""));
+    const actual = claim.owner ? claim.owner() : measured[claim.key];
+    if (stated !== actual) {
+      const at = readme.search(claim.phrase);
+      const from = readme.lastIndexOf(". ", at) + 2;
+      const to = readme.indexOf(". ", at + 1);
+      const sentence = readme.slice(from, to === -1 ? at + 240 : to + 1).replace(/\s+/g, " ").trim();
+      fail(
+        `README.md says ${stated} for "${claim.label}" and this build measured ${actual}.\n`
+        + `  the sentence: ...${sentence}\n`
+        + (claim.owner
+          ? "  read from: runtime-size-budget.json"
+          : `  measured from: ${path.relative(appRoot, String(claim.key).startsWith("media") ? media : runtime)} and the served page`),
+      );
+    }
+    checked += 1;
+  }
+  console.log(`[docs-numbers] ${checked} claim(s) in README.md match one build: runtime ${measured.runtimeRaw} B raw, ${measured.runtimeGzip} gzipped, ${measured.runtimeBrotli} brotli; media ${measured.mediaRaw} B raw, ${measured.mediaGzip} gzipped; inline bootstrap ${measured.bootstrapRaw} B with ${measured.headroom} B of headroom.`);
+} finally {
+  rmSync(work, { recursive: true, force: true });
+  for (const name of readdirSync(root)) {
+    if (/^resuxjs-\d+\.\d+\.\d+\.tgz$/.test(name)) rmSync(path.join(root, name), { force: true });
+  }
+}

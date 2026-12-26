@@ -57,6 +57,12 @@ export interface HalalAIConfig {
   secondOpinion?: { enabled?: boolean; model?: string; timeoutMs?: number; minConfidence?: number };
 }
 
+/**
+ * The project types that carry the education exemption. The list is what the rules test against, and the type stays a
+ * plain string because a project may describe itself in its own words; an unknown one is reported, not refused.
+ */
+export const HALAL_EXEMPT_PROJECT_TYPES = ["education", "news", "recovery", "academic", "cybersecurity_training"] as const;
+
 export interface ResuxHalalPolicy {
   projectName?: string;
   projectType?: string;
@@ -140,6 +146,14 @@ export function validatePolicyConfig(config: Record<string, any>): ResuxHalalPol
   }
   if (config.projectType && typeof config.projectType !== "string") {
     throw new Error("[resux-halal-core] 'projectType' must be a string.");
+  }
+  if (typeof config.projectType === "string" && config.projectType.length > 0
+    && !(HALAL_EXEMPT_PROJECT_TYPES as readonly string[]).includes(config.projectType)) {
+    // Not a refusal: the field is the project's own words, and a type outside the list is legitimate. What is not
+    // legitimate is losing the exemption to a spelling, so the value and the five types that carry it are named.
+    console.warn(
+      `[resux-halal-core] "projectType" is ${JSON.stringify(config.projectType)}, which is not one of the types that carry the education exemption (${HALAL_EXEMPT_PROJECT_TYPES.join(", ")}). The build carries on and the exemption does not apply: content the exemption relaxes is enforced. If the project is one of those, correct the spelling.`
+    );
   }
   if (config.description && typeof config.description !== "string") {
     throw new Error("[resux-halal-core] 'description' must be a string.");

@@ -1,4 +1,5 @@
 import { compareCodeUnits } from "../core/text.js";
+import { assertOneOf, readOneOf } from "../core/config.js";
 import { defineResuxModule } from "../kit/index.js";
 import {
   createProviderResolver,
@@ -39,9 +40,21 @@ function loadFontless(): Promise<FontlessModule> {
   return fontlessModulePromise;
 }
 
-export type ResuxFontStrategy = "eager" | "preload" | "lazy";
-export type ResuxFontDisplay = "auto" | "block" | "swap" | "fallback" | "optional";
-export type ResuxFontProvider = "google" | "local" | "remote";
+/** The accepted strategies. The type derives from the list, so the check and the type cannot drift apart. */
+export const RESUX_FONT_STRATEGIES = ["eager", "preload", "lazy"] as const;
+export type ResuxFontStrategy = (typeof RESUX_FONT_STRATEGIES)[number];
+/** The accepted display values. The type derives from the list, so the check and the type cannot drift apart. */
+export const RESUX_FONT_DISPLAYS = ["auto", "block", "swap", "fallback", "optional"] as const;
+export type ResuxFontDisplay = (typeof RESUX_FONT_DISPLAYS)[number];
+/**
+ * The providers `fonts.providers` accepts as keys. This is a wider set than `ResuxFontProvider`: the module forwards
+ * each key to fontless, which serves providers a family can also be resolved from without naming one.
+ */
+export const RESUX_FONT_PROVIDER_KEYS = ["google", "bunny", "fontshare", "fontsource", "local"] as const;
+export type ResuxFontProviderKey = (typeof RESUX_FONT_PROVIDER_KEYS)[number];
+/** The accepted providers. The type derives from the list, so the check and the type cannot drift apart. */
+export const RESUX_FONT_PROVIDERS = ["google", "local", "remote"] as const;
+export type ResuxFontProvider = (typeof RESUX_FONT_PROVIDERS)[number];
 
 export type ResuxFontWeightName =
   | "thin"
@@ -125,14 +138,8 @@ export interface ResuxFontsModuleOptions {
     fallbacks?: string[];
   };
 
-  /** Provider configurations (google, bunny, fontshare, fontsource, local) */
-  providers?: {
-    google?: boolean | Record<string, unknown>;
-    bunny?: boolean | Record<string, unknown>;
-    fontshare?: boolean | Record<string, unknown>;
-    fontsource?: boolean | Record<string, unknown>;
-    local?: boolean | Record<string, unknown>;
-  };
+  /** Provider configurations, keyed by the providers this module forwards to fontless. */
+  providers?: Partial<Record<ResuxFontProviderKey, boolean | Record<string, unknown>>>;
 
   /** Devtools panel toggle during development (defaults to true) */
   devtools?: boolean;
@@ -146,7 +153,6 @@ export interface ResuxFontsModuleOptions {
   deferUntilPageLoad?: boolean;
 }
 
-const VALID_DISPLAYS = new Set(["auto", "block", "swap", "fallback", "optional"]);
 const VALID_STYLES = new Set(["normal", "italic", "oblique"]);
 const VALID_FORMATS = new Set(["woff2", "woff", "truetype", "opentype", "embedded-opentype"]);
 
@@ -233,9 +239,7 @@ function readWeightRange(value: string): { start: number; end: number } {
 }
 
 function normalizeDisplay(value: unknown): ResuxFontDisplay {
-  return typeof value === "string" && VALID_DISPLAYS.has(value)
-    ? value as ResuxFontDisplay
-    : "swap";
+  return readOneOf(value, RESUX_FONT_DISPLAYS, "fonts.families[].display", "swap");
 }
 
 function normalizeStyle(value: unknown): "normal" | "italic" | "oblique" {
@@ -261,33 +265,37 @@ function resolveFamilyStrategy(
   input: ResuxFontFamilyInput,
   options: ResuxFontsModuleOptions,
 ): ResuxFontStrategy {
+  // Both spellings are read through the reader, so a strategy the module cannot act on stops the build instead of
+  // being passed through: an unknown one was handed to the grouping that keys families by strategy and disappeared.
+  const declared = readOneOf(input.strategy, RESUX_FONT_STRATEGIES, `fonts.families["${input.name}"].strategy`, "preload");
+  const moduleDefault = readOneOf(options.strategy, RESUX_FONT_STRATEGIES, "fonts.strategy", "preload");
   if (input.deferUntilPageLoad === true) {
     return "lazy";
   }
   if (input.deferUntilPageLoad === false) {
     if (input.strategy) {
-      return input.strategy;
+      return declared;
     }
-    return options.strategy === "lazy" ? "eager" : (options.strategy ?? "preload");
+    return moduleDefault === "lazy" ? "eager" : moduleDefault;
   }
   if (input.strategy) {
-    return input.strategy;
+    return declared;
   }
   if (options.deferUntilPageLoad === true) {
     return "lazy";
   }
-  return options.strategy ?? "preload";
+  return moduleDefault;
 }
 
 function resolveProvider(input: ResuxFontFamilyInput): ResuxFontProvider {
-  if (input.provider === "local" || input.provider === "remote" || input.provider === "google") {
-    return input.provider;
-  }
   const urls = fontFamilySourceUrls(input);
-  if (urls.length > 0) {
-    return urls.every((url) => /^https?:\/\//i.test(url.trim())) ? "remote" : "local";
-  }
-  return "google";
+  const inferred: ResuxFontProvider = urls.length > 0
+    ? (urls.every((url) => /^https?:\/\//i.test(url.trim())) ? "remote" : "local")
+    : "google";
+  // An unknown provider used to fall through to the inference above, which ends at "google", so a typo sent the
+  // request to a provider the project had not named. Absent still takes the inference: a family with a src and no
+  // provider is asking for exactly that.
+  return readOneOf(input.provider, RESUX_FONT_PROVIDERS, `fonts.families["${input.name}"].provider`, inferred);
 }
 
 function fontFamilySourceUrls(input: ResuxFontFamilyInput): string[] {
@@ -951,6 +959,16 @@ async function selfHostScannedFonts(
   }
 
   const scanConfig: FontScanConfig = options.scan ?? {};
+  // A typo in either switch used to pick a different default: the build either stopped or shipped nothing for a
+  // family depending on which word was misspelled. Both are read here, where the module decides them, and the value
+  // that reaches the scan is the value that was validated.
+  const scanOnError = readOneOf(scanConfig.onError, ["error", "warn"] as const, "fonts.scan.onError", "warn");
+  const scanOnLicenceMissing = readOneOf(
+    scanConfig.onLicenceMissing,
+    ["error", "warn", "skip"] as const,
+    "fonts.scan.onLicenceMissing",
+    "skip",
+  );
   const discovered = await scanFontDeclarations(rootDir, {
     ignore: scanConfig.ignore,
     configured: configuredFamilies
@@ -972,8 +990,8 @@ async function selfHostScannedFonts(
     version: FONT_SCAN_VERSION,
     request: scannedFontRequest(options.defaults, (value) => normalizeWeight(value as number | string)),
     cacheDir: scanConfig.cacheDir,
-    onError: scanConfig.onError,
-    onLicenceMissing: scanConfig.onLicenceMissing,
+    onError: scanOnError,
+    onLicenceMissing: scanOnLicenceMissing,
     // A build that self-hosts fonts says which families it wrote, so the work is visible rather than assumed.
     log: (message: string) => console.log(message),
   });
@@ -1018,6 +1036,10 @@ export default /* @__PURE__ */ defineResuxModule<ResuxFontsModuleOptions>({
       if (options.providers !== undefined) {
         const normalizedProviders: Record<string, unknown> = {};
         for (const [key, val] of Object.entries(options.providers)) {
+          // The key is a provider name fontless is asked to configure, and an unknown one used to be forwarded as a
+          // provider named after the typo: `providers: { googel: false }` turned off a provider that does not exist and
+          // left the real one on.
+          assertOneOf(key, RESUX_FONT_PROVIDER_KEYS, "fonts.providers key");
           if (key === "local") continue;
           if (typeof val === "boolean") {
             if (val === false) normalizedProviders[key] = false;
@@ -1185,7 +1207,7 @@ export default /* @__PURE__ */ defineResuxModule<ResuxFontsModuleOptions>({
               strategy: resolveFamilyStrategy(family, options),
               deferUntilPageLoad: resolveFamilyStrategy(family, options) === "lazy",
             })),
-            strategy: options.strategy || "preload",
+            strategy: readOneOf(options.strategy, RESUX_FONT_STRATEGIES, "fonts.strategy", "preload"),
             deferUntilPageLoad: options.deferUntilPageLoad ?? false,
           },
         },

@@ -347,7 +347,6 @@ export type ResuxSupportMode = "all" | "server" | "client";
 
 export interface ClientPluginManifestRecord {
   id: string;
-  file: string;
   mode: ResuxSupportMode;
   src: string;
 }
@@ -355,7 +354,6 @@ export interface ClientPluginManifestRecord {
 export interface ClientRouteMiddlewareManifestRecord {
   id: string;
   name: string;
-  file: string;
   global: boolean;
   mode: ResuxSupportMode;
   src: string;

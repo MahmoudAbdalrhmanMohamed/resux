@@ -5651,10 +5651,13 @@ function createServerManifestSource(
   const pluginEntries = serverPlugins
     .map((plugin) => plugin.id)
     .join(",\n");
+  // The client records below are serialized into every page's inline payload, so they carry no `file`: the browser
+  // loads each module by `src` and never reads a source path, and a path here would publish the build machine's
+  // directory layout to every visitor in view-source. The server records and the build manifest keep their paths,
+  // because those never leave the server.
   const clientPluginEntries = clientPlugins
     .map((plugin) => `{
       id: ${JSON.stringify(plugin.id)},
-      file: ${JSON.stringify(normalizePath(plugin.file))},
       mode: ${JSON.stringify(plugin.mode)},
       src: ${JSON.stringify(entryUrl("plugins", plugin.id))}
     }`)
@@ -5673,7 +5676,6 @@ function createServerManifestSource(
     .map((entry) => `{
       id: ${JSON.stringify(entry.id)},
       name: ${JSON.stringify(entry.name)},
-      file: ${JSON.stringify(normalizePath(entry.file))},
       global: ${JSON.stringify(entry.global)},
       mode: ${JSON.stringify(entry.mode)},
       src: ${JSON.stringify(entryUrl("middleware", entry.id))}

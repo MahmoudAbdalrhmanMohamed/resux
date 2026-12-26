@@ -40,19 +40,29 @@ function loadFontless(): Promise<FontlessModule> {
   return fontlessModulePromise;
 }
 
-/** The accepted strategies. The type derives from the list, so the check and the type cannot drift apart. */
+/**
+ * The accepted strategies. The type derives from the list, so the check and the type cannot drift apart.
+ * @internal
+ */
 export const RESUX_FONT_STRATEGIES = ["eager", "preload", "lazy"] as const;
 export type ResuxFontStrategy = (typeof RESUX_FONT_STRATEGIES)[number];
-/** The accepted display values. The type derives from the list, so the check and the type cannot drift apart. */
+/**
+ * The accepted display values. The type derives from the list, so the check and the type cannot drift apart.
+ * @internal
+ */
 export const RESUX_FONT_DISPLAYS = ["auto", "block", "swap", "fallback", "optional"] as const;
 export type ResuxFontDisplay = (typeof RESUX_FONT_DISPLAYS)[number];
 /**
  * The providers `fonts.providers` accepts as keys. This is a wider set than `ResuxFontProvider`: the module forwards
  * each key to fontless, which serves providers a family can also be resolved from without naming one.
+ * @internal
  */
 export const RESUX_FONT_PROVIDER_KEYS = ["google", "bunny", "fontshare", "fontsource", "local"] as const;
 export type ResuxFontProviderKey = (typeof RESUX_FONT_PROVIDER_KEYS)[number];
-/** The accepted providers. The type derives from the list, so the check and the type cannot drift apart. */
+/**
+ * The accepted providers. The type derives from the list, so the check and the type cannot drift apart.
+ * @internal
+ */
 export const RESUX_FONT_PROVIDERS = ["google", "local", "remote"] as const;
 export type ResuxFontProvider = (typeof RESUX_FONT_PROVIDERS)[number];
 

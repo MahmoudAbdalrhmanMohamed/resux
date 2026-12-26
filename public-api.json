@@ -671,7 +671,12 @@
     "googleFont",
     "localFont"
    ],
-   "internal": []
+   "internal": [
+    "RESUX_FONT_DISPLAYS",
+    "RESUX_FONT_PROVIDER_KEYS",
+    "RESUX_FONT_PROVIDERS",
+    "RESUX_FONT_STRATEGIES"
+   ]
   },
   "./theme": {
    "public": [
@@ -769,6 +774,7 @@
    ],
    "internal": [
     "HALAL_CATEGORY_ACTIONS",
+    "HALAL_EXEMPT_PROJECT_TYPES",
     "POLICY_PROVENANCE_FILE",
     "SHIPPED_CONFIG_RELATIVE",
     "createHalalResponseScanner",

@@ -60,6 +60,7 @@ export interface HalalAIConfig {
 /**
  * The project types that carry the education exemption. The list is what the rules test against, and the type stays a
  * plain string because a project may describe itself in its own words; an unknown one is reported, not refused.
+ * @internal
  */
 export const HALAL_EXEMPT_PROJECT_TYPES = ["education", "news", "recovery", "academic", "cybersecurity_training"] as const;
 

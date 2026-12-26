@@ -25,7 +25,8 @@ function check(label, ok, detail) {
     return;
   }
   failed = true;
-  console.error(`[harness-preflight] FAILED: ${label}${detail ? ` - ${detail}` : ""}`);
+  const suffix = detail ? ` - ${detail}` : "";
+  console.error(`[harness-preflight] FAILED: ${label}${suffix}`);
 }
 
 // 1. A real app passes the preflight, and the same function refuses a context that cannot run scripts. Both run

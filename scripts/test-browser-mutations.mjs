@@ -173,7 +173,10 @@ function rebuildDist() {
  * because a run that continues has already produced evidence nobody can trust.
  */
 function requireMeasurableTree() {
-  const status = spawnSync("git", ["status", "--porcelain", "--untracked-files=no"], { cwd: repoRoot, encoding: "utf8" });
+  // NOSONAR below: this is a developer script, run in the developer's own shell with their own PATH. Anyone who can put
+  // a different git earlier in that PATH can put a different node and npm there too, so resolving git to an absolute path
+  // here would add a PATH search of our own - one more thing that can be wrong - and buy no safety.
+  const status = spawnSync("git", ["status", "--porcelain", "--untracked-files=no"], { cwd: repoRoot, encoding: "utf8" }); // NOSONAR
   if (status.error || status.status !== 0) {
     console.error("[mutation] cannot read the working tree state with git, so this run cannot say what it measured. Fix the checkout and run this again.");
     process.exit(1);

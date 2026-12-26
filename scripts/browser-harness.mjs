@@ -92,7 +92,7 @@ export async function assertResumeWorks(browser, port, options = {}) {
     // Can this browser run the document's own scripts at all? Playwright's own evaluate() works either way, so the
     // answer has to come from the page itself. A page that executes nothing makes every check meaningless, and it is
     // the one case that says nothing about the code.
-    await page.setContent("<!doctype html><script>window.__harnessScriptable = 1<\/script>");
+    await page.setContent("<!doctype html><script>window.__harnessScriptable = 1</script>");
     const scriptable = await page.evaluate(() => window.__harnessScriptable === 1);
     if (!scriptable) {
       throw new HarnessSetupError(

@@ -8,7 +8,9 @@ const files = {
   'pages/bench-block.vue': `<script setup lang="ts">\nconst n = ref(0)\nconst items = ref(Array.from({ length: ${rows} }, (_, i) => ({ id: i + 1 })))\nfunction bump() { n.value++ }\n</script>\n<template>\n  <main>\n    <button id="b" @click="bump">bump</button>\n    <div id="list">\n      <p v-for="it in items" :key="it.id" class="row">item {{ it.id }} {{ n }}</p>\n    </div>\n  </main>\n</template>\n`,
 };
 
-const app = await startBrowserApp(files, 'bench-block');
+// No resume probe here, for the reason benchmark.mjs gives: the probe adds a route, and a benchmark has to measure the
+// app it names.
+const app = await startBrowserApp(files, 'bench-block', { resumeProbe: false });
 try {
   const page = await app.browser.newPage();
   await page.goto(`http://127.0.0.1:${app.port}/bench-block`);

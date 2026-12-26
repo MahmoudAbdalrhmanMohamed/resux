@@ -71,7 +71,9 @@ async function measureOnce(browser, url) {
   };
 }
 
-const app = await startBrowserApp(files, route);
+// No resume probe here. The probe is a route the harness adds to the app it builds, and a benchmark has to measure the
+// app it names: a number taken from an app that quietly gained a route is not comparable with its own history.
+const app = await startBrowserApp(files, route, { resumeProbe: false });
 let failed = false;
 try {
   const url = `http://127.0.0.1:${app.port}/${route}`;

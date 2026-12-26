@@ -4,6 +4,7 @@ import { scanDomains } from "../scanner/scanDomains.js";
 import { blankGeneratedRuns } from "../scanner/neutralizeBlobs.js";
 import type { HalalCheckResult, HalalGuardStatus } from "../status.js";
 import { withoutAssetEtags, withoutBuildRootPath, withoutGeneratedNames } from "./generatedShapes.js";
+import { buildRootSpellings } from "./buildRoots.js";
 import {
   createRuntimeContentFingerprint,
   findReviewedRuntimeDecision,
@@ -108,7 +109,9 @@ export async function evaluateHalalRuntimeContent(
   // The build's own absolute paths are machine values here for the same reason they are in the source and built-output
   // passes, and this pass is the one a rendered page goes through: a project root named at random has already refused a
   // clean page at request time, and the fix that closes that class belongs in every pass that reads a body.
-  serialized.localText = withoutBuildRootPath(serialized.localText, options.appRoot);
+  // Every spelling of the root, not the one the caller holds: a root reached through a link is two strings for one
+  // directory, and a body that carries the other one is the same machine value. See buildRootSpellings.
+  serialized.localText = withoutBuildRootPath(serialized.localText, ...buildRootSpellings(options.appRoot));
   const fingerprint = createRuntimeContentFingerprint(content);
   const file = `runtime:${content.kind}:${content.id || content.route || "anonymous"}`;
   const scannedResult = evaluateRules({

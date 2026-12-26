@@ -11,6 +11,7 @@ import type { Stats } from "node:fs";
 import path from "node:path";
 import { neutralizeBlobs } from "./neutralizeBlobs.js";
 import { withoutBuildRootPath } from "../runtime/generatedShapes.js";
+import { buildRootSpellings } from "../runtime/buildRoots.js";
 import { foldDerivedStrings } from "./foldConstants.js";
 import { findDynamicConstructs, type DynamicConstructFinding } from "./dynamicConstructs.js";
 import { isAllowedDataFile, type DataAllowEntry, type DataAllowOutcome } from "./dataAllowlist.js";
@@ -163,8 +164,15 @@ interface IgnoreRule {
 
 interface ScanContext {
   realRoot: string;
-  /** The project root, which a build writes into what it produces; blanked where it appears, like a generated hash. */
-  appRoot: string;
+  /**
+   * The project root, which a build writes into what it produces; blanked where it appears, like a generated hash.
+   *
+   * Every spelling of it, not one: the root the build was handed and the real path it resolves to are two strings for
+   * one directory whenever the root is reached through a link, which is how macOS answers its own temporary directory
+   * (`/var/folders/...` for a realpath of `/private/var/folders/...`). Blanking one spelling left the other in the text
+   * and the rule read it, which is a clean build passing on Linux and failing on macOS.
+   */
+  appRootSpellings: string[];
   ignoreRules: IgnoreRule[];
   visitedDirectories: Set<string>;
   /** Real paths already read through a symlink, so one target is scanned once however many links reach it. */
@@ -212,7 +220,7 @@ export function scanContentFiles(
 
   const context: ScanContext = {
     realRoot: roots.realRoot,
-    appRoot: realAppRoot(appRoot),
+    appRootSpellings: buildRootSpellings(appRoot, dir),
     ignoreRules: [
       ...createIgnoreRules(ignoredPaths, "gitignored"),
       ...createIgnoreRules(options.generatedPaths ?? [], "generated output"),
@@ -314,15 +322,6 @@ function readDirectory(directory: string): string[] {
   }
 }
 
-/** The app root as one real path, so a build that wrote its symlinked spelling is blanked too. */
-function realAppRoot(appRoot: string): string {
-  try {
-    return realpathSync(appRoot);
-  } catch {
-    return appRoot;
-  }
-}
-
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -395,8 +394,7 @@ function scanEntry(realDirectory: string, file: string, context: ScanContext): v
   // built-output scan, which reaches this through its text filter - read the same text.
   const neutralized = withoutBuildRootPath(
     neutralizeBlobs(text, (detail) => undecodableBlobs.push(detail), () => { containsNonTextDataUri = true; }),
-    context.appRoot,
-    context.realRoot,
+    ...context.appRootSpellings,
   );
   if (containsNonTextDataUri) context.skips.push({ path: relativePath, reason: "embedded non-text data URI" });
   for (const chunk of splitIntoChunks(neutralized)) {

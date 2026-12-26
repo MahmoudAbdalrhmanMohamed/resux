@@ -9,15 +9,22 @@ import { resolveInstalledPackage } from "../src/installed-package.ts";
 // ancestor of it, which on a real filesystem is a path on a drive that is not there. Nothing on this box produces that
 // state, so it is injected for the fixture's own directory while that test sets `refuseUnder`, and every other path - and
 // every other test in this file - gets the real thing.
-let refuseUnder: string | null = null;
+//
+// The refusal covers every spelling of the fixture's directory, and that is the fixture's whole job: the resolver answers
+// with the real path of what it found, so a refusal set on the one spelling `mkdtemp` returned never applies to the answer.
+// That went unnoticed while the two spellings were one string, which is every platform whose temporary directory is a
+// plain directory - and on macOS they are not: `os.tmpdir()` answers `/var/folders/...` for a realpath of
+// `/private/var/folders/...`, so the fixture canonicalised and its own guard said so. The condition is built here, in both
+// spellings, rather than left to the platform to provide.
+let refuseUnder: string[] = [];
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
   const refuses = (target: unknown): boolean => {
-    if (refuseUnder === null) return false;
+    if (refuseUnder.length === 0) return false;
     const value = String(target).replace(/[\\/]+$/, "");
-    return value === refuseUnder || value.startsWith(`${refuseUnder}${path.sep}`)
-      || refuseUnder.startsWith(`${value}${path.sep}`);
+    return refuseUnder.some((root) => value === root || value.startsWith(`${root}${path.sep}`)
+      || root.startsWith(`${value}${path.sep}`));
   };
   const invalid = (): Error => Object.assign(new Error("EINVAL: invalid argument, realpath"), { code: "EINVAL" });
   const realpathSync = Object.assign(
@@ -211,7 +218,7 @@ it("reports nothing for a root it could not canonicalise, rather than a warning 
   );
   await writeFile(path.join(packageRoot, "index.js"), "export default 1;\n");
 
-  refuseUnder = appRoot;
+  refuseUnder = [...new Set([appRoot, await realpath(appRoot)])];
   try {
     const installed = resolveInstalledPackage(appRoot, "resuxjs");
     expect(
@@ -220,6 +227,6 @@ it("reports nothing for a root it could not canonicalise, rather than a warning 
     ).toBe(false);
     expect(resolveFrameworkInstallShape(appRoot), "a root that could not be canonicalised was reported as a shape").toBeNull();
   } finally {
-    refuseUnder = null;
+    refuseUnder = [];
   }
 });

@@ -20,7 +20,7 @@ import { collectH3ExportNames, warnUnsupportedHelperGlobals } from "./serverHelp
 import { build as viteBuild, type Plugin } from "vite";
 import { collectEmittedAssetNames, findUnhashedClientAssets } from "./hashed-assets.js";
 import { createResux } from "../core/resux.js";
-import { warnOnUnknownConfigKeys } from "../core/config.js";
+import { readOneOf, warnOnUnknownConfigKeys } from "../core/config.js";
 import { cspDirectiveSources } from "../head/utils.js";
 import type { ResuxHooks } from "../core/hooks.js";
 import { ResuxModuleContainer, type ResuxModuleContext as CoreResuxModuleContext, type ResuxModuleContributions } from "../core/module-container.js";
@@ -47,6 +47,7 @@ import {
   type PageMeta,
   type SlotDefinition,
   type SlotProvider,
+  RESUX_PACKAGE_MODES,
   type ResuxPackageMode,
   type ResuxPackagesConfig,
   type TemplateAttribute,
@@ -8494,20 +8495,14 @@ function createClientRuntimePackageRegistry(
   };
 }
 
-function normalizeConfiguredPackageMode(value: unknown, fallback: ResuxPackageMode = "ssr"): ResuxPackageMode {
-  if (typeof value !== "string") {
-    return fallback;
-  }
-  const normalized = value.trim();
-  if (
-    normalized === "ssr"
-    || normalized === "clientOnly"
-    || normalized === "serverOnly"
-    || normalized === "progressive"
-  ) {
-    return normalized;
-  }
-  return fallback;
+function normalizeConfiguredPackageMode(
+  packageName: string,
+  value: unknown,
+  fallback: ResuxPackageMode = "ssr",
+): ResuxPackageMode {
+  // Through the shared reader: a mode the build cannot act on used to be read as "ssr", so a package meant for the
+  // browser was bundled for the server and the warning then suggested the mode the project had already tried to set.
+  return readOneOf(value, RESUX_PACKAGE_MODES, `packages.mode["${packageName}"]`, fallback);
 }
 
 function resolveConfiguredPackageMode(
@@ -8517,7 +8512,7 @@ function resolveConfiguredPackageMode(
   if (config.mode && typeof config.mode === "object" && !Array.isArray(config.mode)) {
     const direct = (config.mode as Record<string, unknown>)[packageName];
     if (direct) {
-      return normalizeConfiguredPackageMode(direct, "ssr");
+      return normalizeConfiguredPackageMode(packageName, direct, "ssr");
     }
   }
   const serverOnly = Array.isArray(config.serverOnly) ? config.serverOnly.map(String) : [];

@@ -122,7 +122,7 @@ describe("fonts values with a fixed accepted set", () => {
 });
 
 describe("halal projectType", () => {
-  it("reports a value outside the exempt set and carries on, naming the value and the five types", () => {
+  it("reports a value one edit from an exempt type, naming the value, the type it is near, and the five", () => {
     const warnings: string[] = [];
     const warn = console.warn;
     console.warn = (message: string) => warnings.push(String(message));
@@ -131,6 +131,7 @@ describe("halal projectType", () => {
       expect(policy.projectType).toBe("educaton");
       expect(warnings).toHaveLength(1);
       expect(warnings[0]).toContain('"projectType" is "educaton"');
+      expect(warnings[0]).toContain('one edit from "education"');
       expect(warnings[0]).toContain("education, news, recovery, academic, cybersecurity_training");
       expect(warnings[0]).toContain("the exemption does not apply");
     } finally {
@@ -138,13 +139,30 @@ describe("halal projectType", () => {
     }
   });
 
-  it("says nothing for a type that carries the exemption, or for no type at all", () => {
+  it("reports a near miss against a multi-word member of the set", () => {
+    const warnings: string[] = [];
+    const warn = console.warn;
+    console.warn = (message: string) => warnings.push(String(message));
+    try {
+      validatePolicyConfig({ projectType: "cybersecurty_training" } as any);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain('"cybersecurty_training"');
+      expect(warnings[0]).toContain('one edit from "cybersecurity_training"');
+    } finally {
+      console.warn = warn;
+    }
+  });
+
+  it("says nothing for a type that carries the exemption, for no type at all, or for another word entirely", () => {
     const warnings: string[] = [];
     const warn = console.warn;
     console.warn = (message: string) => warnings.push(String(message));
     try {
       expect(validatePolicyConfig({ projectType: "education" } as any).projectType).toBe("education");
       validatePolicyConfig({} as any);
+      // A project that names another kind of site never wanted the exemption, so it is not told it lost one.
+      expect(validatePolicyConfig({ projectType: "ecommerce" } as any).projectType).toBe("ecommerce");
+      expect(validatePolicyConfig({ projectType: "website" } as any).projectType).toBe("website");
       expect(warnings).toHaveLength(0);
     } finally {
       console.warn = warn;

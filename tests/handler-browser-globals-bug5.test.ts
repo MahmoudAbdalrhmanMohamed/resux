@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { compileVueSource, RESUMABLE_HANDLER_ALLOWED_GLOBALS } from "../src/compiler/index";
 import { renderApp, renderDocument, defineComponent } from "../src/runtime/index";
+import { resuxDocsUrl } from "../src/docs-links.js";
+
+/** The docs link comes from the framework builder, so moving the docs host cannot leave this expectation behind. */
+const RESUMABILITY_DOCS_URL = resuxDocsUrl("guide/resumability-handlers").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 describe("Bug 5: Resumable handler capture rules and browser globals", () => {
   it("allows window, document, navigator, and localStorage in click handlers without compile errors", () => {
@@ -124,7 +128,9 @@ function handleCustom() {
         name: "SecretCapture"
       });
     }).toThrowError(
-      /Handler "handleCustom" captures "secretServerData", which is not resumable in Resux[\s\S]*globalThis\.secretServerData[\s\S]*onMounted[\s\S]*useClientEnhancement[\s\S]*https:\/\/mahmoudabdalrhmanmohamed\.github\.io\/resux-docs\/guide\/resumability-handlers/
+      new RegExp(
+        `Handler "handleCustom" captures "secretServerData", which is not resumable in Resux[\\s\\S]*globalThis\\.secretServerData[\\s\\S]*onMounted[\\s\\S]*useClientEnhancement[\\s\\S]*${RESUMABILITY_DOCS_URL}`
+      )
     );
   });
 

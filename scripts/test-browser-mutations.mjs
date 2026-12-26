@@ -142,6 +142,36 @@ function readHeadCommit() {
   }
 }
 
+/**
+ * What this run is about to measure, established rather than assumed, and printed so the log carries it.
+ *
+ * Two things a proof cannot survive: a working tree that is not the commit it claims (a proof of a dirty tree describes
+ * code nobody is reviewing), and a dist that no completed build wrote (the mutation left by a killed run is the usual
+ * cause, and the next run then measures the mutation as if it were the build). Both refuse here rather than warn,
+ * because a run that continues has already produced evidence nobody can trust.
+ */
+function requireMeasurableTree() {
+  const status = spawnSync("git", ["status", "--porcelain", "--untracked-files=no"], { cwd: repoRoot, encoding: "utf8" });
+  if (status.error || status.status !== 0) {
+    console.error("[mutation] cannot read the working tree state with git, so this run cannot say what it measured. Fix the checkout and run this again.");
+    process.exit(1);
+  }
+  const dirty = (status.stdout ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
+  if (dirty.length > 0) {
+    console.error(`[mutation] the working tree has ${dirty.length} modified tracked file(s), so a proof here would describe code that is not the commit it names:`);
+    for (const line of dirty.slice(0, 10)) console.error(`  ${line}`);
+    console.error("[mutation] commit or discard them, rebuild, and run this again.");
+    process.exit(1);
+  }
+  const stampPath = path.join(repoRoot, "dist", "runtime-build-stamp.json");
+  if (!existsSync(stampPath)) {
+    console.error("[mutation] dist carries no runtime-build-stamp.json. Only a completed npm run build writes it, so this dist was not produced by this tree: a proof against it would describe something else. Run npm run build and run this again.");
+    process.exit(1);
+  }
+  const stamp = JSON.parse(readFileSync(stampPath, "utf8"));
+  return { commit: readHeadCommit(), builtAt: stamp.builtAt ?? "unknown", pid: stamp.pid ?? "unknown" };
+}
+
 function buildIdentity() {
   const pkg = JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8"));
   return `resuxjs ${pkg.version} at ${readHeadCommit()}, dist built from that tree`;
@@ -211,10 +241,15 @@ const restoreActive = () => {
   restore(activeOriginals);
   activeOriginals = new Map();
 };
-process.on("SIGINT", () => {
-  restoreActive();
-  process.exit(130);
-});
+// A mutation left behind is worse than a cut-short run: the next run measures the mutated build as if it were the tree,
+// and a reader cannot tell. SIGINT alone covered Ctrl-C; a `timeout`, a CI cancel and a closed terminal all send
+// something else, so every signal that ends a process without letting it finish has to restore.
+for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
+  process.on(signal, () => {
+    restoreActive();
+    process.exit(code);
+  });
+}
 
 function runCheck(name) {
   const result = spawnSync(process.execPath, [componentScript, "--only", name], { cwd: repoRoot, encoding: "utf8" });
@@ -288,7 +323,10 @@ if (selected.length === 0) {
 
 requireBuild();
 const buildTime = requireFreshBuild();
-console.log(`[mutation] measuring ${buildIdentity()}, written ${new Date(buildTime).toISOString()}`);
+const measured = requireMeasurableTree();
+console.log(
+  `[mutation] measuring ${buildIdentity()} - tree ${measured.commit}, clean, dist written ${measured.builtAt} by build pid ${measured.pid}`,
+);
 verifyAnchors(selected);
 if (verifyOnly) process.exit(0);
 

@@ -21,16 +21,25 @@ export interface HalalCheckResult {
    */
   scanSkips?: Array<{ path: string; reason: string }>;
   /**
-   * How many dependencies and devDependencies the project declares, and how many of their manifests the scan could
-   * read. Those two fields are the whole of what the dependency rules judge; optionalDependencies and
-   * peerDependencies never reach them, so they are in neither number. When the count read is short the gate judged the
-   * rest by name alone, and a description or keyword the rules refuse was never seen - a package that is not installed
-   * reads this way, and so does a Yarn PnP install, whose packages are not under node_modules. Recorded because the
-   * warning about it goes to the build log, and the artifact a person checks said nothing: a report that is silent
-   * about this is indistinguishable from a clean one. Part of the signed report, written only when the project
-   * declares one.
+   * How many packages the project declares across all four manifest fields, and how many of their manifests the scan
+   * could read. dependencies, devDependencies, optionalDependencies and peerDependencies all reach the dependency
+   * rules, so all four are counted; the two latter fields were once left out of the scan and of this count, which made
+   * a package declared only there invisible to the gate and to the report that describes it. When the count read is
+   * short the gate judged the rest by name alone, and a description or keyword the rules refuse was never seen - a
+   * package that is not installed reads this way, and so does a Yarn PnP install, whose packages are not under
+   * node_modules. Recorded because the warning about it goes to the build log, and the artifact a person checks said
+   * nothing: a report that is silent about this is indistinguishable from a clean one. Part of the signed report,
+   * written only when the project declares one.
    */
   dependencyMetadata?: { declared: number; read: number };
+  /**
+   * Where each declared package came from, and whether this tree installs it: `dependencies`, `devDependencies`,
+   * `optionalDependencies` or `peerDependencies`, and true or false. Part of the signed report, because a package that
+   * matches a rule but never installs on this platform - fsevents on Linux is the example - is a finding a person has
+   * to be able to see and waive rather than one they discover by reading a package.json. Written only when the
+   * project declares one, so a report from a project with no dependencies does not carry an empty list.
+   */
+  declaredDependencies?: Array<{ name: string; field: string; installed: boolean }>;
   /**
    * The translation catalogs the scan read for the review sample, and the ones it found in `i18n/` or `locales/` and
    * did not read, with the reason. Part of the signed report: a sample with no translations and no line here reads as

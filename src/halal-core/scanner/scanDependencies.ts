@@ -2,7 +2,30 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describeInstalledPath, resolveInstalledPackage } from "../../installed-package.js";
 
-export function scanDependencies(appRoot: string): Record<string, string> {
+/** The manifest fields a declared package can come from, in the order npm gives them precedence. */
+export type DependencyField = "dependencies" | "optionalDependencies" | "devDependencies" | "peerDependencies";
+
+const DEPENDENCY_FIELDS: DependencyField[] = [
+  "dependencies",
+  "optionalDependencies",
+  "devDependencies",
+  "peerDependencies",
+];
+
+export interface DeclaredDependency {
+  name: string;
+  range: string;
+  /** The manifest field the package was declared in. A package declared twice is recorded once, in the first field. */
+  field: DependencyField;
+  /**
+   * Whether this tree has the package installed, which is also what decides whether it can ship here: an
+   * optionalDependency that is not installed for this platform is declared and does not install. A package whose
+   * installed manifest cannot be read counts as installed - it is there - and the scan reports that separately.
+   */
+  installed: boolean;
+}
+
+function readManifest(appRoot: string): Record<string, unknown> {
   const pkgPath = path.join(appRoot, "package.json");
   if (!existsSync(pkgPath)) {
     return {};
@@ -35,11 +58,52 @@ export function scanDependencies(appRoot: string): Record<string, string> {
     );
   }
 
-  const pkg = manifest as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
-  return {
-    ...(pkg.dependencies || {}),
-    ...(pkg.devDependencies || {}),
-  };
+  return manifest as Record<string, unknown>;
+}
+
+/**
+ * Every package the project declares, from all four manifest fields, with the field it came from and whether this tree
+ * has it installed.
+ *
+ * dependencies and devDependencies were the only fields read here, so a package declared in optionalDependencies or
+ * peerDependencies was judged neither by its name nor by its metadata. That was a real hole rather than a theoretical
+ * one: an optionalDependency does install on the platforms it supports, so it can ship. peerDependencies are a contract
+ * for the consumer rather than something this build installs, and they are judged too, because a declared package is
+ * one you would ship wherever it does install. The field and the installed flag are recorded so a package that never
+ * installs here - fsevents on Linux is the example - reads as what it is instead of as an invisible failure.
+ */
+export function scanDeclaredDependencies(appRoot: string): DeclaredDependency[] {
+  const pkg = readManifest(appRoot);
+  const declared: DeclaredDependency[] = [];
+  const seen = new Set<string>();
+  for (const field of DEPENDENCY_FIELDS) {
+    const block = pkg[field];
+    if (block === null || typeof block !== "object" || Array.isArray(block)) {
+      continue;
+    }
+    for (const [name, range] of Object.entries(block as Record<string, unknown>)) {
+      if (seen.has(name)) {
+        continue;
+      }
+      seen.add(name);
+      declared.push({
+        name,
+        range: typeof range === "string" ? range : "",
+        field,
+        installed: resolveInstalledPackage(appRoot, name).status !== "absent",
+      });
+    }
+  }
+  return declared;
+}
+
+/** The declared packages as a name-to-range map, the shape the name rules and the report counts read. */
+export function scanDependencies(appRoot: string): Record<string, string> {
+  const dependencies: Record<string, string> = {};
+  for (const declared of scanDeclaredDependencies(appRoot)) {
+    dependencies[declared.name] = declared.range;
+  }
+  return dependencies;
 }
 
 function describeError(error: unknown): string {
@@ -48,6 +112,10 @@ function describeError(error: unknown): string {
 
 export interface DependencyMetadata {
   name: string;
+  /** The manifest field the package was declared in, so a report says where a match came from. */
+  field: DependencyField;
+  /** Whether this tree has the package installed, and so whether it can ship on this platform. */
+  installed: boolean;
   description: string;
   keywords: string[];
 }
@@ -64,8 +132,10 @@ export interface DependencyMetadata {
 export function scanDependencyMetadata(
   appRoot: string,
   onUnreadableManifest?: (finding: { file: string; construct: string; snippet: string }) => void,
+  declared: DeclaredDependency[] = scanDeclaredDependencies(appRoot),
 ): DependencyMetadata[] {
-  const names = Object.keys(scanDependencies(appRoot));
+  const names = declared.map((dependency) => dependency.name);
+  const byName = new Map(declared.map((dependency) => [dependency.name, dependency]));
   const found: DependencyMetadata[] = [];
   for (const name of names) {
     // The manifest is read where the install is, not where the app root says it should be: npm hoists a package to the
@@ -102,6 +172,8 @@ export function scanDependencyMetadata(
     }
     found.push({
       name,
+      field: byName.get(name)?.field ?? "dependencies",
+      installed: true,
       description: typeof pkg.description === "string" ? pkg.description : "",
       keywords: Array.isArray(pkg.keywords) ? pkg.keywords.filter((k: unknown) => typeof k === "string") : [],
     });

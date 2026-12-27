@@ -1642,7 +1642,9 @@ Options:
   --install               Install dependencies after scaffolding
   --no-install            Skip dependency installation
   --template <name>       Starter template (minimal,default,full,i18n,pwa,media,package-compatibility,dashboard)
-  --features <list>       Comma-separated optional starter features (seo,i18n,media,pwa,tailwind,package-compatibility,server-api,tests)
+  --features <list>       Comma-separated optional starter features (i18n,media,pwa,tailwind,package-compatibility,server-api,tests)
+                          The default, full and dashboard templates ship the starter pages' useSeoMeta block
+                          already; pass seo for i18n, pwa, media or package-compatibility, which strip it unless asked.
   --hreflang              Enable i18n hreflang alternate links in generated config
   --no-hreflang           Disable i18n hreflang alternate links in generated config
   --package-manager <pm>  Use npm, pnpm, yarn, or bun for next steps

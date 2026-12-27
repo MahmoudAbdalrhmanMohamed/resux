@@ -6,7 +6,7 @@ import { Window } from "happy-dom";
 import { describe, expect, it } from "vitest";
 import { defineComponent, renderApp, type ComponentDefinition } from "resuxjs/runtime";
 import { getResumeBootstrapSource } from "../src/runtime/resume.js";
-import { writeClientRuntimeModule } from "./helpers/runtime-fixtures.js";
+import { waitForCondition, writeClientRuntimeModule } from "./helpers/runtime-fixtures.js";
 
 // resume-at-load-behaviour.test.ts proves the switch resumes one page scope. The docs talk about scopes
 // generally, so these cases prove it resumes more than one, and that the resume is the window's load event
@@ -238,7 +238,9 @@ describe("what happy-dom does with the document lifecycle", () => {
     const seen: string[] = [];
     window.document.addEventListener("DOMContentLoaded", () => seen.push("domcontentloaded"));
     window.addEventListener("load", () => seen.push("load"));
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    // This case measures when happy-dom reaches "complete", so the wait is for that state rather than for a slice of
+    // time that assumes it happened. The negative below stays: a DOMContentLoaded would be recorded before the wait ends.
+    await waitForCondition(() => window.document.readyState === "complete", 3000);
     expect(window.document.readyState).toBe("complete");
     expect(seen).not.toContain("domcontentloaded");
   }, 30000);

@@ -254,9 +254,18 @@ function normalizeClientI18nConfig(runtimeConfig) {
 }
 
 function splitClientI18nTarget(to) {
-  const base = typeof location !== "undefined" ? location.href : "http://resux.local/";
-  const url = new URL(String(to || "/"), base);
-  return { pathname: url.pathname || "/", search: url.search, hash: url.hash };
+  // The argument is a path, not a URL: new URL() reads a leading "//" as an authority, so "//about" arrived as
+  // host "about" with pathname "/" and the link pointed at the locale root instead of the page. The server splits the
+  // same argument as text (splitPathSuffix in src/i18n/shared.ts), so the client does too.
+  const value = String(to || "/");
+  const hashAt = value.indexOf("#");
+  const withoutHash = hashAt < 0 ? value : value.slice(0, hashAt);
+  const hash = hashAt < 0 ? "" : value.slice(hashAt);
+  const queryAt = withoutHash.indexOf("?");
+  const pathname = queryAt < 0 ? withoutHash : withoutHash.slice(0, queryAt);
+  const search = queryAt < 0 ? "" : withoutHash.slice(queryAt);
+  const withLeadingSlash = pathname === "" ? "/" : pathname.startsWith("/") ? pathname : "/" + pathname;
+  return { pathname: withLeadingSlash, search, hash };
 }
 
 // Trailing-slash trim as a backward scan. The pattern it replaces is quadratic on a long run of slashes, and the
@@ -288,11 +297,14 @@ function trimClientTrailingSemicolonAndSpace(value) {
 
 function clientI18nLogicalPath(pathname, config) {
   const normalized = pathname === "/" ? "/" : trimClientTrailingSlashes(pathname) || "/";
-  const segments = normalized.split("/").filter(Boolean);
-  const first = segments[0]?.toLowerCase();
+  // The path is split on its slashes without dropping the empty ones: a doubled slash is part of the path the server
+  // keeps (resolveI18nRoute builds the same remainder from the same split), and filtering them made the client answer
+  // /ar/about where the server answers /ar//about for the same input.
+  const parts = normalized.split("/");
+  const first = parts[1]?.toLowerCase();
   const locale = config.locales.find((entry) => entry.code === first);
   if (!locale || config.strategy === "no_prefix") return normalized;
-  const rest = segments.slice(1).join("/");
+  const rest = parts.slice(2).join("/");
   return rest ? "/" + rest : "/";
 }
 
@@ -328,7 +340,7 @@ function interpolateClientTranslation(value, params = {}) {
 }
 
 function buildClientLocalePath(to, localeCode, config) {
-  const requested = config.locales.find((entry) => entry.code === String(localeCode || "").toLowerCase());
+  const requested = config.locales.find((entry) => entry.code === String(localeCode || "").trim().toLowerCase());
   // An unconfigured code is ignored rather than turned into a path the site does not serve: the server's
   // buildLocalePath falls back to the default locale, and the client has to answer the same, or the SSR HTML and the
   // hydrated client build different URLs for the same call. docs/reference/i18n.md says so under setLocale().

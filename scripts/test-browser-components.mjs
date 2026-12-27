@@ -315,11 +315,18 @@ function checks() {
             new Promise((resolve) => setTimeout(() => resolve("play() did not settle within 3s"), 3000)),
           ]);
           if (outcome !== "started") return outcome;
-          await new Promise((resolve) => setTimeout(resolve, 400));
+          // Playback has to advance, but when it does is the decoder's business, not the assertion's: a runner that has
+          // just started a browser can take longer than a fixed 400 ms to produce the first frame, and a single sample
+          // at 400 ms can then only produce a false red. So poll instead of sampling once. The bound is the claim: a
+          // video that has not advanced in three seconds is not warming up, it is not playing.
+          const deadline = Date.now() + 3000;
+          while (Date.now() < deadline && video.currentTime === 0) {
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          }
           return video.currentTime;
         }, { shell: shellSelector });
         assert(typeof played === "number", String(played));
-        assert(played > 0, `playback did not advance: currentTime ${played} after 400ms`);
+        assert(played > 0, `playback did not advance: currentTime ${played} after 3s of polling`);
       },
     },
     {

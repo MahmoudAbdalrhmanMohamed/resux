@@ -328,7 +328,13 @@ function interpolateClientTranslation(value, params = {}) {
 }
 
 function buildClientLocalePath(to, localeCode, config) {
-  const targetLocale = config.locales.find((entry) => entry.code === String(localeCode || "").toLowerCase());
+  const requested = config.locales.find((entry) => entry.code === String(localeCode || "").toLowerCase());
+  // An unconfigured code is ignored rather than turned into a path the site does not serve: the server's
+  // buildLocalePath falls back to the default locale, and the client has to answer the same, or the SSR HTML and the
+  // hydrated client build different URLs for the same call. docs/reference/i18n.md says so under setLocale().
+  const targetLocale = requested
+    || config.locales.find((entry) => entry.code === config.defaultLocale)
+    || config.locales[0];
   if (!targetLocale) return String(to || "/");
   const { pathname, search, hash } = splitClientI18nTarget(to);
   const logical = clientI18nLogicalPath(pathname, config);

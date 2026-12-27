@@ -4305,7 +4305,7 @@ Options:
   --no-security-headers
                       Stop serving the framework's default security headers; headers an app module or the
                       config sets are still sent
-  --json              Print JSON output for inspect
+  --json              Print JSON output for inspect or check
   --open              Open the app in your default browser
   --https             Emit HTTPS dev/preview URL (transport stays HTTP locally)
   --debug             Print debug diagnostics

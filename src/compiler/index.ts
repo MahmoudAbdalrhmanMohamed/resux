@@ -3373,7 +3373,7 @@ const imageTransformCollector: { transforms: RecordedImageTransform[]; dynamicTa
   dynamicTags: 0,
 };
 
-export function resetImageTransformCollector(): void {
+function resetImageTransformCollector(): void {
   imageTransformCollector.transforms = [];
   imageTransformCollector.dynamicTags = 0;
 }

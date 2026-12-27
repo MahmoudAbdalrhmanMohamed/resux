@@ -159,7 +159,9 @@ describe("a global-state refresh still running when the page is replaced", () =>
     // ids restart at s0 for every page. Caching the stale record puts it under that id, so the next global-state change
     // renders the arrived page's component against the departed page's state and the block shows the old order.
     window.document.querySelector("#bump2")!.dispatchEvent(new window.MouseEvent("click", { bubbles: true, button: 0 }));
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    // The assertion is what the arrived page renders once the refresh lands, so the wait is for that render rather
+    // than for a fixed slice of time. A cached stale record never produces B, so this still fails on the bug.
+    await waitForCondition(() => window.document.querySelector("[data-rx-page]")!.innerHTML.includes("B"), 3000);
     const page = window.document.querySelector("[data-rx-page]")!.innerHTML;
     expect(page).toContain("B");
     expect(page).not.toContain("A");

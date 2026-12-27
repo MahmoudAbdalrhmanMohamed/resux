@@ -1299,6 +1299,10 @@ async function inspectProject(
   const packages = Array.isArray((buildManifest ?? {}).packages)
     ? (buildManifest as { packages: unknown[] }).packages
     : [];
+  // What the build recorded as a literal transform, and what it could not read: both are facts about this build, so an
+  // empty list is only meaningful beside the count of places it could not look.
+  const imageTransformsUnread = (buildManifest as { imageTransformsUnread?: { dynamicTags?: number; computedOptions?: number } } | null)
+    ?.imageTransformsUnread;
   const routeRules = manifest.routeRules ?? {};
   const seo = await inspectSeoMetadata(appRoot, manifest.routes ?? [], packages);
 
@@ -1340,6 +1344,10 @@ async function inspectProject(
       transforms: Array.isArray((buildManifest ?? {}).imageTransforms)
         ? (buildManifest as { imageTransforms: unknown[] }).imageTransforms
         : [],
+      unread: {
+        dynamicTags: Number(imageTransformsUnread?.dynamicTags ?? 0),
+        computedOptions: Number(imageTransformsUnread?.computedOptions ?? 0),
+      },
     },
     server: {
       handlers: serverHandlers,
@@ -1404,6 +1412,28 @@ async function inspectProject(
     console.log("\nRoute rules");
     for (const [routePath, rule] of Object.entries(routeRules)) {
       console.log(`  ${routePath} ${JSON.stringify(rule)}`);
+    }
+  }
+
+  const imageTransforms = summary.images.transforms as Array<{
+    tag?: string;
+    file?: string;
+    line?: number;
+    props?: Record<string, string>;
+  }>;
+  if (imageTransforms.length || summary.images.unread.dynamicTags || summary.images.unread.computedOptions) {
+    console.log("\nImage transforms");
+    for (const transform of imageTransforms) {
+      const props = Object.entries(transform.props ?? {})
+        .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
+        .join(" ");
+      console.log(`  <${transform.tag}> ${props} (${path.relative(appRoot, String(transform.file))}:${transform.line})`);
+    }
+    if (summary.images.unread.dynamicTags || summary.images.unread.computedOptions) {
+      console.log(
+        `  not recorded: ${summary.images.unread.dynamicTags} image tag(s) with a transform prop written as a binding, `
+        + `${summary.images.unread.computedOptions} useResuxImage call site(s) whose options are computed at run time`,
+      );
     }
   }
 }

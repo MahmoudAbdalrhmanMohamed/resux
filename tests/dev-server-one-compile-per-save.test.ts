@@ -214,25 +214,29 @@ const waitForOutput = async (condition: () => boolean, label: string) => {
   expect(condition(), `${label}. Server output:\n${output.slice(-2500)}`).toBe(true);
 };
 
-// The request's own build is not an idle rebuild: a request pulls modules in, the dev server compiles them, and on a
-// cold cache that compile lands after the response has been read. So the quiet window opens only once the server has
-// been quiet for three seconds, and the settle is asserted rather than assumed - a loop that never stops compiling
-// never settles, so it fails here, naming the count, instead of passing a window it skipped.
+// The window that proves nothing happened, and the reason it is not a sleep. A sleep cannot fail: if the server keeps
+// rebuilding, the assertions after it read a count that moved and report "no compile" about a build that did happen.
+// This watches the reload counter and the compile count for the whole window - a compile that sends no reload frame is
+// invisible to the counter alone - and throws naming what moved and how many times, so the absence is measured rather
+// than assumed. It returns once both have been still for quietMs, which is the same window the sleep used to hold, with
+// a failure mode attached.
 const waitForQuiet = async (counter: { count: () => number }, quietMs: number, label: string) => {
   const deadline = Date.now() + 30_000;
-  let seen = counter.count();
+  let seenReloads = counter.count();
+  let seenCompiles = compileCount();
   let quietSince = Date.now();
   while (Date.now() < deadline) {
     await sleep(100);
-    if (counter.count() !== seen) {
-      seen = counter.count();
+    if (counter.count() !== seenReloads || compileCount() !== seenCompiles) {
+      seenReloads = counter.count();
+      seenCompiles = compileCount();
       quietSince = Date.now();
     }
     if (Date.now() - quietSince >= quietMs) {
       return;
     }
   }
-  throw new Error(`${label}: the server never stopped rebuilding, ${seen} rebuilds and still counting. Server output:\n${output.slice(-2500)}`);
+  throw new Error(`${label}: the server never went quiet, ${seenReloads} reloads and ${seenCompiles} compiles and still counting. Server output:\n${output.slice(-2500)}`);
 };
 
 /** Compiles the server has reported, whatever triggered them. */
@@ -284,8 +288,8 @@ it("rebuilds once for one save, and not at all while nothing changes", async () 
     const compilesAfterFirst = compileCount();
     // Nothing is edited and nothing is requested: no build may happen at all. A build prints a completion line and a
     // drained line, so either one moving is the loop this test guards - and the compile count catches a build that
-    // sends no reload frame, which the counter alone cannot see.
-    await sleep(2000);
+    // sends no reload frame, which the counter alone cannot see. waitForQuiet watches both for the whole window.
+    await waitForQuiet(counter, 2000, "no build without an edit or a request");
     expect(compileCount(), `no compile without an edit or a request. Server output:\n${output.slice(-2500)}`).toBe(compilesAfterFirst);
     expect(idleCount(), `no build without an edit or a request. Server output:\n${output.slice(-2500)}`).toBe(idlesAfterFirst);
     expect(counter.count(), `no rebuild without an edit or a request. Server output:\n${output.slice(-2500)}`).toBe(afterFirstBuild);
@@ -316,7 +320,10 @@ it("rebuilds once for a save that keeps the file's old mtime", async () => {
   const counter = reloads!;
   const pagePath = path.join(appRoot, "pages", "index.vue");
   await fetch(`${baseUrl}/`).then((response) => response.text());
-  await sleep(2000);
+  // The request pulls modules in and the server compiles them, so the baseline is taken only once the server has gone
+  // quiet. There is no new drained line to wait for when the request is served from the build already on disk, so the
+  // condition is quiet itself - and unlike the sleep it replaces, a server that never settles fails here.
+  await waitForQuiet(counter, 2000, "the request's build has settled");
   const before = counter.count();
   const beforeStat = await stat(pagePath);
   const content = await readFile(pagePath, "utf8");
@@ -326,7 +333,7 @@ it("rebuilds once for a save that keeps the file's old mtime", async () => {
   const afterStat = await stat(pagePath);
   expect(afterStat.mtimeMs, "the save kept an mtime older than the one before it").toBeLessThan(beforeStat.mtimeMs);
   await waitForCountAbove(counter, before, "a save that keeps the old mtime still rebuilds");
-  await sleep(2000);
+  await waitForQuiet(counter, 2000, "one save, one rebuild, and then quiet");
   expect(counter.count() - before, `one save, one rebuild (saw ${counter.count() - before})`).toBe(1);
 }, 120_000);
 
@@ -337,13 +344,13 @@ it("rebuilds once for a save that keeps the file's old mtime", async () => {
 it("does not rebuild when node_modules' own mtime moves and nothing else changes", async () => {
   const counter = reloads!;
   await fetch(`${baseUrl}/`).then((response) => response.text());
-  await sleep(2000);
+  await waitForQuiet(counter, 2000, "the request's build has settled");
   const before = counter.count();
   const compilesBefore = compileCount();
   const modules = path.join(appRoot, "node_modules");
   const now = new Date();
   await utimes(modules, now, now);
-  await sleep(2000);
+  await waitForQuiet(counter, 2000, "no rebuild for a node_modules mtime");
   expect(counter.count() - before, `no rebuild for a node_modules mtime (saw ${counter.count() - before})`).toBe(0);
   expect(compileCount(), `no compile for a node_modules mtime. Server output:\n${output.slice(-2500)}`).toBe(compilesBefore);
 }, 120_000);
@@ -354,12 +361,12 @@ it("does not rebuild when node_modules' own mtime moves and nothing else changes
 it("says the dependency tree changed instead of rebuilding when a lockfile moves", async () => {
   const counter = reloads!;
   await fetch(`${baseUrl}/`).then((response) => response.text());
-  await sleep(2000);
+  await waitForQuiet(counter, 2000, "the request's build has settled");
   const before = counter.count();
   const compilesBefore = compileCount();
   await writeFile(path.join(appRoot, "package-lock.json"), JSON.stringify({ lockfileVersion: 3, changed: Date.now() }), "utf8");
   await waitForOutput(() => /package-lock\.json changed/.test(output), "the lockfile notice printed");
-  await sleep(2000);
+  await waitForQuiet(counter, 2000, "no rebuild for a lockfile change");
   expect(compileCount(), `no compile for a lockfile change. Server output:\n${output.slice(-2500)}`).toBe(compilesBefore);
   expect(counter.count() - before, `no rebuild for a lockfile change (saw ${counter.count() - before})`).toBe(0);
 }, 120_000);
@@ -369,13 +376,15 @@ it("rebuilds once when a file at the app root is deleted", async () => {
   try {
     await fetch(`${baseUrl}/`).then((response) => response.text());
     const marker = path.join(appRoot, "notes.md");
+    const beforeMarker = counter.count();
     await writeFile(marker, "kept\n", "utf8");
-    await sleep(2000);
+    // The new file at the root is a save, so its rebuild is waited for by count instead of slept through.
+    await waitForCountAbove(counter, beforeMarker, "writing a file at the root rebuilds");
     const beforeDelete = counter.count();
     await rm(marker, { force: true });
     await waitForCountAbove(counter, beforeDelete, "deleting a file at the root rebuilds");
     const afterDelete = counter.count();
-    await sleep(2000);
+    await waitForQuiet(counter, 2000, "one deletion, one rebuild, and then quiet");
     expect(counter.count() - beforeDelete, `one deletion, one rebuild (saw ${afterDelete - beforeDelete})`).toBe(1);
   } finally {
     // The stream is shared, so it is closed once in afterAll rather than per test.
@@ -389,13 +398,14 @@ it("rebuilds once when a top-level directory is renamed away", async () => {
     await fetch(`${baseUrl}/`).then((response) => response.text());
     const directory = path.join(appRoot, "notes");
     await mkdir(directory, { recursive: true });
+    const beforeDirectory = counter.count();
     await writeFile(path.join(directory, "kept.md"), "kept\n", "utf8");
-    await sleep(2000);
+    await waitForCountAbove(counter, beforeDirectory, "writing a file in the new directory rebuilds");
     const beforeRename = counter.count();
     await rename(directory, path.join(appRoot, "notes-away"));
     await waitForCountAbove(counter, beforeRename, "renaming a top-level directory rebuilds");
     const afterRename = counter.count();
-    await sleep(2000);
+    await waitForQuiet(counter, 2000, "one rename, one rebuild, and then quiet");
     expect(counter.count() - beforeRename, `one rename, one rebuild (saw ${afterRename - beforeRename})`).toBe(1);
   } finally {
     // The stream is shared, so it is closed once in afterAll rather than per test.

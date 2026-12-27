@@ -52,12 +52,18 @@ describe("a superseded client navigation", () => {
     }) as typeof window.location.assign;
 
     const requested: string[] = [];
+    // The abandoned response lands when the test says so. A fixed delay made the case depend on 150 ms being shorter
+    // than the 400 ms the test then waited, which is a guess about timing rather than a control over the interleaving
+    // the case is about.
+    let landSlow!: () => void;
+    const slowLanding = new Promise<void>((resolve) => {
+      landSlow = resolve;
+    });
     await installRouteTestRuntime(window, async (input: RequestInfo | URL) => {
       const url = String(input);
       requested.push(url);
       if (url.includes("%2Fslow")) {
-        // Resolves after the fast navigation has already landed.
-        await new Promise((resolve) => setTimeout(resolve, 150));
+        await slowLanding;
         return routeResponse("<main id=\"slow\">Slow page</main>", "/slow");
       }
       return routeResponse("<main id=\"fast\">Fast page</main>", "/fast");
@@ -67,8 +73,10 @@ describe("a superseded client navigation", () => {
     await waitFor(() => requested.some((url) => url.includes("%2Fslow")), "the slow payload request");
     clickRuntimeFixture(window, "fast");
     await waitFor(() => Boolean(window.document.getElementById("fast")), "the fast route to render");
-    // Long enough for the abandoned navigation to finish and try to render.
-    await new Promise((resolve) => setTimeout(resolve, 400));
+    // Now the abandoned response lands and runs its continuation. The token guard is what decides whether it renders,
+    // so the response is released here and the assertion reads the page after it has had its chance.
+    landSlow();
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(window.document.getElementById("fast")?.textContent).toBe("Fast page");
     expect(window.document.getElementById("slow")).toBeNull();

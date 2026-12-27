@@ -20,6 +20,7 @@
 // app build.
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync, rmSync, mkdirSync, statSync, readdirSync } from "node:fs";
+import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -50,47 +51,113 @@ function sizeOf(file) {
 }
 
 /**
- * The inline bootstrap the server sends, selected by what it is rather than by being the biggest block on the page.
+ * A port the kernel reports free, rather than one this script makes up.
  *
- * The page carries three script elements: the hydration payload (`id="__rx_payload"`), the bootstrap's JSON data block
- * (`id="__rxb"`) and the bootstrap itself, which is the only `type="module"` block. Picking the largest block would be
- * right today only because the payload happens to be smaller than the capped bootstrap; a page with more data would
- * make this measure the payload and call it the bootstrap.
+ * This check used to ask for `44000 + (process.pid % 1000)`, and that range is inside the one Linux hands to outbound
+ * connections (32768-60999 by default). The step runs after the browser and perf checks, which open hundreds of sockets,
+ * so the port it asked for could already belong to a connection: on 27 Dec 2026 this step failed on main with "the built
+ * app did not answer on its own port" while the same step had passed on the same code's pull request minutes earlier,
+ * because a port was taken rather than a figure being wrong. A port the kernel picks cannot collide with a connection it
+ * already has open, and a server that still does not answer now reports what it said instead of leaving it to be guessed.
  */
-async function inlineBootstrap(appRoot) {
-  const port = 44000 + (process.pid % 1000);
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const probe = createServer();
+    probe.on("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const { port } = probe.address();
+      probe.close(() => resolve(port));
+    });
+  });
+}
+
+/**
+ * One attempt at the page the built app serves, with what the server said when it served nothing.
+ *
+ * A child that exits is not going to answer, so the wait ends when it does rather than polling a dead process for 15
+ * seconds. Its stderr is kept: the first version of this function piped it and never read it, which is why the failure
+ * above could be described as a symptom and not a cause.
+ */
+async function servePage(appRoot, port) {
   const server = spawn(process.execPath, [".output/server/index.mjs"], {
     cwd: appRoot,
     env: { ...process.env, PORT: String(port), NITRO_PORT: String(port) },
     stdio: ["ignore", "pipe", "pipe"],
   });
+  let stderr = "";
+  server.stderr.on("data", (chunk) => {
+    stderr += chunk.toString();
+  });
+  server.stdout.resume();
+  let exit = null;
+  server.on("exit", (code, signal) => {
+    exit = { code, signal };
+  });
   try {
-    let body = null;
-    for (let attempt = 0; attempt < 60 && body === null; attempt += 1) {
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      if (exit) return { body: null, stderr, exit, port };
       await new Promise((resolve) => setTimeout(resolve, 250));
+      if (exit) return { body: null, stderr, exit, port };
       try {
         const response = await fetch(`http://127.0.0.1:${port}/`);
-        if (response.ok) body = await response.text();
+        if (response.ok) return { body: await response.text(), stderr, exit: null, port };
       } catch {
         // not listening yet
       }
     }
-    if (body === null) fail("the built app did not answer on its own port, so the inline bootstrap could not be measured");
-    for (const id of ["__rx_payload", "__rxb"]) {
-      if (!new RegExp(`<script[^>]*id="${id}"`).test(body)) {
-        fail(`the served page has no script with id="${id}", so the page is not the shape the README describes and the bootstrap figure would not mean what it says`);
-      }
-    }
-    const modules = [...body.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)]
-      .filter((match) => /\btype="module"/.test(match[1]))
-      .map((match) => match[2]);
-    if (modules.length !== 1) {
-      fail(`the served page carries ${modules.length} script(s) with type="module"; the inline bootstrap is the one, so this check cannot tell which block the README's figure describes`);
-    }
-    return modules[0];
+    return { body: null, stderr, exit, port };
   } finally {
     server.kill("SIGTERM");
   }
+}
+
+/**
+ * The inline bootstrap the served page carries.
+ *
+ * The page carries three script elements: the hydration payload (`id="__rx_payload"`), the bootstrap's JSON data block
+ * (`id="__rxb"`) and the bootstrap itself, which is the only `type="module"` block. Picking the largest block would be
+ * right today only because the payload happens to be smaller than the capped bootstrap; a page with more data would
+ * make this measure the payload and call it the bootstrap.
+ *
+ * Unchanged when the port was the suspect: the page shape is still asserted here, so a server that answers with
+ * something else fails rather than measuring a page this check does not recognise.
+ */
+function measureBootstrap(body) {
+  for (const id of ["__rx_payload", "__rxb"]) {
+    if (!new RegExp(`<script[^>]*id="${id}"`).test(body)) {
+      fail(`the served page has no script with id="${id}", so the page is not the shape the README describes and the bootstrap figure would not mean what it says`);
+    }
+  }
+  const modules = [...body.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)]
+    .filter((match) => /\btype="module"/.test(match[1]))
+    .map((match) => match[2]);
+  if (modules.length !== 1) {
+    fail(`the served page carries ${modules.length} script(s) with type="module"; the inline bootstrap is the one, so this check cannot tell which block the README's figure describes`);
+  }
+  return modules[0];
+}
+
+/**
+ * The inline bootstrap the built app serves, started twice at most.
+ *
+ * The second attempt is not a retry of the check: no claim is re-read and no figure is re-measured. It re-starts the app
+ * server on a fresh port, because a server that could not bind says nothing about whether the README's numbers are
+ * right. A real failure reproduces on both attempts and names both ports and the server's own words.
+ */
+async function inlineBootstrap(appRoot) {
+  const attempts = [];
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const served = await servePage(appRoot, await freePort());
+    if (served.body !== null) return measureBootstrap(served.body);
+    attempts.push(served);
+  }
+  const last = attempts[attempts.length - 1];
+  fail(
+    "the built app did not answer on its own port, so the inline bootstrap could not be measured.\n"
+    + `  ${attempts.length} attempt(s) on port(s) ${attempts.map((entry) => entry.port).join(" and ")}\n`
+    + `  the last server ${last.exit ? `exited with code ${last.exit.code} and signal ${last.exit.signal}` : "was still running when the 15s wait ran out"}\n`
+    + `  its stderr: ${last.stderr.trim() || "(nothing)"}`,
+  );
 }
 
 const work = path.join(os.tmpdir(), `resux-docs-numbers-${process.pid}`);

@@ -65,7 +65,7 @@ describe("dependency metadata coverage in the signed report", () => {
 
     expect(written.dependencyMetadata).toEqual({ declared: 2, read: 1 });
     expect(markdown).toContain("## Dependency Metadata");
-    expect(markdown).toContain("1 of 2 dependencies and devDependencies had no manifest this scan could read");
+    expect(markdown).toContain("1 of 2 declared packages had no manifest this scan could read");
 
     // The record is inside the signed payload: editing the count or deleting the field invalidates the report.
     expect(verifyReportSignature(written)).toBe(true);
@@ -83,9 +83,10 @@ describe("dependency metadata coverage in the signed report", () => {
     expect(markdown).not.toContain("## Dependency Metadata");
   }, 60000);
 
-  it("counts dependencies and devDependencies only, because those are the ones the rules read", async () => {
-    // optionalDependencies and peerDependencies never reach the dependency rules, so they are in neither number: a
-    // count that included them would claim coverage the rules do not have.
+  it("counts every manifest field the rules read, including optionalDependencies and peerDependencies", async () => {
+    // All four fields reach the dependency rules now, so all four are counted: leaving optionalDependencies and
+    // peerDependencies out of the count would claim the gate saw less than it does, and leaving them out of the scan -
+    // which is what happened before - left a blocked package there invisible to the gate and to the report.
     const root = await project(
       {
         dependencies: { "dep-a": "1.0.0" },
@@ -97,7 +98,15 @@ describe("dependency metadata coverage in the signed report", () => {
     );
     const { written, markdown } = await report(root);
 
-    expect(written.dependencyMetadata).toEqual({ declared: 2, read: 2 });
+    expect(written.dependencyMetadata).toEqual({ declared: 4, read: 4 });
+    // Listed in the order npm gives the fields precedence: a package declared in two of them is recorded once, in the
+    // first, and an optional entry overrides a plain dependency entry.
+    expect(written.declaredDependencies).toEqual([
+      { name: "dep-a", field: "dependencies", installed: true },
+      { name: "dep-c", field: "optionalDependencies", installed: true },
+      { name: "dep-b", field: "devDependencies", installed: true },
+      { name: "dep-d", field: "peerDependencies", installed: true },
+    ]);
     expect(markdown).not.toContain("## Dependency Metadata");
   }, 60000);
 

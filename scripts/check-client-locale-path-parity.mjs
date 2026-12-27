@@ -20,6 +20,7 @@
 //   - A difference names the combination. "Client and server disagree" is a check people learn to ignore.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -54,23 +55,31 @@ function shippedRuntimeChunk(appRoot) {
   return path.join(chunks, found[0]);
 }
 
+/** The index of the brace that closes the one at `open`, or -1 when the source ends first. */
+function closingBrace(source, open) {
+  let depth = 0;
+  for (let index = open; index < source.length; index += 1) {
+    if (source[index] === "{") depth += 1;
+    else if (source[index] === "}") {
+      depth -= 1;
+      if (depth === 0) return index;
+    }
+  }
+  return -1;
+}
+
 /** The body of a `function name(...) { ... }` or `const name = function (...) { ... }` in the chunk. */
 function definition(source, name) {
-  for (const prefix of [`function ${name}(`, `function ${name} (`, `const ${name}=function`, `const ${name}=function (`]) {
-    const at = source.indexOf(prefix);
-    if (at < 0) continue;
-    let depth = 0;
-    const open = source.indexOf("{", at);
-    for (let index = open; index < source.length; index += 1) {
-      if (source[index] === "{") depth += 1;
-      else if (source[index] === "}") {
-        depth -= 1;
-        if (depth === 0) return source.slice(at, index + 1);
-      }
-    }
+  const starts = [`function ${name}(`, `function ${name} (`, `const ${name}=function`, `const ${name}=function (`]
+    .map((prefix) => source.indexOf(prefix))
+    .filter((at) => at >= 0);
+  if (starts.length === 0) return null;
+  const at = Math.min(...starts);
+  const end = closingBrace(source, source.indexOf("{", at));
+  if (end < 0) {
     fail(`the definition of ${name} in the shipped chunk is unbalanced, so this check cannot lift it out`);
   }
-  return null;
+  return source.slice(at, end + 1);
 }
 
 /**
@@ -80,7 +89,7 @@ function definition(source, name) {
  * `localePath(to, locale = ref.value) { return <fn>(to, locale, config) }` member - and then the helpers that function
  * calls are pulled in the same way until nothing new is reachable. A missing piece is a failure, never a skip.
  */
-function shippedLocalePath(chunkPath) {
+async function shippedLocalePath(chunkPath, scratch) {
   const source = readFileSync(chunkPath, "utf8");
   const callSite = source.match(/localePath\(\w+,\w+=\w+\.value\)\{return (\w+)\(/);
   if (!callSite) {
@@ -101,13 +110,20 @@ function shippedLocalePath(chunkPath) {
   if (!collected.has(callSite[1])) {
     fail(`the function the shipped localePath calls (${callSite[1]}) is not defined in the chunk, so it cannot be lifted out`);
   }
-  let factory;
+  // Written to a module and imported rather than evaluated as a string: the code being run is a build artifact this
+  // script has just produced, and importing it keeps that clear instead of putting an eval in a check.
+  const modulePath = path.join(scratch, `lifted-locale-path-${process.pid}.mjs`);
+  await writeFile(modulePath, `${[...collected.values()].join("\n")}\nexport { ${callSite[1]} as buildClientLocalePath };\n`, "utf8");
+  let lifted;
   try {
-    factory = new Function(`"use strict";${[...collected.values()].join("\n")}\nreturn ${callSite[1]};`);
+    lifted = await import(pathToFileURL(modulePath).href);
   } catch (error) {
     fail(`the lifted functions do not parse on their own (${error instanceof Error ? error.message : String(error)}), so this check cannot evaluate them`);
   }
-  return factory();
+  if (typeof lifted.buildClientLocalePath !== "function") {
+    fail("the lifted module exports no buildClientLocalePath, so this check cannot call what the client answers with");
+  }
+  return lifted.buildClientLocalePath;
 }
 
 // Every documented shape: the root, a nested path, a relative path, a doubled slash, three slashes, a query, a hash,
@@ -123,7 +139,7 @@ let tarball;
 try {
   console.log("[locale-path-parity] packing the framework and building one default-template app");
   run(npm, ["run", "build"]);
-  const packed = run(npm, ["pack"]).trim().split(/\r?\n/).filter(Boolean).pop();
+  const packed = run(npm, ["pack"]).trim().split(/\r?\n/).findLast(Boolean);
   tarball = path.resolve(root, packed);
   if (!existsSync(tarball)) fail(`npm pack reported ${packed} and it is not on disk`);
 
@@ -137,7 +153,7 @@ try {
   execFileSync(npm, ["run", "build"], { cwd: appRoot, stdio: ["ignore", "pipe", "pipe"] });
 
   const chunk = shippedRuntimeChunk(appRoot);
-  const client = shippedLocalePath(chunk);
+  const client = await shippedLocalePath(chunk, work);
   const server = (await import(pathToFileURL(path.join(root, "dist", "i18n", "shared.js")).href)).buildLocalePath;
   if (typeof server !== "function") {
     fail("dist/i18n/shared.js exports no buildLocalePath, so there is no server answer to compare against");

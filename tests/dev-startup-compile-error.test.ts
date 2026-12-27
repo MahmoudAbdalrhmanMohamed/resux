@@ -4,7 +4,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { waitForAnnouncedDevServerUrl } from "./helpers/dev-server-url.ts";
+import { waitForAnnouncedDevServerUrlWithPortRetry } from "./helpers/dev-server-url.ts";
 
 // `resux dev` on an app whose first build fails is the case the dev recovery exists for: before it, the process exited
 // before listening, so the browser showed "connection refused" and the reason was only in a terminal nobody was
@@ -73,6 +73,40 @@ async function get(pathname: string): Promise<{ status: number; body: string }> 
   return { status: response.status, body: await response.text() };
 }
 
+async function startAttempt(): Promise<{
+  port: number;
+  child: ReturnType<typeof spawn>;
+  readOutput: () => string;
+  stop: () => Promise<void>;
+}> {
+  const port = await freePort();
+  output = "";
+  const attemptChild = spawn(process.execPath, [cliBin, "dev", ".", "--port", String(port)], {
+    cwd: appRoot,
+    detached: true,
+    env: {
+      ...process.env,
+      NODE_ENV: "development",
+      RESUX_HALAL_REPORT_SIGNING_SECRET: "resux-dev-startup-secret-0123456789abcdef",
+      APP_ORIGIN: `http://127.0.0.1:${port}`
+    },
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  attemptChild.stdout?.on("data", (chunk) => {
+    output += String(chunk);
+  });
+  attemptChild.stderr?.on("data", (chunk) => {
+    output += String(chunk);
+  });
+  child = attemptChild;
+  return {
+    port,
+    child: attemptChild,
+    readOutput: () => output,
+    stop: () => endAttempt(attemptChild)
+  };
+}
+
 beforeAll(async () => {
   tempRoot = await mkdtemp(path.join(os.tmpdir(), "resux-dev-startup-error-"));
   const create = spawnSync(process.execPath, [createBin, "app", "--template", "default", "--yes", "--no-install"], {
@@ -98,29 +132,11 @@ beforeAll(async () => {
   await symlink(repoRoot, path.join(appModules, "resuxjs"), "junction");
   // Broken before the server starts: the first build is the one that fails.
   await writeFile(path.join(appRoot, "pages", "index.vue"), BROKEN_PAGE, "utf8");
-  const port = await freePort();
-  const requestedUrl = `http://127.0.0.1:${port}`;
-  child = spawn(process.execPath, [cliBin, "dev", ".", "--port", String(port)], {
-    cwd: appRoot,
-    detached: true,
-    env: {
-      ...process.env,
-      NODE_ENV: "development",
-      RESUX_HALAL_REPORT_SIGNING_SECRET: "resux-dev-startup-secret-0123456789abcdef",
-      APP_ORIGIN: requestedUrl
-    },
-    stdio: ["ignore", "pipe", "pipe"]
-  });
-  child.stdout?.on("data", (chunk) => {
-    output += String(chunk);
-  });
-  child.stderr?.on("data", (chunk) => {
-    output += String(chunk);
-  });
-  // The server walks forward from the port it was given when that port is taken between the probe above and the bind,
-  // so the port in the banner is the only one this test can trust. APP_ORIGIN keeps the requested origin: these tests
-  // assert markup, not absolute URLs.
-  baseUrl = await waitForAnnouncedDevServerUrl({ readOutput: () => output, child });
+  // An explicit --port is refused when something else took it between the probe above and the bind, so an attempt that
+  // loses that race is started again on a fresh port instead of failing the file. APP_ORIGIN keeps the requested
+  // origin: these tests assert markup, not absolute URLs, and the banner names the port that actually answered.
+  const started = await waitForAnnouncedDevServerUrlWithPortRetry({ start: startAttempt, deadlineMs: 120_000 });
+  baseUrl = started.url;
   await waitFor(async () => {
     const page = await get("/");
     return page.status === 500 && page.body.includes("The build failed");
@@ -142,26 +158,35 @@ function endProcessTree(pid: number, force: boolean): void {
   }
 }
 
-async function waitForExit(deadlineMs: number): Promise<boolean> {
-  if (!child || child.exitCode !== null || child.signalCode !== null) {
+async function waitForExit(target: ReturnType<typeof spawn>, deadlineMs: number): Promise<boolean> {
+  if (target.exitCode !== null || target.signalCode !== null) {
     return true;
   }
   return new Promise<boolean>((resolve) => {
-    child?.once("exit", () => resolve(true));
+    target.once("exit", () => resolve(true));
     setTimeout(() => resolve(false), deadlineMs);
   });
 }
 
+/** Ends one dev server attempt, and refuses to leave it running: a survivor holds the scaffold's directories open. */
+async function endAttempt(attemptChild: ReturnType<typeof spawn>): Promise<void> {
+  const pid = attemptChild.pid;
+  if (!pid) {
+    return;
+  }
+  endProcessTree(pid, false);
+  if (await waitForExit(attemptChild, 15_000)) {
+    return;
+  }
+  endProcessTree(pid, true);
+  if (!(await waitForExit(attemptChild, 15_000))) {
+    throw new Error(`the dev server (pid ${pid}) survived teardown, so its scaffold cannot be removed cleanly`);
+  }
+}
+
 afterAll(async () => {
-  const pid = child?.pid;
-  if (pid) {
-    endProcessTree(pid, false);
-    if (!(await waitForExit(15_000))) {
-      endProcessTree(pid, true);
-      if (!(await waitForExit(15_000))) {
-        throw new Error(`the dev server (pid ${pid}) survived teardown, so its scaffold cannot be removed cleanly`);
-      }
-    }
+  if (child) {
+    await endAttempt(child);
   }
   if (tempRoot) {
     // Windows keeps the scaffold's directories busy for a moment after the child dies, and a bare rm fails the whole

@@ -491,6 +491,12 @@ jobs:
           package-manager-cache: false
       - run: npm ci --no-audit --no-fund --ignore-scripts
       - run: npm run build
+      # The client's copy of the locale path rules against the server's, measured on the chunk an app ships rather than
+      # read from the source string that carries it. Two defects shipped through this gap on 27 Dec 2026 - an
+      # unconfigured locale code, and a path parsed as a URL - and the only thing that caught either was this
+      # comparison run by hand. It builds its own app, which is why it costs about 50 s and why it sits here.
+      - name: Verify the client's locale paths match the server's
+        run: npm run check:locale-path-parity
       - run: npm install --no-save --no-audit --no-fund --ignore-scripts --package-lock=false playwright-core@1.60.0
       - name: Verify resumability in Chrome
         run: npm run test:browser

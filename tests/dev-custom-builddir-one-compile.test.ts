@@ -4,7 +4,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { waitForAnnouncedDevServerUrl } from "./helpers/dev-server-url.ts";
+import { waitForAnnouncedDevServerUrlWithPortRetry } from "./helpers/dev-server-url.ts";
 
 // A build directory of the app's own, so the generated .resux tree is not the output directory: the layout where the
 // walk and the watchers have the most room to disagree about what counts as a source file. One request, no edits, one
@@ -74,46 +74,65 @@ beforeAll(async () => {
   // The output directory is the app's own, so the generated .resux tree is not it. Every build still writes .resux.
   await writeFile(path.join(appRoot, "resux.config.ts"), 'export default { buildDir: "custom-out" };\n', "utf8");
 
-  const port = await freePort();
-  const baseUrl = `http://127.0.0.1:${port}`;
-  child = spawn(process.execPath, [cliBin, "dev", ".", "--port", String(port), "--host", "127.0.0.1"], {
-    cwd: appRoot,
-    detached: true,
-    env: {
-      ...process.env,
-      NODE_ENV: "development",
-      RESUX_HALAL_REPORT_SIGNING_SECRET: "resux-dev-custom-builddir-secret-0123456789",
-      APP_ORIGIN: baseUrl,
-      RESUX_DEV_IDLE_LOG: "1",
-      // Why it rebuilt, with the watcher and the path, so a red on a runner nobody can log into says it in the failure.
-      RESUX_DEV_DIRTY_LOG: "1",
+  const started = await waitForAnnouncedDevServerUrlWithPortRetry({
+    deadlineMs: 60_000,
+    start: async () => {
+      const port = await freePort();
+      // APP_ORIGIN follows the port this attempt actually asked for: these tests assert markup, not absolute URLs.
+      const attemptUrl = `http://127.0.0.1:${port}`;
+      output = "";
+      const attemptChild = spawn(process.execPath, [cliBin, "dev", ".", "--port", String(port), "--host", "127.0.0.1"], {
+          cwd: appRoot,
+          detached: true,
+          env: {
+            ...process.env,
+            NODE_ENV: "development",
+            RESUX_HALAL_REPORT_SIGNING_SECRET: "resux-dev-custom-builddir-secret-0123456789",
+            APP_ORIGIN: attemptUrl,
+            RESUX_DEV_IDLE_LOG: "1",
+            // Why it rebuilt, with the watcher and the path, so a red on a runner nobody can log into says it in the failure.
+            RESUX_DEV_DIRTY_LOG: "1",
+          },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      attemptChild.stdout?.on("data", (chunk) => {
+        output += chunk.toString();
+      });
+      attemptChild.stderr?.on("data", (chunk) => {
+        output += chunk.toString();
+      });
+      child = attemptChild;
+      return {
+        port,
+        child: attemptChild,
+        readOutput: () => output,
+        stop: () => stopChild(attemptChild),
+      };
     },
-    stdio: ["ignore", "pipe", "pipe"],
   });
-  child.stdout?.on("data", (chunk) => {
-    output += chunk.toString();
-  });
-  child.stderr?.on("data", (chunk) => {
-    output += chunk.toString();
-  });
-  await waitForAnnouncedDevServerUrl({ readOutput: () => output, child, deadlineMs: 60_000 });
+  const baseUrl = started.url;
   await waitFor(() => compileCount() >= 1, "the startup compile ran");
   (globalThis as { devBaseUrl?: string }).devBaseUrl = baseUrl;
 }, 180_000);
 
+/** Ends one dev server attempt, whichever one it is: a retried attempt must not keep the scaffold open. */
+async function stopChild(target: ReturnType<typeof spawn>): Promise<void> {
+  const exited = new Promise<void>((resolve) => {
+    target.once("exit", () => resolve());
+  });
+  try {
+    if (process.platform === "win32") {
+      target.kill();
+    } else if (target.pid) {
+      process.kill(-target.pid, "SIGTERM");
+    }
+  } catch {}
+  await Promise.race([exited, sleep(10_000)]);
+}
+
 afterAll(async () => {
   if (child) {
-    const exited = new Promise<void>((resolve) => {
-      child!.once("exit", () => resolve());
-    });
-    try {
-      if (process.platform === "win32") {
-        child.kill();
-      } else if (child.pid) {
-        process.kill(-child.pid, "SIGTERM");
-      }
-    } catch {}
-    await Promise.race([exited, sleep(10_000)]);
+    await stopChild(child);
   }
   if (tempRoot) {
     await rm(tempRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });

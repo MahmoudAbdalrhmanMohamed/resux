@@ -2,7 +2,7 @@
   "name": "resuxjs",
   "version": "1.19.1",
   "private": false,
-  "description": "Resumable web framework with Vue-like SFC routing and a custom SSR/runtime pipeline.",
+  "description": "Resumable web framework with Vue-style single-file components and file-based routing: the server renders HTML, the browser loads handlers on interaction.",
   "type": "module",
   "license": "MIT",
   "packageManager": "npm@11.19.1",
@@ -28,11 +28,20 @@
   "keywords": [
     "resux",
     "resumable",
+    "resumability",
     "framework",
+    "web-framework",
     "ssr",
+    "server-side-rendering",
     "vite",
     "vue",
-    "routing"
+    "vuejs",
+    "single-file-components",
+    "islands",
+    "partial-hydration",
+    "routing",
+    "typescript",
+    "metaframework"
   ],
   "repository": {
     "type": "git",

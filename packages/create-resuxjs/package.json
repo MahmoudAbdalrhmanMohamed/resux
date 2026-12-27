@@ -3,12 +3,21 @@
   "version": "1.19.1",
   "private": false,
   "type": "module",
-  "description": "Create a Resux app.",
+  "description": "Create a Resux app from a starter template: a resumable, Vue-style web framework.",
   "license": "MIT",
   "keywords": [
     "resux",
     "create-resux",
-    "scaffolder"
+    "scaffolder",
+    "scaffold",
+    "template",
+    "starter",
+    "cli",
+    "vue",
+    "vite",
+    "ssr",
+    "framework",
+    "typescript"
   ],
   "repository": {
     "type": "git",

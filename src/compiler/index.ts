@@ -445,6 +445,7 @@ interface ServerUtilExports {
 
 export async function buildProject(appRoot: string, outDir = path.join(appRoot, ".resux"), options: BuildOptions = {}): Promise<BuildResult> {
   resetVueRuntimeFallbackWarning();
+  resetImageTransformCollector();
   const absoluteRoot = path.resolve(appRoot);
   const absoluteOut = path.resolve(outDir);
   const buildOptions = {
@@ -861,6 +862,11 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
       routeRules,
       packages: packageDiagnostics,
       buildOptions: { vite: buildOptions.vite, server: buildOptions.server },
+      imageTransforms: imageTransformCollector.transforms,
+      imageTransformsUnread: {
+        dynamicTags: imageTransformCollector.dynamicTags,
+        computedOptions: countComputedImageOptions([...components, ...layouts, app, error]),
+      },
       contributions: {
         ...contributions,
         imports: mergedImports
@@ -3340,6 +3346,64 @@ function attachCompiledIcon(element: ElementTemplateNode, file: string): void {
 }
 const warnedIconLocations = new Set<string>();
 
+/**
+ * The literal image transforms one build records, and the image tags it could not read.
+ *
+ * `imageTransforms` was written into the build manifest as an empty array, so `resux inspect images` answered nothing
+ * about an app's transforms. It is filled from the one place the compiler meets a transform as data rather than as
+ * text: the static attributes of an image tag, which it already validates and already has the file and line for.
+ *
+ * What it cannot see is counted rather than left to be assumed. A transform prop written as a binding is a value the
+ * compiler does not evaluate, and `useResuxImage` options are computed at run time in a script it does not interpret.
+ * Both are reported beside the list, so an empty list reads as "no literal transform in a template" instead of "no
+ * transforms" - the difference between a fact and a silence.
+ *
+ * The collector is per build and resets at the start of `buildProject`: module-level state that survives a build is how
+ * a dev server ends up reporting the transforms of a page that no longer exists.
+ */
+interface RecordedImageTransform {
+  tag: string;
+  file: string;
+  line: number;
+  props: Record<string, string>;
+}
+
+const imageTransformCollector: { transforms: RecordedImageTransform[]; dynamicTags: number } = {
+  transforms: [],
+  dynamicTags: 0,
+};
+
+function resetImageTransformCollector(): void {
+  imageTransformCollector.transforms = [];
+  imageTransformCollector.dynamicTags = 0;
+}
+
+/**
+ * How many `useResuxImage(` call sites this build compiled. Their options are computed at run time - a size from a
+ * variable, a format from a condition - so the build cannot state them; it can only say how many places it did not read.
+ * Counted from the compiled module text rather than from the file on disk, so the number covers exactly the modules this
+ * build produced, and a component the build did not compile is not counted in either direction.
+ */
+function countComputedImageOptions(components: Array<CompiledComponent | undefined>): number {
+  let count = 0;
+  for (const component of components) {
+    if (!component) {
+      continue;
+    }
+    const matches = component.serverSource.match(/useResuxImage\s*\(/g);
+    if (matches) {
+      count += matches.length;
+    }
+  }
+  return count;
+}
+
+// The props that change what the image endpoint does with a source. `src` is here because a tag with a literal source
+// asks the endpoint for something even when it names no size, and the record is about what the build can see of that
+// request. `mode` is the older spelling of `fit`, and both are read by the runtime.
+const IMAGE_TRANSFORM_PROPS = ["src", "width", "height", "quality", "format", "formats", "fit", "mode", "densities", "widths"] as const;
+const IMAGE_TRANSFORM_PROP_SET = new Set<string>(IMAGE_TRANSFORM_PROPS);
+
 function warnOnNamelessIcon(
   tag: string,
   attrs: TemplateAttribute[],
@@ -3395,6 +3459,9 @@ function validateStaticMediaAttributes(
       console.warn(`[resux] Warning: ${message} (${file})`);
     }
   };
+  if (isImage) {
+    recordImageTransform(tag, values, attrs, file, node);
+  }
 
   const formats = mediaPropEntries(values.get("formats"));
   const singleFormat = mediaPropEntries(values.get("format"));
@@ -3431,6 +3498,51 @@ function validateStaticMediaAttributes(
   }
   validateMediaNumberAttribute(values, "quality", "Video quality", MEDIA_VIDEO_QUALITY_RANGE, fail, warn);
   validateMediaNumberListAttribute(values, "qualities", "Video qualities", warn);
+}
+
+/**
+ * Records one image tag's literal transform, and counts the tag as unread when a prop it would have carried is written
+ * as a binding. A tag whose props are all literal is a transform the manifest states; a tag with one bound transform
+ * prop is a transform the manifest can only count.
+ */
+function recordImageTransform(
+  tag: string,
+  values: Map<string, string>,
+  attrs: TemplateAttribute[],
+  file: string,
+  node: unknown,
+): void {
+  const props: Record<string, string> = {};
+  for (const key of IMAGE_TRANSFORM_PROPS) {
+    const value = values.get(key)?.trim();
+    if (value) {
+      props[key] = value;
+    }
+  }
+  const location = locationFromVueNode(file, node as never);
+  imageTransformCollector.transforms.push({ tag, file, line: location?.line ?? 0, props });
+  if (hasBoundTransformProp(attrs)) {
+    imageTransformCollector.dynamicTags += 1;
+  }
+}
+
+/**
+ * Whether an image tag carries a transform prop the build cannot read. A binding on `alt` or `class` is not one, and
+ * counting it would make the unread number say something the build never had trouble with; an object bind is, because
+ * it can carry any prop without naming one.
+ */
+function hasBoundTransformProp(attrs: TemplateAttribute[]): boolean {
+  return attrs.some((attr) => {
+    if (attr.name === "v-bind") {
+      return true;
+    }
+    const bound = attr.kind === "dynamic" || attr.name.startsWith("v-bind:");
+    if (!bound) {
+      return false;
+    }
+    const name = attr.name.startsWith("v-bind:") ? attr.name.slice("v-bind:".length) : attr.name;
+    return IMAGE_TRANSFORM_PROP_SET.has(name);
+  });
 }
 
 function isComponentTagName(tag: string): boolean {
@@ -7666,6 +7778,8 @@ interface RuntimeArtifactsInput {
   routeRules: Record<string, RouteRuleConfig>;
   packages: PackageManifestEntry[];
   buildOptions: { vite: "build" | "dev"; server: "bundle" | "modules" };
+  imageTransforms: RecordedImageTransform[];
+  imageTransformsUnread: { dynamicTags: number; computedOptions: number };
   contributions: ResuxModuleContributions;
 }
 
@@ -7763,7 +7877,8 @@ function buildRuntimeArtifacts(input: RuntimeArtifactsInput): RuntimeArtifacts {
     middleware: input.middleware.map((entry) => ({ name: entry.name, file: entry.file, mode: entry.mode, global: entry.global })),
     components: input.components.map((component) => ({ name: component.name, file: component.file })),
     assets: [],
-    imageTransforms: [],
+    imageTransforms: input.imageTransforms,
+    imageTransformsUnread: input.imageTransformsUnread,
     routeRules: Object.entries(input.routeRules).map(([routePath, rule]) => ({ path: routePath, rule })),
     runtimeConfig: input.runtimeConfig,
     packages: input.packages

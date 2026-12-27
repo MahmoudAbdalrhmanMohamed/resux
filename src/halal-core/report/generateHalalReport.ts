@@ -95,7 +95,14 @@ ${finalReport.translationCatalogs.notRead.map((catalog) => `- not read: ${catalo
 `
     : ""}${finalReport.dependencyMetadata && finalReport.dependencyMetadata.read < finalReport.dependencyMetadata.declared
     ? `## Dependency Metadata
-${finalReport.dependencyMetadata.declared - finalReport.dependencyMetadata.read} of ${finalReport.dependencyMetadata.declared} dependencies and devDependencies had no manifest this scan could read, so each was judged by its name alone: a description or keyword the rules refuse was not seen. A dependency is in this count when it is not installed in this tree - a devDependency pruned from a production install, for instance, or a Yarn PnP install, which keeps its packages outside node_modules - or when its installed manifest could not be read, which the build log names. optionalDependencies and peerDependencies are not read by this check at all, so they are in neither number.
+${finalReport.dependencyMetadata.declared - finalReport.dependencyMetadata.read} of ${finalReport.dependencyMetadata.declared} declared packages had no manifest this scan could read, so each was judged by its name alone: a description or keyword the rules refuse was not seen. A package is in this count when it is not installed in this tree - an optionalDependency that does not install on this platform, a devDependency pruned from a production install, or a Yarn PnP install, which keeps its packages outside node_modules - or when its installed manifest could not be read, which the build log names. All four manifest fields are counted: dependencies, devDependencies, optionalDependencies and peerDependencies.
+`
+    : ""}${finalReport.declaredDependencies && finalReport.declaredDependencies.some((dependency) => !dependency.installed)
+    ? `## Declared Packages That Do Not Install Here
+These packages are declared by the project and are not installed in this tree, so they cannot ship from it. They are still judged by name and by metadata where a manifest could be read; a package listed here that matches a rule is a finding to confirm rather than one to assume away.
+
+
+${finalReport.declaredDependencies.filter((dependency) => !dependency.installed).map((dependency) => `- ${dependency.name} (${dependency.field}, not installed here)`).join("\n")}
 `
     : ""}${finalReport.scanSkips?.length
     ? `## Content Scan Scope Exclusions

@@ -11,6 +11,7 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 ### Changed
 
 - docs: the README sends every documentation link to the canonical host, https://resux-docs.vercel.app, in place of the GitHub Pages site, which keeps working, and states the byte figures this build produces - 186,792 B and 40,943 B raw, 58,622 B and 9,404 B gzipped, about 182 KiB on disk for the runtime chunk, 228 KB raw together - in place of the ones the build before it left behind. Page paths are unchanged, so a bookmark or a link from an article still lands on the page it named, and the README the npm package ships carries both.
+- manifest: the build manifest now records the image transforms the build can read. `imageTransforms` was written as an empty array, so `resux inspect images` printed `"transforms": []` for every app; it now carries each image tag's literal transform with the file and line it was written on, and beside it the count of transforms the build could not read - image tags whose transform prop is a binding, and `useResuxImage` call sites whose options are computed at run time - so an empty list says "no literal transform in a template" rather than "no transforms". What a deploy carries is unchanged: it still decides on the coarse image-use record.
 
 ### Fixed
 

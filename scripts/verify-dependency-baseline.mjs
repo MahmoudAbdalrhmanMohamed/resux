@@ -43,7 +43,7 @@ const expectedMajors = new Map([
   ["fontaine", 1],
   ["unifont", 1],
   ["typescript", 5],
-  ["vitest", 4],
+  ["vitest", 5],
   ["happy-dom", 21],
   ["@types/node", 24],
 ]);

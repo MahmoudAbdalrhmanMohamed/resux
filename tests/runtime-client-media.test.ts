@@ -496,12 +496,13 @@ export default createClientComponent({ id: "m0", name: "ImagePatch", file: "Imag
     expect(video.currentTime).toBe(120);
 
     centerZone.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
-    await new Promise((resolve) => setTimeout(resolve, 240));
+    // The media chunk loads lazily, so the play is the thing being waited for, not a fixed 240 ms after the click.
+    await waitForCondition(() => playCalls === 1);
     expect(playCalls).toBe(1);
     expect(video.getAttribute("data-resux-video")).toBe("playing");
 
     centerZone.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
-    await new Promise((resolve) => setTimeout(resolve, 240));
+    await waitForCondition(() => pauseCalls === 1);
     expect(pauseCalls).toBe(1);
 
     centerZone.dispatchEvent(new window.MouseEvent("dblclick", { bubbles: true, cancelable: true, button: 0 }));

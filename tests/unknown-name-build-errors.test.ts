@@ -1,12 +1,12 @@
 import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { buildProject } from "resuxjs/compiler";
 import { createResux } from "resuxjs/core";
 import { startServer } from "../src/cli.ts";
+import { freePort } from "./helpers/free-port.ts";
 
 // A page that names a middleware or a layout the project does not have used to build and serve: the route ran with the
 // global middleware only, or the page rendered bare, and nothing said so. Both names are static - definePageMeta takes
@@ -51,15 +51,6 @@ async function fixture(options: FixtureOptions = {}): Promise<string> {
   await writeFile(path.join(root, "resux.config.ts"), "export default defineResuxConfig({});\n");
 
   return root;
-}
-
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  const port = typeof address === "object" && address ? address.port : 0;
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  return port;
 }
 
 function build(root: string) {

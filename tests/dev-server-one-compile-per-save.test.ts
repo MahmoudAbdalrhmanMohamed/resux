@@ -4,7 +4,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { waitForAnnouncedDevServerUrl } from "./helpers/dev-server-url.ts";
+import { waitForAnnouncedDevServerUrlWithPortRetry } from "./helpers/dev-server-url.ts";
 
 // One save, one compile. Two things used to break that promise: the poller counted the app root's own mtime, which the
 // build moves on every compile, so `resux dev` rebuilt every 500 ms forever with nothing edited and no request in
@@ -68,62 +68,80 @@ beforeAll(async () => {
   await symlink(repoRoot, path.join(appModules, "resuxjs"), "junction");
   await writeFile(path.join(appRoot, "pages", "index.vue"), PAGE, "utf8");
 
-  const port = await freePort();
-  baseUrl = `http://127.0.0.1:${port}`;
-  // --host 127.0.0.1 so the announced address is the one a request can be sent to: without it the child binds every
-  // interface and announces [::], and a test that dials the port it asked for is talking to a socket it never held.
-  child = spawn(process.execPath, [cliBin, "dev", ".", "--port", String(port), "--host", "127.0.0.1"], {
-    cwd: appRoot,
-    detached: true,
-    env: {
-      ...process.env,
-      NODE_ENV: "development",
-      RESUX_HALAL_REPORT_SIGNING_SECRET: "resux-dev-one-compile-secret-0123456789",
-      APP_ORIGIN: baseUrl,
-      // The drained line is off by default so a rebuild keeps printing one line; this test is the reason it exists.
-      RESUX_DEV_IDLE_LOG: "1",
-      // Why it rebuilt, with the watcher and the path, so a red on a runner nobody can log into says it in the failure.
-      RESUX_DEV_DIRTY_LOG: "1",
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  child.stdout?.on("data", (chunk) => {
-    output += chunk.toString();
-  });
-  child.stderr?.on("data", (chunk) => {
-    output += chunk.toString();
-  });
-  // The announcement is the only address worth trusting: the child walks forward from the port it was given when that
-  // port is taken, and then announces the one it bound.
-  baseUrl = await waitForAnnouncedDevServerUrl({
-    readOutput: () => output,
-    child,
+  // An explicit --port is refused when something else took it between the probe and the bind, so an attempt that loses
+  // that race starts again on a fresh port rather than failing the file. The announcement is the only address worth
+  // trusting, and the retry returns the one the attempt that answered actually announced.
+  const started = await waitForAnnouncedDevServerUrlWithPortRetry({
     deadlineMs: 40_000,
+    start: async () => {
+      const port = await freePort();
+      const attemptUrl = `http://127.0.0.1:${port}`;
+      output = "";
+      // --host 127.0.0.1 so the announced address is the one a request can be sent to: without it the child binds every
+      // interface and announces [::], and a test that dials the port it asked for is talking to a socket it never held.
+      const attemptChild = spawn(process.execPath, [cliBin, "dev", ".", "--port", String(port), "--host", "127.0.0.1"], {
+        cwd: appRoot,
+        detached: true,
+        env: {
+          ...process.env,
+          NODE_ENV: "development",
+          RESUX_HALAL_REPORT_SIGNING_SECRET: "resux-dev-one-compile-secret-0123456789",
+          APP_ORIGIN: attemptUrl,
+          // The drained line is off by default so a rebuild keeps printing one line; this test is the reason it exists.
+          RESUX_DEV_IDLE_LOG: "1",
+          // Why it rebuilt, with the watcher and the path, so a red on a runner nobody can log into says it in the failure.
+          RESUX_DEV_DIRTY_LOG: "1",
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      attemptChild.stdout?.on("data", (chunk) => {
+        output += chunk.toString();
+      });
+      attemptChild.stderr?.on("data", (chunk) => {
+        output += chunk.toString();
+      });
+      child = attemptChild;
+      return {
+        port,
+        child: attemptChild,
+        readOutput: () => output,
+        stop: () => stopChild(attemptChild),
+      };
+    },
   });
+  baseUrl = started.url;
 
   // Opened before any request, and its first frame awaited, so the first build's reload cannot be missed.
   reloads = openReloadStream();
   await reloads.ready;
 }, 120_000);
 
+/**
+ * Ends one dev server attempt, whichever one it is: a retried attempt must not keep the scaffold or the port.
+ *
+ * The child is spawned detached so the whole group can be signalled on POSIX; Windows has no process group here and
+ * `process.kill(-pid)` throws, which left the dev server running and holding handles on the temp tree. Removing the
+ * tree then failed with `EBUSY: resource busy or locked, rmdir ...` and failed the whole file before a single
+ * assertion ran - which is what Windows has been reporting all night while every other suite passed.
+ */
+async function stopChild(target: ReturnType<typeof spawn>): Promise<void> {
+  const exited = new Promise<void>((resolve) => {
+    target.once("exit", () => resolve());
+  });
+  try {
+    if (process.platform === "win32") {
+      target.kill();
+    } else if (target.pid) {
+      process.kill(-target.pid, "SIGTERM");
+    }
+  } catch {}
+  await Promise.race([exited, sleep(10_000)]);
+}
+
 afterAll(async () => {
   reloads?.close();
   if (child) {
-    // The child is spawned detached so the whole group can be signalled on POSIX; Windows has no process group here and
-    // `process.kill(-pid)` throws, which left the dev server running and holding handles on the temp tree. Removing the
-    // tree then failed with `EBUSY: resource busy or locked, rmdir ...` and failed the whole file before a single
-    // assertion ran - which is what Windows has been reporting all night while every other suite passed.
-    const exited = new Promise<void>((resolve) => {
-      child!.once("exit", () => resolve());
-    });
-    try {
-      if (process.platform === "win32") {
-        child.kill();
-      } else if (child.pid) {
-        process.kill(-child.pid, "SIGTERM");
-      }
-    } catch {}
-    await Promise.race([exited, sleep(10_000)]);
+    await stopChild(child);
   }
   if (tempRoot) {
     // Retries as well as the exit wait: a killed process can still hold a handle for a moment on Windows.

@@ -1,9 +1,9 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { createServer } from "node:http";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
+import { freePort } from "./helpers/free-port.ts";
 
 // Two facts, both measured on a real build and a real server, because both decide what the deploy does about an app that
 // renders images and ships without the optimizer:
@@ -76,14 +76,6 @@ async function removeWhenFree(target: string): Promise<void> {
 }
 
 /** A port this test owns, taken before the build so the app can state its own origin. */
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", () => resolve()));
-  const address = probe.address();
-  const port = typeof address === "object" && address !== null ? address.port : 0;
-  await new Promise<void>((resolve) => probe.close(() => resolve()));
-  return port;
-}
 
 async function scaffold(page: string): Promise<{ root: string; port: number }> {
   const port = await freePort();

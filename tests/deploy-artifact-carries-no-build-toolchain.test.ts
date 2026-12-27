@@ -1,10 +1,10 @@
 import { spawn, spawnSync } from "node:child_process";
-import { createServer } from "node:net";
 import { cp, mkdir, mkdtemp, readdir, rm, symlink } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { freePort } from "./helpers/free-port.ts";
 
 // What a deploy ships is what the server imports. The build toolchain is not part of that, and nothing under
 // .output/server imports it: the server bundle's only path to Nitro is the framework's own build code, which an app's
@@ -52,16 +52,7 @@ async function installedApp(): Promise<string> {
   return app;
 }
 
-
 /** A port nothing is listening on, so a parallel run cannot collide with this one. */
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  const port = typeof address === "object" && address !== null ? address.port : 0;
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  return port;
-}
 
 /**
  * Waits for a killed child to be gone, so the removal that follows is not racing the process that held the files.

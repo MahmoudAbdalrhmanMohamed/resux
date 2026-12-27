@@ -1,9 +1,9 @@
 import { spawn, spawnSync } from "node:child_process";
-import { createServer } from "node:net";
 import { cp, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { freePort } from "./helpers/free-port.ts";
 
 // A Vercel function used to serve the island placeholder instead of island markup: the artifact carried the island's
 // server module as an uncompiled stub that imported the app's `.vue` source, which is not in the function, so the
@@ -88,14 +88,6 @@ async function writeAppFiles(app: string): Promise<void> {
 }
 
 /** A port nothing is listening on, so a parallel run cannot collide with this one. */
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  const port = typeof address === "object" && address !== null ? address.port : 0;
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  return port;
-}
 
 describe("a Vercel function and a server-rendered island", () => {
   it("serves island markup, and still falls back for an island that cannot render", async () => {

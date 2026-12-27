@@ -4,7 +4,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { waitForAnnouncedDevServerUrl } from "./helpers/dev-server-url.ts";
+import { waitForAnnouncedDevServerUrlWithPortRetry } from "./helpers/dev-server-url.ts";
 
 // The dev server has to survive a compile error and come back when the file is fixed. That is a promise about a
 // running process, not about a function: the only honest test spawns the CLI the way a person does, breaks a page,
@@ -144,29 +144,41 @@ beforeAll(async () => {
   }
   await symlink(repoRoot, path.join(appModules, "resuxjs"), "junction");
   await writeFile(path.join(appRoot, "pages", "index.vue"), WORKING_PAGE, "utf8");
-  const port = await freePort();
-  const requestedUrl = `http://127.0.0.1:${port}`;
-  child = spawn(process.execPath, [cliBin, "dev", ".", "--port", String(port)], {
-    cwd: appRoot,
-    detached: true,
-    env: {
-      ...process.env,
-      NODE_ENV: "development",
-      RESUX_HALAL_REPORT_SIGNING_SECRET: "resux-dev-recovery-secret-0123456789abcdef",
-      APP_ORIGIN: requestedUrl
-    },
-    stdio: ["ignore", "pipe", "pipe"]
+  // An explicit --port is refused when something else took it between the probe and the bind, so an attempt that loses
+  // that race starts again on a fresh port rather than failing the file. APP_ORIGIN keeps the requested origin: these
+  // tests assert markup, not absolute URLs, and the banner names the port that answered.
+  const started = await waitForAnnouncedDevServerUrlWithPortRetry({
+    start: async () => {
+      const port = await freePort();
+      const requestedUrl = `http://127.0.0.1:${port}`;
+      output = "";
+      const attemptChild = spawn(process.execPath, [cliBin, "dev", ".", "--port", String(port)], {
+        cwd: appRoot,
+        detached: true,
+        env: {
+          ...process.env,
+          NODE_ENV: "development",
+          RESUX_HALAL_REPORT_SIGNING_SECRET: "resux-dev-recovery-secret-0123456789abcdef",
+          APP_ORIGIN: requestedUrl
+        },
+        stdio: ["ignore", "pipe", "pipe"]
+      });
+      attemptChild.stdout?.on("data", (chunk) => {
+        output += String(chunk);
+      });
+      attemptChild.stderr?.on("data", (chunk) => {
+        output += String(chunk);
+      });
+      child = attemptChild;
+      return {
+        port,
+        child: attemptChild,
+        readOutput: () => output,
+        stop: () => stopChild(attemptChild)
+      };
+    }
   });
-  child.stdout?.on("data", (chunk) => {
-    output += String(chunk);
-  });
-  child.stderr?.on("data", (chunk) => {
-    output += String(chunk);
-  });
-  // The server walks forward from the port it was given when that port is taken between the probe above and the bind,
-  // so the port in the banner is the only one this test can trust. APP_ORIGIN keeps the requested origin: these tests
-  // assert markup, not absolute URLs.
-  baseUrl = await waitForAnnouncedDevServerUrl({ readOutput: () => output, child });
+  baseUrl = started.url;
   const describeStall = async () => [
     `url waited on: ${attempts.url || "(none yet)"}`,
     `requests attempted: ${attempts.count}`,
@@ -186,25 +198,33 @@ beforeAll(async () => {
   }, 180_000, "the dev server to serve the working page", describeStall);
 }, 300_000);
 
+/** Ends one dev server attempt, whichever one it is: a retried attempt must not keep the scaffold or the port. */
+async function stopChild(target: ReturnType<typeof spawn>): Promise<boolean> {
+  if (!target.pid) {
+    return true;
+  }
+  const closed = new Promise<boolean>((resolve) => {
+    if (target.exitCode !== null || target.signalCode !== null) {
+      resolve(true);
+      return;
+    }
+    target.once("exit", () => resolve(true));
+    setTimeout(() => resolve(false), 10_000);
+  });
+  try {
+    process.kill(-target.pid, "SIGKILL");
+  } catch {
+    target.kill("SIGKILL");
+  }
+  return closed;
+}
+
 afterAll(async () => {
   // The tree has to be gone when the test ends: a dev server left behind holds the port and the next run fails for
   // a reason that has nothing to do with what it was testing.
   let exited = true;
   if (child?.pid) {
-    const closed = new Promise<boolean>((resolve) => {
-      if (child.exitCode !== null || child.signalCode !== null) {
-        resolve(true);
-        return;
-      }
-      child.once("exit", () => resolve(true));
-      setTimeout(() => resolve(false), 10_000);
-    });
-    try {
-      process.kill(-child.pid, "SIGKILL");
-    } catch {
-      child.kill("SIGKILL");
-    }
-    exited = await closed;
+    exited = await stopChild(child);
   }
   if (tempRoot) {
     await rm(tempRoot, { recursive: true, force: true });

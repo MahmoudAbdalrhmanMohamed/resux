@@ -43,7 +43,13 @@ export function evaluateRules(
     metadata: { title?: string; description?: string; meta?: Record<string, string> };
     envNames: string[];
     dependencies: Record<string, string>;
-    dependencyMetadata?: Array<{ name: string; description: string; keywords: string[] }>;
+    /**
+     * Every package the project declares, with the manifest field it came from and whether this tree has it
+     * installed. The name rules already see them through `dependencies`; this is what the report records, so a
+     * package that only exists here for another platform is visible as one instead of an invisible match.
+     */
+    declaredDependencies?: Array<{ name: string; field: string; installed: boolean }>;
+    dependencyMetadata?: Array<{ name: string; field: string; installed: boolean; description: string; keywords: string[] }>;
     i18nWords: string[];
     contentTexts: Array<{ file: string; text: string }>;
     dynamicFindings?: Array<{ file: string; construct: string; snippet: string }>;
@@ -319,11 +325,11 @@ export function evaluateRules(
     }
   }
 
-  // How much of the gate ran on names alone, computed here from the two lists the caller already has to supply rather
+  // How much of the gate ran on names alone, computed here from the lists the caller already has to supply rather
   // than handed in as a third: `dependencies` is required, so a caller that builds its own scan data still cannot
-  // produce a report that is silent about this. Only dependencies and devDependencies are counted, because those are
-  // the ones the rules read; optionalDependencies and peerDependencies never reach the gate, and a number that included
-  // them would claim coverage the rules do not have.
+  // produce a report that is silent about this. All four manifest fields are counted, because all four reach the name
+  // rules now: optionalDependencies and peerDependencies were left out of both the scan and the count before, which
+  // made a package declared only there invisible to the gate and to the report that describes it.
   const declaredDependencyCount = Object.keys(scannedData.dependencies ?? {}).length;
   const dependencyMetadataRead = (scannedData.dependencyMetadata ?? []).length;
 
@@ -348,6 +354,17 @@ export function evaluateRules(
     // say it looked and found none.
     ...(declaredDependencyCount > 0
       ? { dependencyMetadata: { declared: declaredDependencyCount, read: dependencyMetadataRead } }
+      : {}),
+    // Where each declared package came from, and whether this tree installs it. Written whenever the scan reported the
+    // declaration list, so a package that matches a rule but never installs here is visible as exactly that.
+    ...(scannedData.declaredDependencies && scannedData.declaredDependencies.length > 0
+      ? {
+        declaredDependencies: scannedData.declaredDependencies.map((dependency) => ({
+          name: dependency.name,
+          field: dependency.field,
+          installed: dependency.installed,
+        })),
+      }
       : {}),
     // Only when the scan produced one: the built-output and runtime passes read no project catalogs, and an empty list
     // there would say they looked and found none.

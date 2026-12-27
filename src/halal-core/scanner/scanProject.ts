@@ -6,7 +6,7 @@ import { scanComponents } from "./scanComponents.js";
 import { scanApiRoutes } from "./scanApiRoutes.js";
 import { scanMetadata } from "./scanMetadata.js";
 import { scanEnvNames } from "./scanEnvNames.js";
-import { scanDependencies, scanDependencyMetadata } from "./scanDependencies.js";
+import { scanDeclaredDependencies, scanDependencyMetadata } from "./scanDependencies.js";
 import { scanTranslationCatalogs } from "./scanTranslations.js";
 import { scanContentFiles, type ScanSkip } from "./scanContent.js";
 import { isFrameworkGeneratedAsset } from "./frameworkAssets.js";
@@ -116,10 +116,20 @@ export function scanProject(appRoot: string, options: ScanProjectOptions = {}) {
   const apiRoutes = scanApiRoutes(appRoot);
   const metadata = scanMetadata(appRoot);
   const envNames = scanEnvNames(appRoot);
-  const dependencies = scanDependencies(appRoot);
+  // Every declared package, from all four manifest fields, with the field it came from and whether this tree has it
+  // installed: the name rules judge all of them, and the report says where each one was declared.
+  const declaredDependencies = scanDeclaredDependencies(appRoot);
+  const dependencies: Record<string, string> = {};
+  for (const declared of declaredDependencies) {
+    dependencies[declared.name] = declared.range;
+  }
   // A dependency whose own manifest cannot be read would be judged by its name alone, so it is reported for review.
   const dynamicFindings: DynamicConstructFinding[] = [];
-  const dependencyMetadata = scanDependencyMetadata(appRoot, (finding) => dynamicFindings.push(finding));
+  const dependencyMetadata = scanDependencyMetadata(
+    appRoot,
+    (finding) => dynamicFindings.push(finding),
+    declaredDependencies,
+  );
   const translationScan = scanTranslationCatalogs(appRoot, { messageSources: options.i18nMessages });
   const i18nWords = translationScan.words;
   
@@ -159,6 +169,7 @@ export function scanProject(appRoot: string, options: ScanProjectOptions = {}) {
     metadata,
     envNames,
     dependencies,
+    declaredDependencies,
     dependencyMetadata,
     i18nWords,
     // Which catalogs the translation sample was built from, and which were found and not read: a sample with no

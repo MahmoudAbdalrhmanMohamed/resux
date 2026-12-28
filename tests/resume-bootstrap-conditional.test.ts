@@ -13,7 +13,11 @@ describe("resume bootstrap: deferred code is conditional", () => {
     expect(source).not.toContain("__rxScheduleTarget");
     expect(source).not.toContain("__rxFindInteractionBoundary");
     expect(source).not.toContain("__RESUX_ACTIVATE_DEFERRED__");
-    expect(Buffer.byteLength(source)).toBeLessThan(6000);
+    // The ceiling was 6,000 while this variant measured ~5,9xx. The resume marker and its watchdog added 296 B
+    // to every variant, so the plain text now measures 6,296 B. The guard still separates the two cases by a
+    // wide margin: the same builder with deferred enhancements and Vue islands measures 14,890 B, 8,594 B above
+    // the plain text. A plain page therefore still cannot carry the deferred trigger code without crossing this.
+    expect(Buffer.byteLength(source)).toBeLessThan(6300);
   });
 
   it("keeps it when enhancements or Vue islands are deferred", () => {
@@ -31,10 +35,13 @@ describe("resume bootstrap: deferred code is conditional", () => {
     const script = `
       const listeners = {};
       const button = { nodeType: 1, parentElement: null, hasAttribute: (n) => n === "data-rx-on-click", getAttribute: () => "" };
-      const fakeDocument = { addEventListener: (n, l) => { listeners[n] = l; }, removeEventListener() {}, querySelectorAll: () => [] };
+      const fakeDocument = { documentElement: { dataset: {} }, addEventListener: (n, l) => { listeners[n] = l; }, removeEventListener() {}, querySelectorAll: () => [] };
       new Function("document", "window", ${JSON.stringify(source)})(fakeDocument, {});
       listeners.click({ target: button, type: "click", cancelable: true, preventDefault() {}, stopPropagation() {} });
       await new Promise((resolve) => setTimeout(resolve, 150));
+      // The probe runtime never reports back, so the marker stays pending and the watchdog would fire ten seconds
+      // later and hold this child process open for that long. Clear it: what this test asserts happens well before it.
+      clearTimeout(globalThis.__rxWatch);
       console.log(JSON.stringify({ events: Object.keys(listeners), loaded: globalThis.__rxProbeLoaded, dispatched: globalThis.__rxProbeDispatched }));
     `;
     const out = execFileSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8" });

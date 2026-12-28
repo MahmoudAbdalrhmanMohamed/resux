@@ -228,7 +228,7 @@ const __rxRuntime=${JSON.stringify(runtimeSrc)};
 const __rxRoot=document.documentElement;
 const __rxResume=(s)=>{__rxRoot.dataset.rxResume=s};
 __rxResume("pending");
-globalThis.__rxWatch=setTimeout(()=>{if(__rxRoot.dataset.rxResume!=="resumed"){__rxResume("failed");console.warn("[resux] the client runtime loaded but never registered, so this page stays as rendered.")}},10000);
+globalThis.__rxWatch=setTimeout(()=>{if(__rxRoot.dataset.rxResume!=="resumed"){__rxResume("failed");console.warn("[resux] the client runtime did not start: its script failed to load or it never registered.")}},10000);
 const __rxDeferEnhancements=${options.deferEnhancements === true};
 const __rxDeferVueIslands=${options.deferVueIslands === true};
 const __rxCleanups=[];

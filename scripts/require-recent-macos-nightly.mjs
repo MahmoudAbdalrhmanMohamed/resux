@@ -47,15 +47,22 @@ export function checkGateInputs({ repository, workflow, token }) {
 
 /**
  * What one run is. "failed" is the only state that carries evidence about macOS: it concluded, it was not green, and
- * steps ran. A cancellation before any step ran says no runner was ever assigned; a run with no conclusion has not
- * finished. Neither is a statement about this code.
+ * either steps ran or a runner was assigned and the run stopped before its first step. "provisioning" is the narrower
+ * case the job record proves - zero steps and no runner - where nothing about this code was ever executed. A run with
+ * no conclusion has not finished, and neither it nor a provisioning run is a statement about this code.
  */
 export function classifyRun(run) {
   const conclusion = run?.conclusion == null ? "" : String(run.conclusion);
   const status = run?.status == null ? "" : String(run.status);
   if (conclusion === "" || (status !== "" && status !== "completed")) return "unfinished";
   if (conclusion === "success") return "green";
-  if (conclusion === "cancelled" && run?.job_steps === 0) return "provisioning";
+  // Zero steps is not on its own a runner that never came: a job can hold a runner and be cancelled before its first
+  // step, which is a run this code touched. Provisioning needs both facts, and both come from the job record - zero
+  // steps AND no runner assigned. GitHub writes "failure" on a run whose only job was cancelled before a step ran - on
+  // 28 Dec 2026 three macOS runs read that way - so keying this on the conclusion alone turned a starved runner pool
+  // into evidence that macOS was broken. An unknown runner field is not "no runner": the gate cannot claim what it did
+  // not read, so the run falls to failed.
+  if (run?.job_steps === 0 && run?.job_runner_assigned === false) return "provisioning";
   return "failed";
 }
 
@@ -130,7 +137,9 @@ function refusalMessage(workflow, run) {
     return head + " It was cancelled and its steps could not be read, so the gate cannot tell whether macOS ran at all, and it cannot treat the run as a pass." + tail;
   }
   if (conclusion === "failure" || conclusion === "timed_out") {
-    return head + " That is evidence macOS is broken, so the release stops. Fix macOS, or dispatch the nightly once it is fixed, and re-run the release.";
+    const step = typeof run?.job_failing_step === "string" && run.job_failing_step.trim() ? run.job_failing_step.trim() : "";
+    const where = step ? ` The step that failed is "${step}".` : "";
+    return head + where + " That is evidence macOS is broken, so the release stops. Fix macOS, or dispatch the nightly once it is fixed, and re-run the release.";
   }
   // Anything else concluded without getting as far as running the portability steps: a workflow that failed to start is
   // the runner side, not macOS, so the refusal says that instead of pointing at the wrong thing.
@@ -191,10 +200,17 @@ export function decideReleaseGate(runs, { workflow = DEFAULT_WORKFLOW, maxRuns =
     const one = failures.length === 1;
     below = ` The ${countLabel(failures.length, "failed run")} ${one ? "sits" : "sit"} below that green (${named}), so ${one ? "it does" : "they do"} not block this release.`;
   }
+  // A run that concluded without a step ever running is no evidence either way, and the release says so rather than
+  // letting the counts imply macOS was checked: on 28 Dec 2026 three macOS runs ended that way and the release went out
+  // with macOS untested, which the release notes have to be able to say.
+  const newest = ordered[0];
+  const untested = newest && classifyRun(newest) === "provisioning"
+    ? ` The newest run, ${runId(newest)}, concluded "${conclusionOf(newest)}" with no step recorded: no runner was ever assigned, so macOS was not tested for this release.`
+    : "";
   return {
     proceed: true,
-    message: `The release proceeds on the newest ${countLabel(ordered.length, "run")} of ${workflow} on main: ${evidence}. ${greenAge[0].toUpperCase()}${greenAge.slice(1)}.`,
-    warning: `macOS is only as verified as those runs: ${evidence}, and ${greenAge}.${below} That is not proof macOS is green, it is proof that no run in that set failed more recently than a green one.`,
+    message: `The release proceeds on the newest ${countLabel(ordered.length, "run")} of ${workflow} on main: ${evidence}. ${greenAge[0].toUpperCase()}${greenAge.slice(1)}.${untested}`,
+    warning: `macOS is only as verified as those runs: ${evidence}, and ${greenAge}.${below}${untested} That is not proof macOS is green, it is proof that no run in that set failed more recently than a green one.`,
   };
 }
 
@@ -212,16 +228,32 @@ export async function readRecentRuns({ workflow, repository, token, maxRuns = MA
   return Array.isArray(payload?.workflow_runs) ? payload.workflow_runs : [];
 }
 
-/** How many steps a run recorded, summed over its jobs. Zero is what makes a cancellation a provisioning cancellation. */
-export async function readRunSteps({ repository, runId: id, token, fetchImpl = fetch }) {
+/**
+ * What a run's jobs recorded: how many steps ran, whether a runner was ever assigned, and which step failed.
+ *
+ * `steps: null` means the list could not be read, which is not the same as zero: an unreadable list counts against the
+ * release rather than being explained away as provisioning. A cancelled job that recorded no steps and named no runner
+ * is the runner pool, not macOS - the job record is the only place that says so, because the run's own conclusion can
+ * read "failure" for exactly that case.
+ */
+export async function readRunEvidence({ repository, runId: id, token, fetchImpl = fetch }) {
   const url = new URL(`https://api.github.com/repos/${repository}/actions/runs/${encodeURIComponent(String(id))}/jobs`);
   url.searchParams.set("per_page", "100");
   const payload = await readJson(url, token, fetchImpl);
   const jobs = Array.isArray(payload?.jobs) ? payload.jobs : [];
-  // An empty list is not zero steps: it is a list the gate could not read, and the cancellation it belongs to counts
-  // against the release rather than being explained away as provisioning.
-  if (jobs.length === 0) return null;
-  return jobs.reduce((total, job) => total + (Array.isArray(job?.steps) ? job.steps.length : 0), 0);
+  if (jobs.length === 0) return { steps: null, runnerAssigned: false, failingStep: null };
+  const steps = jobs.reduce((total, job) => total + (Array.isArray(job?.steps) ? job.steps.length : 0), 0);
+  const runnerAssigned = jobs.some((job) => typeof job?.runner_name === "string" && job.runner_name.trim() !== "");
+  const failedStep = jobs
+    .flatMap((job) => (Array.isArray(job?.steps) ? job.steps : []))
+    .find((step) => String(step?.conclusion ?? "") === "failure" || String(step?.conclusion ?? "") === "timed_out");
+  return { steps, runnerAssigned, failingStep: failedStep?.name ?? null };
+}
+
+/** The step count alone, kept for the callers and tests that only need the number. */
+export async function readRunSteps(options) {
+  const evidence = await readRunEvidence(options);
+  return evidence.steps;
 }
 
 async function readJson(url, token, fetchImpl) {
@@ -257,12 +289,17 @@ async function main() {
 
   const annotated = [];
   for (const run of runs) {
-    if (String(run?.conclusion ?? "") !== "cancelled" || run?.id == null) {
+    const conclusion = String(run?.conclusion ?? "");
+    const concluded = conclusion !== "" && conclusion !== "success";
+    if (!concluded || run?.id == null) {
       annotated.push(run);
       continue;
     }
+    // Every concluded non-green run is asked what its jobs recorded, because the run's own conclusion cannot tell a
+    // runner that was never assigned from a step that failed: both arrive as "failure".
     try {
-      annotated.push({ ...run, job_steps: await readRunSteps({ repository, runId: run.id, token }) });
+      const evidence = await readRunEvidence({ repository, runId: run.id, token });
+      annotated.push({ ...run, job_steps: evidence.steps, job_runner_assigned: evidence.runnerAssigned, job_failing_step: evidence.failingStep });
     } catch {
       // Unknown step count is not zero steps: the run counts as failed rather than being explained away.
       annotated.push(run);

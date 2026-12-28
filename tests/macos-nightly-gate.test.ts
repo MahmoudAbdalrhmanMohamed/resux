@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_RUNS, checkGateInputs, classifyRun, decideReleaseGate, plainDate, readRecentRuns, readRunSteps } from "../scripts/require-recent-macos-nightly.mjs";
+import { MAX_RUNS, checkGateInputs, classifyRun, decideReleaseGate, plainDate, readRecentRuns, readRunEvidence, readRunSteps } from "../scripts/require-recent-macos-nightly.mjs";
 
 // Four states, one test each, and a rule with no dates in it: the newest run that concluded decides. A failure there
 // refuses; a green there passes; a run that never got a runner and a run that has not finished are counted and decide
@@ -142,7 +142,7 @@ describe("the gate passes on evidence that is not a failure", () => {
   });
 
   it("passes when the newest run was cancelled at provisioning with zero steps, and counts it", () => {
-    const decision = decideReleaseGate([run("cancelled", "2026-12-14T03:00:00Z", { job_steps: 0 })], { now: NOW });
+    const decision = decideReleaseGate([run("cancelled", "2026-12-14T03:00:00Z", { job_steps: 0, job_runner_assigned: false })], { now: NOW });
     expect(decision.proceed).toBe(true);
     expect(decision.warning).toMatch(/1 cancellation before a runner was assigned/);
     expect(decision.warning).toMatch(/no run in that set was green/);
@@ -211,7 +211,7 @@ describe("the four states", () => {
   it("classifies a concluded green, a concluded non-green, a provisioning cancellation and an unfinished run", () => {
     expect(classifyRun({ status: "completed", conclusion: "success" })).toBe("green");
     expect(classifyRun({ status: "completed", conclusion: "failure" })).toBe("failed");
-    expect(classifyRun({ status: "completed", conclusion: "cancelled", job_steps: 0 })).toBe("provisioning");
+    expect(classifyRun({ status: "completed", conclusion: "cancelled", job_steps: 0, job_runner_assigned: false })).toBe("provisioning");
     expect(classifyRun({ status: "queued", conclusion: null })).toBe("unfinished");
     expect(classifyRun({ status: "in_progress", conclusion: null })).toBe("unfinished");
   });
@@ -238,5 +238,85 @@ describe("the gate refuses inputs it cannot build a request from", () => {
   it("refuses a missing token, and accepts the shape the workflow passes", () => {
     expect(() => checkGateInputs({ repository: "owner/repo", workflow: "macos-portability.yml", token: undefined })).toThrow(/GITHUB_TOKEN/);
     expect(() => checkGateInputs({ repository: "MahmoudAbdalrhmanMohamed/resux", workflow: "macos-portability.yml", token })).not.toThrow();
+  });
+});
+
+// On 28 December 2026 the release stopped because the newest macOS run on main concluded "failure" - and its only job
+// had been cancelled after zero steps, with no runner ever assigned. The run-level conclusion cannot tell those apart;
+// the job record can. These cases pin the three verdicts the gate has to reach from one payload each: no evidence
+// (proceeds, and says macOS was not tested), red (refuses, and names the step), green (proceeds on it).
+describe("a run that never got a runner is no evidence about macOS", () => {
+  it("proceeds when the newest concluded run recorded zero steps, and says macOS was not tested", () => {
+    const decision = decideReleaseGate([run("failure", "2026-12-14T03:00:00Z", { id: 21, job_steps: 0, job_runner_assigned: false })], { now: NOW });
+    expect(decision.proceed).toBe(true);
+    expect(decision.message).toMatch(/#21/);
+    expect(decision.message).toMatch(/macOS was not tested for this release/);
+    expect(decision.warning).toMatch(/no runner was ever assigned/);
+    expect(decision.message).not.toMatch(/evidence macOS is broken/);
+  });
+
+  it("classifies a run-level failure with zero steps as provisioning, and one that ran steps as failed", () => {
+    expect(classifyRun({ status: "completed", conclusion: "failure", job_steps: 0, job_runner_assigned: false })).toBe("provisioning");
+    // A runner that was assigned and then cancelled before its first step is a run this code touched: zero steps alone
+    // does not make it provisioning, and an unread runner field cannot be claimed as "no runner".
+    expect(classifyRun({ status: "completed", conclusion: "failure", job_steps: 0, job_runner_assigned: true })).toBe("failed");
+    expect(classifyRun({ status: "completed", conclusion: "failure", job_steps: 0 })).toBe("failed");
+    expect(classifyRun({ status: "completed", conclusion: "failure", job_steps: 3 })).toBe("failed");
+    // A failure whose steps could not be read is still a refusal: an unreadable record is not a runner that never came.
+    expect(classifyRun({ status: "completed", conclusion: "failure", job_steps: null })).toBe("failed");
+  });
+
+  it("refuses a failure that ran steps, and names the step that failed", () => {
+    const decision = decideReleaseGate(
+      [run("failure", "2026-12-14T03:00:00Z", { id: 22, job_steps: 6, job_failing_step: "npm run test:portability" })],
+      { now: NOW },
+    );
+    expect(decision.proceed).toBe(false);
+    expect(decision.message).toMatch(/The step that failed is "npm run test:portability"/);
+    expect(decision.message).toMatch(/evidence macOS is broken/);
+  });
+
+  it("reads the job record for the three facts it decides on", async () => {
+    const payload = {
+      ok: true,
+      json: async () => ({
+        jobs: [
+          { runner_name: "", steps: [] },
+          { runner_name: "", steps: [{ name: "Checkout", conclusion: "cancelled" }] },
+        ],
+      }),
+    };
+    await expect(readRunEvidence({ repository: "o/r", runId: 5, token: "t", fetchImpl: async () => payload }))
+      .resolves.toEqual({ steps: 1, runnerAssigned: false, failingStep: null });
+    const failed = {
+      ok: true,
+      json: async () => ({ jobs: [{ runner_name: "macos-15-runner-1", steps: [{ name: "Build", conclusion: "success" }, { name: "Portability", conclusion: "failure" }] }] }),
+    };
+    await expect(readRunEvidence({ repository: "o/r", runId: 6, token: "t", fetchImpl: async () => failed }))
+      .resolves.toEqual({ steps: 2, runnerAssigned: true, failingStep: "Portability" });
+    const unreadable = { ok: true, json: async () => ({ total_count: 0, jobs: [] }) };
+    await expect(readRunEvidence({ repository: "o/r", runId: 7, token: "t", fetchImpl: async () => unreadable }))
+      .resolves.toEqual({ steps: null, runnerAssigned: false, failingStep: null });
+  });
+});
+
+describe("a runner that was assigned is not a runner that never came", () => {
+  it("refuses a run that held a runner and was cancelled before its first step", () => {
+    const decision = decideReleaseGate(
+      [run("failure", "2026-12-14T03:00:00Z", { id: 41, job_steps: 0, job_runner_assigned: true })],
+      { now: NOW },
+    );
+    expect(decision.proceed).toBe(false);
+    expect(decision.message).toMatch(/#41/);
+    expect(decision.message).not.toMatch(/no runner was ever assigned/);
+  });
+
+  it("still proceeds when the record says no runner was assigned", () => {
+    const decision = decideReleaseGate(
+      [run("failure", "2026-12-14T03:00:00Z", { id: 42, job_steps: 0, job_runner_assigned: false })],
+      { now: NOW },
+    );
+    expect(decision.proceed).toBe(true);
+    expect(decision.message).toMatch(/macOS was not tested for this release/);
   });
 });

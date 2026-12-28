@@ -20,6 +20,8 @@ Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain br
 
 ### Fixed
 
+- i18n: a locale prefix written in capitals now resolves the same on the server as it already did in the browser. The client lowercased the path segment before matching it to a configured code and the server compared the raw segment, so `/EN/about` was `/en/about` in the browser and `/en/EN/about` on the server - the prefix stacked into a path the site does not serve, and hydration rewrote a working link. (#1155)
+- images: an image provider name is now matched regardless of case, so `providers: { cdn }` with `provider: "CDN"` takes the configured provider on the server as it already did in the browser. Before, the page was served a `/__resux/image` URL and rewritten to the provider's URL once the runtime registered. (#1156)
 - i18n: the client's `localePath` and the server's `buildLocalePath` now build the same URL for the same call. They are two copies of one rule and had drifted twice: an unconfigured locale code resolved to the default locale on the server and came back raw from the client, so under `prefix` the SSR HTML carried a working link and hydration replaced it with a 404; and the client parsed its input as a URL, where a leading `//` is a protocol-relative authority, so `"//about"` arrived as host `about` with pathname `/`. The client splits the path as text now, as the server does, and the locale code is trimmed before it is lowercased. Proven by lifting the shipped function out of both builds and comparing them over 357 input and strategy combinations. (#1127)
 
 ### Docs

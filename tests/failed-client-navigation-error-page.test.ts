@@ -79,6 +79,11 @@ describe("client navigation to a route whose payload fails", () => {
     const fetchesAfterFallback = fetchCalls.length;
 
     clickRuntimeFixture(window, "go");
+    // The window is the assertion, and it is load-bearing: the click listener's "block only" decision for a path the
+    // reader is already on is synchronous, but a broken guard would not fetch on the same tick either - the second
+    // navigation's payload request lands later. Replacing this with a single macrotask drain was tried and the case
+    // still passed with the guard in `resolveNavigationClick` deliberately disabled, which is a weaker test, not a
+    // cleaner one. So the wait stays, and it is what gives a second attempt its chance to show up.
     await new Promise((resolve) => setTimeout(resolve, 200));
 
     expect(loads).toHaveLength(1);

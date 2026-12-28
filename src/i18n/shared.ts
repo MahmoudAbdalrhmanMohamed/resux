@@ -98,7 +98,13 @@ function isLocalePrefixedForStrategy(strategy: ResuxI18nStrategy, localeCode: st
 }
 
 function resolveLocaleByCode(locales: ResuxI18nLocale[], code: string): ResuxI18nLocale | null {
-  return locales.find((locale) => locale.code === code) ?? null;
+  // Both sides are lowercased before they are compared, because the client lowercases the path segment it matches
+  // against a configured code (src/runtime/client-source/part-03.ts, clientI18nLogicalPath). Comparing the raw segment
+  // here made the server case-sensitive about a prefix the client was not: "/EN/about" under prefix_except_default was
+  // "/en/about" in the browser and "/en/EN/about" on the server, a path the site does not serve. Configured codes reach
+  // this function already lowercased (src/i18n/index.ts normalises them), so this only changes the segment's case.
+  const wanted = code.toLowerCase();
+  return locales.find((locale) => locale.code.toLowerCase() === wanted) ?? null;
 }
 
 const FORBIDDEN_MESSAGE_KEYS = new Set(["__proto__", "prototype", "constructor"]);

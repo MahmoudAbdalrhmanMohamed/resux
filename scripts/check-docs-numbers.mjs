@@ -222,6 +222,20 @@ try {
   execFileSync(npm, ["install", tarball, "--no-audit", "--no-fund"], { cwd: appRoot, stdio: ["ignore", "pipe", "pipe"] });
   execFileSync(npm, ["run", "build"], { cwd: appRoot, stdio: ["ignore", "pipe", "pipe"] });
 
+  // The package row is only reproducible against the dependency resolution it was recorded with. The client runtime
+  // chunk bundles Vue, package.json declares ^3.5.43, and the patch a fresh install resolves decides about 1% of the
+  // chunk: measured 28 Dec 2026, Vue 3.5.47 gave 189,125 B raw where 3.5.48 gave 187,034 B on the same framework.
+  // So the record carries the Vue it was taken with, and a record without one is not a measurement a reader can
+  // reproduce either.
+  const resolvedVue = JSON.parse(readFileSync(path.join(appRoot, "node_modules", "vue", "package.json"), "utf8")).version;
+  if (!published.figures.vue) {
+    fail(`scripts/lib/published-figures.json records no Vue for resuxjs ${published.named}, so the figures it states cannot be reproduced: the client runtime chunk bundles Vue, which floats under ^3.5.43. Record the Vue the figures were measured with beside them.`);
+  }
+  if (published.figures.vue !== resolvedVue) {
+    fail(`README.md's package row was recorded for resuxjs ${published.named} with Vue ${published.figures.vue}, and an install of it resolves Vue ${resolvedVue}. `
+      + "The chunk bundles Vue, so those figures describe a different resolution than the one this install builds: re-record the row from an install that resolves the Vue it names, or record this resolution beside the new figures.");
+  }
+
   const chunks = path.join(appRoot, ".output", "public", "__resux", "chunks");
   const runtime = onlyMatch(chunks, /^runtime-client-.*\.mjs$/);
   const media = onlyMatch(chunks, /^media-.*\.mjs$/);

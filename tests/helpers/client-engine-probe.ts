@@ -9,9 +9,16 @@ import { getClientRuntimeSource } from "resuxjs/runtime";
 
 export type ProbeResult = { name: string; pass: boolean; detail: string };
 
-export async function runClientEngineProbe(probeBody: string): Promise<ProbeResult[]> {
+export async function runClientEngineProbe(
+  probeBody: string,
+  options: { documentHtml?: string } = {},
+): Promise<ProbeResult[]> {
   const window = new Window({ url: "http://localhost/" });
   try {
+    // A probe that needs the runtime to boot against a served page sets the markup first, so the runtime installs on
+    // that document rather than on an empty one - that is the difference between "the client would build this" and
+    // "the client did this to the page it was given".
+    if (options.documentHtml) window.document.documentElement.innerHTML = options.documentHtml;
     const source = getClientRuntimeSource()
       .replaceAll("import.meta", "({env:{DEV:false}})")
       .replace(/^export \{[^}]*\};?\s*$/gm, "")

@@ -4024,7 +4024,15 @@ function createResuxImageBuilder(
     }
     const normalizedSrc = normalizeImageSource(src, route);
     const imageConfig = resolveRuntimeImageConfig(runtimeConfig);
-    const providerName = (options.provider ?? imageConfig.provider ?? "resux").trim();
+    // The name is compared the way the client compares it: lowercased. The client lowercases before its lookup
+    // (src/runtime/client-source/part-03.ts), and this looked the raw name up in imageConfig.providers, so
+    // `providers: { cdn }` with `provider: "CDN"` took the provider branch in the browser and the framework endpoint
+    // on the server: one URL in the SSR HTML, rewritten by hydration once the runtime registered.
+    //
+    // The chain uses `||` rather than `??` to match the client. `??` kept an empty string, which then matched no
+    // provider, where the client falls through to the configured one. Cosmetic today - an unknown provider falls back
+    // to the framework endpoint either way - and aligned here so the two cannot drift apart again.
+    const providerName = (options.provider || imageConfig.provider || "resux").trim().toLowerCase();
     const providerConfig = resolveImageProviderConfig(providerName, imageConfig);
     const cache =
       normalizeImageCacheValue(options.cache)

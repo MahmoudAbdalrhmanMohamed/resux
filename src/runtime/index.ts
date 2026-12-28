@@ -34,6 +34,7 @@ import { findSnapshotTargetConflicts, mergeSnapshotEntries, normalizeSnapshotEnt
 import type { SnapshotEntry } from "./snapshot.js";
 import {
   getResumeBootstrapData,
+  getResumeFailureWatchSource,
   getStaticResumeBootstrapSource,
   RESUX_PAYLOAD_DATA_ID,
   RESUX_RESUME_BOOT_DATA_ID,
@@ -3142,7 +3143,8 @@ function createDefaultHtmlContext(
       : "",
     options.devReload ? getDevReloadScript() : "",
     bootPlan.mode === "eager"
-      ? `<script type="module" src="${escapeAttribute(options.runtimeClientSrc || "/__resux/runtime-client.mjs")}"></script>`
+      ? `<script${nonce ? ` nonce="${escapeAttribute(nonce)}"` : ""}>${getResumeFailureWatchSource()}</script>`
+        + `<script type="module" src="${escapeAttribute(options.runtimeClientSrc || "/__resux/runtime-client.mjs")}"></script>`
       : (bootPlan.mode === "interaction"
         ? `<script type="application/json" id="${RESUX_RESUME_BOOT_DATA_ID}">${resumeBootData}</script>`
           + `<script type="module"${nonce ? ` nonce="${escapeAttribute(nonce)}"` : ""}>${resumeBootstrap}</script>`

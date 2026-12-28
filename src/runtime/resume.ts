@@ -228,7 +228,7 @@ const __rxRuntime=${JSON.stringify(runtimeSrc)};
 const __rxRoot=document.documentElement;
 const __rxResume=(s)=>{__rxRoot.dataset.rxResume=s};
 __rxResume("pending");
-globalThis.__rxWatch=setTimeout(()=>{if(__rxRoot.dataset.rxResume!=="resumed"){__rxResume("failed");console.warn("[resux] the client runtime did not start: its script failed to load (404, CSP, rewritten URL) or never registered.")}},10000);
+globalThis.__rxWatch=setTimeout(()=>{if(__rxRoot.dataset.rxResume!=="resumed"){__rxResume("failed");console.warn("[resux] the client runtime loaded but never registered, so this page stays as rendered.")}},10000);
 const __rxDeferEnhancements=${options.deferEnhancements === true};
 const __rxDeferVueIslands=${options.deferVueIslands === true};
 const __rxCleanups=[];
@@ -303,6 +303,7 @@ let __rxFailureReported=false;
 function __rxReportFailure(error){
   if(__rxFailureReported) return;
   __rxFailureReported=true;
+  __rxResume("failed");
   if(typeof console==="undefined"||!console.warn) return;
   console.warn("[resux] The client runtime failed to start, so this page stays as rendered and its interactions do nothing. Check the runtime chunk URL and the page CSP.",error);
 }
@@ -661,6 +662,24 @@ export interface ResuxResumeBootData {
  * Validates and normalizes the per-page parameters of the resume bootstrap, with the same limits as
  * getResumeBootstrapSource(). The result is written to a JSON data block, not into script code.
  */
+/**
+ * The script an eager page runs before its runtime module: it marks the page pending and catches the module failing to
+ * load at all - a 404 on the hashed entry, a CSP block, a CDN rule that rewrote the URL - which an eager page has no
+ * bootstrap to see. A classic script, not a module: it has to be listening before the module tag's fetch starts, and
+ * module scripts are deferred until the document is parsed.
+ *
+ * It is inert on a page that loads: the listener reads the event target, does nothing for anything that is not a
+ * script, and the runtime replaces the marker with `resumed` when it registers.
+ */
+export function getResumeFailureWatchSource(): string {
+  return 'document.documentElement.dataset.rxResume="pending";'
+    + 'addEventListener("error",function(event){var target=event.target;'
+    + 'if(!target||target.tagName!=="SCRIPT")return;'
+    + 'document.documentElement.dataset.rxResume="failed";'
+    + 'console.warn("[resux] the client runtime did not start: its script failed to load (404, CSP, rewritten URL).")'
+    + '},true);';
+}
+
 export function getResumeBootstrapData(options: ResuxResumeBootstrapOptions): ResuxResumeBootData {
   const { eventNames, runtimeSrc } = normalizeResumeBootstrapOptions(options);
   return {

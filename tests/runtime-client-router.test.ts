@@ -153,6 +153,13 @@ describe("client resume loader: routing and prefetch", () => {
     `;
 
     const requested: string[] = [];
+    // The first navigation the reader started answers last, and the test decides when: the slow payload is held on a
+    // deferred and released once the fast route has rendered. A fixed 400 ms against a 50 ms fast response only makes
+    // the ordering likely.
+    let landSlow!: () => void;
+    const slowLanding = new Promise<void>((resolve) => {
+      landSlow = resolve;
+    });
     Object.assign(globalThis, {
       document: window.document,
       window,
@@ -161,9 +168,10 @@ describe("client resume loader: routing and prefetch", () => {
       scrollTo: () => undefined,
       fetch: async (url: string) => {
         requested.push(url);
-        // The first navigation the reader started answers last.
         const slow = url.includes("slow");
-        await new Promise((resolve) => setTimeout(resolve, slow ? 400 : 50));
+        if (slow) {
+          await slowLanding;
+        }
         return new Response(
           JSON.stringify({
             html: `<main>${slow ? "Slow page" : "Fast page"}</main>`,
@@ -187,8 +195,9 @@ describe("client resume loader: routing and prefetch", () => {
     window.document.getElementById("fast")!.dispatchEvent(new window.MouseEvent("click", { bubbles: true, button: 0 }));
 
     await waitForHtml(window, "Fast page");
-    // Long enough for the superseded response to land and, if it were not discarded, to swap itself in.
-    await new Promise((resolve) => setTimeout(resolve, 600));
+    // The superseded response lands now. If it were not discarded it would swap itself in on the turn that follows.
+    landSlow();
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(requested.length).toBe(2);
     expect(window.document.querySelector("main")?.textContent).toBe("Fast page");

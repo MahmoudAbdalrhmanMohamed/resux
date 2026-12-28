@@ -47,19 +47,22 @@ export function checkGateInputs({ repository, workflow, token }) {
 
 /**
  * What one run is. "failed" is the only state that carries evidence about macOS: it concluded, it was not green, and
- * steps ran. A cancellation before any step ran says no runner was ever assigned; a run with no conclusion has not
- * finished. Neither is a statement about this code.
+ * either steps ran or a runner was assigned and the run stopped before its first step. "provisioning" is the narrower
+ * case the job record proves - zero steps and no runner - where nothing about this code was ever executed. A run with
+ * no conclusion has not finished, and neither it nor a provisioning run is a statement about this code.
  */
 export function classifyRun(run) {
   const conclusion = run?.conclusion == null ? "" : String(run.conclusion);
   const status = run?.status == null ? "" : String(run.status);
   if (conclusion === "" || (status !== "" && status !== "completed")) return "unfinished";
   if (conclusion === "success") return "green";
-  // Zero steps is a runner that was never assigned, whatever the run-level conclusion says. GitHub writes "failure" on a
-  // run whose only job was cancelled before a step ran - on 28 Dec 2026 three macOS runs read that way - so keying this
-  // on the conclusion alone turned a starved runner pool into evidence that macOS was broken. A job that never ran a
-  // step is not a statement about this code; a run that ran steps and failed is.
-  if (run?.job_steps === 0) return "provisioning";
+  // Zero steps is not on its own a runner that never came: a job can hold a runner and be cancelled before its first
+  // step, which is a run this code touched. Provisioning needs both facts, and both come from the job record - zero
+  // steps AND no runner assigned. GitHub writes "failure" on a run whose only job was cancelled before a step ran - on
+  // 28 Dec 2026 three macOS runs read that way - so keying this on the conclusion alone turned a starved runner pool
+  // into evidence that macOS was broken. An unknown runner field is not "no runner": the gate cannot claim what it did
+  // not read, so the run falls to failed.
+  if (run?.job_steps === 0 && run?.job_runner_assigned === false) return "provisioning";
   return "failed";
 }
 

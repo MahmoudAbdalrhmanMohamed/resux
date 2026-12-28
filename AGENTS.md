@@ -33,6 +33,7 @@ Rules for any AI or human changing Resux. They are the owner's rules, not defaul
 - One merge at a time, on green CI.
 - When you find a bug, search the repository for the same class before fixing the one instance.
 - A test that reads `dist` says nothing about a source change you have not built. Run `npm run build` first.
+- A test that waits for something not to happen is proved by breaking the thing it should catch. Replace a sleep with a condition only when the condition is what the test asserts; when the test is about an absence there is no condition to wait for, and the window is the assertion. If a converted test still passes with the guard deliberately disabled, the conversion deleted an assertion - put the window back and write down what it is for.
 
 ## Modules
 

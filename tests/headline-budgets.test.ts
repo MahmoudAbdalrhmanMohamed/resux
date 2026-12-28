@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -23,10 +25,11 @@ import { renderAppAsync, renderDocument } from "resuxjs/runtime";
 // installed app; the same framework source built by this checkout is larger, 188,017 B at 5ff78e84, and the difference
 // is the minifier, not the code.
 //
-// This measures the chunk the compiler writes under .resux/client. Within one build that copy and the one `resux build`
-// deploys to .output/public/__resux/chunks are the same bytes: measured at 415a1981 and 5ff78e84, 188,017 B both, the
-// same md5 on the two trees, the same hashed media chunk named in each. So a figure here and a figure from a built app
-// agree to the byte on the same build. Between two builds the runtime chunk can move in one place only, the hashed media
+// This measures the chunk the compiler writes under .resux/client. The claim that this copy and the one `resux build`
+// deploys to .output/public/__resux/chunks are the same bytes used to be an assumption written down as a fact, measured
+// once at 415a1981 and 5ff78e84. The last test in this file asserts it on a real build instead: same hashed filename and
+// same md5, for the client runtime and the media chunk. So a figure here and a figure from a built app agree to the byte
+// on the same build because a test says so, not because a comment does. Between two builds the runtime chunk can move in one place only, the hashed media
 // filename it imports, and that changes no size. This comment used to say the runner's chunk was nine bytes larger than
 // the built one, and nothing reproduced it. Brotli also moves by tens of bytes between builds of identical source, which
 // is why the caps sit a margin above the measured figure rather than being pinned to it.
@@ -107,6 +110,46 @@ async function loadedBytes(clientDir: string, document: string): Promise<number>
   return [...seen.values()].reduce((total, size) => total + size, 0);
 }
 
+/** The same template, built the way a project builds it: the app's own CLI, which runs Nitro and writes the deployed
+ *  public tree. The budget above measures the compiler's staging copy; this exists so the two copies can be compared. */
+async function buildDefaultTemplateWithCli(): Promise<string> {
+  const root = await mkdtemp(path.join(os.tmpdir(), "resux-headline-cli-"));
+  roots.push(root);
+  await cp(path.join(REPO_ROOT, "templates", "default"), root, { recursive: true });
+  await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "headline-cli", private: true, type: "module" }));
+  const configPath = path.join(root, "resux.config.ts");
+  const config = await readFile(configPath, "utf8");
+  await writeFile(
+    configPath,
+    config.replace('"resuxjs/fonts"', '["resuxjs/fonts", { autoScan: false }]'),
+    "utf8",
+  );
+  // The app installs nothing: every dependency is this checkout's, linked in by name, which is what keeps the build
+  // offline. resuxjs is linked to the checkout itself.
+  const modules = path.join(root, "node_modules");
+  await mkdir(modules, { recursive: true });
+  for (const entry of await readdir(path.join(REPO_ROOT, "node_modules"))) {
+    if (entry === ".bin" || entry === "resuxjs") continue;
+    await symlink(path.join(REPO_ROOT, "node_modules", entry), path.join(modules, entry), "dir").catch(() => undefined);
+  }
+  await symlink(REPO_ROOT, path.join(modules, "resuxjs"), "dir");
+  const build = spawnSync(process.execPath, [path.join(REPO_ROOT, "dist", "bin.js"), "build"], {
+    cwd: root,
+    encoding: "utf8",
+    env: { ...process.env, NO_COLOR: "1" },
+  });
+  // A build that did not run is not a passing comparison: it would leave two absent files, and two absences are equal.
+  expect(
+    build.status,
+    `\`resux build\` failed in the fixture, so there is no deployed copy to compare: ${(build.stderr ?? "").split("\n").filter(Boolean).slice(-3).join(" ")}`,
+  ).toBe(0);
+  return root;
+}
+
+async function md5(file: string): Promise<string> {
+  return createHash("md5").update(await readFile(file)).digest("hex");
+}
+
 describe("the headline sizes the README quotes", () => {
   it("keeps the client runtime chunk inside its budget", async () => {
     const { clientDir } = await buildDefaultTemplate();
@@ -146,4 +189,23 @@ describe("the headline sizes the README quotes", () => {
     expect(await loadedBytes(clientDir, document), "every script byte a page with no client work loads").toBe(0);
     expect(document, "a page with no client work has no external script").not.toMatch(/<script[^>]+src=/);
   }, 240_000);
+
+  it("writes the deployed chunk byte for byte as the build's staging copy", async () => {
+    const root = await buildDefaultTemplateWithCli();
+    const staged = path.join(root, ".resux", "client", "chunks");
+    const shipped = path.join(root, ".output", "public", "__resux", "chunks");
+    for (const [label, prefix] of [["client runtime", "runtime-client"], ["media runtime", "media-"]] as const) {
+      const stagedFiles = (await readdir(staged)).filter((file) => file.startsWith(prefix) && file.endsWith(".mjs"));
+      const shippedFiles = (await readdir(shipped)).filter((file) => file.startsWith(prefix) && file.endsWith(".mjs"));
+      expect(stagedFiles, `${label}: the build's staging copy`).toHaveLength(1);
+      expect(shippedFiles, `${label}: the deployed copy`).toHaveLength(1);
+      // The name carries the content hash, so a different name is already a different file.
+      expect(shippedFiles[0], `${label}: deployed filename`).toBe(stagedFiles[0]);
+      const [stagedHash, shippedHash] = await Promise.all([
+        md5(path.join(staged, stagedFiles[0])),
+        md5(path.join(shipped, shippedFiles[0])),
+      ]);
+      expect(shippedHash, `${label}: deployed bytes against the staged copy ${stagedFiles[0]}`).toBe(stagedHash);
+    }
+  }, 300_000);
 });

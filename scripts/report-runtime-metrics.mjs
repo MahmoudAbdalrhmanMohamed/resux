@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink } from "node:fs/promises";
+import { rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import os from "node:os";
 import { transform } from "esbuild";
@@ -9,6 +10,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 const budgetPath = path.join(rootDir, "runtime-size-budget.json");
 
 /**
@@ -67,12 +69,27 @@ async function buildDefaultTemplate() {
     throw new MetricsSetupError(`Scaffolding the default template failed: ${firstLine(create.stderr) || firstLine(create.stdout) || `exit ${create.status}`}`);
   }
 
-  await linkAppModules(rootDir, path.join(appRoot, "node_modules"));
-
-  const build = spawnSync(process.execPath, [distBin, "build"], { cwd: appRoot, encoding: "utf8" });
+  // The app installs the framework the way a user does: a packed tarball from this tree, not a symlink to the checkout.
+  // The two resolve different dependency versions, and the client chunk bundles Vue - measured 28 Dec 2026 on one tree,
+  // a linked app resolved Vue 3.5.47 and a packed install Vue 3.5.48, which put the chunk 2,091 B apart raw and 682 B
+  // apart gzipped. The packed install is what a user's app builds, what check:docs-numbers measures and what the README
+  // states, so it is the one this metric reports.
+  // Windows needs a shell for a .cmd shim: without one Node refuses to spawn it and the status comes back null.
+  const pack = spawnSync(npm, ["pack"], { cwd: rootDir, encoding: "utf8", shell: process.platform === "win32" });
+  const packed = (pack.stdout ?? "").trim().split(/\r?\n/).filter(Boolean).pop();
+  if (pack.status !== 0 || !packed) {
+    throw new MetricsSetupError(`\`npm pack\` failed in the checkout, so the app cannot install the framework it measures: ${firstLine(pack.stderr) || firstLine(pack.stdout) || `exit ${pack.status}`}`);
+  }
+  const tarball = path.join(rootDir, packed);
+  const install = spawnSync(npm, ["install", tarball, "--no-audit", "--no-fund"], { cwd: appRoot, encoding: "utf8", shell: process.platform === "win32" });
+  if (install.status !== 0) {
+    throw new MetricsSetupError(`Installing ${packed} into the app failed, so there is no chunk to measure: ${firstLine(install.stderr) || firstLine(install.stdout) || `exit ${install.status}`}`);
+  }
+  const build = spawnSync(npm, ["run", "build"], { cwd: appRoot, encoding: "utf8", shell: process.platform === "win32" });
   if (build.status !== 0) {
     throw new MetricsSetupError(`\`resux build\` failed in the default template, so there is no chunk to measure: ${firstLine(build.stderr) || firstLine(build.stdout) || `exit ${build.status}`}`);
   }
+  rmSync(tarball, { force: true });
   return { appRoot, tempRoot };
 }
 

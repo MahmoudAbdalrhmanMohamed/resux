@@ -81,16 +81,22 @@ async function buildDefaultTemplate() {
     throw new MetricsSetupError(`\`npm pack\` failed in the checkout, so the app cannot install the framework it measures: ${firstLine(pack.stderr) || firstLine(pack.stdout) || `exit ${pack.status}`}`);
   }
   const tarball = path.join(rootDir, packed);
-  const install = spawnSync(npm, ["install", tarball, "--no-audit", "--no-fund"], { cwd: appRoot, encoding: "utf8", shell: process.platform === "win32" });
-  if (install.status !== 0) {
-    throw new MetricsSetupError(`Installing ${packed} into the app failed, so there is no chunk to measure: ${firstLine(install.stderr) || firstLine(install.stdout) || `exit ${install.status}`}`);
+  try {
+    const install = spawnSync(npm, ["install", tarball, "--no-audit", "--no-fund"], { cwd: appRoot, encoding: "utf8", shell: process.platform === "win32" });
+    if (install.status !== 0) {
+      throw new MetricsSetupError(`Installing ${packed} into the app failed, so there is no chunk to measure: ${firstLine(install.stderr) || firstLine(install.stdout) || `exit ${install.status}`}`);
+    }
+    const build = spawnSync(npm, ["run", "build"], { cwd: appRoot, encoding: "utf8", shell: process.platform === "win32" });
+    if (build.status !== 0) {
+      throw new MetricsSetupError(`\`resux build\` failed in the default template, so there is no chunk to measure: ${firstLine(build.stderr) || firstLine(build.stdout) || `exit ${build.status}`}`);
+    }
+    return { appRoot, tempRoot };
+  } finally {
+    // Unconditional, because a run that throws is exactly the run that leaves the tarball behind: it sits in the
+    // checkout root as an untracked file, a clean-tree check reports it, and the next `npm pack` packs the old tarball
+    // into the new one. The scratch app under tempRoot is removed by the caller.
+    rmSync(tarball, { force: true });
   }
-  const build = spawnSync(npm, ["run", "build"], { cwd: appRoot, encoding: "utf8", shell: process.platform === "win32" });
-  if (build.status !== 0) {
-    throw new MetricsSetupError(`\`resux build\` failed in the default template, so there is no chunk to measure: ${firstLine(build.stderr) || firstLine(build.stdout) || `exit ${build.status}`}`);
-  }
-  rmSync(tarball, { force: true });
-  return { appRoot, tempRoot };
 }
 
 /**

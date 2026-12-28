@@ -9,5 +9,15 @@
     "mediaBrotli": 8414,
     "_measured": "28 Dec 2026, from resuxjs-1.19.1.tgz (2,087,636 B, sha512 0ZeaPei9RtxA+8fPXuzxkiDXcXLniX7xl7rCEAD8XIjQuSb/qHFEcGTZg/rirN+KgQr9r9TohQ0gI/Cdx8LeGw==, sha1 3fdddf309ab4cd7cb15dc455b5581536005cd275), scaffolded with create-resuxjs@1.19.1 (sha512 6x1ppcSwErudP5uqp23WoxXF/7QbBBenYSlH6cGEiUTmqvRTYodKWq4/K+pu6l9jOCiR+PppoGX7CmfdWF2U1Q==), vite 8.4.6, chunk runtime-client-B34h4Jdo.mjs sha256 860b98cc97bc1ffbdbfe2b8d41c7d5bb749fb2e7e898280244039c583fd19a7b.",
     "vue": "3.5.48"
+  },
+  "1.20.0": {
+    "runtimeRaw": 187034,
+    "runtimeGzip": 58704,
+    "runtimeBrotli": 50705,
+    "mediaRaw": 40943,
+    "mediaGzip": 9403,
+    "mediaBrotli": 8428,
+    "_measured": "28 Dec 2026, from resuxjs-1.20.0.tgz (2,107,650 B, sha512 mYl6MHp9NPGpjuQer4jf2oulrjZqWCfGaihQHL7CBCUpiL9ZZ3SIswxef70ugUDrXXlel5p+ytzS11tg88EB/A==, sha1 8c1f94779334892fe3cab684df6981b3e7de2e62), scaffolded with create-resuxjs@1.20.0 (sha512 KTYj5FX4ADNIFo2WuX8b/OavnYb6RCSQK5HgcpOKhOjGMXUmYipV4VLCypK7Ry1l1Hny3Z5qm8+cCoi0lB+aBw==), vite 8.4.6, chunk runtime-client-BwhTfOcJ.mjs sha256 df72213249c895e6d2a0c3648fa32c2b13a7f22b0016cf218f9e575b36179fa1.",
+    "vue": "3.5.48"
   }
 }

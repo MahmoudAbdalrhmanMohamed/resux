@@ -289,6 +289,9 @@ function resolveFamilyStrategy(
     return moduleDefault === "lazy" ? "eager" : moduleDefault;
   }
   if (input.strategy) {
+    if (options.deferUntilPageLoad === true) {
+      warnAboutModuleDeferIgnored(input, declared);
+    }
     return declared;
   }
   if (options.deferUntilPageLoad === true) {
@@ -298,6 +301,33 @@ function resolveFamilyStrategy(
 }
 
 const warnedStrategyConflicts = new Set<string>();
+
+const warnedModuleDeferIgnored = new Set<string>();
+
+/**
+ * Warns when a family's own `strategy` beats the module-level `fonts.deferUntilPageLoad`.
+ *
+ * The same question the family-level conflict asks, one level up: a project that sets `deferUntilPageLoad: true` for
+ * every family and a `strategy` on one of them gets the family's strategy and nothing said so. The family still wins -
+ * the more specific declaration is the right one - it just has to say it.
+ */
+function warnAboutModuleDeferIgnored(
+  input: ResuxFontFamilyInput,
+  resolved: ResuxFontStrategy,
+): void {
+  if (typeof console === "undefined" || typeof console.warn !== "function") {
+    return;
+  }
+  const name = sanitizeFontFamilyName(input.name) || String(input.name);
+  const key = `${name}|${input.strategy}|${resolved}`;
+  if (warnedModuleDeferIgnored.has(key)) {
+    return;
+  }
+  warnedModuleDeferIgnored.add(key);
+  console.warn(
+    `[resux] Warning: fonts.deferUntilPageLoad (true) is ignored for fonts.families["${name}"] because the family sets strategy ("${input.strategy}"). The family wins, so it loads as "${resolved}"; remove one of the two if that is not what you meant.`,
+  );
+}
 
 /**
  * Warns when a family declares both `strategy` and `deferUntilPageLoad`.

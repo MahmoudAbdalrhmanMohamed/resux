@@ -349,7 +349,7 @@ async function brotliRoutes(staticDir: string, room: number): Promise<BuildOutpu
       chunkLength = 0;
     };
 
-    for (const original of paths.sort()) {
+    for (const original of paths.sort((left, right) => left.localeCompare(right))) {
       const escaped = escapeRoutePath(original);
       // `^/(` + alternation + `)$`, plus a separator for every entry after the first.
       const addition = escaped.length + (chunk.length ? 1 : 0);

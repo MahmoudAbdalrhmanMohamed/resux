@@ -13,11 +13,15 @@ describe("resume bootstrap: deferred code is conditional", () => {
     expect(source).not.toContain("__rxScheduleTarget");
     expect(source).not.toContain("__rxFindInteractionBoundary");
     expect(source).not.toContain("__RESUX_ACTIVATE_DEFERRED__");
-    // The ceiling was 6,000 while this variant measured ~5,9xx. The resume marker and its watchdog added 296 B
-    // to every variant, so the plain text now measures 6,296 B. The guard still separates the two cases by a
-    // wide margin: the same builder with deferred enhancements and Vue islands measures 14,890 B, 8,594 B above
-    // the plain text. A plain page therefore still cannot carry the deferred trigger code without crossing this.
-    expect(Buffer.byteLength(source)).toBeLessThan(6300);
+    // The ceiling was 6,000 while this variant measured ~5,9xx. The resume marker added 296 B to it.
+    // Measured on the marker head, every variant this file can see:
+    //   this builder, plain ............................ 6,296 B
+    //   this builder, deferred enhancements + islands .. 14,890 B
+    //   getStaticResumeBootstrapSource(false) .......... 6,319 B (the text the byte-identity fixture pins)
+    //   getStaticResumeBootstrapSource(true) ........... 14,933 B (the same, deferred)
+    // The guard exists to prove a plain page carries no deferred trigger code, and 8,594 B separates the two
+    // cases here, so 6,350 keeps the same room it had before without the margin shrinking to single bytes.
+    expect(Buffer.byteLength(source)).toBeLessThan(6350);
   });
 
   it("keeps it when enhancements or Vue islands are deferred", () => {

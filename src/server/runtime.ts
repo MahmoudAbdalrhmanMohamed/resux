@@ -4443,6 +4443,15 @@ export async function servePublicFile(
   const candidates: Array<{ base: string; boundary: string }> = [
     { base: publicRoot, boundary: publicRoot },
   ];
+  // `resux build` writes the files a deployment serves and the project did not author - sitemap.xml, robots.txt,
+  // llms.txt, llms-full.txt - into .output/public. A preview or local server that searched only public/ answered 404
+  // for every one of them while the deployment answered 200, which is the one place a person looks before deploying.
+  // It is a fallback root rather than a replacement: public/ is searched first, so a project that writes its own copy
+  // keeps it, and the framework's own trees are never served from here.
+  if (!pathname.startsWith("/__resux/") && !pathname.startsWith("/.resux/")) {
+    const outputPublicRoot = path.resolve(appRoot, ".output", "public");
+    candidates.push({ base: outputPublicRoot, boundary: outputPublicRoot });
+  }
   // Resux compiles `@/assets/*` imports (and the `css` config) to `/assets/*`
   // URLs, so also serve the app's assets/ directory as a static root. The
   // boundary check keeps this scoped to assets/ and blocks path traversal.

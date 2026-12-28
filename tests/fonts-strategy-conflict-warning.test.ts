@@ -76,6 +76,42 @@ describe("fonts strategy conflict warning", () => {
     expect(conflictWarnings(warn)).toHaveLength(0);
   });
 
+  it("warns when a family's strategy beats the module-level deferUntilPageLoad", () => {
+    const { resux } = createMockResux();
+    fontsModule.setup(
+      {
+        deferUntilPageLoad: true,
+        families: [
+          { name: "Inter", provider: "google", weights: [400], strategy: "preload" },
+        ],
+      },
+      resux as any,
+    );
+
+    const warnings = warn.mock.calls
+      .map((call: unknown[]) => String(call[0]))
+      .filter((line: string) => line.includes("fonts.deferUntilPageLoad"));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("fonts.deferUntilPageLoad (true) is ignored");
+    expect(warnings[0]).toContain('fonts.families["Inter"]');
+    expect(warnings[0]).toContain('strategy ("preload")');
+    expect(warnings[0]).toContain('loads as "preload"');
+  });
+
+  it("stays silent when the module-level deferUntilPageLoad has no family strategy to beat", () => {
+    const { resux } = createMockResux();
+    fontsModule.setup(
+      {
+        deferUntilPageLoad: true,
+        families: [{ name: "InterDisplay", provider: "google", weights: [400] }],
+      },
+      resux as any,
+    );
+
+    expect(warn.mock.calls.map((call: unknown[]) => String(call[0]))
+      .filter((line: string) => line.includes("fonts.deferUntilPageLoad"))).toHaveLength(0);
+  });
+
   it("warns once per family and conflict, not once per build call", () => {
     const family = { name: "InterDisplay", provider: "google" as const, weights: [400] as const, strategy: "preload" as const, deferUntilPageLoad: true };
     const first = createMockResux();

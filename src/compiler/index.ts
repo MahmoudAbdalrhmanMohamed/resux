@@ -14,7 +14,7 @@ import vuePlugin from "@vitejs/plugin-vue";
 import ts from "typescript";
 import { describeIslandBrowserGlobalReads } from "./islandBrowserGlobals.js";
 import { VUE_SERVER_RENDERER_ENTRY, resetVueRuntimeFallbackWarning, vueRuntimeEntry } from "./vueRuntimeEntry.js";
-import { normalizeSnapshotEntries } from "../runtime/snapshot.js";
+import { normalizeSnapshotEntries, type SnapshotEntry } from "../runtime/snapshot.js";
 import { getBuiltinStyleCspHash, getResumeBootstrapCspHashes, getVideoStyleCspHash } from "../runtime/resume-csp.js";
 import { collectH3ExportNames, warnUnsupportedHelperGlobals } from "./serverHelperDiagnostics.js";
 import { build as viteBuild, type Plugin } from "vite";
@@ -5712,6 +5712,44 @@ function relativeImportPath(fromDir: string, file: string): string {
   return relative.startsWith(".") ? relative : `./${relative}`;
 }
 
+const warnedSnapshotOverrides = new Set<string>();
+
+/**
+ * Warns when a page's snapshot entry replaces an app-level one for the same target.
+ *
+ * A page entry winning over an app entry is deliberate - the more specific declaration wins, so a page can override the
+ * badge a layout shows. What was not deliberate was the silence: the app entry disappears for that route and nothing
+ * says which file did it. Both sides are named, the app key and path and the page file, because either one is what
+ * someone has to open to find out why the value changed.
+ * @internal
+ */
+export function warnAboutSnapshotOverrides(
+  appSnapshot: SnapshotEntry[],
+  routes: RouteManifestRecord[],
+): void {
+  if (appSnapshot.length === 0 || typeof console === "undefined" || typeof console.warn !== "function") {
+    return;
+  }
+  const appByTarget = new Map(appSnapshot.map((entry) => [entry.target, entry]));
+  for (const route of routes) {
+    const pageEntries = normalizeSnapshotEntries(route.meta?.snapshot);
+    for (const entry of pageEntries) {
+      const appEntry = appByTarget.get(entry.target);
+      if (!appEntry) {
+        continue;
+      }
+      const dedupeKey = `${route.file}|${entry.target}`;
+      if (warnedSnapshotOverrides.has(dedupeKey)) {
+        continue;
+      }
+      warnedSnapshotOverrides.add(dedupeKey);
+      console.warn(
+        `[resux] Warning: snapshot target "${entry.target}" is declared in the app config (key "${appEntry.key}", path "${appEntry.path}") and again on ${normalizePath(route.file)} (key "${entry.key}", path "${entry.path}"). The page entry wins, so the app value is not shown on this route; remove one of them if that is not what you meant.`,
+      );
+    }
+  }
+}
+
 function createServerManifestSource(
   routes: RouteManifestRecord[],
   components: CompiledComponent[],
@@ -5834,6 +5872,7 @@ function createServerManifestSource(
     .join(",\n");
   const appHead = createAppHead(runtimeConfig, appRoot, buildOptions.vite !== "dev");
   const appSnapshot = normalizeSnapshotEntries((runtimeConfig as ResuxConfig).snapshot);
+  warnAboutSnapshotOverrides(appSnapshot, routes);
   const appRuntimeConfig = createRuntimeConfig(runtimeConfig);
   const routeRules = createRouteRules(runtimeConfig);
 

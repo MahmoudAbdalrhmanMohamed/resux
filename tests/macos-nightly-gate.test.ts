@@ -142,7 +142,7 @@ describe("the gate passes on evidence that is not a failure", () => {
   });
 
   it("passes when the newest run was cancelled at provisioning with zero steps, and counts it", () => {
-    const decision = decideReleaseGate([run("cancelled", "2026-12-14T03:00:00Z", { job_steps: 0 })], { now: NOW });
+    const decision = decideReleaseGate([run("cancelled", "2026-12-14T03:00:00Z", { job_steps: 0, job_runner_assigned: false })], { now: NOW });
     expect(decision.proceed).toBe(true);
     expect(decision.warning).toMatch(/1 cancellation before a runner was assigned/);
     expect(decision.warning).toMatch(/no run in that set was green/);
@@ -211,7 +211,7 @@ describe("the four states", () => {
   it("classifies a concluded green, a concluded non-green, a provisioning cancellation and an unfinished run", () => {
     expect(classifyRun({ status: "completed", conclusion: "success" })).toBe("green");
     expect(classifyRun({ status: "completed", conclusion: "failure" })).toBe("failed");
-    expect(classifyRun({ status: "completed", conclusion: "cancelled", job_steps: 0 })).toBe("provisioning");
+    expect(classifyRun({ status: "completed", conclusion: "cancelled", job_steps: 0, job_runner_assigned: false })).toBe("provisioning");
     expect(classifyRun({ status: "queued", conclusion: null })).toBe("unfinished");
     expect(classifyRun({ status: "in_progress", conclusion: null })).toBe("unfinished");
   });
@@ -256,7 +256,11 @@ describe("a run that never got a runner is no evidence about macOS", () => {
   });
 
   it("classifies a run-level failure with zero steps as provisioning, and one that ran steps as failed", () => {
-    expect(classifyRun({ status: "completed", conclusion: "failure", job_steps: 0 })).toBe("provisioning");
+    expect(classifyRun({ status: "completed", conclusion: "failure", job_steps: 0, job_runner_assigned: false })).toBe("provisioning");
+    // A runner that was assigned and then cancelled before its first step is a run this code touched: zero steps alone
+    // does not make it provisioning, and an unread runner field cannot be claimed as "no runner".
+    expect(classifyRun({ status: "completed", conclusion: "failure", job_steps: 0, job_runner_assigned: true })).toBe("failed");
+    expect(classifyRun({ status: "completed", conclusion: "failure", job_steps: 0 })).toBe("failed");
     expect(classifyRun({ status: "completed", conclusion: "failure", job_steps: 3 })).toBe("failed");
     // A failure whose steps could not be read is still a refusal: an unreadable record is not a runner that never came.
     expect(classifyRun({ status: "completed", conclusion: "failure", job_steps: null })).toBe("failed");
@@ -293,5 +297,26 @@ describe("a run that never got a runner is no evidence about macOS", () => {
     const unreadable = { ok: true, json: async () => ({ total_count: 0, jobs: [] }) };
     await expect(readRunEvidence({ repository: "o/r", runId: 7, token: "t", fetchImpl: async () => unreadable }))
       .resolves.toEqual({ steps: null, runnerAssigned: false, failingStep: null });
+  });
+});
+
+describe("a runner that was assigned is not a runner that never came", () => {
+  it("refuses a run that held a runner and was cancelled before its first step", () => {
+    const decision = decideReleaseGate(
+      [run("failure", "2026-12-14T03:00:00Z", { id: 41, job_steps: 0, job_runner_assigned: true })],
+      { now: NOW },
+    );
+    expect(decision.proceed).toBe(false);
+    expect(decision.message).toMatch(/#41/);
+    expect(decision.message).not.toMatch(/no runner was ever assigned/);
+  });
+
+  it("still proceeds when the record says no runner was assigned", () => {
+    const decision = decideReleaseGate(
+      [run("failure", "2026-12-14T03:00:00Z", { id: 42, job_steps: 0, job_runner_assigned: false })],
+      { now: NOW },
+    );
+    expect(decision.proceed).toBe(true);
+    expect(decision.message).toMatch(/macOS was not tested for this release/);
   });
 });

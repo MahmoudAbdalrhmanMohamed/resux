@@ -297,6 +297,43 @@ function resolveFamilyStrategy(
   return moduleDefault;
 }
 
+const warnedStrategyConflicts = new Set<string>();
+
+/**
+ * Warns when a family declares both `strategy` and `deferUntilPageLoad`.
+ *
+ * The two keys answer the same question and `deferUntilPageLoad` is read first, so a project that changed `strategy`
+ * while `deferUntilPageLoad` stayed true saw no change and nothing said why - two client sites shipped that way and
+ * cost an hour of blaming the deploy. The warning names the winner, not only the conflict, because the winner's value
+ * is the thing the project has to change.
+ */
+function warnAboutStrategyConflicts(
+  families: ResuxFontFamilyInput[],
+  options: ResuxFontsModuleOptions,
+): void {
+  if (typeof console === "undefined" || typeof console.warn !== "function") {
+    return;
+  }
+  for (const family of families) {
+    if (family.strategy === undefined || family.deferUntilPageLoad === undefined) {
+      continue;
+    }
+    const name = sanitizeFontFamilyName(family.name) || String(family.name);
+    const winner = family.deferUntilPageLoad === true ? "deferUntilPageLoad" : "strategy";
+    const key = `${name}|${winner}|${family.strategy}|${String(family.deferUntilPageLoad)}`;
+    if (warnedStrategyConflicts.has(key)) {
+      continue;
+    }
+    warnedStrategyConflicts.add(key);
+    const resolved = resolveFamilyStrategy(family, options);
+    console.warn(
+      winner === "deferUntilPageLoad"
+        ? `[resux] Warning: fonts.families["${name}"] sets both strategy ("${family.strategy}") and deferUntilPageLoad (true). deferUntilPageLoad wins, so the family loads as "${resolved}"; remove strategy or set deferUntilPageLoad to false to use it.`
+        : `[resux] Warning: fonts.families["${name}"] sets both strategy ("${family.strategy}") and deferUntilPageLoad (false). strategy wins, so the family loads as "${resolved}"; remove deferUntilPageLoad to make that explicit.`,
+    );
+  }
+}
+
 function resolveProvider(input: ResuxFontFamilyInput): ResuxFontProvider {
   const urls = fontFamilySourceUrls(input);
   const inferred: ResuxFontProvider = urls.length > 0
@@ -1130,6 +1167,7 @@ export default /* @__PURE__ */ defineResuxModule<ResuxFontsModuleOptions>({
     }
 
     const allFamilies = [...legacyGoogleFamilies, ...configuredFamilies];
+    warnAboutStrategyConflicts(allFamilies, options);
     if (canScan) {
       const scanRoot = (resux as unknown as { rootDir?: string }).rootDir;
       if (scanRoot) {

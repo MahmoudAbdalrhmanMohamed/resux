@@ -17,7 +17,7 @@
     "mediaRaw": 40943,
     "mediaGzip": 9403,
     "mediaBrotli": 8428,
-    "_measured": "28 Dec 2026, from resuxjs-1.20.0.tgz (2,107,650 B, sha512 mYl6MHp9NPGpjuQer4jf2oulrjZqWCfGaihQHL7CBCUpiL9ZZ3SIswxef70ugUDrXXlel5p+ytzS11tg88EB/A==, sha1 8c1f94779334892fe3cab684df6981b3e7de2e62), scaffolded with create-resuxjs@1.20.0 (sha512 KTYj5FX4ADNIFo2WuX8b/OavnYb6RCSQK5HgcpOKhOjGMXUmYipV4VLCypK7Ry1l1Hny3Z5qm8+cCoi0lB+aBw==), vite 8.4.6, chunk runtime-client-BwhTfOcJ.mjs sha256 df72213249c895e6d2a0c3648fa32c2b13a7f22b0016cf218f9e575b36179fa1.",
+    "_measured": "28 Dec 2026, from the published resuxjs-1.20.0.tgz (2,107,623 B, sha512 kLyeb/wz7llSq33RDsgMWBV1qHs48UNOLt6852jze3Wg3qRsHAZR3T8bHMA/CtLI1tw7QzlMB8+IhKJsfy/Hmg==, sha1 947953a3806e667726bcf29f0adeb07664a46cd7), scaffolded with create-resuxjs@1.20.0 (3,547 B, sha512 F4W2LkCqVNwDqj8T9VSvI0sDby8nD5N60U6GhloA8MTGwUw4LIgZb7JP6V2K+0OfVuT2MJm7T5KmAxmXAVFyeg==), vite 8.4.6, chunk runtime-client-BwhTfOcJ.mjs sha256 df72213249c895e6d2a0c3648fa32c2b13a7f22b0016cf218f9e575b36179fa1. These are the bytes the registry serves: the same install built from the published tarball reproduces the six figures, and check:docs-numbers on the tag's own tree measures them again from a build.",
     "vue": "3.5.48"
   }
 }

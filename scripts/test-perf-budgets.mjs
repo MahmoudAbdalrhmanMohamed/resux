@@ -10,7 +10,9 @@
 //
 // Needs a build (`npm run build`), playwright-core and Chrome, like the other browser checks.
 import { gzipSync, brotliCompressSync } from "node:zlib";
+import { existsSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { startBrowserApp } from "./browser-harness.mjs";
 
 // The payload element's id comes from the runtime, not from a string copied here: the docs quote the bytes of that block
@@ -164,6 +166,15 @@ try {
     brotli: brotliCompressSync(chunk).length,
     encoding: (await fetch(base + chunkUrl)).headers.get("content-encoding") ?? "none",
   };
+  // The same chunk as the build wrote it. `gzip` and `brotli` above are this process compressing the bytes the server
+  // sent; these are the .gz and .br files resux build wrote beside the chunk, which is the figure README states and
+  // what check:docs-numbers reads. They are two measurements of one file and they do not always agree to the byte, so
+  // both are printed rather than one being presented as the other.
+  const chunkFile = path.join(app.projectRoot, ".output", "public", "__resux", "chunks", path.basename(new URL(chunkUrl, base).pathname));
+  results.chunkDisk = {
+    gzip: existsSync(`${chunkFile}.gz`) ? statSync(`${chunkFile}.gz`).size : null,
+    brotli: existsSync(`${chunkFile}.br`) ? statSync(`${chunkFile}.br`).size : null,
+  };
 } finally {
   await app.close();
 }
@@ -222,6 +233,7 @@ if (json) {
     // Every cap in this table is read from perf-budgets.json. It used to be typed here as well, so a raised cap printed
     // the old number beside a check that was using the new one - the report and the verdict disagreeing in one screen.
     ["client runtime chunk", "raw / gzip / brotli", `${results.chunk.raw} / ${results.chunk.gzip} / ${results.chunk.brotli}`, `< ${thousands(BUDGETS.shippedChunkRawBytes)} / ${thousands(BUDGETS.shippedChunkGzipBytes)} / ${thousands(BUDGETS.shippedChunkBrotliBytes)}`],
+    ["client runtime chunk on disk", "gzip / brotli, README's ruler", `${results.chunkDisk.gzip ?? "n/a"} / ${results.chunkDisk.brotli ?? "n/a"}`, "the .gz and .br resux build wrote"],
     ["island page at load", "files / raw / gzip / brotli", `${results.island.scriptCount} / ${results.island.jsRaw} / ${results.island.jsGzip} / ${results.island.jsBrotli}`, `${BUDGETS.islandPageFiles} files, < ${thousands(BUDGETS.islandPageRawBytes)} / ${thousands(BUDGETS.islandPageGzipBytes)}`],
     ["island inline bootstrap", "raw / gzip", `${results.bootstrapRaw} / ${results.bootstrapGzip}`, `<= ${thousands(BUDGETS.inlineBootstrapRawBytes)} / ${thousands(BUDGETS.inlineBootstrapGzipBytes)}`],
     ["plain page", "script tags / requests / bytes", `${results.plainScriptTags} / ${results.plain.scriptCount} / ${results.plain.jsRaw}`, "0 / 0 / 0"],
@@ -234,6 +246,7 @@ if (json) {
     console.log(`${surface.padEnd(34)} ${what.padEnd(36)} ${measured.padEnd(28)} ${cap}`);
   }
   console.log(`\nserver encoding on load: ${results.island.encodings.join(", ") || "none"}; chunk served as ${results.chunk.encoding}`);
+  console.log("chunk gzip and brotli on the first row are this process compressing the bytes the server sent; the on-disk row is the .gz and .br resux build wrote, which is what README states and check:docs-numbers reads.");
 }
 if (failures.length > 0) {
   console.error(`\n${failures.length} budget failure(s):`);

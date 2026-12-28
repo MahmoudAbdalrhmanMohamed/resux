@@ -18,12 +18,19 @@
 // zlib and level 9 comes out 2 bytes different, which is a different measurement rather than a stale figure) and it
 // does not assert the minified-copy figures, which are printed by the framework's own report rather than written by an
 // app build.
+//
+// Which ruler the gzip and brotli figures come from: the files `resux build` writes beside the chunk, read as they sit
+// on disk. `scripts/test-perf-budgets.mjs` also prints gzip and brotli, but it compresses the bytes the server sent in
+// its own process, and the two can differ by a few bytes on the same chunk (58,782 against 58,704 on 28 Dec 2026). It
+// prints both rows now, and the README states this one, because a reader who measures their own output reads the files
+// the build wrote.
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync, rmSync, mkdirSync, statSync, readdirSync } from "node:fs";
 import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { collectClaimMismatches, sentenceAround } from "./lib/docs-claims.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
@@ -216,31 +223,32 @@ try {
     { label: "the bootstrap budget the README names", phrase: /budgeted at ([\d,]+) B raw/, number: null, owner: () => bootstrapCap },
   ];
 
-  let checked = 0;
-  for (const claim of claims) {
-    const match = readme.match(claim.phrase);
-    if (!match) {
-      fail(
-        `README.md no longer states "${claim.label}" in the form this check knows: it looked for ${claim.phrase} and found nothing.\n`
-        + "  A claim that cannot be found is a failure, not a skip: either the sentence moved and this check goes with it, or the figure was removed and the check should be too.",
+  const { checked, problems } = collectClaimMismatches({
+    claims,
+    readme,
+    measured,
+    sourceOf: (claim) =>
+      claim.owner
+        ? "runtime-size-budget.json"
+        : path.relative(appRoot, String(claim.key).startsWith("media") ? media : runtime) + " and the served page",
+  });
+  if (problems.length > 0) {
+    // Every problem in one pass, not the first: a reader with four stale figures should learn that from one run.
+    for (const problem of problems) {
+      if (problem.kind === "missing") {
+        console.error(
+          `[docs-numbers] README.md no longer states "${problem.label}" in the form this check knows: it looked for ${problem.phraseText} and found nothing.\n`
+          + "  A claim that cannot be found is a failure, not a skip: either the sentence moved and this check goes with it, or the figure was removed and the check should be too.",
+        );
+        continue;
+      }
+      console.error(
+        `[docs-numbers] README.md says ${problem.stated} for "${problem.label}" and this build measured ${problem.actual}.\n`
+        + `  the sentence: ...${sentenceAround(readme, problem.phrase)}\n`
+        + `  read from: ${problem.source}`,
       );
     }
-    const stated = claim.number ?? Number(match[1].replace(/,/g, ""));
-    const actual = claim.owner ? claim.owner() : measured[claim.key];
-    if (stated !== actual) {
-      const at = readme.search(claim.phrase);
-      const from = readme.lastIndexOf(". ", at) + 2;
-      const to = readme.indexOf(". ", at + 1);
-      const sentence = readme.slice(from, to === -1 ? at + 240 : to + 1).replace(/\s+/g, " ").trim();
-      fail(
-        `README.md says ${stated} for "${claim.label}" and this build measured ${actual}.\n`
-        + `  the sentence: ...${sentence}\n`
-        + (claim.owner
-          ? "  read from: runtime-size-budget.json"
-          : `  measured from: ${path.relative(appRoot, String(claim.key).startsWith("media") ? media : runtime)} and the served page`),
-      );
-    }
-    checked += 1;
+    fail(`${problems.length} of ${claims.length} claim(s) in README.md do not match this build (listed above).`);
   }
   console.log(`[docs-numbers] ${checked} claim(s) in README.md match one build: runtime ${measured.runtimeRaw} B raw, ${measured.runtimeGzip} gzipped, ${measured.runtimeBrotli} brotli; media ${measured.mediaRaw} B raw, ${measured.mediaGzip} gzipped; inline bootstrap ${measured.bootstrapRaw} B with ${measured.headroom} B of headroom.`);
 } finally {

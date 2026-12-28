@@ -300,7 +300,7 @@ export async function startBrowserApp(files, readyRoute, options = {}) {
     if (options.resumeProbe !== false) {
       await assertResumeWorks(browser, port, { context: options.probeContext });
     }
-    return { port, browser, close };
+    return { port, browser, close, projectRoot };
   } catch (error) {
     await close(true);
     if (error instanceof HarnessSetupError) {

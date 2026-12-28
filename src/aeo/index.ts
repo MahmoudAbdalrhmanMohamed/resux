@@ -22,7 +22,7 @@ import {
   type AeoBreadcrumbItem,
   type AeoFaqItem,
 } from "./jsonld.js";
-import { buildLlmsFullTxt, buildLlmsTxt, htmlToText, type LlmsTxtEntry } from "./llms.js";
+import { assertLlmsFullAnswerable, buildLlmsFullTxt, buildLlmsTxt, htmlToText, type LlmsTxtEntry } from "./llms.js";
 
 export { buildLlmsFullTxt, buildLlmsTxt, htmlToText } from "./llms.js";
 
@@ -164,6 +164,9 @@ export default /* @__PURE__ */ defineResuxModule<ResuxAeoModuleOptions>({
       // the text with the same builder the static path uses, and caches it for the process. On a static target the
       // file written below at build:finished is served as a public asset ahead of this route.
       let routes: string[] = [];
+      // Whether this build registered the request-time handler. A server target answers /llms-full.txt through it, so a
+      // build with no file and no handler answers 404, which is what the check at build:finished refuses to ship.
+      let handlerRegistered = false;
       resux.hook("pages:resolved", (payload) => {
         routes = pageRecords((payload as { pages?: Array<Record<string, unknown>> }).pages ?? [])
           .map((page) => page.path)
@@ -206,6 +209,7 @@ export default async function aeoLlmsFullHandler(event) {
           route: "/llms-full.txt",
           handler: file,
         });
+        handlerRegistered = true;
       });
 
       // Runs after the Nitro build, when the prerendered HTML is on disk. Writing at build:done loses the file: Nitro
@@ -215,10 +219,20 @@ export default async function aeoLlmsFullHandler(event) {
         const outputPublic = path.join(appRoot, ".output", "public");
         const files = await collectHtmlFiles(outputPublic);
         if (files.length === 0) {
+          // The line has to be true of the target it prints on: a server target answers through the handler, and a target
+          // without one answers nothing, which the check below refuses.
           console.log(
             "[resux:aeo] No rendered HTML in .output/public, so llms-full.txt was not written. "
-            + "This target renders per request; /llms-full.txt is served by the request-time handler instead.",
+            + (handlerRegistered
+              ? "This target renders per request; /llms-full.txt is served by the request-time handler instead."
+              : "This target has no request-time handler either."),
           );
+          assertLlmsFullAnswerable({
+            routes,
+            fileWritten: false,
+            handlerRegistered,
+            target: deployTargetOf(resux.options),
+          });
           return;
         }
         const pages: Array<{ path: string; text: string }> = [];
@@ -254,6 +268,12 @@ export default async function aeoLlmsFullHandler(event) {
 
   },
 });
+
+/** The deploy target as the project config names it, for a message that has to say which target it is talking about. */
+function deployTargetOf(options: unknown): string {
+  const target = (options as { deploy?: { target?: unknown } } | null)?.deploy?.target;
+  return typeof target === "string" && target.trim() ? target.trim() : "auto";
+}
 
 /** Route path for a file under the public directory: `index.html` is the directory route. */
 function routeFromFile(publicDir: string, file: string): string {

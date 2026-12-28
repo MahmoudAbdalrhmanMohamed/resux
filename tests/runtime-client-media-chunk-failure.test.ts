@@ -59,7 +59,10 @@ describe("client resume loader: managed media chunk failure", () => {
     expect(warn).toHaveBeenCalledTimes(1);
     expect(String(warn.mock.calls[0]?.[0])).toContain("Media chunk failed to load");
 
-    // A second media event retries the load but must not warn again.
+    // A second media event retries the load but must not warn again. The window is the assertion: there is no
+    // observable for "the retry finished" - the module loader is inside the runtime and exposes nothing to wait on - so
+    // a waitFor here would have nothing to wait for. What the 150 ms buys is the chance for a second warning to appear,
+    // and the assertion is that none does.
     image.dispatchEvent(new window.Event("load", { bubbles: false }));
     await new Promise((resolve) => setTimeout(resolve, 150));
     expect(warn).toHaveBeenCalledTimes(1);

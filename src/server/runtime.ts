@@ -683,6 +683,30 @@ export function firstHeaderValue(
   return value?.split(",")[0]?.trim();
 }
 
+/**
+ * A header as one string, without splitting on commas. A cookie header separates its cookies with semicolons and a value
+ * may carry a comma of its own, which `firstHeaderValue` would truncate into a different cookie.
+ */
+function rawHeaderValue(value: string | string[] | undefined): string | undefined {
+  const joined = Array.isArray(value) ? value.join("; ") : value;
+  const trimmed = joined?.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+/**
+ * The deployment-protection bypass secret, when the platform gave this build one.
+ *
+ * With preview protection on, Vercel answers a request that carries no session with its login page - including a request
+ * a function makes to its own deployment. Turning on "Protection Bypass for Automation" gives the project
+ * `VERCEL_AUTOMATION_BYPASS_SECRET`, and this header is how a build, a smoke test or a check with no browser reads the
+ * deployment it just made. It is sent to the app's own origin only.
+ */
+function deploymentProtectionBypassSecret(): string | undefined {
+  const value = process.env.VERCEL_AUTOMATION_BYPASS_SECRET;
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : undefined;
+}
+
 export async function fetchMediaSourceOrRespond(
   request: IncomingMessage,
   response: ServerResponse,
@@ -697,6 +721,11 @@ export async function fetchMediaSourceOrRespond(
       accept: firstHeaderValue(request.headers.accept),
       maxBytes: kind === "image" ? RESUX_IMAGE_MAX_SOURCE_BYTES : RESUX_VIDEO_MAX_SOURCE_BYTES,
       trustedLoopbackPort,
+      // A source on the app's own origin is fetched as the visitor who asked for it: the same cookie header the browser
+      // sent here, and the deployment's bypass secret when the platform gave this build one. Both are held back from any
+      // other origin by the fetch itself.
+      cookie: rawHeaderValue(request.headers.cookie),
+      bypassSecret: deploymentProtectionBypassSecret(),
     });
   } catch (error) {
     const statusCode = error instanceof ResuxMediaFetchError ? error.statusCode : 502;
@@ -861,6 +890,10 @@ export async function serveResuxImageFallback(
       // image response for the guard's 30-second default.
       timeoutMs: 5_000,
       trustedLoopbackPort,
+      // The fallback is usually the app's own placeholder, so it is fetched with the same credentials the source path
+      // uses - the visitor's cookies and the deployment's bypass secret - and only towards the app's own origin.
+      cookie: rawHeaderValue(request.headers.cookie),
+      bypassSecret: deploymentProtectionBypassSecret(),
     });
   } catch {
     // Not a URL this endpoint may fetch, or not one it could reach: fall through so the caller reports the real error.

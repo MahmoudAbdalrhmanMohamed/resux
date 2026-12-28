@@ -26,6 +26,13 @@ export interface ResuxGuardedFetchPolicy {
   maxRedirects?: number;
   accept?: string;
   headers?: Record<string, string>;
+  /**
+   * The origin the caller's request arrived on. `sameOriginHeaders` travel only to a hop on this origin: they carry
+   * credentials the app holds for itself - the visitor's cookie header, a deployment-protection bypass secret - and a
+   * hop anywhere else is a different site, which must never see them.
+   */
+  sameOrigin?: string;
+  sameOriginHeaders?: Record<string, string>;
   /** Defaults to GET. A body is sent only when one is given. */
   method?: string;
   body?: string | Uint8Array;

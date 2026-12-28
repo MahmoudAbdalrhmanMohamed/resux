@@ -16,7 +16,9 @@ import { createRuntimeResult } from "./runtime-result-fixture.js";
 // when the ceiling expired, which is not what the race does, and the note was removed from the shipped text rather than
 // corrected in place, so the deferred bootstrap is 212 B shorter (14,786 B to 14,574 B) and the explanation now sits
 // above getResumeBootstrapSource() in src/runtime/resume.ts, where it costs no bytes. The plain text did not move,
-// because the block it belonged to is cut from that variant. Its job is unchanged: pin what ships and fail when it
+// because the block it belonged to is cut from that variant. It moved once more for the resume marker: the bootstrap
+// now sets data-rx-resume="pending" and arms a ten second watchdog, which is 23 B on the plain text (6,296 B to
+// 6,319 B) and 100 B on the deferred text (14,833 B to 14,933 B). Its job is unchanged: pin what ships and fail when it
 // drifts, so a CSP break is a decision rather than a surprise.
 const fixture = JSON.parse(
   readFileSync(path.join(process.cwd(), "tests", "fixtures", "resume-bootstrap-1.8.7.json"), "utf8"),

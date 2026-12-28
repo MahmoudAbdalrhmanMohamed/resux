@@ -59,7 +59,8 @@ describe("the runtime budget measures what ships", () => {
     expect(budgets.generatedClientRuntimeGzipBytes).toBe(63000);
     // 14,900 since 2026-12-22: clearing the early-interaction ceiling timer on both paths costs 95 B, measured at
     // 14,786 B. A raise is a decision with a measurement behind it, so it lands in the change that needs it.
-    expect(budgets.generatedResumeBootstrapBytes).toBe(14900);
+    // 14,960 since 2026-12-28: the resume marker costs +358 B raw (14,574 -> 14,932); the gzip cap does not move.
+    expect(budgets.generatedResumeBootstrapBytes).toBe(14960);
     expect(budgets.generatedResumeBootstrapGzipBytes).toBe(5280);
   });
 

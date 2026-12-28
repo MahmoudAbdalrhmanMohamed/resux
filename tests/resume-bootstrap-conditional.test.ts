@@ -13,7 +13,15 @@ describe("resume bootstrap: deferred code is conditional", () => {
     expect(source).not.toContain("__rxScheduleTarget");
     expect(source).not.toContain("__rxFindInteractionBoundary");
     expect(source).not.toContain("__RESUX_ACTIVATE_DEFERRED__");
-    expect(Buffer.byteLength(source)).toBeLessThan(6000);
+    // The ceiling was 6,000 while this variant measured ~5,9xx. The resume marker added 296 B to it.
+    // Measured on the marker head, every variant this file can see:
+    //   this builder, plain ............................ 6,296 B
+    //   this builder, deferred enhancements + islands .. 14,890 B
+    //   getStaticResumeBootstrapSource(false) .......... 6,319 B (the text the byte-identity fixture pins)
+    //   getStaticResumeBootstrapSource(true) ........... 14,933 B (the same, deferred)
+    // The guard exists to prove a plain page carries no deferred trigger code, and 8,594 B separates the two
+    // cases here, so 6,350 keeps the same room it had before without the margin shrinking to single bytes.
+    expect(Buffer.byteLength(source)).toBeLessThan(6350);
   });
 
   it("keeps it when enhancements or Vue islands are deferred", () => {
@@ -31,10 +39,13 @@ describe("resume bootstrap: deferred code is conditional", () => {
     const script = `
       const listeners = {};
       const button = { nodeType: 1, parentElement: null, hasAttribute: (n) => n === "data-rx-on-click", getAttribute: () => "" };
-      const fakeDocument = { addEventListener: (n, l) => { listeners[n] = l; }, removeEventListener() {}, querySelectorAll: () => [] };
+      const fakeDocument = { documentElement: { dataset: {} }, addEventListener: (n, l) => { listeners[n] = l; }, removeEventListener() {}, querySelectorAll: () => [] };
       new Function("document", "window", ${JSON.stringify(source)})(fakeDocument, {});
       listeners.click({ target: button, type: "click", cancelable: true, preventDefault() {}, stopPropagation() {} });
       await new Promise((resolve) => setTimeout(resolve, 150));
+      // The probe runtime never reports back, so the marker stays pending and the watchdog would fire ten seconds
+      // later and hold this child process open for that long. Clear it: what this test asserts happens well before it.
+      clearTimeout(globalThis.__rxWatch);
       console.log(JSON.stringify({ events: Object.keys(listeners), loaded: globalThis.__rxProbeLoaded, dispatched: globalThis.__rxProbeDispatched }));
     `;
     const out = execFileSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8" });

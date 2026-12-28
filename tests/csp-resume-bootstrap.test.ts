@@ -4,6 +4,7 @@ import { renderDocument } from "../src/runtime/index.js";
 import {
   getResumeBootstrapData,
   getResumeBootstrapSource,
+  getResumeFailureWatchSource,
   getStaticResumeBootstrapSource,
 } from "../src/runtime/resume.js";
 import { getResumeBootstrapCspHashes } from "../src/runtime/resume-csp.js";
@@ -85,13 +86,30 @@ describe("strict CSP: resume bootstrap is static and the payload is a JSON data 
 
   it("lists the sha256 of every inline bootstrap Resux can emit in the CSP helper", () => {
     const hashes = getResumeBootstrapCspHashes();
-    // Two for pages that did not opt into resumeAtLoad, and the same two again for a page that did.
-    expect(hashes).toHaveLength(4);
+    // Two for pages that did not opt into resumeAtLoad, the same two again for a page that did, and the failure watcher
+    // an eager page carries in front of its runtime module. A hash missing from this list is a strict-CSP app that
+    // breaks on upgrade, which is worse than the diagnostic the script exists for.
+    expect(hashes).toHaveLength(5);
+    expect(hashes).toContain(sha(getResumeFailureWatchSource()));
     expect(hashes).toContain(sha(executable(renderDocument(clickPage()))[0].text));
     expect(hashes).toContain(sha(executable(renderDocument(deferredPage()))[0].text));
     expect(hashes).toContain(sha(getStaticResumeBootstrapSource(false, true)));
     expect(hashes).toContain(sha(getStaticResumeBootstrapSource(true, true)));
     for (const hash of hashes) expect(hash).toMatch(/^'sha256-[A-Za-z0-9+/]{43}='$/);
+  });
+
+  it("puts the failure watcher in front of an eager page's runtime module, with its hash in the policy", () => {
+    // An eager page has no bootstrap, so the watcher is the only thing that can see the runtime module fail to load.
+    // It is a classic script on purpose: a module script is deferred until the document is parsed, and the module's
+    // fetch would already have failed by then.
+    const eager = createRuntimeResult('<div data-rx-vue-island="x" data-rx-vue-trigger="immediate"></div>');
+    const html = renderDocument(eager);
+    const inline = executable(html).filter((script) => !/\bsrc=/.test(script.attrs));
+    expect(inline).toHaveLength(1);
+    expect(inline[0].text).toBe(getResumeFailureWatchSource());
+    expect(inline[0].attrs, "classic, so it runs before the module's fetch starts").not.toContain('type="module"');
+    expect(getResumeBootstrapCspHashes()).toContain(sha(inline[0].text));
+    expect(html).toContain('src="/__resux/runtime-client.mjs"');
   });
 
   it("carries event names, runtime URL and deferred flags in a JSON block", () => {

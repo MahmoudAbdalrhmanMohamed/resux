@@ -60,6 +60,13 @@ function installResux() {
     return;
   }
   globalThis.__RESUX_INSTALLED__ = true;
+  // The marker the inline bootstrap set: this is the moment the runtime registered, so the page is resumed whatever
+  // the watchdog said. A watchdog that fired first (a slow connection, a throttled background tab) is corrected here
+  // rather than left wrong - the marker reports the state now, not the state at the timeout.
+  clearTimeout(globalThis.__rxWatch);
+  if (typeof document !== "undefined" && document.documentElement) {
+    document.documentElement.dataset.rxResume = "resumed";
+  }
   const handleClickEvent = (event) => {
     const hasClickHandler = Boolean(event.target && event.target.closest && event.target.closest("[data-rx-on-click]"));
     if (hasClickHandler) {

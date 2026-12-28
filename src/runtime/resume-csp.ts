@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { getBuiltinFrameworkStyleSource } from "./index.js";
 import { getVideoStyleSource } from "./video-css.js";
-import { getStaticResumeBootstrapSource } from "./resume.js";
+import { getResumeFailureWatchSource, getStaticResumeBootstrapSource } from "./resume.js";
 import { inlineScriptCspHash } from "../head/csp-hash.js";
 
 /**
@@ -18,12 +18,17 @@ import { inlineScriptCspHash } from "../head/csp-hash.js";
  */
 export function getResumeBootstrapCspHashes(): string[] {
   const variants: Array<[boolean, boolean]> = [[false, false], [true, false], [false, true], [true, true]];
-  return variants.map(([deferred, resumeAtLoad]) => {
+  const hashes = variants.map(([deferred, resumeAtLoad]) => {
     const digest = createHash("sha256")
       .update(getStaticResumeBootstrapSource(deferred, resumeAtLoad), "utf8")
       .digest("base64");
     return `'sha256-${digest}'`;
   });
+  // An eager page carries no bootstrap, but it does carry the small script that marks the page pending and catches its
+  // runtime module failing to load. Its hash belongs in the same list: a policy built from this function is what the
+  // docs tell people to use, and a hash missing here is a strict-CSP app that breaks on upgrade.
+  const failureWatch = createHash("sha256").update(getResumeFailureWatchSource(), "utf8").digest("base64");
+  return [...hashes, `'sha256-${failureWatch}'`];
 }
 
 /**

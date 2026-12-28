@@ -4,6 +4,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { waitForQuiet } from "./helpers/dev-server-quiet.ts";
 import { waitForAnnouncedDevServerUrlWithPortRetry } from "./helpers/dev-server-url.ts";
 
 // A build directory of the app's own, so the generated .resux tree is not the output directory: the layout where the
@@ -145,6 +146,14 @@ it("compiles once for one request when the app has a build directory of its own"
   expect(response).toContain("custom build directory");
   await waitFor(() => idleCount() >= 1, "the server reports the startup build has drained");
   expect(compileCount(), `one request, one compile. Server output:\n${output.slice(-2500)}`).toBe(1);
-  await sleep(2000);
+  // The window that proves nothing else compiled. It watches the drained-build line and the compile count together:
+  // a compile that prints no drained line would be invisible to the first one alone. Same 2,000 ms as the sleep it
+  // replaces, counted from the last change rather than from the call, and it fails if the server never settles.
+  await waitForQuiet({
+    signals: [{ name: "drains", count: idleCount }, { name: "compiles", count: compileCount }],
+    readOutput: () => output,
+    quietMs: 2000,
+    label: "no compile without an edit or a request",
+  });
   expect(compileCount(), `no compile without an edit or a request. Server output:\n${output.slice(-2500)}`).toBe(1);
 }, 120_000);

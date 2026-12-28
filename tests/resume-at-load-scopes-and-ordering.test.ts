@@ -287,7 +287,9 @@ describe("resumeAtLoad resumes every page scope, at DOMContentLoaded", () => {
     });
     // Nothing at the import, and nothing on its own either. The wait is only a wait for the code under test:
     // DOMContentLoaded is swallowed at capture, so no event can arrive and make the negative false. The case
-    // below this one delivers the event itself and proves the mount happens on it.
+    // below this one delivers the event itself and proves the mount happens on it. The 200 ms is therefore the
+    // assertion and not a stand-in for a condition: there is nothing to wait for, and shortening it would only make the
+    // absence cheaper to observe, not better observed.
     expect(page.mounted).toEqual([]);
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(page.mounted).toEqual([]);

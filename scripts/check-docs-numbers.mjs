@@ -7,10 +7,16 @@
 // something a machine owns: it builds one default-template app, measures the artifacts the README talks about, and
 // compares them with the numbers written in the prose.
 //
-// Two rules, both deliberate:
+// Three rules, all deliberate:
 //   - A claim this check cannot find is a failure, not a skip. If a sentence is reworded or deleted, the check fails and
 //     names the file and the pattern it looked for, so a doc edit has to walk past this script.
 //   - A failure names the file, the sentence and both numbers. "Numbers differ" is a check people learn to ignore.
+//   - A build can only settle the bytes this tree builds. The README also states what the published package puts on
+//     disk, and installing a released version does not produce main's bytes: on 28 Dec 2026 the sentence carried main's
+//     187,034 B under the words "the published package - resuxjs 1.19.1", whose tarball builds 186,792 B. So that row is
+//     checked against scripts/lib/published-figures.json, recorded at each release from the registry tarball, and the
+//     version the sentence names has to be package.json's version - the release that makes main's build the published
+//     one is the one that collapses the two rows. Both checks run before the build, because neither needs one.
 //
 // Scope, stated rather than implied: this asserts what one built app can show - the chunk bytes the build writes, the
 // inline bootstrap the server sends, and the arithmetic of the headroom sentence. It does not assert the gzip figure of
@@ -167,8 +173,40 @@ async function inlineBootstrap(appRoot) {
   );
 }
 
+/**
+ * The published package's row, settled without building anything.
+ *
+ * A build on this tree can only say what this tree builds. What installing a released version costs is a fact about
+ * that tarball, so it is read from scripts/lib/published-figures.json, recorded at the release, and the version the
+ * sentence names has to be the version package.json declares: a README that names one version while the tree is
+ * another is the defect this closes, and it is cheap to catch, so it is caught before two minutes of building.
+ */
+function readPublishedFigures() {
+  const readme = readFileSync(path.join(root, "README.md"), "utf8");
+  const packageVersion = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).version;
+  const record = JSON.parse(readFileSync(path.join(root, "scripts", "lib", "published-figures.json"), "utf8"));
+  const match = readme.match(/installed from the published package - resuxjs (\d+\.\d+\.\d+)/);
+  if (!match) {
+    fail("README.md no longer says which published version its package figures are for: this check looks for "
+      + '"installed from the published package - resuxjs <version>" and found nothing. A claim that cannot be found is a '
+      + "failure, not a skip: either the sentence moved and this check goes with it, or the package row was removed.");
+  }
+  const named = match[1];
+  const figures = record[named];
+  if (!figures) {
+    fail(`README.md states the published package's bytes for resuxjs ${named} and scripts/lib/published-figures.json has no figures for that version. `
+      + "Record what that release measured, or name the version whose figures are recorded: the package row is the one thing here a build cannot check.");
+  }
+  if (named !== packageVersion) {
+    fail(`README.md names resuxjs ${named} as the published package while package.json declares ${packageVersion}. `
+      + `At a release the two rows become one: record ${packageVersion}'s figures from its tarball, update the sentence, and keep the version it names equal to package.json's.`);
+  }
+  return { named, figures };
+}
+
 const work = path.join(os.tmpdir(), `resux-docs-numbers-${process.pid}`);
 try {
+  const published = readPublishedFigures();
   console.log("[docs-numbers] building the framework and one default-template app");
   run(npm, ["run", "build"]);
   const packed = run(npm, ["pack"]).trim().split(/\r?\n/).filter(Boolean).pop();
@@ -193,6 +231,7 @@ try {
     runtimeBrotli: sizeOf(`${runtime}.br`),
     mediaRaw: sizeOf(media),
     mediaGzip: sizeOf(`${media}.gz`),
+    mediaBrotli: sizeOf(`${media}.br`),
     bootstrapRaw: (await inlineBootstrap(appRoot)).length,
   };
   measured.togetherKb = Math.round((measured.runtimeRaw + measured.mediaRaw) / 1000);
@@ -214,23 +253,37 @@ try {
     { label: "media chunk raw in the same sentence", phrase: /about \d+ KB raw together on a default template build, [\d,]+ B and ([\d,]+) B raw/, number: null, key: "mediaRaw" },
     { label: "runtime chunk gzipped in the same sentence", phrase: /[\d,]+ B and [\d,]+ B raw, ([\d,]+) B and [\d,]+ B gzipped/, number: null, key: "runtimeGzip" },
     { label: "media chunk gzipped in the same sentence", phrase: /[\d,]+ B and [\d,]+ B raw, [\d,]+ B and ([\d,]+) B gzipped/, number: null, key: "mediaGzip" },
-    { label: "runtime chunk on disk", phrase: /put ([\d,]+) B on disk/, number: null, key: "runtimeRaw" },
-    { label: "runtime chunk gzipped on disk", phrase: /put [\d,]+ B on disk, ([\d,]+) B gzipped/, number: null, key: "runtimeGzip" },
-    { label: "runtime chunk brotli on disk", phrase: /put [\d,]+ B on disk, [\d,]+ B gzipped and ([\d,]+) B brotli/, number: null, key: "runtimeBrotli" },
+    // This tree's row, measured here.
+    { label: "this tree's runtime chunk on disk", phrase: /This tree builds ([\d,]+) B on disk, [\d,]+ B gzipped and [\d,]+ B brotli/, number: null, key: "runtimeRaw" },
+    { label: "this tree's runtime chunk gzipped", phrase: /This tree builds [\d,]+ B on disk, ([\d,]+) B gzipped and [\d,]+ B brotli/, number: null, key: "runtimeGzip" },
+    { label: "this tree's runtime chunk brotli", phrase: /This tree builds [\d,]+ B on disk, [\d,]+ B gzipped and ([\d,]+) B brotli/, number: null, key: "runtimeBrotli" },
+    { label: "this tree's media chunk raw", phrase: /and a media chunk of ([\d,]+) B raw, [\d,]+ B gzipped and [\d,]+ B brotli/, number: null, key: "mediaRaw" },
+    { label: "this tree's media chunk gzipped", phrase: /and a media chunk of [\d,]+ B raw, ([\d,]+) B gzipped and [\d,]+ B brotli/, number: null, key: "mediaGzip" },
+    { label: "this tree's media chunk brotli", phrase: /and a media chunk of [\d,]+ B raw, [\d,]+ B gzipped and ([\d,]+) B brotli/, number: null, key: "mediaBrotli" },
+    // The published package's row, read from the record instead of from a build: no build here can produce it.
+    { label: "the published package's runtime chunk on disk", phrase: /put ([\d,]+) B on disk, [\d,]+ B gzipped and [\d,]+ B brotli/, number: null, owner: () => published.figures.runtimeRaw, ownerSource: "published" },
+    { label: "the published package's runtime chunk gzipped", phrase: /put [\d,]+ B on disk, ([\d,]+) B gzipped and [\d,]+ B brotli/, number: null, owner: () => published.figures.runtimeGzip, ownerSource: "published" },
+    { label: "the published package's runtime chunk brotli", phrase: /put [\d,]+ B on disk, [\d,]+ B gzipped and ([\d,]+) B brotli/, number: null, owner: () => published.figures.runtimeBrotli, ownerSource: "published" },
+    { label: "the published package's media chunk raw", phrase: /with a media chunk of ([\d,]+) B raw, [\d,]+ B gzipped and [\d,]+ B brotli/, number: null, owner: () => published.figures.mediaRaw, ownerSource: "published" },
+    { label: "the published package's media chunk gzipped", phrase: /with a media chunk of [\d,]+ B raw, ([\d,]+) B gzipped and [\d,]+ B brotli/, number: null, owner: () => published.figures.mediaGzip, ownerSource: "published" },
+    { label: "the published package's media chunk brotli", phrase: /with a media chunk of [\d,]+ B raw, [\d,]+ B gzipped and ([\d,]+) B brotli/, number: null, owner: () => published.figures.mediaBrotli, ownerSource: "published" },
     { label: "the page's weight in KiB", phrase: /carries about (\d+) KiB on disk/, number: null, key: "runtimeKib" },
     { label: "the inline bootstrap's worst case", phrase: /worst case at ([\d,]+) B raw/, number: null, key: "bootstrapRaw" },
     { label: "the bootstrap's raw headroom", phrase: /which leaves ([\d,]+) B of raw headroom/, number: null, key: "headroom" },
-    { label: "the bootstrap budget the README names", phrase: /budgeted at ([\d,]+) B raw/, number: null, owner: () => bootstrapCap },
+    { label: "the bootstrap budget the README names", phrase: /budgeted at ([\d,]+) B raw/, number: null, owner: () => bootstrapCap, ownerSource: "budget" },
   ];
 
   const { checked, problems } = collectClaimMismatches({
     claims,
     readme,
     measured,
-    sourceOf: (claim) =>
-      claim.owner
-        ? "runtime-size-budget.json"
-        : path.relative(appRoot, String(claim.key).startsWith("media") ? media : runtime) + " and the served page",
+    sourceOf: (claim) => {
+      if (claim.ownerSource === "published") {
+        return `scripts/lib/published-figures.json, recorded from the resuxjs ${published.named} tarball at its release`;
+      }
+      if (claim.ownerSource === "budget") return "runtime-size-budget.json";
+      return path.relative(appRoot, String(claim.key).startsWith("media") ? media : runtime) + " and the served page";
+    },
   });
   if (problems.length > 0) {
     // Every problem in one pass, not the first: a reader with four stale figures should learn that from one run.
@@ -242,15 +295,17 @@ try {
         );
         continue;
       }
+      const claim = claims.find((entry) => entry.label === problem.label);
+      const compared = claim?.ownerSource === "published" ? "the recorded release figure is" : "this build measured";
       console.error(
-        `[docs-numbers] README.md says ${problem.stated} for "${problem.label}" and this build measured ${problem.actual}.\n`
+        `[docs-numbers] README.md says ${problem.stated} for "${problem.label}" and ${compared} ${problem.actual}.\n`
         + `  the sentence: ...${sentenceAround(readme, problem.phrase)}\n`
         + `  read from: ${problem.source}`,
       );
     }
     fail(`${problems.length} of ${claims.length} claim(s) in README.md do not match this build (listed above).`);
   }
-  console.log(`[docs-numbers] ${checked} claim(s) in README.md match one build: runtime ${measured.runtimeRaw} B raw, ${measured.runtimeGzip} gzipped, ${measured.runtimeBrotli} brotli; media ${measured.mediaRaw} B raw, ${measured.mediaGzip} gzipped; inline bootstrap ${measured.bootstrapRaw} B with ${measured.headroom} B of headroom.`);
+  console.log(`[docs-numbers] ${checked} claim(s) in README.md match: this tree builds runtime ${measured.runtimeRaw} B raw, ${measured.runtimeGzip} gzipped, ${measured.runtimeBrotli} brotli and media ${measured.mediaRaw} B raw, ${measured.mediaGzip} gzipped, ${measured.mediaBrotli} brotli; inline bootstrap ${measured.bootstrapRaw} B with ${measured.headroom} B of headroom; the published row is resuxjs ${published.named} at ${published.figures.runtimeRaw} / ${published.figures.runtimeGzip} / ${published.figures.runtimeBrotli} B.`);
 } finally {
   rmSync(work, { recursive: true, force: true });
   for (const name of readdirSync(root)) {

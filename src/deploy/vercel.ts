@@ -247,6 +247,127 @@ async function pruneUnreachableCatchAllFunctions(
   return { functionNames: keptFunctionNames, routes: keptRoutes };
 }
 
+// A deployment may carry at most 1,024 routes, and each route's `src` is capped at 4,096 characters. Both are hard
+// limits on the platform side, so the brotli routes are grouped and chunked to stay inside them rather than emitted
+// one per file.
+const VERCEL_ROUTE_LIMIT = 1024;
+const VERCEL_SRC_LIMIT = 4096;
+// Room for the routes this module adds after the brotli ones: the filesystem handle and the catch-all fallback.
+const VERCEL_RESERVED_ROUTES = 2;
+
+// Only types a browser will accept with a content-encoding of br, and only ones the build compresses. A file with no
+// entry here still gets no route: guessing text/html for an unknown extension would serve a wrong type to a br client.
+const BROTLI_CONTENT_TYPES: Record<string, string> = {
+  ".css": "text/css; charset=utf-8",
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".map": "application/json; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".txt": "text/plain; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
+  ".xml": "application/xml; charset=utf-8",
+};
+
+function escapeRoutePath(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+async function listBrotliOriginals(directory: string, prefix = ""): Promise<string[]> {
+  const entries = await readdir(directory, { withFileTypes: true });
+  const names = new Set(entries.map((entry) => entry.name));
+  const originals: string[] = [];
+  for (const entry of entries) {
+    const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      originals.push(...(await listBrotliOriginals(path.join(directory, entry.name), relative)));
+      continue;
+    }
+    if (!entry.name.endsWith(".br")) {
+      continue;
+    }
+    // A route pointing at a .br whose original is gone hands a 404 to every br client, so the pair is required.
+    const original = entry.name.slice(0, -3);
+    if (!names.has(original)) {
+      continue;
+    }
+    originals.push(relative.slice(0, -3));
+  }
+  return originals;
+}
+
+/**
+ * Routes that answer a brotli-capable client with the build's own pre-compressed copy.
+ *
+ * Vercel's edge re-compresses the original at its own quality and never negotiates the `.br` files the build already
+ * wrote: measured on a deployment, the 186,792-byte client runtime is served as 60,619 bytes while the build's own
+ * copy is 50,584. These routes hand it the file the build made.
+ */
+async function brotliRoutes(staticDir: string, room: number): Promise<BuildOutputRoute[]> {
+  if (room <= 0 || !(await pathExists(staticDir))) {
+    return [];
+  }
+
+  const originals = await listBrotliOriginals(staticDir);
+  const byType = new Map<string, string[]>();
+  for (const original of originals) {
+    const contentType = BROTLI_CONTENT_TYPES[path.posix.extname(original).toLowerCase()];
+    if (!contentType) {
+      continue;
+    }
+    const group = byType.get(contentType);
+    if (group) {
+      group.push(original);
+    } else {
+      byType.set(contentType, [original]);
+    }
+  }
+
+  const routes: BuildOutputRoute[] = [];
+  for (const [contentType, paths] of byType) {
+    // One route carries an alternation of exact paths, so a br client only reaches a copy that exists. The capture is
+    // the whole path and `dest` appends `.br` to it.
+    let chunk: string[] = [];
+    let chunkLength = 0;
+    const flush = () => {
+      if (!chunk.length || routes.length >= room) {
+        return;
+      }
+      routes.push({
+        src: `^/(${chunk.join("|")})$`,
+        has: [{ type: "header", key: "accept-encoding", value: ".*\\bbr\\b.*" }],
+        dest: "/$1.br",
+        headers: {
+          "Content-Encoding": "br",
+          "Content-Type": contentType,
+          "Vary": "Accept-Encoding",
+        },
+      });
+      chunk = [];
+      chunkLength = 0;
+    };
+
+    for (const original of paths.sort()) {
+      const escaped = escapeRoutePath(original);
+      // `^/(` + alternation + `)$`, plus a separator for every entry after the first.
+      const addition = escaped.length + (chunk.length ? 1 : 0);
+      if (chunkLength + addition + 4 > VERCEL_SRC_LIMIT) {
+        flush();
+      }
+      if (routes.length >= room) {
+        break;
+      }
+      chunk.push(escaped);
+      chunkLength += addition;
+    }
+    flush();
+  }
+
+  return routes.slice(0, room);
+}
+
 async function postBuild(context: DeployBuildContext): Promise<void> {
   await ensureResuxClientAssets(context.appRoot, [
     {
@@ -361,6 +482,21 @@ async function postBuild(context: DeployBuildContext): Promise<void> {
         JSON.stringify(defaultFunctionConfig, null, 2),
         "utf8",
       );
+    }
+  }
+
+  // Before the filesystem handle, so a br client reaches the build's own copy instead of the edge's re-compression of
+  // the original. A route after the handle never matches a file that exists.
+  const brotli = await brotliRoutes(
+    path.join(outputDir, "static"),
+    Math.max(0, VERCEL_ROUTE_LIMIT - routes.length - VERCEL_RESERVED_ROUTES),
+  );
+  const filesystemRouteIndex = routes.findIndex((route) => route?.handle === "filesystem");
+  if (brotli.length) {
+    if (filesystemRouteIndex === -1) {
+      routes.push(...brotli);
+    } else {
+      routes.splice(filesystemRouteIndex, 0, ...brotli);
     }
   }
 

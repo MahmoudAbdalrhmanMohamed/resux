@@ -32,7 +32,11 @@ describe("the runtime budget measures what ships", () => {
     expect(metrics.generatedResumeBootstrapGzipBytes).toBeLessThan(metrics.generatedResumeBootstrapSourceGzipBytes);
     // The media runtime is measured on the minified artifact too, or its budget guards a string nobody downloads.
     expect(metrics.generatedMediaRuntimeGzipBytes).toBeLessThan(metrics.generatedMediaRuntimeSourceGzipBytes);
-  }, 120_000);
+    // collectRuntimeMetrics packs this tree, installs the tarball into a scratch app and builds it, because the chunk a
+    // deploy serves is the one the installed package writes. That is an npm install plus a full build, not a unit test:
+    // on the Windows runner it took longer than the old two-minute ceiling and the test timed out measuring, so the
+    // ceiling is set for the work rather than for a machine. A genuine hang still reports as a timeout, later.
+  }, 900_000);
 
   // The resume bootstrap is inlined into the page unminified, so the minified copy this budget used to measure was an
   // artifact nobody downloads: on 2026-12-22 a change grew the served inline script past the 14,720 B cap while this
@@ -52,7 +56,8 @@ describe("the runtime budget measures what ships", () => {
     expect(perf.inlineBootstrapGzipBytes).toBe(budgets.generatedResumeBootstrapGzipBytes);
     expect(metrics.generatedResumeBootstrapBytes).toBeLessThanOrEqual(budgets.generatedResumeBootstrapBytes);
     expect(metrics.generatedResumeBootstrapGzipBytes).toBeLessThanOrEqual(budgets.generatedResumeBootstrapGzipBytes);
-  }, 120_000);
+    // Same reason as the first test: the metrics here come from the same pack-install-build.
+  }, 900_000);
 
   it("holds the caps at their real values, not the temporary raises", async () => {
     const budgets = await readRuntimeBudgets();

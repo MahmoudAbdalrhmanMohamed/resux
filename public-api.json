@@ -524,7 +524,8 @@
         "resetUnroutablePageWarnings",
         "resolveClientEnhancementPackages",
         "setCompileIconsConfig",
-        "stubClientOnlyPackageImports"
+        "stubClientOnlyPackageImports",
+        "warnAboutSnapshotOverrides"
       ]
     },
     "./build": {

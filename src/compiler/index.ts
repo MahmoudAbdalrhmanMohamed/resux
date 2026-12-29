@@ -1296,9 +1296,26 @@ async function buildServerBundle(root: string, outDir: string, compilesVueIsland
       publicDir: false,
       appType: "custom",
       // An app with islands compiles their .vue files for the server too; an app without any builds exactly as before.
-      plugins: compilesVueIslands
-        ? [halalInlinedModuleGuard(root, outDir, serverInlinedModuleViolations), serverAssetQueryGuard(), vuePlugin()]
-        : [halalInlinedModuleGuard(root, outDir, serverInlinedModuleViolations), serverAssetQueryGuard()],
+      plugins: [
+        // A copy under server/imported/ is the same module as the source it was compiled from. Resolving it to that
+        // source keeps one module id in the bundle, so a page render and an island render share the module's state
+        // instead of each holding its own copy. The non-bundled server keeps importing the copies from Node.
+        {
+          name: "resux:imported-module-identity",
+          enforce: "pre" as const,
+          resolveId(id: string, importer?: string) {
+            const candidate = path.isAbsolute(id)
+              ? id
+              : (importer ? path.resolve(path.dirname(importer.split("?")[0]), id) : id);
+            if (!normalizePath(candidate).includes("/server/imported/")) return null;
+            const source = compiledUserModuleSources.get(normalizePath(candidate));
+            return source ?? null;
+          },
+        },
+        halalInlinedModuleGuard(root, outDir, serverInlinedModuleViolations),
+        serverAssetQueryGuard(),
+        ...(compilesVueIslands ? [vuePlugin()] : []),
+      ],
       // An island compiles for the server through the same resolvers the browser build uses, or its markup differs
       // between the two: the browser build serves assets under /__resux/ and resolves "vue", "@" and "~" itself, so the
       // server build does the same. Left alone for an app without islands, whose output must not change.
@@ -4455,6 +4472,18 @@ const STYLESHEET_EXTENSIONS = new Set([
   ".css", ".scss", ".sass", ".less", ".styl", ".stylus"
 ]);
 
+/**
+ * Every project module the compiler compiled into .resux/server/imported/, by the file it wrote. A non-bundled server
+ * imports those copies from Node, so they are the right output for that path. A bundled server build resolves the same
+ * source twice - once through the copy a page component imports, once through the source an island's component imports -
+ * and two module records for one file is two evaluations, which for module-level state means the page render and the
+ * island render disagree. buildServerBundle maps a copy back to its source with this record, so the bundled build holds
+ * one module id. Keyed by the emitted file and filled by the only function that knows the naming, so the two cannot
+ * drift.
+ * @internal
+ */
+const compiledUserModuleSources = new Map<string, string>();
+
 function ensureCompiledUserModule(
   resolvedFile: string,
   projectRoot: string,
@@ -4473,6 +4502,7 @@ function ensureCompiledUserModule(
     .join("/")
     .replace(/\.[jt]sx?$/, ".mjs");
   const targetJsFile = path.join(outDir, "server", "imported", safeRelativePath);
+  compiledUserModuleSources.set(normalizePath(targetJsFile), resolvedFile);
 
   if (compiledSet.has(resolvedFile)) {
     return targetJsFile;

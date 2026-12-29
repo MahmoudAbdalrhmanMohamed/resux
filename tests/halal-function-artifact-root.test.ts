@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -7,6 +7,8 @@ import {
   findShippedConfigFromModule,
   recordBuildPolicyProvenance,
 } from "../src/halal-core/config.js";
+import { enforceProductionServerGuard } from "../src/halal-core/enforce.js";
+import { generateReportChecksum } from "../src/halal-core/report/signReport.js";
 
 // A netlify deploy of 1.20.0 started its function and then failed every request, because the function-preset layout was
 // read as if it were the node one. The function ships its build directory inside itself:
@@ -25,7 +27,8 @@ async function functionPresetArtifact(options: { provenance?: boolean } = {}) {
   const serverDir = path.join(buildDir, "server");
   await mkdir(path.join(serverDir, "chunks", "raw"), { recursive: true });
   await mkdir(path.join(functionRoot, "chunks", "raw"), { recursive: true });
-  await writeFile(path.join(serverDir, "config.mjs"), "export default { halal: { strict: true } };\n", "utf8");
+  // The shipped config is a compiled one: `export default <JSON>`, which is the shape readShippedConfigFile reads.
+  await writeFile(path.join(serverDir, "config.mjs"), 'export default {"halal":{"strict":true}};\n', "utf8");
   await writeFile(path.join(serverDir, "chunks", "raw", "config.mjs"), "export default {};\n", "utf8");
   await writeFile(path.join(functionRoot, "chunks", "raw", "config.mjs"), "export default {};\n", "utf8");
   await writeFile(path.join(functionRoot, "server.mjs"), "export { default } from './main.mjs';\n", "utf8");
@@ -69,4 +72,91 @@ describe("a function-preset artifact resolves its own layout", () => {
     // The shape test still sees a build output, and without the record it is refused rather than read.
     expect(found.kind).toBe("unverified");
   });
+});
+
+// The guard's answer must not depend on which preset laid the artifact out. These cases hold the same report in the two
+// layouts the presets write - the function's own `.resux`, and the build directory a node deploy ships - and require the
+// same three answers in both: a good report starts, a tampered one is refused, an absent one is refused.
+
+class ExitCalled extends Error {
+  constructor(public code: unknown) {
+    super(`exit ${String(code)}`);
+  }
+}
+
+const reportBody = () => ({
+  status: "allowed",
+  riskLevel: "low",
+  categories: [],
+  confidence: 1,
+  reasons: [],
+  matchedFiles: [],
+  matchedSnippets: [],
+  recommendedAction: "None",
+  createdDate: new Date().toISOString(),
+});
+
+describe("the Halal guard reads the layout each preset writes", () => {
+  let tempDir: string;
+  const originalEnv = { ...process.env };
+
+  beforeEach(async () => {
+    tempDir = await mkdtemp(path.join(os.tmpdir(), "resux-guard-layouts-"));
+    roots.push(tempDir);
+    delete process.env.RESUX_HALAL_REPORT_SIGNING_SECRET;
+    delete process.env.RESUX_HALAL_REPORT_REQUIRE_AUTHENTICATED;
+    delete process.env.RESUX_HALAL_ALLOW_UNVERIFIABLE_REPORT;
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(process, "exit").mockImplementation(((code: number) => {
+      throw new ExitCalled(code);
+    }) as never);
+  });
+
+  afterEach(() => {
+    process.env = { ...originalEnv };
+    vi.restoreAllMocks();
+  });
+
+  const layouts = [
+    ["function preset", path.join("netlify", "functions-internal", "server", ".resux")],
+    ["node preset", path.join(".output")],
+  ] as const;
+
+  for (const [label, relative] of layouts) {
+    it(`starts on a good report in the ${label} layout, and names the file it read`, async () => {
+      const outDir = path.join(tempDir, relative);
+      await mkdir(outDir, { recursive: true });
+      const report = reportBody();
+      await writeFile(path.join(outDir, "halal-report.json"), JSON.stringify({ ...report, signature: generateReportChecksum(report) }), "utf8");
+
+      expect(() => enforceProductionServerGuard(outDir)).not.toThrow();
+      expect(vi.mocked(console.log).mock.calls.map((call) => String(call[0])).join("\n"))
+        .toContain(path.join(outDir, "halal-report.json"));
+    });
+
+    it(`refuses a report edited after the build in the ${label} layout`, async () => {
+      const outDir = path.join(tempDir, relative);
+      await mkdir(outDir, { recursive: true });
+      const report = reportBody();
+      await writeFile(path.join(outDir, "halal-report.json"), JSON.stringify({ ...report, signature: generateReportChecksum(report) }), "utf8");
+      const edited = JSON.parse(await readFile(path.join(outDir, "halal-report.json"), "utf8"));
+      edited.recommendedAction = "None, edited after the build";
+      await writeFile(path.join(outDir, "halal-report.json"), JSON.stringify(edited), "utf8");
+
+      expect(() => enforceProductionServerGuard(outDir)).toThrow(ExitCalled);
+      expect(vi.mocked(console.error).mock.calls.map((call) => String(call[0])).join("\n")).toContain("modified after the build");
+    });
+
+    it(`refuses an artifact with no report at all in the ${label} layout`, async () => {
+      const outDir = path.join(tempDir, relative);
+      await mkdir(outDir, { recursive: true });
+
+      expect(() => enforceProductionServerGuard(outDir)).toThrow(ExitCalled);
+      const errors = vi.mocked(console.error).mock.calls.map((call) => String(call[0])).join("\n");
+      expect(errors).toContain("report file is missing");
+      expect(errors).toContain(path.join(outDir, "halal-report.json"));
+    });
+  }
 });

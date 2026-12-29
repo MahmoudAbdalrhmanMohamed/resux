@@ -198,7 +198,7 @@ export async function fetchResuxGuardedUrl(
           policy.accept,
           controller.signal,
           dependencies,
-          policy.headers,
+          headersForHop(currentUrl, policy),
           policy.method,
           policy.body,
         );
@@ -250,7 +250,22 @@ export function resuxMediaFetchPolicy(options: {
   trustedLoopbackPort?: number;
   /** The app's own origin, so a redirect back to it is trusted on that hop too when it is the granted loopback. */
   requestOrigin?: string;
+  /**
+   * The incoming request's cookie header. It travels only to the app's own origin, which is the origin the browser sent
+   * it to: a deployment behind authentication (Vercel's preview protection, a staging basic-auth) answers an
+   * unauthenticated fetch of its own static files with a login page, so an image source on that origin was HTML and the
+   * endpoint answered 501 for a visitor who could see the page perfectly well.
+   */
+  cookie?: string;
+  /**
+   * A deployment-protection bypass secret, sent as `x-vercel-protection-bypass` to the app's own origin only. Vercel
+   * issues one for a project with "Protection Bypass for Automation" on, in `VERCEL_AUTOMATION_BYPASS_SECRET`, and a
+   * build or a check with no session has no other way to read its own deployment.
+   */
+  bypassSecret?: string;
 }): ResuxGuardedFetchPolicy {
+  const sameOrigin = originOf(options.requestOrigin);
+  const sameOriginHeaders = mediaSameOriginHeaders(options.cookie, options.bypassSecret);
   return {
     protocols: ["http:", "https:"],
     maxBytes: options.maxBytes,
@@ -258,6 +273,7 @@ export function resuxMediaFetchPolicy(options: {
     accept: options.accept,
     trustedLoopbackPort: options.trustedLoopbackPort,
     trustedLoopbackOrigin: loopbackOriginFor(options.requestOrigin, options.trustedLoopbackPort),
+    ...(sameOrigin && sameOriginHeaders ? { sameOrigin, sameOriginHeaders } : {}),
     noun: "Media source",
     messages: {
       protocol: () => "Media sources must use HTTP or HTTPS.",
@@ -289,6 +305,47 @@ export async function assertSafeResuxMediaUrl(
     resolveAddresses,
     trustedLoopbackPort,
   );
+}
+
+/**
+ * The headers one hop is fetched with: the policy's own, plus the same-origin credentials when this hop is that origin.
+ * The check is on the hop, not the request, because a same-origin source may redirect anywhere - and a redirect to
+ * another site must not carry the visitor's cookies or a deployment's bypass secret with it.
+ */
+function headersForHop(target: URL, policy: ResuxGuardedFetchPolicy): Record<string, string> | undefined {
+  if (!policy.sameOrigin || !policy.sameOriginHeaders) {
+    return policy.headers;
+  }
+  if (target.origin !== policy.sameOrigin) {
+    return policy.headers;
+  }
+  return { ...(policy.headers ?? {}), ...policy.sameOriginHeaders };
+}
+
+/**
+ * The credentials a media fetch may carry to the app's own origin, and nothing when it has none. Both are the app's own:
+ * the cookie header the browser addressed to this origin, and the bypass secret the platform gave this deployment.
+ */
+function mediaSameOriginHeaders(
+  cookie: string | undefined,
+  bypassSecret: string | undefined,
+): Record<string, string> | undefined {
+  const headers: Record<string, string> = {};
+  const cookieValue = cookie?.trim();
+  if (cookieValue) headers.cookie = cookieValue;
+  const secret = bypassSecret?.trim();
+  if (secret) headers["x-vercel-protection-bypass"] = secret;
+  return Object.keys(headers).length > 0 ? headers : undefined;
+}
+
+/** The origin of a request origin string, or undefined when it is not one. */
+function originOf(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  try {
+    return new URL(value).origin;
+  } catch {
+    return undefined;
+  }
 }
 
 function isRedirectStatus(status: number): boolean {
@@ -468,6 +525,10 @@ export async function fetchResuxMediaSource(
     maxBytes: number;
     timeoutMs?: number;
     trustedLoopbackPort?: number;
+    /** The incoming request's cookie header, carried only to the app's own origin. */
+    cookie?: string;
+    /** A deployment-protection bypass secret, carried only to the app's own origin. */
+    bypassSecret?: string;
   },
   dependencies: ResuxMediaFetchDependencies = {},
 ): Promise<ResuxFetchedMediaSource> {
@@ -479,6 +540,8 @@ export async function fetchResuxMediaSource(
       accept: options.accept,
       trustedLoopbackPort: options.trustedLoopbackPort,
       requestOrigin: options.requestOrigin,
+      cookie: options.cookie,
+      bypassSecret: options.bypassSecret,
     }),
     dependencies,
   );

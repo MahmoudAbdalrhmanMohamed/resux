@@ -368,6 +368,29 @@ it("does not rebuild when the second half of a save arrives after its rebuild", 
   expect(rebuilds, `a time restore with no content change costs no reload (saw ${rebuilds}). Server output:\n${output.slice(-2500)}`).toBe(0);
 }, 120_000);
 
+// The other side of the record, and the one that must not be reasoned about only: a save that lands while a build is
+// running must still be built. The build may have read either version of the file, so nothing is claimed about what it
+// compiled and the next event for that path rebuilds. What proves it is what a person would see: the page they are
+// served carries the content they last saved, not the content the earlier build happened to compile.
+it("rebuilds for a save that lands while a build is running", async () => {
+  const counter = reloads!;
+  const pagePath = path.join(appRoot, "pages", "index.vue");
+  const page = (heading: string) => `<template>\n  <main>\n    <h1>${heading}</h1>\n  </main>\n</template>\n`;
+  await fetch(`${baseUrl}/`).then((response) => response.text());
+  await waitForQuiet({ signals: [{ name: "reloads", count: () => counter.count() }, { name: "compiles", count: compileCount }], readOutput: () => output, quietMs: 2000, label: "the request's build has settled" });
+  const before = counter.count();
+  await writeFile(pagePath, page("saved mid-build"), "utf8");
+  // Past the coalescing window so the first build has started, and early enough to land inside it: the second save is
+  // a different content while a build is in flight, which is the case where no claim may be recorded.
+  await sleep(DEV_CHANGE_COALESCE_MS * 2);
+  await writeFile(pagePath, page("the later save wins"), "utf8");
+  await waitForCountAbove(counter, before, "the saves rebuild");
+  await waitForQuiet({ signals: [{ name: "reloads", count: () => counter.count() }, { name: "compiles", count: compileCount }], readOutput: () => output, quietMs: 2000, label: "the saves have settled" });
+  const html = await fetch(`${baseUrl}/`).then((response) => response.text());
+  expect(html, `the page carries the last save, not the one an earlier build may have compiled. Server output:\n${output.slice(-2500)}`).toContain("the later save wins");
+  expect(counter.count() - before, `both saves cost a rebuild (saw ${counter.count() - before}). Server output:\n${output.slice(-2500)}`).toBeGreaterThan(0);
+}, 120_000);
+
 // A dependency tree is not source. The watcher's ignore predicate keeps node_modules out of the events; the walk that
 // decides whether a call needs a build was letting the directory entry itself in, so anything that added or removed an
 // entry inside it - an install, or Vite writing node_modules/.vite on a cold start - moved its mtime and read as a save.

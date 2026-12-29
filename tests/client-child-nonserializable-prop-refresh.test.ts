@@ -12,11 +12,12 @@ import { nextRuntimeImportQuery } from "./helpers/runtime-fixtures.js";
 // rendering the old props with nothing said about it. The server refuses such a prop outright; the client has to at
 // least notice the change.
 
-const runtimeExport = "\nexport { applyPatches };\n";
+const runtimeExport = "\nexport { applyPatches, isNonSerializablePropValue, stableChildJson };\n";
 
 const childModule = (runtimeUrl: string) => `import { createClientComponent } from ${JSON.stringify(runtimeUrl)};
 function describeValue(value) {
   if (value instanceof Map) return "map:" + Array.from(value.keys()).join(",");
+  if (value instanceof Set) return "set:" + Array.from(value.values()).join(",");
   if (value instanceof Date) return "date:" + value.toISOString();
   return "plain:" + JSON.stringify(value);
 }
@@ -111,6 +112,8 @@ describe("a child whose prop is not a plain JSON value", () => {
     expect(renders().at(-1)).toBe("map:b");
   });
 
+  // Control, not proof: this passed before the fix as well, because JSON.stringify already turned a Date into its
+  // ISO string through toJSON. It stays so the comparison cannot regress for Dates while Map and Set are fixed.
   it("re-renders when its prop changes from one Date to another", async () => {
     const { runtime, parentScopeId, renders } = await mount({ m: new Date("2026-01-01T00:00:00Z") });
     const applyPatches = (runtime as unknown as { applyPatches: (scopeId: string, patches: unknown[]) => void }).applyPatches;
@@ -138,5 +141,45 @@ describe("a child whose prop is not a plain JSON value", () => {
     await settle();
 
     expect(renders().length).toBe(afterFirst);
+  });
+  it("re-renders when its prop changes from one Set to another", async () => {
+    const { runtime, parentScopeId, renders } = await mount({ m: new Set(["a"]) });
+    const applyPatches = (runtime as unknown as { applyPatches: (scopeId: string, patches: unknown[]) => void }).applyPatches;
+
+    applyPatches(parentScopeId, [childPatch({ m: new Set(["a"]) })]);
+    await settle();
+    const afterSame = renders().length;
+
+    applyPatches(parentScopeId, [childPatch({ m: new Set(["b"]) })]);
+    await settle();
+
+    expect(renders().length).toBeGreaterThan(afterSame);
+    expect(renders().at(-1)).toBe("set:b");
+  });
+
+  it("compares a circular prop instead of throwing on it, and tells two cycles apart", async () => {
+    const first: Record<string, unknown> = { name: "loop" };
+    first.self = first;
+    const second: Record<string, unknown> = { name: "other" };
+    second.self = second;
+    const { runtime } = await mount({ m: 1 });
+    const stableChildJson = (runtime as unknown as { stableChildJson: (value: unknown) => string }).stableChildJson;
+
+    // Before the fix this threw: the comparison handed the props to JSON.stringify, which refuses a cycle. A prop
+    // that points at itself is a mistake, but it must not take the whole patch batch down with it.
+    expect(() => stableChildJson({ m: first })).not.toThrow();
+    expect(stableChildJson({ m: first })).not.toBe(stableChildJson({ m: second }));
+  });
+
+  it("recognises the values the server refuses", async () => {
+    const { runtime } = await mount({ m: 1 });
+    const isNonSerializable = (runtime as unknown as { isNonSerializablePropValue: (value: unknown) => boolean })
+      .isNonSerializablePropValue;
+
+    expect(isNonSerializable(new Map())).toBe(true);
+    expect(isNonSerializable(new Set())).toBe(true);
+    expect(isNonSerializable(() => 1)).toBe(true);
+    expect(isNonSerializable({ a: [1, "two", null] })).toBe(false);
+    expect(isNonSerializable("plain")).toBe(false);
   });
 });

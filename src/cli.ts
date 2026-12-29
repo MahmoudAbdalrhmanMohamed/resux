@@ -3892,6 +3892,11 @@ function startDevWatcher(
   // ever rebuilt; the oldest entry is dropped first, and a path with no entry simply rebuilds.
   const consumedIdentities = new Map<string, string>();
   const CONSUMED_IDENTITY_LIMIT = 512;
+  // The paths that have asked for a build since the last one started, with the content each held when it asked. A build
+  // consumes the whole tree, so the claim it leaves behind has to cover every path that asked for it, not only the last
+  // one the queue happened to name: the poller can report the app root inside the same flush as the file that changed,
+  // and the file's own event was then never recorded, so its late duplicate cost a second compile of the same content.
+  const queuedIdentities = new Map<string, string | undefined>();
   const rememberConsumedIdentity = (key: string, identity: string) => {
     // Re-inserted so the map's order is the order of last use, which is what makes the eviction below the oldest.
     consumedIdentities.delete(key);
@@ -3915,20 +3920,24 @@ function startDevWatcher(
     // changed again mid-build may have been read either way, and claiming the older bytes would drop the newer save's
     // own event, which is a missed rebuild - worse than the duplicate this whole thing removes.
     const identityKey = devSourceKey(appRoot, changedPath);
-    let identityAtBuildStart: string | undefined;
+    let batch = new Map<string, string | undefined>();
     buildOptions.changedPath = changedPath;
     // A build already in flight may be compiling exactly this content, and what that build consumed is only known once
     // it has finished, so the decision waits for it. Everything after this point is the same as it was: a save sets the
     // dirty flag and builds, a duplicate event for content the last build compiled does neither.
     void whenDevBuildIdle()
       .then(() => {
-        identityAtBuildStart = devSourceIdentity(changedPath);
+        const identityAtBuildStart = devSourceIdentity(changedPath);
         if (identityAtBuildStart !== undefined && consumedIdentities.get(identityKey) === identityAtBuildStart) {
           if (logsDevDirty()) {
             console.log(describeDevRepeat("queue", changedPath));
           }
           return false;
         }
+        // The paths this build is for, taken as it starts: an event that arrives while it runs belongs to the next
+        // build, not this one, and clearing here is what keeps the two apart.
+        batch = new Map(queuedIdentities);
+        queuedIdentities.clear();
         setDevBuildDirty(true);
         return ensureDevBuild(appRoot, outDir, buildOptions, vite);
       })
@@ -3937,13 +3946,17 @@ function startDevWatcher(
           return;
         }
         {
-          // Recorded only when the content was still the same when the build finished, so what is remembered is
-          // certainly what the build read. A path whose content moved during the build keeps no claim at all.
-          const identityAfterBuild = devSourceIdentity(changedPath);
-          if (identityAtBuildStart !== undefined && identityAfterBuild === identityAtBuildStart) {
-            rememberConsumedIdentity(identityKey, identityAtBuildStart);
-          } else {
-            consumedIdentities.delete(identityKey);
+          // A claim per path that asked for this build, recorded only when the content is still the same when the build
+          // finishes, so what is remembered is certainly what the build read. A path whose content moved during the
+          // build keeps no claim at all, and its next event rebuilds.
+          for (const [absolutePath, identityWhenQueued] of batch) {
+            const key = devSourceKey(appRoot, absolutePath);
+            const identityNow = devSourceIdentity(absolutePath);
+            if (identityWhenQueued !== undefined && identityNow === identityWhenQueued) {
+              rememberConsumedIdentity(key, identityWhenQueued);
+            } else {
+              consumedIdentities.delete(key);
+            }
           }
           // The build's own writes are not edits: the watchers report them as they land, and a baseline left where it
           // was before the build would read them as a second save. Moved to the tree the build left behind, so only a
@@ -4045,6 +4058,7 @@ function startDevWatcher(
         }
         return;
       }
+      queuedIdentities.set(path.resolve(changedPath), identity);
     }
     if (logsDevDirty()) {
       console.log(describeDevChange(fromPoller ? "poller" : watcher, changedPath));

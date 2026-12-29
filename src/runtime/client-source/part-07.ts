@@ -1414,15 +1414,36 @@ function withoutKey(props) {
   return out;
 }
 
+// A child re-renders when its props change, and the decision compares a string. JSON alone loses exactly the values
+// a prop should not carry - a Map becomes {}, a Set becomes {}, a Date becomes a string - so a prop that changed from
+// one Map to another compared equal and the child kept its old props. This walks the value first and gives each of
+// those a shape of its own; plain objects and arrays produce the same JSON as before, so the comparison ordinary
+// props go through is unchanged.
+function childPropsKey(value, seen) {
+  if (value === null || typeof value !== "object") {
+    if (typeof value === "function") return { $t: "function" };
+    if (typeof value === "symbol") return { $t: "symbol", v: String(value) };
+    if (typeof value === "bigint") return { $t: "bigint", v: value.toString() };
+    if (typeof value === "number" && !Number.isFinite(value)) return { $t: "number", v: String(value) };
+    if (value === undefined) return { $t: "undefined" };
+    return value;
+  }
+  if (seen.has(value)) return { $t: "circular" };
+  seen.add(value);
+  if (value instanceof Date) return { $t: "date", v: Number.isNaN(value.getTime()) ? "invalid" : value.toISOString() };
+  if (value instanceof Map) {
+    return { $t: "map", v: Array.from(value.entries()).map(([key, entry]) => [childPropsKey(key, seen), childPropsKey(entry, seen)]) };
+  }
+  if (value instanceof Set) return { $t: "set", v: Array.from(value.values()).map((entry) => childPropsKey(entry, seen)) };
+  if (value instanceof RegExp) return { $t: "regexp", v: String(value) };
+  if (Array.isArray(value)) return value.map((entry) => childPropsKey(entry, seen));
+  const sorted = {};
+  for (const prop of Object.keys(value).sort(compareCodeUnits)) sorted[prop] = childPropsKey(value[prop], seen);
+  return sorted;
+}
+
 function stableChildJson(value) {
-  return JSON.stringify(value, (name, item) => {
-    if (item && typeof item === "object" && !Array.isArray(item)) {
-      const sorted = {};
-      for (const prop of Object.keys(item).sort(compareCodeUnits)) sorted[prop] = item[prop];
-      return sorted;
-    }
-    return item;
-  });
+  return JSON.stringify(childPropsKey(value, new Set()));
 }
 
 function restoreClientChildrenOfBlock(block, held) {
@@ -1472,7 +1493,7 @@ function restoreClientChildrenOfBlock(block, held) {
       continue;
     }
     if (!old || old.meta.tag !== pending.tag || old.meta.slotHtml !== pending.slotHtml || old.meta.emitsJson !== JSON.stringify(pending.emits) + JSON.stringify(pending.rootAttrs)) continue;
-    const nextPropsJson = JSON.stringify(pending.props);
+    const nextPropsJson = stableChildJson(pending.props);
     const propsChanged = old.meta.propsJson !== nextPropsJson;
     if (propsChanged && !canUpdateClientChildProps(old)) continue;
 

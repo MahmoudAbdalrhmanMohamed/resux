@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -16,13 +16,12 @@ let root = "";
 let server: ReturnType<typeof spawn> | null = null;
 let baseUrl = "";
 
-beforeAll(async () => {
-  root = await mkdtemp(path.join(os.tmpdir(), "resux-served-seo-"));
+async function writeFixture(root: string, target: "node" | "static"): Promise<void> {
   await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "served-seo", type: "module" }));
   await writeFile(
     path.join(root, "resux.config.ts"),
     `export default defineResuxConfig({
-  deploy: { target: "node" },
+  deploy: { target: "${target}" },
   modules: ["resuxjs/seo", "resuxjs/aeo", "resuxjs/geo"],
   seo: { siteUrl: "https://example.com" },
   aeo: { siteUrl: "https://example.com", name: "Example", description: "An example site." },
@@ -44,10 +43,12 @@ beforeAll(async () => {
 import { useAeo } from "resuxjs/aeo";
 useAeo({ title: "About", description: "About this site." });
 </script>
-<template><main><h1>About us</h1></main></template>
+<template><main><h1>About us</h1><p>About text.</p></main></template>
 `,
   );
+}
 
+function runBuild(root: string): void {
   const build = spawnSync(process.execPath, [bin, "build"], {
     cwd: root,
     encoding: "utf8",
@@ -57,6 +58,12 @@ useAeo({ title: "About", description: "About this site." });
   if (build.status !== 0) {
     throw new Error(`build failed: ${build.stdout ?? ""}${build.stderr ?? ""}`);
   }
+}
+
+beforeAll(async () => {
+  root = await mkdtemp(path.join(os.tmpdir(), "resux-served-seo-"));
+  await writeFixture(root, "node");
+  runBuild(root);
 
   const port = 5300 + Math.floor(Math.random() * 300);
   server = spawn(process.execPath, [path.join(root, ".output", "server", "index.mjs")], {
@@ -133,5 +140,18 @@ describe("the served site carries what seo, aeo and geo promise", () => {
     expect(body).toContain("# Example");
     expect(body).toContain("## /");
     expect(body).toContain("A sentence a crawler can read.");
+  });
+  it("serves llms-full.txt with the same bytes the static build writes", async () => {
+    const staticRoot = await mkdtemp(path.join(os.tmpdir(), "resux-served-seo-static-"));
+    try {
+      await writeFixture(staticRoot, "static");
+      runBuild(staticRoot);
+      const fromBuild = await readFile(path.join(staticRoot, ".output", "public", "llms-full.txt"), "utf8");
+      const fromHandler = await (await fetch(`${baseUrl}/llms-full.txt`)).text();
+      // Same fixture, same pages, nothing request-dependent: the two writers must agree to the byte.
+      expect(fromHandler).toBe(fromBuild);
+    } finally {
+      await rm(staticRoot, { recursive: true, force: true });
+    }
   });
 });

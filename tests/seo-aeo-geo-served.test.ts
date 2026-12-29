@@ -125,4 +125,13 @@ describe("the served site carries what seo, aeo and geo promise", () => {
     expect(body).toContain("> An example site.");
     expect(body).toContain("- [Home](https://example.com/)");
   });
+  it("answers /llms-full.txt on a target that renders per request", async () => {
+    const response = await fetch(`${baseUrl}/llms-full.txt`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("text/plain");
+    const body = await response.text();
+    expect(body).toContain("# Example");
+    expect(body).toContain("## /");
+    expect(body).toContain("A sentence a crawler can read.");
+  });
 });

@@ -1297,12 +1297,19 @@ export function islandServerAliases(root: string): Array<{ find: string | RegExp
   return [{ find: /^vue$/, replacement: vueRuntimeEntry() }, { find: "@", replacement: normalizePath(root) }, { find: "~", replacement: normalizePath(root) }];
 }
 
-/** True for a specifier one of those aliases rewrites, matched the way the alias resolver matches it. @internal */
+/**
+ * True for a specifier one of the app's own aliases rewrites, matched the way the alias resolver matches it.
+ *
+ * Only the string aliases are consulted, never the /^vue$/ one: "vue" has to stay external so the output's `paths`
+ * rewrite can map it to "resuxjs/vue-runtime", which resolves through the app's own install. Resolving it here instead
+ * bakes the build machine's absolute path into the artifact and the artifact stops being relocatable - the exact
+ * failure the `paths` rewrite exists to prevent.
+ * @internal
+ */
 export function isIslandServerAlias(id: string, root: string): boolean {
   return islandServerAliases(root).some((alias) => (
     typeof alias.find === "string"
-      ? id === alias.find || id.startsWith(`${alias.find}/`)
-      : alias.find.test(id)
+      && (id === alias.find || id.startsWith(`${alias.find}/`))
   ));
 }
 

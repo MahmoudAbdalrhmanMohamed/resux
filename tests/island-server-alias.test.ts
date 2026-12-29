@@ -22,6 +22,19 @@ async function buildAliasedIslandApp() {
     path.join(root, "shared", "label.ts"),
     `export const label = "from the shared module";\n`,
   );
+  // An island that imports vue directly, which most islands with state in them do. "vue" is not an app alias: it stays
+  // external and the bundle's own paths rewrite maps it to the framework subpath, so the artifact stays relocatable.
+  await writeFile(
+    path.join(root, "islands", "vue", "VueDirect.vue"),
+    `<script setup lang="ts">
+import { ref, computed } from "vue";
+const count = ref(2);
+const doubled = computed(() => count.value * 2);
+</script>
+
+<template><p class="vue-direct">{{ doubled }}</p></template>
+`,
+  );
   await writeFile(
     path.join(root, "islands", "vue", "Aliased.vue"),
     `<script setup lang="ts">
@@ -32,7 +45,10 @@ import { label as atLabel } from "@/shared/label";
 <template><p class="aliased">{{ tildeLabel }} {{ atLabel }}</p></template>
 `,
   );
-  await writeFile(path.join(root, "pages", "index.vue"), `<template><main><VueIsland name="Aliased" /></main></template>`);
+  await writeFile(
+    path.join(root, "pages", "index.vue"),
+    `<template><main><VueIsland name="Aliased" /><VueIsland name="VueDirect" /></main></template>`,
+  );
   await writeFile(path.join(root, "resux.config.ts"), `export default defineResuxConfig({})`);
   await linkFrameworkIntoAppRoot(root);
   await buildProject(root);
@@ -74,5 +90,32 @@ describe("an island's server build and the app's own import roots", () => {
     const renderer = (await import(`${pathToFileURL(rendererFile as string).href}?t=${Date.now()}`)).default;
     const html = await renderer({});
     expect(html).toContain("from the shared module");
+  }, 180_000);
+});
+
+describe("an island's server build and vue itself", () => {
+  it("keeps vue external, so the chunk names the framework subpath and not a path on this machine", async () => {
+    const root = await buildAliasedIslandApp();
+    const files = await readAllFiles(path.join(root, ".resux", "server-bundle"));
+    const absolute: string[] = [];
+    for (const file of files) {
+      const source = await readFile(file, "utf8");
+      for (const match of source.matchAll(/from\s*["']([^"']+)["']/g)) {
+        // A build machine's own paths in a shipped chunk: the artifact then only runs where it was built.
+        if (match[1].startsWith("/") || match[1].includes("node_modules")) {
+          absolute.push(`${path.relative(root, file)}: ${match[1]}`);
+        }
+      }
+    }
+    expect(absolute).toEqual([]);
+  }, 180_000);
+
+  it("renders an island that imports vue directly on the server", async () => {
+    const root = await buildAliasedIslandApp();
+    const chunks = await readAllFiles(path.join(root, ".resux", "server-bundle", "chunks"));
+    const rendererFile = chunks.find((file) => path.basename(file).startsWith("VueDirect-"));
+    expect(rendererFile).toBeTruthy();
+    const renderer = (await import(`${pathToFileURL(rendererFile as string).href}?t=${Date.now()}`)).default;
+    expect(await renderer({})).toContain("4");
   }, 180_000);
 });

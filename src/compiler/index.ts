@@ -1307,8 +1307,14 @@ async function buildServerBundle(root: string, outDir: string, compilesVueIsland
             const candidate = path.isAbsolute(id)
               ? id
               : (importer ? path.resolve(path.dirname(importer.split("?")[0]), id) : id);
-            if (!normalizePath(candidate).includes("/server/imported/")) return null;
-            const source = compiledUserModuleSources.get(normalizePath(candidate));
+            // Compared as a path relative to the build output, never as an absolute one: the absolute form differs by
+            // drive letter and by case between the compiler and the bundler on Windows, and an exact-key lookup then
+            // silently misses - the copy stays a second module and the bug survives on that platform only.
+            const relative = normalizePath(path.relative(outDir, candidate));
+            if (relative.startsWith("..") || path.isAbsolute(relative)) return null;
+            if (!relative.startsWith("server/imported/")) return null;
+            const source = compiledUserModuleSources.get(relative)
+              ?? compiledUserModuleSources.get(relative.toLowerCase());
             return source ?? null;
           },
         },
@@ -4502,7 +4508,14 @@ function ensureCompiledUserModule(
     .join("/")
     .replace(/\.[jt]sx?$/, ".mjs");
   const targetJsFile = path.join(outDir, "server", "imported", safeRelativePath);
-  compiledUserModuleSources.set(normalizePath(targetJsFile), resolvedFile);
+  // Keyed by the copy's path relative to the build output: an absolute key carries the drive letter and the case the
+  // platform happened to give it, and a Windows runner gave the same file two spellings - the fix then did nothing
+  // there while passing on Linux.
+  const copyKey = normalizePath(path.relative(outDir, targetJsFile));
+  compiledUserModuleSources.set(copyKey, resolvedFile);
+  // A second key, lower-cased, for a platform whose two halves disagree about case; the lookup tries the exact one
+  // first, so a case-sensitive filesystem is never merged by accident.
+  compiledUserModuleSources.set(copyKey.toLowerCase(), resolvedFile);
 
   if (compiledSet.has(resolvedFile)) {
     return targetJsFile;

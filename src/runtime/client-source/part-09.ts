@@ -1349,9 +1349,27 @@ function serializeRefs(refs) {
   return output;
 }
 
+const warnedNonSerializableProps = new Set();
+
+function warnNonSerializablePropOnce(label) {
+  if (warnedNonSerializableProps.has(label)) return;
+  warnedNonSerializableProps.add(label);
+  console.warn(
+    "[resux] " + label + " must be JSON serializable. The server refuses this prop; the client keeps the value and compares it by its parts, so a page that sends it will fail on the server render.",
+  );
+}
+
+function isNonSerializablePropValue(value) {
+  if (typeof value === "function" || typeof value === "symbol" || typeof value === "bigint") return true;
+  return findUnserializableCollection(value, "$", new Set()) !== undefined;
+}
+
 function serializeProps(props) {
   const output = {};
   for (const [key, value] of Object.entries(props)) {
+    // Dev only, and a warning rather than a throw: a prop the server would refuse is a mistake the developer should
+    // hear about while building, but a client that accepted it yesterday must not start throwing today.
+    if (isClientDevMode() && isNonSerializablePropValue(value)) warnNonSerializablePropOnce('prop "' + key + '"');
     output[key] = value;
   }
   return output;

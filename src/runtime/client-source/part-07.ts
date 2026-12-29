@@ -1414,11 +1414,8 @@ function withoutKey(props) {
   return out;
 }
 
-// A child re-renders when its props change, and the decision compares a string. JSON alone loses exactly the values
-// a prop should not carry - a Map becomes {}, a Set becomes {}, a Date becomes a string - so a prop that changed from
-// one Map to another compared equal and the child kept its old props. This walks the value first and gives each of
-// those a shape of its own; plain objects and arrays produce the same JSON as before, so the comparison ordinary
-// props go through is unchanged.
+// A child re-renders when its props change, and the decision compares a string. JSON turns a Map and a Set into {},
+// so a changed Map compared equal to the old one; those values get a shape here, plain values stringify as before.
 function childPropsKey(value, seen) {
   if (value === null || typeof value !== "object") {
     if (typeof value === "function") return { $t: "function" };

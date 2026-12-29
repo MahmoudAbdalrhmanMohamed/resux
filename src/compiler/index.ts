@@ -824,7 +824,7 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
     let entrySrc: Record<string, string> | undefined;
     let islandCss: Record<string, string[]> | undefined;
     if (buildOptions.vite === "dev") {
-      await writeViteClientRuntime(absoluteOut, packageRegistry);
+      await writeViteClientRuntime(absoluteOut, packageRegistry, true);
       await hooks.callHook("vite:compiled", { outDir: absoluteOut, dev: true });
     } else {
       const clientAssets = await buildClientAssets(
@@ -1480,7 +1480,7 @@ async function buildClientAssets(
   for (const entry of middleware.filter((candidate) => candidate.mode !== "server")) {
     rememberEntryDir(`middleware/${entry.id}.mjs`, entry.file);
   }
-  const runtimeInput = await writeViteClientRuntime(outDir, packageRegistry);
+  const runtimeInput = await writeViteClientRuntime(outDir, packageRegistry, false);
   const runtimeClientSource = (await readFile(runtimeInput, "utf8")) + "\n" + getClientRuntimeMediaSource();
   const runtimeClientFile = createRuntimeClientFileName(
     runtimeClientSource,
@@ -1901,11 +1901,13 @@ export function readPackageVersion(name: string, anchorDirectory: string = modul
 async function writeViteClientRuntime(
   outDir: string,
   packageRegistry: ClientRuntimePackageRegistry,
+  dev: boolean,
 ): Promise<string> {
   const runtimeInput = path.join(outDir, "vite-client", "runtime-client.mjs");
   await writeFile(
     runtimeInput,
     getClientRuntimeSource({
+      dev,
       packageRegistry: {
         importers: packageRegistry.importers,
         css: packageRegistry.cssByPackage,

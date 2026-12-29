@@ -710,9 +710,6 @@ function recordProducedServerDirs(appRoot: string, outDir: string): void {
   }
 }
 
-/** Every directory under the app root that could be a build output, default names first.
- * @internal
- */
 /**
  * Whether a file sits under one of the project's own build directories, as opposed to inside a deployment artifact. A
  * path outside the app root is never one: a function-preset artifact is not under the project at all.
@@ -727,6 +724,9 @@ export function isUnderProjectBuildDir(file: string, appRoot: string, buildDirs:
   return buildDirs.includes(first);
 }
 
+/** Every directory under the app root that could be a build output, default names first.
+ * @internal
+ */
 export function declaredBuildDirs(appRoot: string): string[] {
   // The directory the project's own config names comes first, then the defaults. A project that now builds into
   // `.build-out` keeps a stale `.output` from an earlier build beside it, and reading the defaults first enforced the
@@ -1086,8 +1086,14 @@ export async function loadProjectPolicy(
   // provenance record that build wrote, so the lookup can return it as a shipped config. While the project still has a
   // source config that copy is not the policy: a policy tightened in the source after a build would otherwise stop
   // applying, silently, until the next build. The same demotion an unverified directory gets, for the same reason.
+  //
+  // Only when the module is not itself inside a build output. A deployment's module sits in `.output/server` or in a
+  // function directory, and a config file beside the process is not that deployment's policy: reading one there is how a
+  // host started in a writable directory would choose its own policy. In a deployment the build's copy stands.
+  const moduleInsideBuildOutput = findBuildRootFromModule(moduleDir, buildDirs) !== null;
   if (
-    (hasSourceConfig || hasSourceHalalFile)
+    !moduleInsideBuildOutput
+    && (hasSourceConfig || hasSourceHalalFile)
     && shippedFromModule.kind !== "none"
     && isUnderProjectBuildDir(shippedFromModule.file, appRoot, buildDirs)
   ) {

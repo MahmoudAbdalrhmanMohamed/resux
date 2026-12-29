@@ -36,6 +36,8 @@ export const PNG_1X1 = Buffer.from(
 export interface MediaEndpointFixture {
   /** Base URL of a running server for the built fixture app. */
   base: string;
+  /** The fixture app's directory, so a test can look at what the server wrote inside it. */
+  root: string;
   /** Removes the temp app and closes the server. */
   close: () => Promise<void>;
 }
@@ -108,6 +110,7 @@ export async function startMediaEndpointFixture(
     }
     return {
       base: `http://127.0.0.1:${address.port}`,
+      root,
       close: async () => {
         for (const step of cleanup.reverse()) {
           await step();

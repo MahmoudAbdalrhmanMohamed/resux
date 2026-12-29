@@ -40,3 +40,17 @@ curl -sS -o /dev/null -w '%{http_code}\n' \
 ```
 
 Without the variable the header is simply absent, so an app that never sets it behaves exactly as before.
+
+## What a credentialed answer is not allowed to do
+
+A fetch that carried the visitor's cookie - or the bypass secret - produced that visitor's bytes. The transform URL is
+the same for everyone (`/__resux/image?src=...&w=...&cache=1d`, or the generated path it is rewritten to), so whoever
+can read the page can ask for the same URL. An answer produced that way is therefore neither written to the
+generated-media cache nor marked publicly cacheable: it answers `cache-control: no-store` with `x-resux-cache: bypass`,
+nothing is written under `public/_resux/generated/`, and on a stateless deployment the CDN directive is not added
+either. A request that carried no credential caches exactly as before.
+
+The cost, stated rather than hidden: an app that sets any cookie on its image requests keeps no shared cache entry for
+its own images, because the endpoint cannot tell a protected source from a public one without asking the app. A source
+on another origin is not affected - the cookie is never sent there - so an image provider keeps its own caching, and a
+public source on a deployment whose images are requested without a cookie is cached as before.

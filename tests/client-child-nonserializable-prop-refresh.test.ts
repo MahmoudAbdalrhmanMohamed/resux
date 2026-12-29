@@ -26,7 +26,7 @@ const component = createClientComponent({
   name: "Item",
   file: "Item.vue",
   declaredProps: ["m"],
-  script: async function (ctx) { return { m: ctx.props.m }; },
+  script: async function (ctx) { globalThis.__rxChildScripts.push(ctx.props.m); return { m: ctx.props.m }; },
   template: [{ type: "element", tag: "span", attrs: [], events: [], children: [{ type: "interpolation", expression: "m", bindingId: "b0" }] }],
   handlers: [],
 });
@@ -80,13 +80,18 @@ async function mount(initialProps: Record<string, unknown>) {
     __RESUX__: payload,
     __RESUX_INSTALLED__: false,
     __rxChildRenders: [] as string[],
+    __rxChildScripts: [] as unknown[],
   });
 
-  const runtime = await import(`${runtimeUrl}?test=${nextRuntimeImportQuery()}`);
+  // Imported without a query, so the child module below resolves the same specifier and both share one instance of
+  // the runtime. With a query on the test's side the child imported a second copy, which is a mount that depends on
+  // module identity rather than on the runtime - and on windows-latest it did not mount at all.
+  const runtime = await import(runtimeUrl);
   return {
     runtime,
     parentScopeId: "s2",
     renders: () => (globalThis as Record<string, any>).__rxChildRenders as string[],
+    scripts: () => (globalThis as Record<string, any>).__rxChildScripts as unknown[],
   };
 }
 
@@ -96,17 +101,31 @@ async function settle(ms = 200) {
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/**
+ * Waits for a condition instead of sleeping a guessed number of milliseconds. The child module is imported and its
+ * script run asynchronously, and windows-latest is slower at both than the machine this was written on: a fixed
+ * settle turned "the child has not mounted yet" into "the child never mounted".
+ */
+async function waitFor(condition: () => boolean, timeoutMs = 5000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (condition()) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
 describe("a child whose prop is not a plain JSON value", () => {
   it("re-renders when its prop changes from one Map to another", async () => {
-    const { runtime, parentScopeId, renders } = await mount({ m: new Map([["a", 1]]) });
+    const { runtime, parentScopeId, renders, scripts } = await mount({ m: new Map([["a", 1]]) });
     const applyPatches = (runtime as unknown as { applyPatches: (scopeId: string, patches: unknown[]) => void }).applyPatches;
 
     applyPatches(parentScopeId, [childPatch({ m: new Map([["a", 1]]) })]);
-    await settle();
+    await waitFor(() => scripts().length > 0);
+    expect(scripts().length, "the child never mounted: the harness created no scope for it, so this case would compare 0 with 0").toBeGreaterThan(0);
     const afterSame = renders().length;
 
     applyPatches(parentScopeId, [childPatch({ m: new Map([["b", 2]]) })]);
-    await settle();
+    await waitFor(() => renders().length > afterSame);
 
     expect(renders().length).toBeGreaterThan(afterSame);
     expect(renders().at(-1)).toBe("map:b");
@@ -143,15 +162,16 @@ describe("a child whose prop is not a plain JSON value", () => {
     expect(renders().length).toBe(afterFirst);
   });
   it("re-renders when its prop changes from one Set to another", async () => {
-    const { runtime, parentScopeId, renders } = await mount({ m: new Set(["a"]) });
+    const { runtime, parentScopeId, renders, scripts } = await mount({ m: new Set(["a"]) });
     const applyPatches = (runtime as unknown as { applyPatches: (scopeId: string, patches: unknown[]) => void }).applyPatches;
 
     applyPatches(parentScopeId, [childPatch({ m: new Set(["a"]) })]);
-    await settle();
+    await waitFor(() => scripts().length > 0);
+    expect(scripts().length, "the child never mounted: the harness created no scope for it, so this case would compare 0 with 0").toBeGreaterThan(0);
     const afterSame = renders().length;
 
     applyPatches(parentScopeId, [childPatch({ m: new Set(["b"]) })]);
-    await settle();
+    await waitFor(() => renders().length > afterSame);
 
     expect(renders().length).toBeGreaterThan(afterSame);
     expect(renders().at(-1)).toBe("set:b");

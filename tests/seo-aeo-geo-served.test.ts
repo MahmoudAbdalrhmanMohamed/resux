@@ -60,6 +60,41 @@ function runBuild(root: string): void {
   }
 }
 
+/** Waits for a killed child to be gone, so the removal that follows is not racing the process that held the files. */
+function waitForExit(child: { exitCode: number | null; once: (event: "exit", listener: () => void) => unknown }): Promise<void> {
+  if (child.exitCode !== null) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, 10_000);
+    child.once("exit", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
+/**
+ * Removes a tree, retrying while the OS still says it is in use. Windows keeps the build directory busy for a moment
+ * after the server in it is dead, and removing in the same tick turned this file red on windows-latest with
+ * `EBUSY: resource busy or locked, rmdir ...\resux-served-seo-...`. A directory left in a runner's temp folder is
+ * nothing; a green suite reported red is a real cost, so the last attempt gives up quietly.
+ */
+async function removeWhenFree(target: string): Promise<void> {
+  for (let attempt = 0; attempt <= 20; attempt++) {
+    try {
+      await rm(target, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "EBUSY" && code !== "EPERM" && code !== "ENOTEMPTY") {
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }
+}
+
 beforeAll(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), "resux-served-seo-"));
   await writeFixture(root, "node");
@@ -86,7 +121,8 @@ beforeAll(async () => {
 
 afterAll(async () => {
   server?.kill();
-  if (root) await rm(root, { recursive: true, force: true });
+  if (server) await waitForExit(server);
+  if (root) await removeWhenFree(root);
 });
 
 describe("the served site carries what seo, aeo and geo promise", () => {
@@ -151,7 +187,7 @@ describe("the served site carries what seo, aeo and geo promise", () => {
       // Same fixture, same pages, nothing request-dependent: the two writers must agree to the byte.
       expect(fromHandler).toBe(fromBuild);
     } finally {
-      await rm(staticRoot, { recursive: true, force: true });
+      await removeWhenFree(staticRoot);
     }
   });
 });

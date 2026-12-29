@@ -378,4 +378,4 @@ See [LICENSE](https://github.com/MahmoudAbdalrhmanMohamed/resux/blob/main/LICENS
 
 ## Author
 
-Built by Mahmoud Abdelrahman, full-stack developer (Vue, Nuxt, Node, Nest.js). Open to freelance and full-time roles: [Portfolio](https://mahmoudabdalrhmanmohamed.github.io/Portfolio/) · [LinkedIn](https://www.linkedin.com/in/mahmoud-full-stack)
+Built by Mahmoud Abdelrahman, full-stack developer (Vue, Nuxt, Node, Nest.js). Open to freelance and full-time roles: [Portfolio](https://mahmoud-abdelrahman.vercel.app/) · [LinkedIn](https://www.linkedin.com/in/mahmoud-full-stack)

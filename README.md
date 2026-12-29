@@ -1,22 +1,84 @@
-# Resux
+<div align="center">
 
-**Resux** stands for **Resumability + User Experience (UX)**.
+<img src=".github/assets/resux-logo.svg" alt="Resux" width="320">
 
-Resux is an HTML-first web framework with a custom resumable runtime. It uses familiar `.vue` files and file-based routing, but normal Resux components do **not** use Vue hydration or the Vue runtime. The compiler renders HTML on the server, serializes the state needed to continue, and loads browser handler code when interaction actually needs it.
+**HTML-first web framework with a resumable runtime.** The server renders the page and saves the state it needs to continue; the browser downloads no JavaScript until an interaction asks for it.
 
-**Status:** Stable. Resux follows Semantic Versioning, and changes are documented in the [changelog](https://github.com/MahmoudAbdalrhmanMohamed/resux/blob/main/CHANGELOG.md).
+[![npm version](https://img.shields.io/npm/v/resuxjs)](https://www.npmjs.com/package/resuxjs)
+[![JavaScript before the first click](https://img.shields.io/badge/JS_before_the_first_click-0_B-2ea44f)](#the-proof)
+[![JavaScript on the first click](https://img.shields.io/badge/first_click-53.2_kB-d97706)](#the-proof)
+[![license](https://img.shields.io/npm/l/resuxjs)](https://github.com/MahmoudAbdalrhmanMohamed/resux/blob/main/LICENSE)
+[![GitHub stars](https://img.shields.io/github/stars/MahmoudAbdalrhmanMohamed/resux)](https://github.com/MahmoudAbdalrhmanMohamed/resux/stargazers)
 
-**Working on the framework?** [AGENTS.md](https://github.com/MahmoudAbdalrhmanMohamed/resux/blob/main/AGENTS.md) states the rules a change has to follow.
+[Live demo](https://resux-zero-js.vercel.app) · [Documentation](https://resux-docs.vercel.app) · [npm](https://www.npmjs.com/package/resuxjs)
 
-📖 **Documentation:** https://resux-docs.vercel.app/
+</div>
+
+## The proof
+
+![Network panel: a page with one click handler requests no JavaScript until the click](.github/assets/network-first-load.png)
+
+A page with one click handler, built with resuxjs 1.20.0 and loaded cold in Chrome 159 on 30 December 2026: **11.9 kB of HTML, 5.3 kB of it on the wire, and zero JavaScript requests**. The click asks for three files, 53.2 kB in total, and the counter answers in the same moment. A page with no client work at all is served with no script element: 4.3 kB of HTML and nothing else.
+
+Don't take the picture's word for it: [open the demo](https://resux-zero-js.vercel.app), press F12, open **Network**, filter it to **JS** and reload. Nothing arrives until you press the button.
+
+## Compared to a hydration framework
+
+|  | Resux | Next.js / Nuxt (hydration) |
+| --- | --- | --- |
+| Page with one click handler, on load | 11.9 kB of HTML, no JavaScript file | HTML plus the framework runtime and the page's component code |
+| What runs on load | nothing until you interact | the framework boots and re-attaches the tree |
+| The first click | 53.2 kB arrives, in that moment | nothing new; it was paid at load |
+| A page with no client work | no script element at all | the runtime is still sent |
+
+The trade is deliberate and visible: Resux pays on the interaction instead of on the load, so the click that first needs JavaScript waits for it. A page nobody touches never downloads it. Client work is priced and explicit: a Vue island on screen, lazy managed media, a teleport or a client plugin fetches the runtime at load, which is why the demo page above has none of them.
+
+## Quick start
+
+```sh
+npx create-resuxjs@latest my-app && cd my-app && npm install && npm run dev
+```
+
+The smallest page, `pages/index.vue`:
+
+```vue
+<script setup lang="ts">
+const count = ref(0)
+</script>
+
+<template>
+  <h1>Count: {{ count }}</h1>
+  <button @click="count++">Add one</button>
+</template>
+```
+
+That page is rendered to HTML on the server. `ref` is not shipped, nothing is hydrated, and the browser downloads the runtime only when the button is pressed. Resux requires Node.js >= 22.19.0.
+
+## How it works
+
+- **The compiler splits the component.** A `.vue` file becomes HTML, the serializable state the page needs to continue, and a handler module that is fetched when its event fires, not before.
+- **State travels in the document.** The handler that arrives later resumes against the values the server used, so the render never runs twice and there is no component tree to diff.
+- **The bootstrap is inline and budgeted.** A page with deferred work carries one inline script that knows which events it can resume; its size is capped and checked in CI. The runtime chunk is requested only when one of those events happens.
+- **Client work is explicit.** Vue islands are real Vue components inside their own boundary, and are the only place Vue runs. Everything else stays server-rendered until an interaction needs it.
+
+## Roadmap
+
+**Done:** resumable runtime and compiler on `.vue` files; resume-at-load, interaction and no-JavaScript boot modes; Vue islands with trigger control; first-party images, video, icons, fonts and i18n; Halal Core build scanning; deploy targets for Node, static and Vercel; both packages published to npm at 1.20.0.
+
+**Next:** the Netlify deploy target fix (in review); lazy managed media should stop forcing the runtime at load; replaying input on islands that have not mounted yet; and the same measurement published for a Vue island page, so the cost of each boundary is documented rather than argued about.
+
+## Contributing
+
+Issues and pull requests are welcome: [open an issue](https://github.com/MahmoudAbdalrhmanMohamed/resux/issues). [AGENTS.md](https://github.com/MahmoudAbdalrhmanMohamed/resux/blob/main/AGENTS.md) states the rules a change has to follow, and `npm test` plus the browser checks in CI are the gate.
 
 ## See it running
 
-**NŪN** is a ceramics studio storefront built with Resux: a shop, collections, product pages, a journal and a cart, served as HTML and resumed in the browser only where an interaction needs it.
+**NŪN** is a ceramics studio storefront built with Resux: a shop, collections, product pages, a journal and a cart, served as HTML and resumed in the browser where an interaction needs it. It is a full application rather than a demonstration page, so it also shows what the framework costs when a page does need the runtime at load.
 
 [![The NŪN storefront](https://raw.githubusercontent.com/MahmoudAbdalrhmanMohamed/resux/main/.github/assets/nun-storefront.png)](https://nun-studio.vercel.app)
 
 - **Live storefront:** <https://nun-studio.vercel.app>
+- **The measurement page:** <https://resux-zero-js.vercel.app>
 - **Documentation:** <https://resux-docs.vercel.app>
 
 ## Why Resux

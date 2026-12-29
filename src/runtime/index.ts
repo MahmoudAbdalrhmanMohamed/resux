@@ -504,6 +504,13 @@ export interface ResuxClientPackageImportRegistry {
 
 export interface ClientRuntimeSourceOptions {
   packageRegistry?: ResuxClientPackageImportRegistry;
+  /**
+   * Whether this source is being written for a development build. A production build passes false, and every
+   * `isClientDevMode()` guard is folded to `false` so the minifier drops the branch and the message inside it: a
+   * warning that can never be reached should not be shipped to every visitor. The source itself is unchanged, so the
+   * file still reads with its conditions in place, and a development build keeps every message.
+   */
+  dev?: boolean;
 }
 
 export interface ResuxLazyPackageOptions {
@@ -10979,6 +10986,13 @@ function createClientRuntimePackageRegistrySource(options: ClientRuntimeSourceOp
 }
 
 export function getClientRuntimeSource(options: ClientRuntimeSourceOptions = {}): string {
+  const source = assembleClientRuntimeSource(options);
+  // Fold the dev-only guards for a production build. Only the assembled string changes: the parts keep their
+  // conditions, so the file a developer opens still shows the warning and the test that decides whether it runs.
+  return options.dev === false ? source.replace(/(?<!function )\bisClientDevMode\(\)/g, "false") : source;
+}
+
+function assembleClientRuntimeSource(options: ClientRuntimeSourceOptions = {}): string {
   const packageRegistrySource = createClientRuntimePackageRegistrySource(options);
   return [
     clientRuntimePart01,

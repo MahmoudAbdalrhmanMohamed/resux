@@ -3915,10 +3915,6 @@ function startDevWatcher(
     lastSourceMtime = Math.max(lastSourceMtime, latestSourceMtime(appRoot, outDir));
     lastRootEntries = rootEntrySignature(appRoot, outDir);
 
-    // The content this rebuild is about to compile, read before it starts and compared again when it finishes. Only
-    // content that did not move while the build ran can be claimed as the content that build consumed: a file that
-    // changed again mid-build may have been read either way, and claiming the older bytes would drop the newer save's
-    // own event, which is a missed rebuild - worse than the duplicate this whole thing removes.
     const identityKey = devSourceKey(appRoot, changedPath);
     let batch = new Map<string, string | undefined>();
     buildOptions.changedPath = changedPath;
@@ -3945,28 +3941,26 @@ function startDevWatcher(
         if (!rebuilt) {
           return;
         }
-        {
-          // A claim per path that asked for this build, recorded only when the content is still the same when the build
-          // finishes, so what is remembered is certainly what the build read. A path whose content moved during the
-          // build keeps no claim at all, and its next event rebuilds.
-          for (const [absolutePath, identityWhenQueued] of batch) {
-            const key = devSourceKey(appRoot, absolutePath);
-            const identityNow = devSourceIdentity(absolutePath);
-            if (identityWhenQueued !== undefined && identityNow === identityWhenQueued) {
-              rememberConsumedIdentity(key, identityWhenQueued);
-            } else {
-              consumedIdentities.delete(key);
-            }
+        // A claim per path that asked for this build, recorded only when the content is still the same when the build
+        // finishes, so what is remembered is certainly what the build read. A path whose content moved during the build
+        // keeps no claim at all, and its next event rebuilds.
+        for (const [absolutePath, identityWhenQueued] of batch) {
+          const key = devSourceKey(appRoot, absolutePath);
+          const identityNow = devSourceIdentity(absolutePath);
+          if (identityWhenQueued !== undefined && identityNow === identityWhenQueued) {
+            rememberConsumedIdentity(key, identityWhenQueued);
+          } else {
+            consumedIdentities.delete(key);
           }
-          // The build's own writes are not edits: the watchers report them as they land, and a baseline left where it
-          // was before the build would read them as a second save. Moved to the tree the build left behind, so only a
-          // write that comes after it counts.
-          lastSourceMtime = Math.max(lastSourceMtime, latestSourceMtime(appRoot, outDir));
-          lastRootEntries = rootEntrySignature(appRoot, outDir);
-          devBuildState.error = undefined;
-          void buildOptions.hooks?.callHook("dev:reload", { appRoot, changedPath });
-          notifyDevReloadClients("reload");
         }
+        // The build's own writes are not edits: the watchers report them as they land, and a baseline left where it was
+        // before the build would read them as a second save. Moved to the tree the build left behind, so only a write
+        // that comes after it counts.
+        lastSourceMtime = Math.max(lastSourceMtime, latestSourceMtime(appRoot, outDir));
+        lastRootEntries = rootEntrySignature(appRoot, outDir);
+        devBuildState.error = undefined;
+        void buildOptions.hooks?.callHook("dev:reload", { appRoot, changedPath });
+        notifyDevReloadClients("reload");
       })
       .catch((error) => {
         if (isResuxCompileError(error)) {

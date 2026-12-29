@@ -14,7 +14,7 @@ import { clientRuntimePart07 } from "../src/runtime/client-source/part-07.js";
 // their locale order (a before B), so the signature text itself changes if the comparator does.
 describe("client runtime sorts", () => {
   it("states the comparator at each site", () => {
-    expect(clientRuntimePart07).toContain("Object.keys(item).sort(compareCodeUnits)");
+    expect(clientRuntimePart07).toContain("Object.keys(value).sort(compareCodeUnits)");
     expect(clientRuntimePart03).toContain(".sort(compareCodeUnits);");
     expect(clientRuntimePart02).toContain('normalizePackageCssInput(options.css).sort(compareCodeUnits).join(",")');
   });
@@ -47,7 +47,7 @@ describe("client runtime sorts", () => {
   it("holds in the shipped client text, not only in the parts", () => {
     const shipped = getClientRuntimeSource();
     expect(shipped).toContain("function compareCodeUnits(a, b)");
-    expect(shipped).toContain("Object.keys(item).sort(compareCodeUnits)");
+    expect(shipped).toContain("Object.keys(value).sort(compareCodeUnits)");
     expect(shipped).not.toMatch(/\.sort\(\)/);
   });
 });

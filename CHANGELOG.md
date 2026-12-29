@@ -4,6 +4,12 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [Unreleased]
+
+### Fixed
+
+- images: a media fetch that carried the visitor's credentials no longer leaves an answer another visitor can be served. The generated-media cache was keyed by the transform alone - source, format and options - and the URL carries no per-visitor part, so on a deployment whose authentication lives in the app, the first signed-in visitor's protected image became an entry any later request was answered from with no cookie at all, and the answer was stamped `public, max-age=31536000, immutable`, which a shared cache in front would keep for everyone. A fetch that carries a credential - the visitor's cookie, or the deployment's automation bypass secret - is now answered `cache-control: no-store` and written to no cache entry, on the stateless transform endpoint and the generated-media path alike, and the stateless deployment wrapper no longer stamps a public CDN directive over a `no-store` the handler set. A fetch that carried no credential caches exactly as before, which is what stops the fix from being "turn the cache off": an anonymous request for a public source still writes its entry and is still answered `x-resux-cache: hit`. The cost is stated in `docs/media-on-protected-deployments.md`: an app that sets any cookie on its image requests keeps no shared entry for its own images.
+
 ## [1.20.0] - 2026-12-28
 
 ### Upgrade note

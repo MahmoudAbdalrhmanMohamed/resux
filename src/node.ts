@@ -106,6 +106,31 @@ function resolveStatelessGeneratedMediaRequest(rawUrl: string | undefined): {
   };
 }
 
+/**
+ * Whether the handler has already said this response must not be stored anywhere.
+ *
+ * The runtime decides that per request - the answer to a media fetch that carried the visitor's credentials is the
+ * visitor's, not the public's - and this wrapper's job is to add a CDN directive to an answer that may be shared. It
+ * must never overrule a `no-store` with a public one, so the handler's own directive is read before anything is added.
+ */
+function responseRefusesCaching(response: ServerResponse, writeHeadArgs: any[]): boolean {
+  const supplied = typeof writeHeadArgs[0] === "string" ? writeHeadArgs[1] : writeHeadArgs[0];
+  if (supplied && typeof supplied === "object" && !Array.isArray(supplied)) {
+    for (const [name, value] of Object.entries(supplied as Record<string, unknown>)) {
+      if (
+        name.toLowerCase() === "cache-control"
+        && typeof value === "string"
+        && value.trim().toLowerCase().startsWith("no-store")
+      ) {
+        return true;
+      }
+    }
+  }
+  const set = response.getHeader?.("cache-control");
+  const setValue = Array.isArray(set) ? set.join(",") : set;
+  return typeof setValue === "string" && setValue.trim().toLowerCase().startsWith("no-store");
+}
+
 function withGeneratedMediaCacheHeaders(
   response: ServerResponse,
   maxAgeSeconds: number,
@@ -121,7 +146,7 @@ function withGeneratedMediaCacheHeaders(
   };
 
   response.writeHead = ((statusCode: number, ...args: any[]) => {
-    if (statusCode >= 200 && statusCode < 300) {
+    if (statusCode >= 200 && statusCode < 300 && !responseRefusesCaching(response, args)) {
       if (typeof args[0] === "string") {
         if (args[1] && typeof args[1] === "object" && !Array.isArray(args[1])) {
           args[1] = { ...args[1], ...overrides };

@@ -707,6 +707,36 @@ function deploymentProtectionBypassSecret(): string | undefined {
   return trimmed ? trimmed : undefined;
 }
 
+/**
+ * Whether the media fetch for this request will carry the visitor's credentials to the source.
+ *
+ * It does exactly when the source is the app's own origin and the request brought something to carry: the visitor's
+ * cookie header, or the deployment's automation bypass secret. That is the same origin check, on the same pair, that
+ * `headersForHop` applies to every hop - so this reports what the fetch will do rather than what it might.
+ *
+ * What it is for: the answer to a credentialed fetch is the visitor's, not the public's. The transform URL carries no
+ * per-visitor part, so whoever reads the page can ask for the same one, and an entry keyed by the transform alone is an
+ * entry anyone is answered from. A credentialed answer is therefore neither written to that cache nor marked publicly
+ * cacheable.
+ */
+export function mediaFetchCarriesCredentials(
+  request: IncomingMessage,
+  requestOrigin: string,
+  sourceUrl: URL | null,
+): boolean {
+  if (!sourceUrl) {
+    return false;
+  }
+  if (!rawHeaderValue(request.headers.cookie) && !deploymentProtectionBypassSecret()) {
+    return false;
+  }
+  try {
+    return sourceUrl.origin === new URL(requestOrigin).origin;
+  } catch {
+    return false;
+  }
+}
+
 export async function fetchMediaSourceOrRespond(
   request: IncomingMessage,
   response: ServerResponse,
@@ -908,7 +938,10 @@ export async function serveResuxImageFallback(
   }
   response.writeHead(200, {
     "content-type": fetched.response.headers.get("content-type") ?? "application/octet-stream",
-    "cache-control": "public, max-age=60",
+    // The fallback is fetched with the same credentials as the source, so its bytes can be a signed-in visitor's too.
+    "cache-control": mediaFetchCarriesCredentials(request, requestOrigin, fallbackUrl)
+      ? "no-store"
+      : "public, max-age=60",
     "x-resux-image-fallback": "1",
     vary: "Accept",
   });
@@ -3302,11 +3335,15 @@ export async function serveResuxImage(
     return;
   }
   const { body, contentType } = media;
-  const cacheControl = resolveMediaCacheControlHeader(
-    requestUrl.searchParams.get("cache") ?? requestUrl.searchParams.get("c"),
-    shouldTransformImage(options),
-    await readConfiguredMediaAssetMaxAge(serverOptions),
-  );
+  // A fetch that carried the visitor's credentials produced the visitor's bytes, and this URL is the same for every
+  // visitor, so the answer is not the public's to cache.
+  const cacheControl = mediaFetchCarriesCredentials(request, requestOrigin, sourceUrl)
+    ? "no-store"
+    : resolveMediaCacheControlHeader(
+      requestUrl.searchParams.get("cache") ?? requestUrl.searchParams.get("c"),
+      shouldTransformImage(options),
+      await readConfiguredMediaAssetMaxAge(serverOptions),
+    );
 
   response.writeHead(200, {
     "content-type": contentType,
@@ -3384,6 +3421,9 @@ export async function serveGeneratedResuxImage(
     return;
   }
 
+  // Nothing a credentialed fetch produced is written to the shared cache: the entry is keyed by the transform alone,
+  // so an entry one visitor's session produced would answer the next request that has no session at all.
+  const credentialed = mediaFetchCarriesCredentials(request, requestOrigin, sourceUrl);
   const sourceInfo = await resolveLocalSourceFileInfo(sourceUrl, requestOrigin, appRoot);
   const cacheKey = hashImageSignature(
     createImageTransformSignature(
@@ -3400,9 +3440,9 @@ export async function serveGeneratedResuxImage(
     appRoot,
     filePath,
     metadataPath,
-    cacheMaxAgeSeconds,
+    credentialed ? undefined : cacheMaxAgeSeconds,
     now,
-    resolveRequestedMediaCacheHeader(cacheRaw),
+    credentialed ? undefined : resolveRequestedMediaCacheHeader(cacheRaw),
     () => readGeneratedImageMetadata(metadataPath),
     (metadata) => generatedImageMetadataValid(metadata, cacheKey, now, sourceInfo),
     () => fetchAndTransformImageSource(
@@ -3480,11 +3520,15 @@ export async function serveResuxVideo(
     return;
   }
   const { body, contentType } = media;
-  const cacheControl = resolveMediaCacheControlHeader(
-    requestUrl.searchParams.get("cache") ?? requestUrl.searchParams.get("c"),
-    shouldTransformVideo(options),
-    await readConfiguredMediaAssetMaxAge(serverOptions),
-  );
+  // A fetch that carried the visitor's credentials produced the visitor's bytes, and this URL is the same for every
+  // visitor, so the answer is not the public's to cache.
+  const cacheControl = mediaFetchCarriesCredentials(request, requestOrigin, sourceUrl)
+    ? "no-store"
+    : resolveMediaCacheControlHeader(
+      requestUrl.searchParams.get("cache") ?? requestUrl.searchParams.get("c"),
+      shouldTransformVideo(options),
+      await readConfiguredMediaAssetMaxAge(serverOptions),
+    );
 
   response.writeHead(200, {
     "content-type": contentType,
@@ -3558,6 +3602,8 @@ export async function serveGeneratedResuxVideo(
     return;
   }
 
+  // The same rule as the generated-image path: a credentialed fetch leaves no entry another request is answered from.
+  const credentialed = mediaFetchCarriesCredentials(request, requestOrigin, sourceUrl);
   const sourceInfo = await resolveLocalSourceFileInfo(sourceUrl, requestOrigin, appRoot);
   const cacheKey = hashImageSignature(
     createVideoTransformSignature(sourceParam, options.format, options.quality),
@@ -3569,9 +3615,9 @@ export async function serveGeneratedResuxVideo(
     appRoot,
     filePath,
     metadataPath,
-    cacheMaxAgeSeconds,
+    credentialed ? undefined : cacheMaxAgeSeconds,
     now,
-    resolveRequestedMediaCacheHeader(cacheRaw),
+    credentialed ? undefined : resolveRequestedMediaCacheHeader(cacheRaw),
     () => readGeneratedVideoMetadata(metadataPath),
     (metadata) => generatedVideoMetadataValid(metadata, cacheKey, now, sourceInfo),
     () => fetchAndTransformVideoSource(

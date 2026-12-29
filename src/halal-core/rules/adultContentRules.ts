@@ -1,16 +1,17 @@
-import { boundedStem } from "./wordBoundary.js";
+import { boundedStem, wordBounded } from "./wordBoundary.js";
 
+// Every plain pattern is a word of its own: a name is not content (see wordBounded).
 export const ADULT_PATTERNS = [
-  /pornography/i,
-  /escort[\s_-]?service/i,
-  /prostitution/i,
-  /adult[\s_-]?sexual/i,
-  /onlyfans/i,
-  /cam[\s_-]?girl/i,
-  /naked[\s_-]?video/i,
-  /strip[\s_-]?club/i,
-  /hookup[\s_-]?app/i,
-  /sexual[\s_-]?matching/i,
+  wordBounded(/pornography/i),
+  wordBounded(/escort[\s_-]?service/i),
+  wordBounded(/prostitution/i),
+  wordBounded(/adult[\s_-]?sexual/i),
+  wordBounded(/onlyfans/i),
+  wordBounded(/cam[\s_-]?girl/i),
+  wordBounded(/naked[\s_-]?video/i),
+  wordBounded(/strip[\s_-]?club/i),
+  wordBounded(/hookup[\s_-]?app/i),
+  wordBounded(/sexual[\s_-]?matching/i),
   boundedStem("zina", { suffixes: ["apps?", "dating", "sites?"] })
 ];
 

@@ -4,11 +4,10 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { enforceBuiltOutputGuard } from "../src/halal-core/build-output-guard.js";
 
-// Changed deliberately. This file used to pin the opposite: a hit that sat inside a generated name was reported and the
-// build continued. That excuse is gone, for the reason the reviewer gave about the variant path and the owner applied to
-// this one - a minifier's name and a name composed to slip a term past the scanner are the same artifact, and intent is
-// the only thing that separates them. Nothing the scanner can see is excused now: every hit is a review finding, and one
-// signed approval lets the build through.
+// Changed deliberately, twice. This file first pinned that a hit inside a generated name was reported and the build
+// continued; then that nothing was excused, so every hit was a review finding. Now the rule itself stops at a name: a
+// term inside a longer run of letters or digits is a name, and a name is not content, so there is no hit to report. What
+// the printing does is still pinned here, through written text beside a name.
 const TERM = ["c", "s", "a", "m"].join("");
 const GENERATED_NAME = `__apoezgtgnum4zxl${TERM}rrf2gayqqraz1xxdm3ek`;
 
@@ -49,7 +48,7 @@ async function run(root: string): Promise<{ code: number | null; errors: string[
 
 describe("a hit inside a generated name", () => {
   it("refuses the build for review, and prints the offset in the file", async () => {
-    const { code, errors } = await run(await appWith(`var ${GENERATED_NAME}=1;\nexport default ${GENERATED_NAME};\n`));
+    const { code, errors } = await run(await appWith(`var ${GENERATED_NAME}=1;\nexport const t = "${TERM} images";\n`));
 
     expect(code).toBe(1);
     const printed = errors.join("\n");
@@ -61,7 +60,7 @@ describe("a hit inside a generated name", () => {
   });
 
   it("says the same thing on every build that hits it, not only the first", async () => {
-    const root = await appWith(`var ${GENERATED_NAME}=1;\n`);
+    const root = await appWith(`var ${GENERATED_NAME}=1;\nexport const t = "${TERM} images";\n`);
     const first = await run(root);
     const second = await run(root);
     expect(first.code).toBe(1);
@@ -72,5 +71,11 @@ describe("a hit inside a generated name", () => {
   it("serves a bundle with no hit", async () => {
     const { code } = await run(await appWith(`var m68 = 1;\nexport default m68;\n`));
     expect(code).toBeNull();
+  });
+
+  it("serves a bundle whose only hit is inside a generated name", async () => {
+    const { code, errors } = await run(await appWith(`var ${GENERATED_NAME}=1;\nexport default ${GENERATED_NAME};\n`));
+    expect(code).toBeNull();
+    expect(errors.join("\n")).toBe("");
   });
 });

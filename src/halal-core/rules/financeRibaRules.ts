@@ -1,14 +1,15 @@
-import { boundedStem } from "./wordBoundary.js";
+import { boundedStem, wordBounded } from "./wordBoundary.js";
 
+// Every plain pattern is a word of its own: a name is not content (see wordBounded).
 export const RIBA_PATTERNS = [
-  /payday[\s_-]?loan/i,
-  /usury/i,
-  /loan[\s_-]?shark/i,
-  /predatory[\s_-]?loan/i,
-  /interest[\s_-]?bearing[\s_-]?debt/i,
+  wordBounded(/payday[\s_-]?loan/i),
+  wordBounded(/usury/i),
+  wordBounded(/loan[\s_-]?shark/i),
+  wordBounded(/predatory[\s_-]?loan/i),
+  wordBounded(/interest[\s_-]?bearing[\s_-]?debt/i),
   boundedStem("riba", { suffixes: ["loans?", "finance", "lending", "banking", "interest", "mortgages?", "credit", "calculator"] }),
-  /interest-based lending/i,
-  /high-interest loans/i
+  wordBounded(/interest-based lending/i),
+  wordBounded(/high-interest loans/i)
 ];
 
 export function checkRiba(text: string): string[] {

@@ -1,13 +1,16 @@
+import { wordBounded } from "./wordBoundary.js";
+
+// Every pattern is a word of its own: a name is not content (see wordBounded).
 export const PRIVACY_ABUSE_PATTERNS = [
-  /spyware/i,
-  /unauthorized[\s_-]?tracking/i,
-  /location[\s_-]?tracking/i,
-  /contact[\s_-]?scraping/i,
-  /data[\s_-]?broker/i,
-  /hidden[\s_-]?telemetry/i,
-  /unauthorized[\s_-]?face[\s_-]?recognition/i,
-  /biometric[\s_-]?collection/i,
-  /surveillance[\s_-]?system/i
+  wordBounded(/spyware/i),
+  wordBounded(/unauthorized[\s_-]?tracking/i),
+  wordBounded(/location[\s_-]?tracking/i),
+  wordBounded(/contact[\s_-]?scraping/i),
+  wordBounded(/data[\s_-]?broker/i),
+  wordBounded(/hidden[\s_-]?telemetry/i),
+  wordBounded(/unauthorized[\s_-]?face[\s_-]?recognition/i),
+  wordBounded(/biometric[\s_-]?collection/i),
+  wordBounded(/surveillance[\s_-]?system/i)
 ];
 
 export function checkPrivacyAbuse(text: string): string[] {

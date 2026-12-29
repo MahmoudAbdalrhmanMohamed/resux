@@ -6,10 +6,10 @@ import { scanContentFiles } from "../src/halal-core/scanner/scanContent.js";
 import { withoutBuildRootPath } from "../src/halal-core/runtime/generatedShapes.js";
 import { checkChildSafety } from "../src/halal-core/rules/childSafetyRules.js";
 
-// A clean build failed on the name of its own temporary directory: the child-safety rule is a bare substring, the
+// A clean build failed on the name of its own temporary directory: the child-safety rule matched a substring, the
 // fixture built in `/tmp/resux-browser-CsAmUf`, and the absolute path appears in every server chunk, so 20 files
-// "matched" a name nobody wrote. The rule stays as it is - a word boundary would stop matching `csamporn` and would
-// still match `CsAmUf`, because the next character is a letter either way - and the machine value is excluded instead.
+// "matched" a name nobody wrote. The machine value is excluded here. The rule itself now stops at a longer run of
+// letters and digits as well (see wordBounded), which is what keeps a name from being read as content anywhere.
 
 const placeholder = (length: number) => "x".repeat(length);
 
@@ -43,9 +43,9 @@ describe("the build's own path is not content", () => {
 
   it("still matches the rule in real content", () => {
     // The other half: the exclusion is about the path, not about the word. Text the project wrote is read as before,
-    // including a term glued to a longer word, which a word boundary would have stopped matching.
+    // including a term glued to the word that names the material, which the rule carries as one of its own forms.
     expect(checkChildSafety("a page about csam")).toEqual(["csam"]);
-    expect(checkChildSafety("csamporn.example")).toEqual(["csam"]);
+    expect(checkChildSafety("csamporn.example")).toEqual(["csamporn"]);
   });
 
   it("leaves a scanned file clean when the only match is the project's own path", async () => {

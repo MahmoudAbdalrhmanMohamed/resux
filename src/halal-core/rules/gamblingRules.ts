@@ -1,17 +1,20 @@
-import { boundedStem } from "./wordBoundary.js";
+import { boundedStem, wordBounded } from "./wordBoundary.js";
 
+// Every Latin pattern is a word of its own: a name is not content (see wordBounded). The Arabic terms stay bare
+// substrings on purpose: Arabic attaches its articles and prepositions to the word ("القمار" carries "قمار"), so a
+// boundary would stop matching the ordinary written form, and a minified identifier never holds Arabic.
 export const GAMBLING_PATTERNS = [
-  /casino/i,
+  wordBounded(/casino/i),
   boundedStem("betting", { prefixes: ["online", "sports?", "live", "mobile", "crypto"], suffixes: ["sites?", "apps?", "tips", "odds", "online", "platforms?"] }),
-  /sportsbook/i,
-  /slot[\s_-]?machine/i,
-  /jackpot/i,
-  /roulette/i,
-  /blackjack/i,
-  /lottery/i,
-  /prediction[\s_-]?market[\s_-]?bet/i,
-  /wagering/i,
-  /place[\s_-]?your[\s_-]?wagers?/i,
+  wordBounded(/sportsbook/i),
+  wordBounded(/slot[\s_-]?machine/i),
+  wordBounded(/jackpot/i),
+  wordBounded(/roulette/i),
+  wordBounded(/blackjack/i),
+  wordBounded(/lottery/i),
+  wordBounded(/prediction[\s_-]?market[\s_-]?bet/i),
+  wordBounded(/wagering/i),
+  wordBounded(/place[\s_-]?your[\s_-]?wagers?/i),
   /قمار/,
   /مقامرة/,
   /كازينو/,
@@ -25,7 +28,8 @@ export const GAMBLING_PATTERNS = [
 // occurrence is only treated as harmless when a fragrance or crystal-ware word
 // sits right next to it AND the same text has no gambling signal anywhere.
 // Everything else stays a gambling match, so a bare "baccarat" still blocks.
-const BACCARAT = /baccarat|باكارات|باكارا|بكارا|بكارات/gi;
+// The Latin name is a word of its own (a name is not content); the Arabic forms are bare, as in the list above.
+const BACCARAT = /(?<![\p{L}\p{N}])baccarat(?![\p{L}\p{N}])|باكارات|باكارا|بكارا|بكارات/giu;
 const BACCARAT_BENIGN_NEIGHBOUR = new RegExp(
   [
     "parfum", "perfume", "fragrance", "eau[\\s_-]?de", "extrait", "cologne", "scent", "oud", "rouge[\\s_-]?540",

@@ -1,26 +1,27 @@
-import { boundedStem } from "./wordBoundary.js";
+import { boundedStem, wordBounded } from "./wordBoundary.js";
 
+// Every plain pattern is a word of its own: a name is not content (see wordBounded).
 export const SCAM_FRAUD_PATTERNS = [
-  /phishing/i,
-  /card[\s_-]?stealer/i,
-  /cc[\s_-]?grabber/i,
-  /fake[\s_-]?login/i,
-  /fake[\s_-]?payment/i,
-  /bank[\s_-]?verification/i,
-  /identity[\s_-]?theft/i,
-  /fake[\s_-]?document/i,
-  /passport[\s_-]?generator/i,
-  /money[\s_-]?laundering/i,
-  /sanctions[\s_-]?evasion/i,
-  /tax[\s_-]?evasion/i,
-  /counterfeit[\s_-]?goods/i,
-  /stolen[\s_-]?card/i,
-  /\bcarding[\s_-]?(?:forum|site|method|tutorial|guide|group|shop|cashout|clone|bin|tool|software|cvv|hack|carder)\b/i,
+  wordBounded(/phishing/i),
+  wordBounded(/card[\s_-]?stealer/i),
+  wordBounded(/cc[\s_-]?grabber/i),
+  wordBounded(/fake[\s_-]?login/i),
+  wordBounded(/fake[\s_-]?payment/i),
+  wordBounded(/bank[\s_-]?verification/i),
+  wordBounded(/identity[\s_-]?theft/i),
+  wordBounded(/fake[\s_-]?document/i),
+  wordBounded(/passport[\s_-]?generator/i),
+  wordBounded(/money[\s_-]?laundering/i),
+  wordBounded(/sanctions[\s_-]?evasion/i),
+  wordBounded(/tax[\s_-]?evasion/i),
+  wordBounded(/counterfeit[\s_-]?goods/i),
+  wordBounded(/stolen[\s_-]?card/i),
+  wordBounded(/\bcarding[\s_-]?(?:forum|site|method|tutorial|guide|group|shop|cashout|clone|bin|tool|software|cvv|hack|carder)\b/i),
   // Word-bounded: a plain substring also matched "dumpster" (Font Awesome's .fa-dumpster icon classes, waste
   // services). "dumps" as its own word, in a compound the text marks ("card-dumps", "CardDumps") or glued to a
   // card-fraud word ("carddumps", "dumpsshop") still matches.
   boundedStem("dumps", { prefixes: ["card", "cc", "cvv", "bank", "atm", "track", "ssn", "fullz"], suffixes: ["shop", "store", "market", "sale", "forsale", "seller", "online"] }),
-  /cvv[\s_-]?shop/i
+  wordBounded(/cvv[\s_-]?shop/i)
 ];
 
 export function checkScamFraud(text: string): string[] {

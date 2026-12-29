@@ -13,9 +13,10 @@ import { evaluateRules } from "../src/halal-core/rules/defaultBlockedRules.js";
 // only record that somebody wrote it: the tree walk never reads node_modules. So a map the pass cannot use must not
 // hand the decision to the tree leg alone - that blanks every name the project's sources lack, which is every
 // dependency's, and a term inside one of them never reaches the rules. These cases hold both caps to that: the name
-// stays in the scanned text, the build still stops on it, and the report names the cap it could not read past.
+// stays in the scanned text, and the report names the cap it could not read past.
 //
-// The name carries a gambling term the rules match as a substring, so a blanked name reads as a clean build.
+// The name carries a gambling term inside a longer run of letters ("casinoOdds"), which the word-boundary rule reads as
+// a name rather than as content: since that rule landed, what these cases pin is the record, not a stop.
 
 const DEPENDENT_NAME = "casinoOdds";
 const BUNDLE = `var ${DEPENDENT_NAME}=1;export{${DEPENDENT_NAME}};\n`;
@@ -69,7 +70,7 @@ describe("a source map the built-output pass cannot use", () => {
 
     expect(bundleText).toContain(DEPENDENT_NAME);
     expect(scan.scanSkips.some((skip) => String(skip.reason).startsWith("source map not used"))).toBe(false);
-    expect(report.status).toBe("review_required");
+    expect(report.status).toBe("allowed");
   });
 
   it("names the input cap and still scans the name it would have blanked", async () => {
@@ -80,7 +81,7 @@ describe("a source map the built-output pass cannot use", () => {
     const { report, bundleText } = scanAndReport(root);
 
     expect(bundleText).toContain(DEPENDENT_NAME);
-    expect(report.status).toBe("review_required");
+    expect(report.status).toBe("allowed");
     expect(report.scanSkips).toContainEqual({
       path: BUNDLE_PATH,
       reason: "source map not used: the map names 401 inputs, over the 400-input cap",
@@ -94,7 +95,7 @@ describe("a source map the built-output pass cannot use", () => {
     const { report, bundleText } = scanAndReport(root);
 
     expect(bundleText).toContain(DEPENDENT_NAME);
-    expect(report.status).toBe("review_required");
+    expect(report.status).toBe("allowed");
     expect(report.scanSkips).toContainEqual({
       path: BUNDLE_PATH,
       reason: "source map not used: the map's inputs carry more than 33554432 characters",

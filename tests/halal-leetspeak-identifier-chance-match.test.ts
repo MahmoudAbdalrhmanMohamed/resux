@@ -4,13 +4,14 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { enforceBuiltOutputGuard, printBuiltOutputHitLocations } from "../src/halal-core/build-output-guard.js";
 
-// A hit that only a normalisation produces, inside a run of identifier characters, is review_required rather than
-// excused. A minifier's name and a name someone composed to slip a term past the scanner are the same artifact - neither
-// is text anybody wrote in a form the scanner can see - so a rule that excuses one excuses the other, and the needles
-// that would be excused are the short ones, four and five letters, which are exactly where a miss costs the most.
+// A term inside a longer run of letters or digits is a name, and a name is not content: the word-boundary rule stops the
+// patterns there, in the file's own letters and in every normalised form of them. This file used to pin the opposite -
+// that such a hit was review_required, because a minifier's name and a name composed to slip a term past the scanner are
+// the same artifact. They are, and the owner's decision is that neither is a finding: a BLOCK cannot be waived, so a
+// chance name in a bundle left a project with nothing to do but rename a minifier's identifiers.
 //
-// The consequence is deliberate and has a price: a minified name can still ask for a signed approval. That is the side
-// of the trade this product takes.
+// What still stops a build is a disguised word where the text reads as text: a leetspeak word in a string, or a
+// letter-spaced one. Both are pinned below.
 const SHORT = ["c", "s", "a", "m"].join("");
 const SHORT_LEET = "c5am";
 const LONG = ["c", "a", "s", "i", "n", "o"].join("");
@@ -67,7 +68,7 @@ async function codeFor(serverFile: string): Promise<number | null> {
 
 describe("a hit that only a normalisation produced", () => {
   it("refuses the build for review, naming the file, the offset and the variant", async () => {
-    const { code, errors } = await run(await appWith({ "index.mjs": `var ${IDENTIFIER}=1;\n` }));
+    const { code, errors } = await run(await appWith({ "index.mjs": `export const label = "play ${SHORT_LEET} tonight";\n` }));
 
     expect(code).toBe(1);
     const printed = errors.join("\n");
@@ -76,12 +77,12 @@ describe("a hit that only a normalisation produced", () => {
     expect(printed).toContain("variant");
   });
 
-  it("refuses a four-letter term inside a generated identifier, the case that started this", async () => {
-    expect(await codeFor(`var ${IDENTIFIER}=1;\n`)).toBe(1);
+  it("continues when a four-letter term sits inside a generated identifier", async () => {
+    expect(await codeFor(`var ${IDENTIFIER}=1;\n`)).toBeNull();
   });
 
-  it("refuses a six-letter term inside a generated identifier", async () => {
-    expect(await codeFor(`var ebpmyqczednjgzrybflfctwq${LONG_LEET}qtozs=defineNitroPlugin();\n`)).toBe(1);
+  it("continues when a six-letter term sits inside a generated identifier", async () => {
+    expect(await codeFor(`var ebpmyqczednjgzrybflfctwq${LONG_LEET}qtozs=defineNitroPlugin();\n`)).toBeNull();
   });
 
   it("refuses a disguised word at a boundary, in plain text", async () => {
@@ -94,11 +95,10 @@ describe("a hit that only a normalisation produced", () => {
 });
 
 describe("a hit the raw text contains is a finding too", () => {
-  it("refuses a raw occurrence inside a generated-looking run", async () => {
-    // Changed deliberately: this used to pass, because a raw hit inside a run that looked generated was excused. That
-    // excuse is gone for the same reason the variant one is - a minifier's name and a composed name are the same
-    // artifact - so nothing the scanner can see is excused now.
-    expect(await codeFor(`var ${RAW_IN_RUN}=1;\n`)).toBe(1);
+  it("continues for a raw occurrence inside a generated-looking run", async () => {
+    // Changed deliberately: this used to be excused, then it was refused, and now the rule stops at the run itself - the
+    // letters sit inside a longer run of letters and digits, which is a name.
+    expect(await codeFor(`var ${RAW_IN_RUN}=1;\n`)).toBeNull();
   });
 
   it("does not let one raw hit hide a disguised word elsewhere in the same file", async () => {

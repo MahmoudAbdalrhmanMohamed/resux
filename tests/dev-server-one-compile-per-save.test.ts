@@ -4,6 +4,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { DEV_CHANGE_COALESCE_MS } from "../src/dev-watch.js";
 import { waitForQuiet } from "./helpers/dev-server-quiet.ts";
 import { waitForAnnouncedDevServerUrlWithPortRetry } from "./helpers/dev-server-url.ts";
 
@@ -311,7 +312,83 @@ it("rebuilds once for a save that keeps the file's old mtime", async () => {
   expect(afterStat.mtimeMs, "the save kept an mtime older than the one before it").toBeLessThan(beforeStat.mtimeMs);
   await waitForCountAbove(counter, before, "a save that keeps the old mtime still rebuilds");
   await waitForQuiet({ signals: [{ name: "reloads", count: () => counter.count() }, { name: "compiles", count: compileCount }], readOutput: () => output, quietMs: 2000, label: "one save, one rebuild, and then quiet" });
-  expect(counter.count() - before, `one save, one rebuild (saw ${counter.count() - before})`).toBe(1);
+  expect(counter.count() - before, `one save, one rebuild (saw ${counter.count() - before}). Server output:\n${output.slice(-2500)}`).toBe(1);
+}, 120_000);
+
+// The write and the time restore of one mtime-preserving save do not reach the watchers together, and how far apart they
+// land is the machine's business. On macOS they landed on either side of the queue's coalescing window and the app
+// compiled the same content twice - run 24 of the macOS portability workflow, issue #1178 - while Linux happened to
+// deliver both inside it. The window is deliberately straddled here, and the save must still cost one rebuild, because
+// the second event carries the content the first build already compiled.
+it("rebuilds once when a save's write and time restore reach the watchers separately", async () => {
+  const counter = reloads!;
+  const pagePath = path.join(appRoot, "pages", "index.vue");
+  await fetch(`${baseUrl}/`).then((response) => response.text());
+  await waitForQuiet({ signals: [{ name: "reloads", count: () => counter.count() }, { name: "compiles", count: compileCount }], readOutput: () => output, quietMs: 2000, label: "the request's build has settled" });
+  const before = counter.count();
+  const compilesBefore = compileCount();
+  const beforeStat = await stat(pagePath);
+  const content = await readFile(pagePath, "utf8");
+  await writeFile(pagePath, `${content}\n<!-- straddled mtime -->\n`, "utf8");
+  // Past the coalescing window on purpose: these are two events, not one, which is the shape macOS delivers for this
+  // save. The delay is derived from the window rather than written as a number, so a window that moves moves this too.
+  await sleep(DEV_CHANGE_COALESCE_MS * 3);
+  const olderTime = new Date(beforeStat.mtimeMs - 60_000);
+  await utimes(pagePath, olderTime, olderTime);
+  await waitForQuiet({ signals: [{ name: "reloads", count: () => counter.count() }, { name: "compiles", count: compileCount }], readOutput: () => output, quietMs: 2000, label: "one save, one rebuild, and then quiet" });
+  const compiles = compileCount() - compilesBefore;
+  const rebuilds = counter.count() - before;
+  expect(compiles, `one save, one compile (saw ${compiles}). Server output:\n${output.slice(-2500)}`).toBe(1);
+  expect(rebuilds, `one save, one reload (saw ${rebuilds}). Server output:\n${output.slice(-2500)}`).toBe(1);
+}, 120_000);
+
+// The same invariant from the other side, and without a clock: the second half of a save arriving after the build it
+// belongs to has finished. Nothing about the content changed between the two operations, so the build the first one
+// caused is the build for both - and a compile here is work nobody asked for, which is the rebuild noise #1021 exists
+// to stop. A save that changes the bytes still rebuilds; that is the mtime case above.
+it("does not rebuild when the second half of a save arrives after its rebuild", async () => {
+  const counter = reloads!;
+  const pagePath = path.join(appRoot, "pages", "index.vue");
+  await fetch(`${baseUrl}/`).then((response) => response.text());
+  await waitForQuiet({ signals: [{ name: "reloads", count: () => counter.count() }, { name: "compiles", count: compileCount }], readOutput: () => output, quietMs: 2000, label: "the request's build has settled" });
+  const content = await readFile(pagePath, "utf8");
+  const beforeSave = counter.count();
+  await writeFile(pagePath, `${content}\n<!-- restore arrives later -->\n`, "utf8");
+  await waitForCountAbove(counter, beforeSave, "the save rebuilds");
+  await waitForQuiet({ signals: [{ name: "reloads", count: () => counter.count() }, { name: "compiles", count: compileCount }], readOutput: () => output, quietMs: 2000, label: "the save's rebuild has finished" });
+  const afterSave = counter.count();
+  const compilesAfterSave = compileCount();
+  const savedStat = await stat(pagePath);
+  const olderTime = new Date(savedStat.mtimeMs - 60_000);
+  await utimes(pagePath, olderTime, olderTime);
+  await waitForQuiet({ signals: [{ name: "reloads", count: () => counter.count() }, { name: "compiles", count: compileCount }], readOutput: () => output, quietMs: 3000, label: "the time restore adds no build of its own" });
+  const compiles = compileCount() - compilesAfterSave;
+  const rebuilds = counter.count() - afterSave;
+  expect(compiles, `a time restore with no content change costs no compile (saw ${compiles}). Server output:\n${output.slice(-2500)}`).toBe(0);
+  expect(rebuilds, `a time restore with no content change costs no reload (saw ${rebuilds}). Server output:\n${output.slice(-2500)}`).toBe(0);
+}, 120_000);
+
+// The other side of the record, and the one that must not be reasoned about only: a save that lands while a build is
+// running must still be built. The build may have read either version of the file, so nothing is claimed about what it
+// compiled and the next event for that path rebuilds. What proves it is what a person would see: the page they are
+// served carries the content they last saved, not the content the earlier build happened to compile.
+it("rebuilds for a save that lands while a build is running", async () => {
+  const counter = reloads!;
+  const pagePath = path.join(appRoot, "pages", "index.vue");
+  const page = (heading: string) => `<template>\n  <main>\n    <h1>${heading}</h1>\n  </main>\n</template>\n`;
+  await fetch(`${baseUrl}/`).then((response) => response.text());
+  await waitForQuiet({ signals: [{ name: "reloads", count: () => counter.count() }, { name: "compiles", count: compileCount }], readOutput: () => output, quietMs: 2000, label: "the request's build has settled" });
+  const before = counter.count();
+  await writeFile(pagePath, page("saved mid-build"), "utf8");
+  // Past the coalescing window so the first build has started, and early enough to land inside it: the second save is
+  // a different content while a build is in flight, which is the case where no claim may be recorded.
+  await sleep(DEV_CHANGE_COALESCE_MS * 2);
+  await writeFile(pagePath, page("the later save wins"), "utf8");
+  await waitForCountAbove(counter, before, "the saves rebuild");
+  await waitForQuiet({ signals: [{ name: "reloads", count: () => counter.count() }, { name: "compiles", count: compileCount }], readOutput: () => output, quietMs: 2000, label: "the saves have settled" });
+  const html = await fetch(`${baseUrl}/`).then((response) => response.text());
+  expect(html, `the page carries the last save, not the one an earlier build may have compiled. Server output:\n${output.slice(-2500)}`).toContain("the later save wins");
+  expect(counter.count() - before, `both saves cost a rebuild (saw ${counter.count() - before}). Server output:\n${output.slice(-2500)}`).toBeGreaterThan(0);
 }, 120_000);
 
 // A dependency tree is not source. The watcher's ignore predicate keeps node_modules out of the events; the walk that

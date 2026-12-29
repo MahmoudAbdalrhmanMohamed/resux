@@ -311,6 +311,7 @@ function refuseUnservableReport(
 // authenticated; an HMAC report this process has no secret for is fatal unless the operator set
 // RESUX_HALAL_ALLOW_UNVERIFIABLE_REPORT=true by name.
 function guardReportAtStart(outDir: string, rejection: string, options: { localOnly?: boolean } = {}): void {
+  const reportFile = path.join(outDir, "halal-report.json");
   const secret = process.env.RESUX_HALAL_REPORT_SIGNING_SECRET;
   const report = readOnDiskReport(outDir);
   // A build that required an authenticated report records that requirement inside the signed payload, so the
@@ -344,6 +345,9 @@ function guardReportAtStart(outDir: string, rejection: string, options: { localO
 
   const check = checkOnDiskReportSignature(outDir, { requireAuthenticated, secret });
   if (check.valid) {
+    // Which file satisfied the guard, on the pass path as well as the refusal path: a deploy debug should not have to
+    // work out which of several locations was read.
+    console.log(`[resux-halal-core] Serving the Halal report at ${reportFile}.`);
     // A server bound to a loopback address only serves this machine, and the build that wrote this artifact has
     // already said the same thing: the line is a repeat, not a warning anyone can act on. Every other bind - the
     // default one included, which listens on every interface - keeps it, because then the artifact really is being
@@ -380,7 +384,8 @@ function guardReportAtStart(outDir: string, rejection: string, options: { localO
   }
 
   console.error(
-    `\x1b[31m[resux-halal-core] ${rejection}: ${describeReportRejection(reason, { hasSecret: Boolean(secret), authenticatedSignature, requireAuthenticated, requirementRecorded, reportPresent, neverScannedMarker: Boolean(marker) })}\x1b[0m`,
+    `\x1b[31m[resux-halal-core] ${rejection}: ${describeReportRejection(reason, { hasSecret: Boolean(secret), authenticatedSignature, requireAuthenticated, requirementRecorded, reportPresent, neverScannedMarker: Boolean(marker) })}`
+    + ` (report file: ${reportFile})`,
   );
   process.exit(1);
 }

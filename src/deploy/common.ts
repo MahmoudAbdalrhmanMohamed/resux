@@ -1,3 +1,4 @@
+import { recordBuildPolicyProvenance } from "../halal-core/config.js";
 import { cp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describeInstalledPath } from "../installed-package.js";
@@ -454,6 +455,16 @@ export async function ensureResuxServerPayload(
   // manifest the way the page handler does, but `resux preview` on that artifact still finds no manifest, rebuilds, and
   // says so - a deploy artifact that cannot be served as it was built. Each function root gets the file beside its
   // `server` directory, which is where the build directory would have put it.
+  // A deployment identifies its own policy by the provenance the build records beside the compiled config. The build
+  // directory's own copy is written before this deploy step runs, and the function-preset artifacts were shipped without
+  // one, so a function directory - which is shaped like a build output - was refused at start for a policy it carried.
+  // The copy is this build's bytes, so the record is written for the copy: same config, hashed as it now sits.
+  for (const target of targets) {
+    if (await pathExists(path.join(target, "config.mjs"))) {
+      recordBuildPolicyProvenance(appRoot, target);
+    }
+  }
+
   const manifestSource = path.join(buildOutputDir(appRoot, outDir), "manifest.json");
   if (!(await pathExists(manifestSource))) {
     return;

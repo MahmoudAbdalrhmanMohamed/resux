@@ -790,6 +790,7 @@
         "formatHalalRefusal",
         "getHalalResponseScanner",
         "i18nMessageSourcesFromConfig",
+        "isUnderProjectBuildDir",
         "loadPolicyOrExit",
         "loadProjectDotEnv",
         "mirrorFoldedPolicyIntoBuiltOutput",

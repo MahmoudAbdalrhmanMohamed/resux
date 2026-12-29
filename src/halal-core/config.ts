@@ -592,23 +592,36 @@ export function findShippedConfigFromModule(
   }
   let dir = moduleDir;
   for (let depth = 0; depth < 10; depth += 1) {
-    if (isBuildServerDir(dir, buildDirs)) {
+    // A function-preset artifact keeps its build directory inside the server directory it ships, as `<dir>/.resux/server`.
+    // The walk starts at the artifact root and goes up, so it has to look inside first: the parent of a function directory
+    // is the platform's, not the app's, and the build output it needs is one level down, not one level up.
+    // Only a nested directory that proves it is a build's output is taken. A project that has been built carries the same
+    // shape under its own `.resux`, with the provenance record that build wrote, so this branch can return the project's
+    // last build rather than a deployment's artifact. That is why the caller demotes a config found under the project's
+    // own build directory whenever the project still has a source config: the record says a build wrote it, not that it
+    // is the policy of the tree the process is running from.
+    const nestedServerDir = path.join(dir, ".resux", "server");
+    const nestedIsArtifact = existsSync(nestedServerDir)
+      && isBuildServerDir(nestedServerDir, buildDirs)
+      && verifiedPolicyConfig(nestedServerDir) !== null;
+    const serverDir = nestedIsArtifact ? nestedServerDir : dir;
+    if (isBuildServerDir(serverDir, buildDirs)) {
       // Provenance first: a directory is this build's output only when the build said so beside the config it wrote, and
       // the config still hashes to what it wrote. Anything else shaped like an output is either a source tree or an
       // artifact whose policy was changed after the build, and neither may supply the policy silently.
-      const verified = verifiedPolicyConfig(dir);
+      const verified = verifiedPolicyConfig(serverDir);
       if (verified === "mismatch") {
-        return { kind: "unverified", dir, file: shippedConfigFilesIn(dir).find((file) => existsSync(file)) ?? dir };
+        return { kind: "unverified", dir: serverDir, file: shippedConfigFilesIn(serverDir).find((file) => existsSync(file)) ?? serverDir };
       }
       if (verified) {
         return { kind: "found", file: verified.file, config: verified.config };
       }
-      if (!isDeclaredBuildServerDir(dir, buildDirs)) {
-        return { kind: "unverified", dir, file: shippedConfigFilesIn(dir).find((file) => existsSync(file)) ?? dir };
+      if (!isDeclaredBuildServerDir(serverDir, buildDirs)) {
+        return { kind: "unverified", dir: serverDir, file: shippedConfigFilesIn(serverDir).find((file) => existsSync(file)) ?? serverDir };
       }
       // A declared build directory with no marker: an artifact written before builds recorded provenance. Its policy is
       // read, and the start says so, because dropping to the defaults would be the silent weakening this file prevents.
-      const files = shippedConfigFilesIn(dir);
+      const files = shippedConfigFilesIn(serverDir);
       for (const file of files) {
         const config = readShippedConfigFile(file);
         if (config) {
@@ -616,7 +629,7 @@ export function findShippedConfigFromModule(
             kind: "found",
             file,
             config,
-            warning: `[resux-halal-core] The Halal policy is being read from ${dir}, which has no provenance marker: it was built before the framework recorded which build wrote it. The policy is enforced as it was shipped, but the build output cannot be told apart from a source directory that looks like one. Rebuild the site to record the marker.`,
+            warning: `[resux-halal-core] The Halal policy is being read from ${serverDir}, which has no provenance marker: it was built before the framework recorded which build wrote it. The policy is enforced as it was shipped, but the build output cannot be told apart from a source directory that looks like one. Rebuild the site to record the marker.`,
           };
         }
       }
@@ -695,6 +708,20 @@ function recordProducedServerDirs(appRoot: string, outDir: string): void {
       recordBuildPolicyProvenance(appRoot, serverDir);
     }
   }
+}
+
+/**
+ * Whether a file sits under one of the project's own build directories, as opposed to inside a deployment artifact. A
+ * path outside the app root is never one: a function-preset artifact is not under the project at all.
+ * @internal
+ */
+export function isUnderProjectBuildDir(file: string, appRoot: string, buildDirs: readonly string[]): boolean {
+  const relative = path.relative(path.resolve(appRoot), path.resolve(file));
+  if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
+    return false;
+  }
+  const [first] = relative.split(path.sep);
+  return buildDirs.includes(first);
 }
 
 /** Every directory under the app root that could be a build output, default names first.
@@ -880,6 +907,15 @@ export function findApplicationRootFromModule(moduleDir: string = ownModuleDir()
   }
   const buildRoot = findBuildRootFromModule(moduleDir);
   if (buildRoot) {
+    // A server directory that carries its own `.resux` is the artifact root itself. The function presets lay a
+    // deployment out as <deploy>/<functions>/<name>/{.resux,chunks,index.mjs}, and the directory above that is the
+    // platform's, not the app's: reading it put every path resolved from the build directory - the report, the manifest,
+    // the compiled config - one level off, which is how a netlify deploy came to start and then fail every request.
+    // The node preset writes <app>/.output/server with no `.resux` of its own, so it keeps the root it always had.
+    const serverDir = path.join(buildRoot, "server");
+    if (existsSync(path.join(serverDir, ".resux"))) {
+      return serverDir;
+    }
     return path.dirname(buildRoot);
   }
   let dir = moduleDir;
@@ -933,6 +969,7 @@ export function resolveBuildDirFromShippedConfig(appRoot: string, moduleDir: str
   }
   return path.join(appRoot, ".resux");
 }
+
 
 /** The build directories a project keeps in its own root, tried only when there is no source config to read. */
 function shippedConfigCandidates(appRoot: string): string[] {
@@ -1045,6 +1082,23 @@ export async function loadProjectPolicy(
   let shippedFromModule = findShippedConfigFromModule(moduleDir, buildDirs);
   // A directory shaped like a build output that no build claimed: either the project's own source tree, which its config
   // speaks for, or a directory nothing identifies. It is never read as a policy silently.
+  // A project that has been built carries its last build's compiled config under its own build directory, with the
+  // provenance record that build wrote, so the lookup can return it as a shipped config. While the project still has a
+  // source config that copy is not the policy: a policy tightened in the source after a build would otherwise stop
+  // applying, silently, until the next build. The same demotion an unverified directory gets, for the same reason.
+  //
+  // Only when the module is not itself inside a build output. A deployment's module sits in `.output/server` or in a
+  // function directory, and a config file beside the process is not that deployment's policy: reading one there is how a
+  // host started in a writable directory would choose its own policy. In a deployment the build's copy stands.
+  const moduleInsideBuildOutput = findBuildRootFromModule(moduleDir, buildDirs) !== null;
+  if (
+    !moduleInsideBuildOutput
+    && (hasSourceConfig || hasSourceHalalFile)
+    && shippedFromModule.kind !== "none"
+    && isUnderProjectBuildDir(shippedFromModule.file, appRoot, buildDirs)
+  ) {
+    shippedFromModule = { kind: "none" };
+  }
   if (shippedFromModule.kind === "unverified") {
     if (hasSourceConfig || hasSourceHalalFile) {
       shippedFromModule = { kind: "none" };

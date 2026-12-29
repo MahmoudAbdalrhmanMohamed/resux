@@ -4686,6 +4686,20 @@ export function devSourcePathsAbove(root: string, outDir: string, threshold: num
     .map((entry) => `${entry.relative}@${Math.round(entry.mtime)}`);
 }
 
+/**
+ * Resolves when no dev build is in flight.
+ *
+ * The dev watcher needs it to decide whether an event is a save: the record of what a build consumed is written when
+ * that build finishes, so an event that arrives while a build is running cannot be judged until the build is done. A
+ * build that fails is not waited on forever - the failure is the caller's to report, and the loop here only asks
+ * whether one is still running.
+ */
+export async function whenDevBuildIdle(): Promise<void> {
+  while (devState.activeBuild) {
+    await devState.activeBuild.catch(() => {});
+  }
+}
+
 export async function ensureDevBuild(
   appRoot: string,
   outDir: string,

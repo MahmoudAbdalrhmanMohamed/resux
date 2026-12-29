@@ -135,19 +135,19 @@ describe("the client family compares props with the same form on both sides", ()
   // The browser runtime is assembled from these parts, so this is the copy that ships. The behavioural tests above
   // cannot see these two sites: a client-side props mismatch re-renders the child in place instead of dropping it,
   // so the observable they assert is unchanged whether the comparison is order-sensitive or not.
-  it("records a mounted child's props and compares a held child's props with plain JSON.stringify", () => {
+  it("records and compares a child's props with the one stable form, at every site", () => {
     // windows-latest checks the repository out with CRLF, and this is a text comparison.
     const source = readFileSync(
       new URL("../src/runtime/client-source/part-07.ts", import.meta.url),
       "utf8",
     ).replace(/\r\n/g, "\n");
     expect(
-      source.includes("propsJson: JSON.stringify(entry.props)"),
-      "the mount site no longer records a mounted child's props with plain JSON.stringify. Plain stringify is this family's form on both sides, so a site that moves to stableChildJson has to move its pair, and this pin, with it.",
+      source.includes("propsJson: stableChildJson(entry.props)"),
+      "the mount site no longer records a mounted child's props with stableChildJson, which is the form every other site in this family uses.",
     ).toBe(true);
     expect(
-      source.includes("const nextPropsJson = JSON.stringify(pending.props);"),
-      "the held-child site no longer reads a held child's props with plain JSON.stringify. Plain stringify is this family's form on both sides, so a site that moves to stableChildJson has to move its pair, and this pin, with it.",
+      source.includes("const nextPropsJson = stableChildJson(pending.props);"),
+      "the held-child site no longer reads a held child's props with stableChildJson, which is the form every other site in this family uses.",
     ).toBe(true);
     // The refresh at part-07.ts:1488 passes a throwaway meta object to updateClientChildProps and never stores it.
     // If it were made to write the real meta, the stored value would become a stableChildJson string and the plain

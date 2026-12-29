@@ -663,6 +663,48 @@ export interface ResuxResumeBootData {
  * getResumeBootstrapSource(). The result is written to a JSON data block, not into script code.
  */
 /**
+ * How long an eager page holds a same-origin link click while its runtime is still arriving. Short on purpose: it is
+ * the tail of a module download that has already started, so a real connection finishes well inside it, and a runtime
+ * that never arrives costs a click this long rather than trapping it.
+ */
+const EAGER_LINK_HOLD_MS = 3000;
+
+/**
+ * The hold an eager page puts on a same-origin link click that lands before its runtime registers.
+ *
+ * The runtime of an eager page is a module, and a module is fetched and evaluated only after the document is parsed: on
+ * a slow connection the page looks ready for most of its load with nothing listening. A click there was the browser's
+ * own navigation, so the page a visitor asked for arrived as a full document load - the one outcome a resumable
+ * framework exists to avoid, and the case that matters most, because a visitor on a slow connection is the one who
+ * clicks early. An interaction page already blocks that click synchronously in its bootstrap and hands it to the
+ * runtime; an eager page has no bootstrap, so the block travels with the failure watch it already carries, which costs
+ * no extra script element and no extra request.
+ *
+ * The click is handed over through the same __RESUX_HANDLE_CLICK__ the bootstrap uses, and marked with the same
+ * __resuxNavigationBlocked, so the runtime reads it as its own block rather than as a handler cancelling. It is
+ * released when the runtime registers, and released to the browser at once when the page is marked failed, so a
+ * runtime that never loads cannot leave a click waiting.
+ */
+const EAGER_LINK_HOLD_SOURCE = ';(function(){var held=null;'
+  + 'function release(){var event=held;if(!event)return;held=null;'
+  + 'var handle=globalThis.__RESUX_HANDLE_CLICK__;'
+  + 'if(document.documentElement.dataset.rxResume==="resumed"&&typeof handle==="function"){handle(event);return}'
+  + 'location.assign(event.__rxHref);}'
+  + 'addEventListener("click",function(event){'
+  + 'if(held||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;'
+  + 'if(document.documentElement.dataset.rxResume==="resumed")return;'
+  + 'var link=event.target&&event.target.closest?event.target.closest("a[href]"):null;'
+  + 'if(!link||link.origin!==location.origin||(link.target&&link.target!=="_self")||link.hasAttribute("download"))return;'
+  + 'event.preventDefault();event.__resuxNavigationBlocked=true;event.__rxHref=link.href;held=event;'
+  + 'var started=Date.now();'
+  + 'var tick=setInterval(function(){'
+  + 'var state=document.documentElement.dataset.rxResume;'
+  + 'if(state==="resumed"){clearInterval(tick);release()}'
+  + `else if(state==="failed"||Date.now()-started>${EAGER_LINK_HOLD_MS}){clearInterval(tick);release()}`
+  + '},50);'
+  + '},true);})();';
+
+/**
  * The script an eager page runs before its runtime module: it marks the page pending and catches the module failing to
  * load at all - a 404 on the hashed entry, a CSP block, a CDN rule that rewrote the URL - which an eager page has no
  * bootstrap to see. A classic script, not a module: it has to be listening before the module tag's fetch starts, and
@@ -677,7 +719,8 @@ export function getResumeFailureWatchSource(): string {
     + 'if(!target||target.tagName!=="SCRIPT")return;'
     + 'document.documentElement.dataset.rxResume="failed";'
     + 'console.warn("[resux] the client runtime did not start: its script failed to load (404, CSP, rewritten URL).")'
-    + '},true);';
+    + '},true);'
+    + EAGER_LINK_HOLD_SOURCE;
 }
 
 export function getResumeBootstrapData(options: ResuxResumeBootstrapOptions): ResuxResumeBootData {

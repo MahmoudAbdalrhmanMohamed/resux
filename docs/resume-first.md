@@ -16,7 +16,7 @@ Resux classifies each server-rendered document into one of three boot paths:
 | `interaction` | Serialized state plus the tiny Resume-First bootstrap | Resumable events or deferred client work |
 | `eager` | Full browser runtime | Client work that must start immediately |
 
-Normal links are not a reason to boot the framework. Before Resux resumes, the browser's native navigation behavior is the baseline.
+Normal links are not a reason to boot the framework. Before Resux resumes, the browser's native navigation behavior is the baseline, with one exception: a same-origin link click that lands while a page's runtime is already on its way is held for it. An `interaction` page blocks that click in its bootstrap; an `eager` page, which has no bootstrap, holds it in the script it already carries, hands it to the runtime when the runtime registers, and lets it go to the browser if the runtime is marked failed or does not arrive within 3 s. The hold costs about 500 B gzip on an `eager` page and nothing on a `none` page, which has no runtime to hold a click for.
 
 ### The payload block
 
@@ -211,7 +211,7 @@ Resux may use intent-based route prefetching after the client runtime is active,
 
 Rules:
 
-- native navigation is the pre-resume fallback;
+- native navigation is the pre-resume fallback, and the release whenever a page's runtime is marked failed or does not arrive;
 - prefetch on clear intent rather than fetching every possible route;
 - a pointer over a link and keyboard focus on it are both intent: prefetch fires on `pointerover` and on `focusin`, so a keyboard user prefetches on Tab;
 - a speculative request that fails cools down before it is tried again, while a real navigation to the same route still recovers at once;

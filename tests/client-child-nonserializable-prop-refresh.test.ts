@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -182,4 +182,13 @@ describe("a child whose prop is not a plain JSON value", () => {
     expect(isNonSerializable({ a: [1, "two", null] })).toBe(false);
     expect(isNonSerializable("plain")).toBe(false);
   });
+  it("stores and compares a child's props with the same function", async () => {
+    // The regression this pins: the comparison sorted the keys while the writer that stores meta.propsJson used a
+    // bare JSON.stringify, so unchanged props read as changed for any object whose keys are not already sorted, and
+    // a child that could not take new props was skipped instead of restored. Every propsJson writer has to use the
+    // same function as the comparison; one that does not is the bug, whatever the values are.
+    const source = await readFile(path.join(process.cwd(), "src", "runtime", "client-source", "part-07.ts"), "utf8");
+    expect(source).not.toContain("propsJson: JSON.stringify(");
+    expect(source).toContain("propsJson: stableChildJson(");
+});
 });

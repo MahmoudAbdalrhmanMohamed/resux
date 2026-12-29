@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   findApplicationRootFromModule,
   findShippedConfigFromModule,
+  loadProjectPolicy,
   recordBuildPolicyProvenance,
 } from "../src/halal-core/config.js";
 import { enforceProductionServerGuard } from "../src/halal-core/enforce.js";
@@ -159,4 +160,47 @@ describe("the Halal guard reads the layout each preset writes", () => {
       expect(errors).toContain(path.join(outDir, "halal-report.json"));
     });
   }
+});
+
+// A project that has been built keeps its last build's compiled config under its own build directory, with the
+// provenance record that build wrote. When the framework is installed where npm puts it, `<app>/node_modules/resuxjs`,
+// the lookup walks up to the app root and finds that copy. It is not the policy of the tree the process is running
+// from: the project's own config is, and a policy tightened in the source after a build must apply at once rather than
+// at the next build. These cases are that shape, both ways a project can declare its policy.
+
+describe("a source tree that has been built keeps its own policy", () => {
+  async function builtSourceTree(config: { name: string; body: string }, built: string) {
+    const root = await mkdtemp(path.join(os.tmpdir(), "resux-built-source-"));
+    roots.push(root);
+    await writeFile(path.join(root, config.name), config.body, "utf8");
+    const serverDir = path.join(root, ".resux", "server");
+    await mkdir(path.join(serverDir, "chunks", "raw"), { recursive: true });
+    await writeFile(path.join(serverDir, "config.mjs"), `export default ${built};\n`, "utf8");
+    recordBuildPolicyProvenance(root, serverDir);
+    // The framework where npm puts it, so the walk starts inside the project and climbs to the app root.
+    const moduleDir = path.join(root, "node_modules", "resuxjs", "dist", "halal-core");
+    await mkdir(moduleDir, { recursive: true });
+    return { root, moduleDir, serverDir };
+  }
+
+  it("reads resux.config.ts rather than the last build's compiled config", async () => {
+    const { root, moduleDir } = await builtSourceTree(
+      { name: "resux.config.ts", body: 'export default { halalAI: { runtimeScanMaxCharacters: 2_000_000 }, projectType: "ecommerce" };\n' },
+      '{"halalAI":{"runtimeScanMaxCharacters":500000},"projectType":"blog"}',
+    );
+
+    const policy = await loadProjectPolicy(root, { moduleDir });
+    expect(policy.halalAI?.runtimeScanMaxCharacters).toBe(2_000_000);
+    expect(policy.projectType).toBe("ecommerce");
+  });
+
+  it("reads resux.halal.config.ts rather than the last build's compiled config", async () => {
+    const { root, moduleDir } = await builtSourceTree(
+      { name: "resux.halal.config.ts", body: 'export default { halalAI: { runtimeScanMaxCharacters: 3_000_000 } };\n' },
+      '{"halalAI":{"runtimeScanMaxCharacters":500000}}',
+    );
+
+    const policy = await loadProjectPolicy(root, { moduleDir });
+    expect(policy.halalAI?.runtimeScanMaxCharacters).toBe(3_000_000);
+  });
 });

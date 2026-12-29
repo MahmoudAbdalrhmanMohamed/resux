@@ -595,8 +595,11 @@ export function findShippedConfigFromModule(
     // A function-preset artifact keeps its build directory inside the server directory it ships, as `<dir>/.resux/server`.
     // The walk starts at the artifact root and goes up, so it has to look inside first: the parent of a function directory
     // is the platform's, not the app's, and the build output it needs is one level down, not one level up.
-    // Only when the nested directory proves it is this build's output: a project's own `.resux` build cache is shaped the
-    // same way, and it carries no provenance record, so it is never read as a shipped artifact.
+    // Only a nested directory that proves it is a build's output is taken. A project that has been built carries the same
+    // shape under its own `.resux`, with the provenance record that build wrote, so this branch can return the project's
+    // last build rather than a deployment's artifact. That is why the caller demotes a config found under the project's
+    // own build directory whenever the project still has a source config: the record says a build wrote it, not that it
+    // is the policy of the tree the process is running from.
     const nestedServerDir = path.join(dir, ".resux", "server");
     const nestedIsArtifact = existsSync(nestedServerDir)
       && isBuildServerDir(nestedServerDir, buildDirs)
@@ -710,6 +713,20 @@ function recordProducedServerDirs(appRoot: string, outDir: string): void {
 /** Every directory under the app root that could be a build output, default names first.
  * @internal
  */
+/**
+ * Whether a file sits under one of the project's own build directories, as opposed to inside a deployment artifact. A
+ * path outside the app root is never one: a function-preset artifact is not under the project at all.
+ * @internal
+ */
+export function isUnderProjectBuildDir(file: string, appRoot: string, buildDirs: readonly string[]): boolean {
+  const relative = path.relative(path.resolve(appRoot), path.resolve(file));
+  if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
+    return false;
+  }
+  const [first] = relative.split(path.sep);
+  return buildDirs.includes(first);
+}
+
 export function declaredBuildDirs(appRoot: string): string[] {
   // The directory the project's own config names comes first, then the defaults. A project that now builds into
   // `.build-out` keeps a stale `.output` from an earlier build beside it, and reading the defaults first enforced the
@@ -1065,6 +1082,17 @@ export async function loadProjectPolicy(
   let shippedFromModule = findShippedConfigFromModule(moduleDir, buildDirs);
   // A directory shaped like a build output that no build claimed: either the project's own source tree, which its config
   // speaks for, or a directory nothing identifies. It is never read as a policy silently.
+  // A project that has been built carries its last build's compiled config under its own build directory, with the
+  // provenance record that build wrote, so the lookup can return it as a shipped config. While the project still has a
+  // source config that copy is not the policy: a policy tightened in the source after a build would otherwise stop
+  // applying, silently, until the next build. The same demotion an unverified directory gets, for the same reason.
+  if (
+    (hasSourceConfig || hasSourceHalalFile)
+    && shippedFromModule.kind !== "none"
+    && isUnderProjectBuildDir(shippedFromModule.file, appRoot, buildDirs)
+  ) {
+    shippedFromModule = { kind: "none" };
+  }
   if (shippedFromModule.kind === "unverified") {
     if (hasSourceConfig || hasSourceHalalFile) {
       shippedFromModule = { kind: "none" };

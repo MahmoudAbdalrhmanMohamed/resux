@@ -379,7 +379,7 @@ async function assertStaticOutput(appRoot) {
 
   await assertNoSharpRuntimeLeak(outputRoot, "static output");
   await assertNoNodeBuiltinImports(outputRoot, "static output");
-  await withStaticServer(path.join(outputRoot, "public"), "static output", (baseUrl) =>
+  await withStaticServer(path.join(outputRoot, "public"), (baseUrl) =>
     assertTargetServes(baseUrl, "static deployment"),
   );
 }
@@ -704,7 +704,7 @@ async function servedRuntimeModules(baseUrl, document) {
     const response = await fetchServed(baseUrl, route);
     modules.push({ url: route, ...response });
     if (response.status === 200) {
-      for (const match of response.body.matchAll(/(?:from\s*|import\s*|import\()\s*["'](\.\.?\/[^"']+\.mjs)["']/g)) {
+      for (const match of response.body.matchAll(/(?:from|import)[\s(]*["'](\.\.?\/[^"']+\.mjs)["']/g)) {
         queue.push(new URL(match[1], url).href);
       }
     }
@@ -761,12 +761,16 @@ async function stopChild(child) {
   await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 5000).unref())]);
 }
 
-/** Run a server that starts itself and announces "Listening on http://host:port". */
-async function withSelfStartingServer(entryFile, label, run) {
+/**
+ * Run a child process that becomes a host: wait until it announces itself, hand its base URL and output to `run`, then
+ * stop it and remove anything the run staged. Every target that runs a process differs only in what it spawns and what
+ * it waits for, so those are parameters; the waiting, the failure and the cleanup live here once.
+ */
+async function runHostProcess({ label, args, cwd, readyPattern, run, staged = [] }) {
   const port = await freePort();
   const log = [];
-  const child = spawn(process.execPath, [entryFile], {
-    cwd: path.dirname(entryFile),
+  const child = spawn(process.execPath, args, {
+    cwd,
     env: { ...process.env, PORT: String(port), HOST: "127.0.0.1", NODE_ENV: "production", RESUX_HALAL_REPORT_SIGNING_SECRET: fixtureSigningSecret },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -774,7 +778,7 @@ async function withSelfStartingServer(entryFile, label, run) {
     const timer = setTimeout(() => resolve(false), 45000);
     const onData = (chunk) => {
       log.push(String(chunk));
-      if (/Listening on http:\/\//.test(log.join(""))) {
+      if (readyPattern.test(log.join(""))) {
         clearTimeout(timer);
         resolve(true);
       }
@@ -787,60 +791,32 @@ async function withSelfStartingServer(entryFile, label, run) {
     });
   });
   try {
-    if (!(await ready)) fail(`${label}: the server did not start listening:\n${log.join("").slice(0, 800)}`);
-    await run(`http://127.0.0.1:${port}`);
+    if (!(await ready)) {
+      fail(
+        `${label}: the host did not start (exit ${String(child.exitCode)}, signal ${String(child.signalCode)}):\n`
+        + (log.join("").slice(0, 800) || "(the process wrote nothing)"),
+      );
+    }
+    return await run(`http://127.0.0.1:${port}`, log);
   } finally {
     await stopChild(child);
+    for (const stagedPath of staged) {
+      await rm(stagedPath, { recursive: true, force: true });
+    }
   }
 }
 
-/** Run a function whose entry exports the request handler and never listens, the way a platform host does. */
-async function withFunctionServer(entryFile, label, run) {
-  const port = await freePort();
-  const launcher = path.join(path.dirname(entryFile), "__serve-check.mjs");
-  await writeFile(
-    launcher,
-    [
-      'import http from "node:http";',
-      'import { pathToFileURL } from "node:url";',
-      `const module = await import(pathToFileURL(${JSON.stringify(entryFile)}).href);`,
-      "const handler = module.default ?? module.listener ?? module.handler;",
-      'if (typeof handler !== "function") { console.error("the function exports no request handler"); process.exit(1); }',
-      "const server = http.createServer((request, response) => handler(request, response));",
-      `server.listen(${port}, "127.0.0.1", () => console.log("listening"));`,
-    ].join("\n"),
-    "utf8",
-  );
-  const log = [];
-  const child = spawn(process.execPath, [launcher], {
+/** Run a server that starts itself and announces "Listening on http://host:port". */
+async function withSelfStartingServer(entryFile, label, run) {
+  return runHostProcess({
+    label,
+    args: [entryFile],
     cwd: path.dirname(entryFile),
-    env: { ...process.env, NODE_ENV: "production", RESUX_HALAL_REPORT_SIGNING_SECRET: fixtureSigningSecret },
-    stdio: ["ignore", "pipe", "pipe"],
+    readyPattern: /Listening on http:\/\//,
+    run,
   });
-  const ready = new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(false), 45000);
-    const onData = (chunk) => {
-      log.push(String(chunk));
-      if (/listening/.test(log.join(""))) {
-        clearTimeout(timer);
-        resolve(true);
-      }
-    };
-    child.stdout.on("data", onData);
-    child.stderr.on("data", onData);
-    child.on("exit", () => {
-      clearTimeout(timer);
-      resolve(false);
-    });
-  });
-  try {
-    if (!(await ready)) fail(`${label}: the function did not start:\n${log.join("").slice(0, 800)}`);
-    await run(`http://127.0.0.1:${port}`);
-  } finally {
-    await stopChild(child);
-    await rm(launcher, { force: true });
-  }
 }
+
 
 /**
  * Run a static directory and a request handler the way netlify and vercel do: a file on disk answers first, everything
@@ -848,7 +824,6 @@ async function withFunctionServer(entryFile, label, run) {
  * one half would test neither what a visitor gets.
  */
 async function withStaticAndFunctionServer(staticRoot, entryFile, label, run, options = {}) {
-  const port = await freePort();
   const launcherDirectory = await mkdtemp(path.join(os.tmpdir(), "resux-serve-"));
   const launcher = path.join(launcherDirectory, "serve.mjs");
   await writeFile(
@@ -906,48 +881,22 @@ async function withStaticAndFunctionServer(staticRoot, entryFile, label, run, op
       "  }",
       "  handler(request, response);",
       "});",
-      `server.listen(${port}, "127.0.0.1", () => console.log("listening"));`,
+      'server.listen(Number(process.env.PORT), "127.0.0.1", () => console.log("listening"));',
     ].join("\n"),
     "utf8",
   );
-  const log = [];
-  const child = spawn(process.execPath, [launcher], {
+  return runHostProcess({
+    label,
+    args: [launcher],
     cwd: path.dirname(entryFile),
-    env: { ...process.env, NODE_ENV: "production", RESUX_HALAL_REPORT_SIGNING_SECRET: fixtureSigningSecret },
-    stdio: ["ignore", "pipe", "pipe"],
+    readyPattern: /listening/,
+    run,
+    staged: [launcherDirectory],
   });
-  const ready = new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(false), 45000);
-    const onData = (chunk) => {
-      log.push(String(chunk));
-      if (/listening/.test(log.join(""))) {
-        clearTimeout(timer);
-        resolve(true);
-      }
-    };
-    child.stdout.on("data", onData);
-    child.stderr.on("data", onData);
-    child.on("exit", () => {
-      clearTimeout(timer);
-      resolve(false);
-    });
-  });
-  try {
-    if (!(await ready)) {
-      fail(
-        `${label}: the host did not start (${entryFile}, exit ${String(child.exitCode)}, signal ${String(child.signalCode)}):\n`
-        + (log.join("").slice(0, 800) || "(the process wrote nothing)"),
-      );
-    }
-    return await run(`http://127.0.0.1:${port}`, log);
-  } finally {
-    await stopChild(child);
-    await rm(launcherDirectory, { recursive: true, force: true });
-  }
 }
 
 /** Run a directory of built files the way a plain static host does. */
-async function withStaticServer(publicRoot, label, run) {
+async function withStaticServer(publicRoot, run) {
   const { createServer } = await import("node:http");
   const { createReadStream } = await import("node:fs");
   const port = await freePort();
@@ -971,7 +920,6 @@ async function withStaticServer(publicRoot, label, run) {
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
-  void label;
 }
 
 async function assertPaths(root, targetName, relativePaths) {

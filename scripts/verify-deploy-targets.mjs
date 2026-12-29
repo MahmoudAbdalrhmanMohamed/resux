@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -221,9 +222,17 @@ async function createFixtureApp(appRoot, deployTarget, options = {}) {
     }, null, 2)}\n`,
     "utf8",
   );
+  // The index page carries one client handler on purpose: a page with no client work is served with no runtime at all
+  // (that is the zero-script rule), so it could not answer whether a target serves the runtime a page asks for.
   await writeFile(
     path.join(appRoot, "pages", "index.vue"),
-    "<template><main>Home</main></template>",
+    [
+      "<template><main>Home <button @click=\"count++\">Count: {{ count }}</button></main></template>",
+      "<script setup>",
+      "const count = ref(0);",
+      "</script>",
+      "",
+    ].join("\n"),
     "utf8",
   );
   await writeFile(
@@ -357,6 +366,9 @@ async function assertNodeOutput(appRoot) {
   ]);
 
   await runSharpSmoke(path.join(appRoot, ".output", "server"), "node deployment");
+  await withSelfStartingServer(path.join(appRoot, ".output", "server", "index.mjs"), "node deployment", (baseUrl) =>
+    assertTargetServes(baseUrl, "node deployment"),
+  );
 }
 
 async function assertStaticOutput(appRoot) {
@@ -367,6 +379,9 @@ async function assertStaticOutput(appRoot) {
 
   await assertNoSharpRuntimeLeak(outputRoot, "static output");
   await assertNoNodeBuiltinImports(outputRoot, "static output");
+  await withStaticServer(path.join(outputRoot, "public"), "static output", (baseUrl) =>
+    assertTargetServes(baseUrl, "static deployment"),
+  );
 }
 
 // Every package the function imports at run time, including through the page modules that Resux compiles to
@@ -376,6 +391,21 @@ async function assertFunctionRuntimeImports(functionRoot, label) {
   if (problems.length) {
     fail(formatUnresolvedImports(label, problems));
   }
+}
+
+/** The file a platform imports for a function directory: the one whose name matches the directory, or the obvious names. */
+async function findFunctionEntry(functionRoot, functionName) {
+  let entries;
+  try {
+    entries = await readdir(functionRoot, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+  const files = entries.filter((entry) => entry.isFile() && entry.name.endsWith(".mjs")).map((entry) => entry.name);
+  for (const candidate of [`${functionName}.mjs`, "index.mjs", "handler.mjs", "main.mjs"]) {
+    if (files.includes(candidate)) return path.join(functionRoot, candidate);
+  }
+  return files.length === 1 ? path.join(functionRoot, files[0]) : null;
 }
 
 async function assertNetlifyOutput(appRoot) {
@@ -417,6 +447,41 @@ async function assertNetlifyOutput(appRoot) {
     await runIsolatedSharpSmoke(entry.root, `netlify function ${entry.name}`);
     await assertFunctionRuntimeImports(entry.root, `netlify function ${entry.name}`);
   }
+
+  // Netlify routes a request to a function by configuration this build does not carry, so the check is: at least one
+  // emitted function, hosted the way netlify hosts it beside the publish directory, answers the page and its runtime.
+  const netlifyStaticRoot = path.join(appRoot, "dist");
+  const attempts = [];
+  for (const entry of resuxFunctions) {
+    const entryFile = await findFunctionEntry(entry.root, entry.name);
+    if (!entryFile) {
+      attempts.push(`${entry.name}: no handler file at the function root`);
+      continue;
+    }
+    try {
+      const problems = await withStaticAndFunctionServer(
+        netlifyStaticRoot,
+        entryFile,
+        `netlify function ${entry.name}`,
+        async (baseUrl, hostLog) => {
+          const problems = await targetServeProblems(baseUrl);
+          if (problems.length) {
+            problems.push(`host output: ${hostLog.join("").replace(/\s+/g, " ").slice(-600) || "(nothing)"}`);
+          }
+          return problems;
+        },
+        { fetchStyle: true },
+      );
+      if (!problems.length) {
+        console.log(`[verify:deploy-targets] netlify deployment: served the page and the runtime chunk from function ${entry.name}`);
+        return;
+      }
+      attempts.push(`${entry.name}: ${problems.join("; ")}`);
+    } catch (error) {
+      attempts.push(`${entry.name}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  fail(`no netlify function serves a working page:\n${attempts.map((line) => `  - ${line}`).join("\n")}`);
 }
 
 async function assertVercelOutput(appRoot) {
@@ -496,6 +561,17 @@ async function assertVercelOutput(appRoot) {
     await runIsolatedSharpSmoke(functionRoot, `vercel function ${fn.name}`);
     await assertFunctionRuntimeImports(functionRoot, `vercel function ${fn.name}`);
   }
+
+  // The platform serves the static directory first and hands everything else to the catch-all function, so the check
+  // hosts both the same way. The page arrives from the function, the runtime chunk from the static directory.
+  const pageFunctionRoot = path.join(functionsRoot, `${catchAllDestination}.func`);
+  const pageEntry = path.join(pageFunctionRoot, "index.mjs");
+  await withStaticAndFunctionServer(
+    path.join(outputRoot, "static"),
+    pageEntry,
+    "vercel deployment",
+    (baseUrl) => assertTargetServes(baseUrl, "vercel deployment"),
+  );
 }
 
 async function assertCloudflareOutput(appRoot) {
@@ -530,9 +606,372 @@ async function assertCloudflareOutput(appRoot) {
     fail("cloudflare target emitted no worker/server JavaScript output.");
   }
 
+  // Not served here, deliberately and on the record: the worker is a module for workerd, and this repository has no
+  // local workerd to run it. Starting the Nitro node server instead would check a different target's output and call
+  // it cloudflare. What CI can check without a workerd is that the worker JavaScript is present, imports nothing the
+  // worker runtime cannot load, and that the static half carries the runtime chunk, which is what follows.
+  console.log(
+    "[verify:deploy-targets] cloudflare deployment: not served in CI (no local workerd); "
+    + "checked for a worker build, runtime-clean imports and the static runtime chunk instead",
+  );
+
   for (const root of existingRoots) {
     await assertNoSharpRuntimeLeak(root, "cloudflare output");
   }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// What the target SERVES, not only what it contains.
+//
+// Every check above this point reads the build output. A target can pass all of them and still answer nothing: a
+// function whose entry never listens, a static directory without an index, a runtime chunk the page cannot fetch. So
+// each target that can be run here is run, and the served bytes are read: the page has to answer 200 with its own
+// markup, and the client runtime chunk has to answer 200 as JavaScript and carry the runtime itself.
+// ---------------------------------------------------------------------------------------------------------------
+
+const SERVED_PAGE_ROUTE = "/";
+// The page names the runtime it loads, and that URL is the one to check: the fixed name is a thin re-import of the
+// content-hashed module (`import "./runtime/runtime-client.<hash>.mjs"`), so following one hop is what reaches the
+// file that actually carries the runtime. Fetching the fixed name alone would pass on a stub that imports the real one.
+const SERVED_RUNTIME_MARKER = /__resux/;
+
+async function freePort() {
+  const { createServer } = await import("node:net");
+  const probe = createServer();
+  await new Promise((resolve) => probe.listen(0, "127.0.0.1", resolve));
+  const { port } = probe.address();
+  await new Promise((resolve) => probe.close(resolve));
+  return port;
+}
+
+async function fetchServed(baseUrl, route) {
+  try {
+    // Bounded: a handler that accepts the connection and never answers would otherwise stall the whole run, and a
+    // stalled check that ends at the caller's timeout says nothing about the target.
+    const response = await fetch(`${baseUrl}${route}`, { redirect: "manual", signal: AbortSignal.timeout(20000) });
+    return {
+      status: response.status,
+      type: response.headers.get("content-type") ?? "",
+      body: await response.text(),
+    };
+  } catch (error) {
+    return { status: 0, type: "", body: String(error) };
+  }
+}
+
+/**
+ * What is wrong with what this server serves, as strings. Empty means the target serves a working page: the page route
+ * answers 200 with the fixture's own markup, and the runtime chunk the page asks for answers 200 as JavaScript and
+ * carries the runtime. A returned list is used both to fail (assertTargetServes) and to try the next candidate host
+ * (the netlify case, where the platform picks the function that answers).
+ */
+/**
+ * The runtime URLs a served page names. A page states its runtime in the bootstrap JSON (`{"r":"/__resux/runtime/..."}`)
+ * and loads it with a dynamic import; a page that names no bootstrap may still carry a module script src. Both are read,
+ * because a target that drops either one serves a page whose islands never hydrate.
+ */
+function runtimeUrlsNamedBy(document) {
+  const urls = new Set();
+  for (const match of document.matchAll(/<script[^>]+src="([^"]+)"/g)) {
+    if (match[1].startsWith("/__resux/")) urls.add(match[1]);
+  }
+  const bootstrap = document.match(/<script[^>]*id="__rxb"[^>]*>([\s\S]*?)<\/script>/);
+  if (bootstrap) {
+    try {
+      const parsed = JSON.parse(bootstrap[1]);
+      if (typeof parsed?.r === "string" && parsed.r.length > 0) urls.add(parsed.r);
+    } catch {
+      // A bootstrap that does not parse is reported by the page's own render tests, not here.
+    }
+  }
+  for (const match of document.matchAll(/(?:from|import)\s*["'](\/__resux\/[^"']+\.mjs)["']/g)) {
+    urls.add(match[1]);
+  }
+  return [...urls];
+}
+
+/** The runtime modules a served page asks for: the URLs it names, then each module's relative imports, one hop. */
+async function servedRuntimeModules(baseUrl, document) {
+  const sources = runtimeUrlsNamedBy(document);
+  const modules = [];
+  const queue = sources.map((source) => new URL(source, baseUrl).href);
+  const seen = new Set();
+  while (queue.length > 0 && modules.length < 12) {
+    const url = queue.shift();
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    const route = url.startsWith(baseUrl) ? url.slice(baseUrl.length) : url;
+    const response = await fetchServed(baseUrl, route);
+    modules.push({ url: route, ...response });
+    if (response.status === 200) {
+      for (const match of response.body.matchAll(/(?:from\s*|import\s*|import\()\s*["'](\.\.?\/[^"']+\.mjs)["']/g)) {
+        queue.push(new URL(match[1], url).href);
+      }
+    }
+  }
+  return { sources, modules };
+}
+
+async function targetServeProblems(baseUrl) {
+  const problems = [];
+  const page = await fetchServed(baseUrl, SERVED_PAGE_ROUTE);
+  if (page.status !== 200) {
+    problems.push(`GET ${SERVED_PAGE_ROUTE} answered ${page.status}: ${page.body.replace(/\s+/g, " ").slice(0, 300)}`);
+    return problems;
+  }
+  if (!/Home/.test(page.body)) {
+    problems.push(`GET ${SERVED_PAGE_ROUTE} answered 200 without the page's own markup (the fixture's index says "Home")`);
+  }
+  const { sources, modules } = await servedRuntimeModules(baseUrl, page.body);
+  if (sources.length === 0) {
+    problems.push("the served page names no /__resux/ runtime module, so nothing on it would hydrate");
+    return problems;
+  }
+  const served = modules.filter((module) => module.status === 200);
+  for (const module of modules.filter((entry) => entry.status !== 200)) {
+    problems.push(`the page asks for ${module.url}, which answered ${module.status}`);
+  }
+  for (const module of served.filter((entry) => !/javascript|ecmascript/i.test(entry.type))) {
+    problems.push(`${module.url} was served as ${module.type || "no content type"}, so a browser will not execute it`);
+  }
+  // The runtime is the module that hydrates the client root, so its id is what proves the chain ends at the runtime
+  // rather than at a stub, a placeholder or an HTML fallback with a JavaScript content type.
+  if (!served.some((module) => SERVED_RUNTIME_MARKER.test(module.body))) {
+    problems.push(
+      `the page's runtime chain (${served.map((module) => module.url).join(", ") || "nothing served"}) carries no client runtime`,
+    );
+  }
+  return problems;
+}
+
+async function assertTargetServes(baseUrl, label) {
+  const problems = await targetServeProblems(baseUrl);
+  if (problems.length) {
+    fail(`${label} does not serve a working page:\n${problems.map((line) => `  - ${line}`).join("\n")}`);
+  }
+  console.log(`[verify:deploy-targets] ${label}: served the page and the runtime chunk`);
+}
+
+/** Stop a child that may already have exited: awaiting "exit" on a dead child never settles, and a promise that never
+ *  settles ends the process silently at 0 when no handle is left, which reads as a pass in CI. */
+async function stopChild(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = new Promise((resolve) => child.once("exit", resolve));
+  child.kill();
+  await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 5000).unref())]);
+}
+
+/** Run a server that starts itself and announces "Listening on http://host:port". */
+async function withSelfStartingServer(entryFile, label, run) {
+  const port = await freePort();
+  const log = [];
+  const child = spawn(process.execPath, [entryFile], {
+    cwd: path.dirname(entryFile),
+    env: { ...process.env, PORT: String(port), HOST: "127.0.0.1", NODE_ENV: "production", RESUX_HALAL_REPORT_SIGNING_SECRET: fixtureSigningSecret },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const ready = new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), 45000);
+    const onData = (chunk) => {
+      log.push(String(chunk));
+      if (/Listening on http:\/\//.test(log.join(""))) {
+        clearTimeout(timer);
+        resolve(true);
+      }
+    };
+    child.stdout.on("data", onData);
+    child.stderr.on("data", onData);
+    child.on("exit", () => {
+      clearTimeout(timer);
+      resolve(false);
+    });
+  });
+  try {
+    if (!(await ready)) fail(`${label}: the server did not start listening:\n${log.join("").slice(0, 800)}`);
+    await run(`http://127.0.0.1:${port}`);
+  } finally {
+    await stopChild(child);
+  }
+}
+
+/** Run a function whose entry exports the request handler and never listens, the way a platform host does. */
+async function withFunctionServer(entryFile, label, run) {
+  const port = await freePort();
+  const launcher = path.join(path.dirname(entryFile), "__serve-check.mjs");
+  await writeFile(
+    launcher,
+    [
+      'import http from "node:http";',
+      'import { pathToFileURL } from "node:url";',
+      `const module = await import(pathToFileURL(${JSON.stringify(entryFile)}).href);`,
+      "const handler = module.default ?? module.listener ?? module.handler;",
+      'if (typeof handler !== "function") { console.error("the function exports no request handler"); process.exit(1); }',
+      "const server = http.createServer((request, response) => handler(request, response));",
+      `server.listen(${port}, "127.0.0.1", () => console.log("listening"));`,
+    ].join("\n"),
+    "utf8",
+  );
+  const log = [];
+  const child = spawn(process.execPath, [launcher], {
+    cwd: path.dirname(entryFile),
+    env: { ...process.env, NODE_ENV: "production", RESUX_HALAL_REPORT_SIGNING_SECRET: fixtureSigningSecret },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const ready = new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), 45000);
+    const onData = (chunk) => {
+      log.push(String(chunk));
+      if (/listening/.test(log.join(""))) {
+        clearTimeout(timer);
+        resolve(true);
+      }
+    };
+    child.stdout.on("data", onData);
+    child.stderr.on("data", onData);
+    child.on("exit", () => {
+      clearTimeout(timer);
+      resolve(false);
+    });
+  });
+  try {
+    if (!(await ready)) fail(`${label}: the function did not start:\n${log.join("").slice(0, 800)}`);
+    await run(`http://127.0.0.1:${port}`);
+  } finally {
+    await stopChild(child);
+    await rm(launcher, { force: true });
+  }
+}
+
+/**
+ * Run a static directory and a request handler the way netlify and vercel do: a file on disk answers first, everything
+ * else is the function. The page and the runtime chunk arrive through different halves of that split, so serving only
+ * one half would test neither what a visitor gets.
+ */
+async function withStaticAndFunctionServer(staticRoot, entryFile, label, run, options = {}) {
+  const port = await freePort();
+  const launcherDirectory = await mkdtemp(path.join(os.tmpdir(), "resux-serve-"));
+  const launcher = path.join(launcherDirectory, "serve.mjs");
+  await writeFile(
+    launcher,
+    [
+      'import http from "node:http";',
+      'import { createReadStream, existsSync, statSync } from "node:fs";',
+      'import path from "node:path";',
+      'import { pathToFileURL } from "node:url";',
+      `const staticRoot = ${JSON.stringify(staticRoot)};`,
+      `const options = ${JSON.stringify({ absoluteUrl: options.absoluteUrl === true, fetchStyle: options.fetchStyle === true })};`,
+      `const module = await import(pathToFileURL(${JSON.stringify(entryFile)}).href);`,
+      "const handler = module.default ?? module.listener ?? module.handler;",
+      'if (typeof handler !== "function") { console.error("the function exports no request handler"); process.exit(1); }',
+      'const types = { ".html": "text/html; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8" };',
+      "const server = http.createServer((request, response) => {",
+      '  const pathname = decodeURIComponent((request.url ?? "/").split("?")[0]);',
+      '  const candidates = pathname.endsWith("/") ? [`${pathname}index.html`] : [pathname, `${pathname}/index.html`];',
+      "  for (const candidate of candidates) {",
+      "    const file = path.join(staticRoot, candidate);",
+      "    if (!file.startsWith(staticRoot) || !existsSync(file) || !statSync(file).isFile()) continue;",
+      '    response.writeHead(200, { "content-type": types[path.extname(file)] ?? "application/octet-stream" });',
+      "    createReadStream(file).pipe(response);",
+      "    return;",
+      "  }",
+      // A netlify function is a web handler: it takes a Request and returns a Response, so the launcher builds one and
+      // pipes the answer back. Vercel's function is a node handler and is called with the request and response directly.
+      // Each is called the way its platform calls it, which is the only way the check tests the artifact rather than a
+      // shape the harness invented.
+      "  if (options.fetchStyle) {",
+      "    void (async () => {",
+      "      try {",
+      "        const chunks = [];",
+      "        for await (const chunk of request) chunks.push(chunk);",
+      "        const headers = new Headers();",
+      "        for (const [key, value] of Object.entries(request.headers)) { if (typeof value === \"string\") headers.set(key, value); }",
+      '        const webRequest = new Request(new URL(request.url ?? "/", `http://${request.headers.host ?? "127.0.0.1"}`), {',
+      "          method: request.method,",
+      "          headers,",
+      "          body: chunks.length ? Buffer.concat(chunks) : undefined,",
+      "        });",
+      "        const webResponse = await handler(webRequest, {});",
+      '        if (!(webResponse instanceof Response)) { throw new Error("the web handler returned no Response"); }',
+      "        const body = Buffer.from(await webResponse.arrayBuffer());",
+      "        webResponse.headers.forEach((value, key) => { try { response.setHeader(key, value); } catch {} });",
+      "        response.writeHead(webResponse.status);",
+      "        response.end(body);",
+      "      } catch (error) {",
+      '        console.error("the web handler failed:", error);',
+      "        if (!response.headersSent) { response.writeHead(500); }",
+      "        response.end(String(error && error.stack ? error.stack : error));",
+      "      }",
+      "    })();",
+      "    return;",
+      "  }",
+      "  handler(request, response);",
+      "});",
+      `server.listen(${port}, "127.0.0.1", () => console.log("listening"));`,
+    ].join("\n"),
+    "utf8",
+  );
+  const log = [];
+  const child = spawn(process.execPath, [launcher], {
+    cwd: path.dirname(entryFile),
+    env: { ...process.env, NODE_ENV: "production", RESUX_HALAL_REPORT_SIGNING_SECRET: fixtureSigningSecret },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const ready = new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), 45000);
+    const onData = (chunk) => {
+      log.push(String(chunk));
+      if (/listening/.test(log.join(""))) {
+        clearTimeout(timer);
+        resolve(true);
+      }
+    };
+    child.stdout.on("data", onData);
+    child.stderr.on("data", onData);
+    child.on("exit", () => {
+      clearTimeout(timer);
+      resolve(false);
+    });
+  });
+  try {
+    if (!(await ready)) {
+      fail(
+        `${label}: the host did not start (${entryFile}, exit ${String(child.exitCode)}, signal ${String(child.signalCode)}):\n`
+        + (log.join("").slice(0, 800) || "(the process wrote nothing)"),
+      );
+    }
+    return await run(`http://127.0.0.1:${port}`, log);
+  } finally {
+    await stopChild(child);
+    await rm(launcherDirectory, { recursive: true, force: true });
+  }
+}
+
+/** Run a directory of built files the way a plain static host does. */
+async function withStaticServer(publicRoot, label, run) {
+  const { createServer } = await import("node:http");
+  const { createReadStream } = await import("node:fs");
+  const port = await freePort();
+  const types = new Map([[".html", "text/html; charset=utf-8"], [".mjs", "text/javascript; charset=utf-8"], [".js", "text/javascript; charset=utf-8"], [".css", "text/css; charset=utf-8"], [".json", "application/json; charset=utf-8"]]);
+  const server = createServer((request, response) => {
+    const pathname = decodeURIComponent((request.url ?? "/").split("?")[0]);
+    const candidates = pathname.endsWith("/") ? [`${pathname}index.html`] : [pathname, `${pathname}/index.html`];
+    for (const candidate of candidates) {
+      const file = path.join(publicRoot, candidate);
+      if (!file.startsWith(publicRoot) || !existsSync(file)) continue;
+      response.writeHead(200, { "content-type": types.get(path.extname(file)) ?? "application/octet-stream" });
+      createReadStream(file).pipe(response);
+      return;
+    }
+    response.writeHead(404, { "content-type": "text/plain" });
+    response.end("not found");
+  });
+  await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));
+  try {
+    await run(`http://127.0.0.1:${port}`);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+  void label;
 }
 
 async function assertPaths(root, targetName, relativePaths) {
@@ -568,7 +1007,11 @@ async function verifyTarget(deployTarget, assertOutput, tarballPath) {
     }
     console.log(`[verify:deploy-targets] ${deployTarget} PASS`);
   } finally {
-    await rm(appRoot, { recursive: true, force: true });
+    if (process.env.RESUX_DEPLOY_KEEP_FIXTURE === "1") {
+      console.log(`[verify:deploy-targets] kept ${appRoot}`);
+    } else {
+      await rm(appRoot, { recursive: true, force: true });
+    }
   }
 }
 

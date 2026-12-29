@@ -1,4 +1,5 @@
-import { existsSync, watch, type FSWatcher } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, statSync, watch, type FSWatcher } from "node:fs";
 import path from "node:path";
 
 /**
@@ -87,6 +88,55 @@ export function devWatchIgnored(candidate: string, appRoot: string, outDir?: str
 }
 
 /**
+ * How long the queue waits for a save's events to stop arriving before it builds.
+ *
+ * It is a guess about the machine, and it is only the first of two filters: the content identity below is what decides
+ * whether a late event is a save at all, so one save whose events land further apart than this still costs one build.
+ */
+export const DEV_CHANGE_COALESCE_MS = 80;
+
+/** The identity a path has when nothing exists at it: a deletion is a change, and its second report is not. */
+export const DEV_SOURCE_ABSENT = "absent";
+
+/** Above this size a file is not read for its identity: it always rebuilds, as it did before identities existed. */
+export const DEV_SOURCE_IDENTITY_LIMIT_BYTES = 1024 * 1024;
+
+/**
+ * The content of a path, for deciding whether an event is a save at all.
+ *
+ * `createDevChangeQueue` merges the events of one save that arrive close together, and a window is a wall-clock guess:
+ * on macOS a save that keeps its mtime - the write, then the time restore `cp -p` and `rsync -t` perform - reaches the
+ * watchers as two events further apart than the window, and the second one cost a second compile of content the first
+ * build had already compiled. Content is what a build consumes, so content decides here: an event whose path still holds
+ * the bytes the last build compiled is not a save, however late it arrives.
+ *
+ * Three answers, and the third is the one that keeps this honest:
+ * - `"absent"` when nothing exists at the path, so a second report of the same deletion is dropped and a path that comes
+ *   back with any content is not: the build that consumed the deletion recorded `"absent"`, and bytes never equal it.
+ * - `"sha256:<hex>"` for a regular file small enough to read, so a save that keeps an old mtime still reads as a save
+ *   when its content moved, and a touch that only moves the mtime does not.
+ * - `undefined` when the content cannot be named: a directory, a special file, one above the size limit, or one that
+ *   cannot be read. An event for such a path always rebuilds. The point of this function is never to drop a save, only
+ *   to drop a duplicate, so anything it cannot name is treated as a save.
+ */
+export function devSourceIdentity(candidate: string): string | undefined {
+  let stats;
+  try {
+    stats = statSync(candidate);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? DEV_SOURCE_ABSENT : undefined;
+  }
+  if (!stats.isFile() || stats.size > DEV_SOURCE_IDENTITY_LIMIT_BYTES) {
+    return undefined;
+  }
+  try {
+    return `sha256:${createHash("sha256").update(readFileSync(candidate)).digest("hex")}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Coalesce the changes a single save produces into one rebuild.
  *
  * One save reaches the dev server several times over: Vite's chokidar watcher and the node watcher here both see it, an
@@ -99,7 +149,7 @@ export function createDevChangeQueue(
   onSettled: (changedPath: string) => void,
   options: { delayMs?: number; timer?: { setTimeout: typeof setTimeout; clearTimeout: typeof clearTimeout } } = {},
 ) {
-  const delayMs = options.delayMs ?? 80;
+  const delayMs = options.delayMs ?? DEV_CHANGE_COALESCE_MS;
   const timer = options.timer ?? { setTimeout, clearTimeout };
   let pending: string | undefined;
   let handle: ReturnType<typeof setTimeout> | undefined;

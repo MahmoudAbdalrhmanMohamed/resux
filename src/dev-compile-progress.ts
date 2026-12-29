@@ -72,6 +72,17 @@ export function describeDevChange(watcher: string, changedPath: string): string 
   return `${PREFIX}dev change ${watcher} ${changedPath}`;
 }
 
+/**
+ * The line printed when an event carries content the last build already compiled, so it costs no build.
+ *
+ * The queue merges the events of one save that arrive close together; this is the record of the ones that arrive later,
+ * which is the shape macOS delivers for a save that keeps its mtime. It says which watcher and which path, because the
+ * point of the line is that a machine nobody can log into explains itself in a failure message.
+ */
+export function describeDevRepeat(watcher: string, changedPath: string): string {
+  return `${PREFIX}dev skip ${watcher} ${changedPath} (content unchanged since the build that compiled it)`;
+}
+
 /** The line printed when a call decides it has something to build, and why. */
 export function describeDevBuildStart(reason: string, detail: string): string {
   return `${PREFIX}dev build ${reason}${detail ? ` ${detail}` : ""}`;

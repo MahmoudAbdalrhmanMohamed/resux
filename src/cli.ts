@@ -69,6 +69,7 @@ import {
   createDevSourceWatcher,
   describeDevWatchError,
   describePollerFallback,
+  devSourceIdentity,
   devWatchIgnored,
   devWatchTargets,
 } from "./dev-watch.js";
@@ -78,6 +79,7 @@ import {
   describeDevChange,
   describeDevLockfileChange,
   describeDevIdle,
+  describeDevRepeat,
   logsDevDirty,
   logsDevIdle,
 } from "./dev-compile-progress.js";
@@ -127,6 +129,7 @@ import {
   devSourceSnapshot,
   ensureDevBuild,
   markDevBuildClean,
+  whenDevBuildIdle,
   exists,
   fileContents,
   handleRequest,
@@ -3881,17 +3884,67 @@ function startDevWatcher(
     vite: new Set(initialSnapshot),
     source: new Set(initialSnapshot),
   };
+  // The content each path held in the last build that compiled it, so an event that arrives late can be told from a
+  // save. A save reaches the server more than once - two watchers, and a save that keeps its mtime is a write followed
+  // by a time restore - and the queue's window only merges the ones that arrive close together. This is what covers the
+  // ones that do not: on macOS those two events landed on either side of the window and the app compiled the same
+  // content twice (#1178). Bounded, because a long dev session on a big tree must not grow a record per file it has
+  // ever rebuilt; the oldest entry is dropped first, and a path with no entry simply rebuilds.
+  const consumedIdentities = new Map<string, string>();
+  const CONSUMED_IDENTITY_LIMIT = 512;
+  const rememberConsumedIdentity = (key: string, identity: string) => {
+    // Re-inserted so the map's order is the order of last use, which is what makes the eviction below the oldest.
+    consumedIdentities.delete(key);
+    consumedIdentities.set(key, identity);
+    while (consumedIdentities.size > CONSUMED_IDENTITY_LIMIT) {
+      const oldest = consumedIdentities.keys().next();
+      if (oldest.done) {
+        break;
+      }
+      consumedIdentities.delete(oldest.value);
+    }
+  };
   const handleChange = (changedPath: string) => {
     // A watcher event and the poller see the same save: the watcher first, the poller up to half a second later. Taking
     // the mtime here, before the rebuild, is what stops the poller counting the same edit a second time.
     lastSourceMtime = Math.max(lastSourceMtime, latestSourceMtime(appRoot, outDir));
     lastRootEntries = rootEntrySignature(appRoot, outDir);
 
-    setDevBuildDirty(true);
+    // The content this rebuild is about to compile, read before it starts and compared again when it finishes. Only
+    // content that did not move while the build ran can be claimed as the content that build consumed: a file that
+    // changed again mid-build may have been read either way, and claiming the older bytes would drop the newer save's
+    // own event, which is a missed rebuild - worse than the duplicate this whole thing removes.
+    const identityKey = devSourceKey(appRoot, changedPath);
+    let identityAtBuildStart: string | undefined;
     buildOptions.changedPath = changedPath;
-    void ensureDevBuild(appRoot, outDir, buildOptions, vite)
+    // A build already in flight may be compiling exactly this content, and what that build consumed is only known once
+    // it has finished, so the decision waits for it. Everything after this point is the same as it was: a save sets the
+    // dirty flag and builds, a duplicate event for content the last build compiled does neither.
+    void whenDevBuildIdle()
+      .then(() => {
+        identityAtBuildStart = devSourceIdentity(changedPath);
+        if (identityAtBuildStart !== undefined && consumedIdentities.get(identityKey) === identityAtBuildStart) {
+          if (logsDevDirty()) {
+            console.log(describeDevRepeat("queue", changedPath));
+          }
+          return false;
+        }
+        setDevBuildDirty(true);
+        return ensureDevBuild(appRoot, outDir, buildOptions, vite);
+      })
       .then((rebuilt) => {
-        if (rebuilt) {
+        if (!rebuilt) {
+          return;
+        }
+        {
+          // Recorded only when the content was still the same when the build finished, so what is remembered is
+          // certainly what the build read. A path whose content moved during the build keeps no claim at all.
+          const identityAfterBuild = devSourceIdentity(changedPath);
+          if (identityAtBuildStart !== undefined && identityAfterBuild === identityAtBuildStart) {
+            rememberConsumedIdentity(identityKey, identityAtBuildStart);
+          } else {
+            consumedIdentities.delete(identityKey);
+          }
           // The build's own writes are not edits: the watchers report them as they land, and a baseline left where it
           // was before the build would read them as a second save. Moved to the tree the build left behind, so only a
           // write that comes after it counts.
@@ -3979,6 +4032,19 @@ function startDevWatcher(
         return;
       }
       lastRootEntries = entries;
+    }
+    // A duplicate event for content the last build already compiled is not a save, however late it arrives. The queue
+    // below merges the events of one save that arrive close together; this is what makes the merge independent of a
+    // window, which is only ever a guess about how quickly a machine delivers two events. Only paths whose content can
+    // be named are compared: a directory, a file too big to read, or one that cannot be read always rebuilds.
+    if (!fromPoller) {
+      const identity = devSourceIdentity(changedPath);
+      if (identity !== undefined && consumedIdentities.get(devSourceKey(appRoot, changedPath)) === identity) {
+        if (logsDevDirty()) {
+          console.log(describeDevRepeat(watcher, changedPath));
+        }
+        return;
+      }
     }
     if (logsDevDirty()) {
       console.log(describeDevChange(fromPoller ? "poller" : watcher, changedPath));

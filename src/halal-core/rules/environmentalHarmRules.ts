@@ -1,9 +1,12 @@
+import { wordBounded } from "./wordBoundary.js";
+
+// Every pattern is a word of its own: a name is not content (see wordBounded).
 export const ENVIRONMENTAL_HARM_PATTERNS = [
-  /wildlife[\s_-]?trade/i,
-  /ivory[\s_-]?sales/i,
-  /animal[\s_-]?cruelty/i,
-  /illegal[\s_-]?logging/i,
-  /toxic[\s_-]?waste[\s_-]?dumping/i
+  wordBounded(/wildlife[\s_-]?trade/i),
+  wordBounded(/ivory[\s_-]?sales/i),
+  wordBounded(/animal[\s_-]?cruelty/i),
+  wordBounded(/illegal[\s_-]?logging/i),
+  wordBounded(/toxic[\s_-]?waste[\s_-]?dumping/i)
 ];
 
 export function checkEnvironmentalHarm(text: string): string[] {

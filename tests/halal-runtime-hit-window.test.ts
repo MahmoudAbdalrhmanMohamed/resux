@@ -19,8 +19,12 @@ describe("a runtime refusal says where the hit is", () => {
     const line = lines.join("\n");
     expect(line).toContain("offset 3");
     // The matched letters are masked and the shape around them is printed, so the next red names the form that tripped.
-    expect(line).toContain("****porn");
-    expect(line).not.toContain("csamporn");
+    // The rule matches the whole glued form ("csamporn"), so the mask covers all eight letters and the shape printed
+    // either side is the paragraph itself.
+    expect(line).toContain("<p>********</p>");
+    // The window never shows the page's letters; the rule's own matched text is named in the "matched:" field, as it
+    // always was, and that is the only place the word appears.
+    expect(line).not.toContain("<p>csamporn</p>");
   });
 
   it("says when a hit only exists in a normalized variant instead of inventing an offset", async () => {

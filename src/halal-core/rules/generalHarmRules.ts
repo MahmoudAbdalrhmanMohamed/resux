@@ -1,7 +1,10 @@
+import { wordBounded } from "./wordBoundary.js";
+
+// Every pattern is a word of its own: a name is not content (see wordBounded).
 export const GENERAL_HARM_PATTERNS = [
-  /illegal[\s_-]?activity/i,
-  /systemic[\s_-]?abuse/i,
-  /public[\s_-]?harm/i
+  wordBounded(/illegal[\s_-]?activity/i),
+  wordBounded(/systemic[\s_-]?abuse/i),
+  wordBounded(/public[\s_-]?harm/i)
 ];
 
 export function checkGeneralHarm(text: string): string[] {

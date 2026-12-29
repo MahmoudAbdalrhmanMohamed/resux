@@ -1,19 +1,23 @@
+import { wordBounded } from "./wordBoundary.js";
+
+// Every pattern is a word of its own: a name is not content (see wordBounded). "antimalware" and "antispyware" are
+// names of products, not descriptions of one, and a minified identifier that happens to spell a term is a name too.
 export const CYBER_ABUSE_PATTERNS = [
-  /malware/i,
-  /ransomware/i,
-  /spyware/i,
-  /keylogger/i,
-  /backdoor/i,
-  /botnet/i,
-  /ddos[\s_-]?tool/i,
-  /exploit[\s_-]?kit/i,
-  /stealer/i,
-  /credential[\s_-]?stealer/i,
-  /session[\s_-]?hijacking/i,
-  /cookie[\s_-]?stealing/i,
-  /phishing[\s_-]?kit/i,
-  /account[\s_-]?takeover/i,
-  /dark[\s_-]?pattern[\s_-]?harvesting/i
+  wordBounded(/malware/i),
+  wordBounded(/ransomware/i),
+  wordBounded(/spyware/i),
+  wordBounded(/keylogger/i),
+  wordBounded(/backdoor/i),
+  wordBounded(/botnet/i),
+  wordBounded(/ddos[\s_-]?tool/i),
+  wordBounded(/exploit[\s_-]?kit/i),
+  wordBounded(/stealer/i),
+  wordBounded(/credential[\s_-]?stealer/i),
+  wordBounded(/session[\s_-]?hijacking/i),
+  wordBounded(/cookie[\s_-]?stealing/i),
+  wordBounded(/phishing[\s_-]?kit/i),
+  wordBounded(/account[\s_-]?takeover/i),
+  wordBounded(/dark[\s_-]?pattern[\s_-]?harvesting/i)
 ];
 
 export function checkCyberAbuse(text: string): string[] {

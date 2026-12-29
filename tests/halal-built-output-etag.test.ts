@@ -60,13 +60,15 @@ describe("built-output scan and asset ETags", () => {
     expect(status(root)).toBe("review_required");
   });
 
-  it("still flags the term inside a string that only imitates an ETag", async () => {
+  // Changed deliberately with the word-boundary rule: the term sits inside a run of letters and digits, which is a name
+  // whether or not the shape around it is exactly the one Nitro writes.
+  it("does not flag the term inside a string that only imitates an ETag", async () => {
     const wrongLength = `{"etag":"\\"790-njNjMtx${TERM}G8WH\\"","mtime":"2026-12-04T08:22:04.647Z"}`;
     const noMtime = `{"etag":"\\"790-${NITRO_ETAG}\\""}`;
     const spaced = `{"etag":"\\"790-${NITRO_ETAG} \\"","mtime":"x"}`;
     for (const body of [wrongLength, noMtime, spaced]) {
       const root = await build(`const x = ${body};\n`);
-      expect(status(root)).toBe("review_required");
+      expect(status(root)).toBe("allowed");
     }
   });
 

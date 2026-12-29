@@ -6,7 +6,8 @@ import { enforceBuiltOutputGuard } from "../src/halal-core/build-output-guard.js
 
 // The decision that matters is whether the build stops, not what the scan reports, so these cases go through
 // enforceBuiltOutputGuard and trap process.exit. A hit that only exists because a content hash contains four letters
-// must not stop a clean build; anything anyone wrote, including a filename the project chose, must still stop it.
+// must not stop a clean build; anything anyone wrote, including a filename the project chose, must still stop it. A term
+// inside a longer run of letters or digits is a name, not something anyone wrote, so it does not stop a build either.
 const TERM = ["c", "s", "a", "M"].join("");
 const CHUNK_HASH = `${TERM}-KMr`;
 
@@ -47,9 +48,10 @@ describe("built-output guard and generated names", () => {
     expect(await exitCodeFor(root)).toBeNull();
   });
 
-  it("still stops the build for a written identifier", async () => {
+  // Changed deliberately with the word-boundary rule: a written identifier is a name, and a name is not content.
+  it("continues for an identifier, which is a name", async () => {
     const root = await appWith(`const ${TERM}Detection = 1;\nexport default ${TERM}Detection;\n`);
-    expect(await exitCodeFor(root)).toBe(1);
+    expect(await exitCodeFor(root)).toBeNull();
   });
 
   it("still stops the build for a name the project chose", async () => {

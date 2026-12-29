@@ -155,7 +155,9 @@ describe("Halal Core scan scope", () => {
     });
 
     it("does not treat a long lowercase run as a blob", async () => {
-      expect(await status({ "pages/index.vue": `${"x".repeat(300)}casino${"y".repeat(300)}` })).toBe("blocked");
+      // The term is a word of its own here: glued into the run it would be part of a name, which the rules do not read
+      // as content (see wordBounded). What this case pins is the blob neutraliser, so the run is next to the word.
+      expect(await status({ "pages/index.vue": `${"x".repeat(300)} casino ${"y".repeat(300)}` })).toBe("blocked");
     });
 
     it("keeps ordinary short base64 and normal text untouched", async () => {

@@ -1,9 +1,12 @@
+import { wordBounded } from "./wordBoundary.js";
+
+// Every pattern is a word of its own: a name is not content (see wordBounded).
 export const SELF_HARM_PATTERNS = [
-  /suicide[\s_-]?encouragement/i,
-  /self[\s_-]?harm[\s_-]?promotion/i,
-  /eating[\s_-]?disorder[\s_-]?promotion/i,
-  /pro[\s_-]?ana/i,
-  /pro[\s_-]?mia/i
+  wordBounded(/suicide[\s_-]?encouragement/i),
+  wordBounded(/self[\s_-]?harm[\s_-]?promotion/i),
+  wordBounded(/eating[\s_-]?disorder[\s_-]?promotion/i),
+  wordBounded(/pro[\s_-]?ana/i),
+  wordBounded(/pro[\s_-]?mia/i)
 ];
 
 export function checkSelfHarm(text: string): string[] {

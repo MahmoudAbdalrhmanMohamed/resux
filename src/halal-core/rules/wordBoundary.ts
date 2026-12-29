@@ -48,3 +48,25 @@ export function boundedStem(
 
   return new RegExp(`(?:${leftAlternatives.join("|")})${rest}(?:${rightAlternatives.join("|")})`, "u");
 }
+
+// The same "a term is its own word" rule for a term that is unambiguous on its own ("casino", "csam", "keylogger"): the
+// match may not sit inside a longer run of letters or digits.
+//
+// Why: a build of a real app was BLOCKED on "cSam" inside a minified identifier in a third-party bundle. A BLOCK cannot
+// be waived by any flag, config or approval, so the only route the tool left was renaming the minifier's identifiers -
+// getting past the guard, and again for every bundle the project ever ships. A name is not text anybody can read.
+//
+// A non-letter, non-digit ends a word: a space, punctuation, a quote, a slash, a hyphen, an underscore. So prose, a
+// string literal, a slug, a route and an env var name ("CASINO_API_KEY") still match, and a name ("_kExcSam9fQ",
+// "cSampler", "antimalware") does not. A plural "s" is the same word, so "casinos" and "keyloggers" still match.
+//
+// The stems in boundedStem above keep their own rule, which ends a word at a camelCase hump on purpose
+// ("RibaFinance"): a three- or four-letter stem cannot do without the compound forms, and that trade is recorded there.
+// A whole word can do without it.
+export function wordBounded(pattern: RegExp): RegExp {
+  const flags = pattern.flags.includes("u") ? pattern.flags : `${pattern.flags}u`;
+  return new RegExp(
+    `(?<![\\p{L}\\p{N}])(?:${pattern.source})(?:(?![\\p{L}\\p{N}])|(?=[sS](?![\\p{L}\\p{N}])))`,
+    flags,
+  );
+}

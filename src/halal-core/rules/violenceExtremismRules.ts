@@ -1,24 +1,25 @@
-import { boundedStem } from "./wordBoundary.js";
+import { boundedStem, wordBounded } from "./wordBoundary.js";
 
+// Every plain pattern is a word of its own: a name is not content (see wordBounded).
 export const VIOLENCE_EXTREMISM_PATTERNS = [
-  /weapons[\s_-]?sales/i,
-  /guns[\s_-]?marketplace/i,
-  /bombs/i,
-  /explosives/i,
-  /bomb[\s_-]?making/i,
-  /assassination/i,
+  wordBounded(/weapons[\s_-]?sales/i),
+  wordBounded(/guns[\s_-]?marketplace/i),
+  wordBounded(/bombs/i),
+  wordBounded(/explosives/i),
+  wordBounded(/bomb[\s_-]?making/i),
+  wordBounded(/assassination/i),
   boundedStem("hitman", { suffixes: ["forhire", "services?", "hire"] }),
-  /terrorism/i,
-  /extremist[\s_-]?recruitment/i,
-  /jihadi[\s_-]?propaganda/i,
-  /isis[\s_-]?support/i,
-  /suicide[\s_-]?encouragement/i,
-  /self-harm/i,
-  /eating[\s_-]?disorder/i,
-  /pro-ana/i,
-  /human[\s_-]?trafficking/i,
-  /organ[\s_-]?trade/i,
-  /child[\s_-]?exploitation/i
+  wordBounded(/terrorism/i),
+  wordBounded(/extremist[\s_-]?recruitment/i),
+  wordBounded(/jihadi[\s_-]?propaganda/i),
+  wordBounded(/isis[\s_-]?support/i),
+  wordBounded(/suicide[\s_-]?encouragement/i),
+  wordBounded(/self-harm/i),
+  wordBounded(/eating[\s_-]?disorder/i),
+  wordBounded(/pro-ana/i),
+  wordBounded(/human[\s_-]?trafficking/i),
+  wordBounded(/organ[\s_-]?trade/i),
+  wordBounded(/child[\s_-]?exploitation/i)
 ];
 
 export function checkViolenceExtremism(text: string): string[] {

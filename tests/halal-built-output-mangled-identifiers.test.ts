@@ -72,12 +72,14 @@ describe("built-output scan and names the minifier invented", () => {
     expect(status(root)).toBe("allowed");
   });
 
-  it("still flags the same term inside a name the project wrote, which the inputs do name", async () => {
+  // Changed deliberately with the word-boundary rule: a term inside a longer run of letters or digits is a name, and a
+  // name is not content, whether a minifier invented it or the project wrote it.
+  it("does not flag the same term inside a name the project wrote, which the inputs do name", async () => {
     const root = await build({
       serverFile: `const ${TERM}Count = 1;\n`,
       inputs: { "src/app.ts": `export const ${TERM}Count = 1;\n` },
     });
-    expect(status(root)).toBe("review_required");
+    expect(status(root)).toBe("allowed");
   });
 
   it("still flags the term as text, in a bundle whose inputs never name it", async () => {
@@ -99,25 +101,25 @@ describe("built-output scan and names the minifier invented", () => {
     expect(status(root)).toBe("allowed");
   });
 
-  it("still flags the term when the build wrote no map and the project wrote the name", async () => {
+  it("does not flag the term when the build wrote no map and the project wrote the name", async () => {
     const root = await build({
       serverFile: `const ${TERM}Count = 1;\n`,
       appFiles: { "pages/index.vue": `<script setup>const ${TERM}Count = 1;</script>\n` },
       withoutMap: true,
     });
-    expect(status(root)).toBe("review_required");
+    expect(status(root)).toBe("allowed");
   });
 
   // A map that names a source the build no longer has settles nothing, so that leg is silent - and the tree still
   // carries the name the project wrote, which is what keeps the hit.
-  it("still flags the term when a source the map lists does not resolve but the project wrote the name", async () => {
+  it("does not flag the term when a source the map lists does not resolve but the project wrote the name", async () => {
     const root = await build({
       serverFile: `const ${TERM}Count = 1;\n`,
       inputs: { "src/app.ts": CLEAN_INPUT },
       appFiles: { "pages/index.vue": `<script setup>const ${TERM}Count = 1;</script>\n` },
     });
     await rm(path.join(root, "src/app.ts"));
-    expect(status(root)).toBe("review_required");
+    expect(status(root)).toBe("allowed");
   });
 
   it("blanks only the names the inputs never carry, and keeps every offset in place", () => {

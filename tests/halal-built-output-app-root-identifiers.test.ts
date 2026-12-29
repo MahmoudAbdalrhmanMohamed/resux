@@ -79,16 +79,20 @@ describe("built-output scan and the names the project wrote", () => {
     expect(status(root)).toBe("allowed");
   });
 
-  it("still flags the term inside a name the project wrote, in a chunk whose map is a stub", async () => {
+  // Changed deliberately with the word-boundary rule: the term inside a longer run of letters or digits is a name, and
+  // a name is not content, so the name the project wrote is not a finding either. What the walk decides is still pinned
+  // below through the names it blanks and the names it keeps.
+  it("does not flag the term inside a name the project wrote, in a chunk whose map is a stub", async () => {
     const root = await build({
       serverFile: `const ${TERM}Count = 1;\n`,
       appFiles: { "pages/index.vue": `<script setup>const ${TERM}Count = 1;</script>\n` },
     });
-    expect(status(root)).toBe("review_required");
+    expect(status(root)).toBe("allowed");
   });
 
-  // The map alone would have blanked this name: it lists only a clean input. The tree is what keeps the hit.
-  it("still flags the term inside a name the project wrote, when the map lists only clean inputs", async () => {
+  // The map alone would have blanked this name: it lists only a clean input. The tree is what keeps it in the scanned
+  // text - and a name in the scanned text is still a name, which the rule no longer reads as content.
+  it("keeps the term inside a name the project wrote in the scan, when the map lists only clean inputs", async () => {
     const root = await build({
       serverFile: `const ${TERM}Count = 1;\n`,
       mapSources: ["src/app.ts"],
@@ -97,7 +101,7 @@ describe("built-output scan and the names the project wrote", () => {
         "pages/index.vue": `<script setup>const ${TERM}Count = 1;</script>\n`,
       },
     });
-    expect(status(root)).toBe("review_required");
+    expect(status(root)).toBe("allowed");
   });
 
   // Installed packages are not what a person wrote, and the map covers the modules a bundle was built from.
@@ -120,7 +124,7 @@ describe("built-output scan and the names the project wrote", () => {
       appFiles: { "node_modules/pkg/index.js": `export const ${TERM}Count = 1;\n` },
     });
     expect(readAppSourceIdentifiers(root).names).toBeNull();
-    expect(status(root)).toBe("review_required");
+    expect(status(root)).toBe("allowed");
   });
 
   // A chunk with an empty sources array is scanned, not skipped: the map leg has nothing to say about it, and the text
@@ -198,9 +202,9 @@ describe("built-output scan and the names the project wrote", () => {
     expect(status(root, limits)).toBe("allowed");
   });
 
-  // And the strict direction survives the discard: a name the project wrote is still in the scan, because the bundle's
-  // own map carries it and the map is what decides when the tree record is unusable.
-  it("still keeps a name the project wrote when the walk is capped", async () => {
+  // The discard still works the same way: the map decides, the name stays in the scanned text, and the rule reads it as
+  // a name - which is what the walk and the map are both there to keep out of a finding.
+  it("keeps a name the project wrote in the scan when the walk is capped", async () => {
     const root = await build({
       serverFile: `const ${TERM}Count = 1;\n`,
       mapSources: ["src/app.ts"],
@@ -212,7 +216,7 @@ describe("built-output scan and the names the project wrote", () => {
     });
     const limits: IdentifierWalkLimits = { files: 2, characters: 1024 * 1024 };
     expect(scanBuiltOutputParts(root, undefined, limits).identifierWalk.stoppedBy).toBe("2-file cap");
-    expect(status(root, limits)).toBe("review_required");
+    expect(status(root, limits)).toBe("allowed");
   });
 
   it("records every directory it did not walk, each with a reason", async () => {

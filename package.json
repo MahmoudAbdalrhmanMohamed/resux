@@ -261,7 +261,8 @@
     "test:runtime:export-esm": "node scripts/test-runtime-export-esm.mjs",
     "test:artifact:island": "node scripts/test-vercel-island-artifact.mjs",
     "test:modes": "node scripts/test-boot-modes.mjs",
-    "test:browser:early-interaction": "node scripts/test-early-interaction.mjs"
+    "test:browser:early-interaction": "node scripts/test-early-interaction.mjs",
+    "probe:packed": "node scripts/probe-packed-client.mjs"
   },
   "engines": {
     "node": ">=22.19.0"

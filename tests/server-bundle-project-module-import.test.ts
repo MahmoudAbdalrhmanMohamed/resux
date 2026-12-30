@@ -60,7 +60,10 @@ describe("a project module a page imports", () => {
   it("is compiled into a copy the page's server module imports", async () => {
     const root = await buildApp();
     const serverDir = path.join(root, ".resux", "server");
-    const componentModules = (await readAllFiles(serverDir)).filter((file) => /\/m\d+\.mjs$/.test(file));
+    // path.basename, not a regex over the whole path: a Windows runner hands back path.join paths, so a pattern
+    // written with "/" matches nothing there and the filter empties without saying so - the assertion below then
+    // fails on a platform where the product is fine.
+    const componentModules = (await readAllFiles(serverDir)).filter((file) => /^m\d+\.mjs$/.test(path.basename(file)));
     expect(componentModules.length).toBeGreaterThan(0);
     const imports = componentModules.map(async (file) => readFile(file, "utf8"));
     const source = (await Promise.all(imports)).join("\n");

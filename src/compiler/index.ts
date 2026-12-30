@@ -1390,6 +1390,43 @@ export function isIslandServerAlias(
   });
 }
 
+/**
+ * Where a file URL in the module graph is read from, or a refusal naming it.
+ *
+ * A file URL names a file on the machine that built the artifact. The external predicate used to call it a package - it
+ * starts with neither "." nor "/" - and ship it, so the bundled server imported a path that exists only on the builder
+ * and every route that reached it failed with ERR_MODULE_NOT_FOUND. Inlining is right for a file inside the app, which
+ * is what the artifact carries anyway; a file outside the app root is refused by name, because inlining it would put the
+ * build machine back into the deployment, which is the property the output's paths rewrite exists to keep.
+ */
+function resolveInlinedFileUrl(specifier: string, root: string): string {
+  let file: string;
+  try {
+    file = fileURLToPath(specifier);
+  } catch {
+    throw new Error(
+      `[resux] the server bundle cannot read "${specifier}" as a file URL. A file: specifier has to name a file the ` +
+        "build can read, for example one the compiler wrote with fileUrl().",
+    );
+  }
+  const resolved = normalizePath(path.resolve(file));
+  const appRoot = normalizePath(path.resolve(root));
+  if (!isPathWithinBoundary(appRoot, resolved)) {
+    throw new Error(
+      `[resux] the server bundle will not inline ${resolved}, which "${specifier}" names: it is outside the app root ` +
+        `(${appRoot}). An artifact that carries a file from outside the app only runs on the machine that built it. ` +
+        "Move the file into the app, or import it as a package.",
+    );
+  }
+  if (!existsSync(resolved)) {
+    throw new Error(
+      `[resux] the server bundle cannot read ${resolved}, which "${specifier}" names: the file is not there. A file: ` +
+        "specifier is a path on the build machine, so the file has to exist when the build runs.",
+    );
+  }
+  return resolved;
+}
+
 async function buildServerBundle(
   root: string,
   outDir: string,
@@ -1423,6 +1460,15 @@ async function buildServerBundle(
             // Rollup hold two module records for one file - the diagnostic showed the key and the map both correct on
             // a Windows runner, so the spelling of the answer was the only thing left to differ.
             return source ? normalizePath(source) : null;
+          },
+        },
+        // A file URL is a path on the build machine, never a package: resolve it to the file it names so the build
+        // inlines what the artifact would otherwise have to find at run time, and refuse the ones it cannot honour.
+        {
+          name: "resux:file-url-specifier",
+          enforce: "pre" as const,
+          resolveId(id: string) {
+            return id.startsWith("file:") ? resolveInlinedFileUrl(id, root) : null;
           },
         },
         halalInlinedModuleGuard(root, outDir, serverInlinedModuleViolations),
@@ -1459,6 +1505,10 @@ async function buildServerBundle(
               warnIfFrameworkSubpathIsNotInDist(id, root);
               return true;
             }
+            // A file URL names a path the build can read, not a package: externalising it ships a path that exists
+            // only on the builder. resolveInlinedFileUrl decides whether it can be inlined, and refuses the ones it
+            // cannot rather than leaving a dead specifier in the artifact.
+            if (id.startsWith("file:")) return false;
             if (id.includes("node_modules") || (!id.startsWith(".") && !path.isAbsolute(id))) return true;
             return false;
           },

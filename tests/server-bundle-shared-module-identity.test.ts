@@ -13,8 +13,6 @@ import { linkFrameworkIntoAppRoot } from "./helpers/app-root-framework.js";
 // .resux/server/imported/ so a non-bundled server can import them from Node; an island's component is compiled from
 // source, so in a bundled server build the copy and the source are two module records for one file.
 
-process.env.RESUX_IMPORTED_ID_DIAG = "1"; // TEMPORARY diagnostic, removed before merge
-
 const MARKER = `__resux_shared_ssr_probe_${Math.random().toString(36).slice(2, 8)}`;
 
 async function buildApp() {

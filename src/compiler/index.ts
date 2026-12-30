@@ -1335,18 +1335,13 @@ async function buildServerBundle(root: string, outDir: string, compilesVueIsland
               ? id
               : (importer ? path.resolve(path.dirname(importer.split("?")[0]), id) : id);
             const key = importedServerModuleKey(candidate, outDir);
-            if (process.env.RESUX_IMPORTED_ID_DIAG === "1" && /imported/i.test(id)) {
-              console.error(`[resux-diag] ${JSON.stringify({
-                id,
-                importer,
-                outDir,
-                key,
-                mapKeys: [...compiledUserModuleSources.keys()],
-              })}`);
-            }
             if (!key) return null;
             const source = compiledUserModuleSources.get(key) ?? compiledUserModuleSources.get(key.toLowerCase());
-            return source ?? null;
+            // Forward slashes, because that is the form every other id in the graph has: the compiler records the
+            // source as path.resolve gave it, which on Windows is a backslash path, and returning that spelling made
+            // Rollup hold two module records for one file - the diagnostic showed the key and the map both correct on
+            // a Windows runner, so the spelling of the answer was the only thing left to differ.
+            return source ? normalizePath(source) : null;
           },
         },
         halalInlinedModuleGuard(root, outDir, serverInlinedModuleViolations),

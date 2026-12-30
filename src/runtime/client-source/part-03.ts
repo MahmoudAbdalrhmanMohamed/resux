@@ -975,6 +975,44 @@ function mergeClientGlobalState(payload) {
   return payload;
 }
 
+// A scope whose createScope is running but whose record is not in scopeCache yet. A mount callback that writes a
+// global-state key queues a refresh, and without this the refresh finds the scope uncached, reads that as "never
+// mounted", and creates it a second time: setup and onMounted run again, which writes again. The keys a skipped
+// scope needed are re-queued when the last mount in flight settles, so no refresh is lost.
+const scopesMounting = new Set();
+// Parked keys are page-wide, not per scope: while any scope is mounting, a refresh that meets an uncached mounting
+// scope parks every key it was carrying for the whole page, and they are re-queued together when the last mount in
+// flight settles. That is deliberate for now and it has a cost worth knowing: a mount that hangs in setup - an await
+// that never resolves - keeps global-state updates parked until it settles, so the page stops reacting to writes it
+// would otherwise apply. A per-scope park is the shape this wants; it is a change of its own, not a detail of the fix.
+const deferredGlobalStateKeys = new Set();
+
+// The mark is taken and released around the await itself, never by a helper that awaits a callback: the record reaches
+// scopeCache only after createScope returns, and a queued global-state refresh runs on a microtask, so one extra await
+// hop between releasing the mark and caching the record lets that refresh see an uncached, unmounted-looking scope and
+// create it a second time - the exact defect this fixes, measured as setups=2.
+function beginScopeMount(scopeId) {
+  scopesMounting.add(scopeId);
+}
+
+function endScopeMount(scopeId) {
+  scopesMounting.delete(scopeId);
+  if (scopesMounting.size > 0 || deferredGlobalStateKeys.size === 0) {
+    return;
+  }
+  const keys = [...deferredGlobalStateKeys];
+  deferredGlobalStateKeys.clear();
+  for (const key of keys) {
+    queueGlobalStateRefresh(key);
+  }
+}
+
+function deferGlobalStateRefresh(changedKeys) {
+  for (const key of changedKeys) {
+    deferredGlobalStateKeys.add(key);
+  }
+}
+
 function queueGlobalStateRefresh(key) {
   dirtyGlobalStateKeys.add(key);
   if (globalStateRefreshQueued) {
@@ -1000,6 +1038,11 @@ async function refreshScopesForGlobalState(changedKeys) {
     if (!serializedScope) {
       return false;
     }
+    // Mounting, not mounted: its own mount callbacks are still running, so refreshing it here would create a second
+    // record for a scope that already exists. endScopeMount re-queues the keys when the mount settles.
+    if (scopesMounting.has(scopeId)) {
+      return false;
+    }
     const keys = Array.isArray(serializedScope.globalStateKeys) ? serializedScope.globalStateKeys : [];
     return keys.some((key) => changedKeys.has(key));
   });
@@ -1008,6 +1051,10 @@ async function refreshScopesForGlobalState(changedKeys) {
   // here so their bindings refresh too, as the docs promise for every scope that reads the key.
   for (const [scopeId, serializedScope] of Object.entries(payload.scopes)) {
     if (!serializedScope || scopeCache.has(scopeId)) {
+      continue;
+    }
+    if (scopesMounting.has(scopeId)) {
+      deferGlobalStateRefresh(changedKeys);
       continue;
     }
     const keys = Array.isArray(serializedScope.globalStateKeys) ? serializedScope.globalStateKeys : [];
@@ -1021,7 +1068,13 @@ async function refreshScopesForGlobalState(changedKeys) {
       if (!component || globalThis.__RESUX__ !== payload) {
         continue;
       }
-      const record = await component.createScope(serializedScope, payload.route);
+      beginScopeMount(scopeId);
+      let record;
+      try {
+        record = await component.createScope(serializedScope, payload.route);
+      } finally {
+        endScopeMount(scopeId);
+      }
       // The script can await, and a navigation during it replaces the payload: the record belongs to the page that
       // left, so it must not become the new page's scope either.
       //
@@ -1837,7 +1890,16 @@ async function prepareSlotProviders(scopeId) {
   if (!parentScopeId || !parentModuleId || !payload.scopes[parentScopeId]) return;
   const parentComponent = await importComponent(parentModuleId, payload.modules, devImportRevision);
   if (!scopeCache.get(parentScopeId)) {
-    scopeCache.set(parentScopeId, await parentComponent.createScope(payload.scopes[parentScopeId], payload.route));
+    // The parent is server-rendered and has not resumed: this is where its setup first runs, so a global-state write
+    // from its mount is the same re-entry as a page's own, and the parent needs the same mark.
+    beginScopeMount(parentScopeId);
+    let parentRecord;
+    try {
+      parentRecord = await parentComponent.createScope(payload.scopes[parentScopeId], payload.route);
+    } finally {
+      endScopeMount(parentScopeId);
+    }
+    scopeCache.set(parentScopeId, parentRecord);
   }
   clientSlotProviders.set(scopeId, (name, props) => {
     if (!Object.prototype.hasOwnProperty.call(bindings, name)) return undefined;

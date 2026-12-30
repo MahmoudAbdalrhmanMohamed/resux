@@ -454,7 +454,12 @@ async function mountScope(scopeId, moduleId, serializedScope, payload) {
   const component = await importComponent(moduleId, payload.modules, devImportRevision);
   let record = scopeCache.get(scopeId);
   if (!record) {
-    record = await component.createScope(serializedScope, payload.route);
+    beginScopeMount(scopeId);
+    try {
+      record = await component.createScope(serializedScope, payload.route);
+    } finally {
+      endScopeMount(scopeId);
+    }
     scopeCache.set(scopeId, record);
   }
   await prepareSlotProviders(scopeId);
@@ -1136,7 +1141,13 @@ async function mountClientChild(placeholder) {
     const component = await importComponent(entry.moduleId, payload.modules, devImportRevision);
     if (stale()) return;
     const serialized = { id, moduleId: entry.moduleId, props: serializeProps(entry.props), state: {}, globalStateKeys: [], asyncData: {} };
-    const record = await component.createScope(serialized, payload.route);
+    beginScopeMount(id);
+    let record;
+    try {
+      record = await component.createScope(serialized, payload.route);
+    } finally {
+      endScopeMount(id);
+    }
     if (stale() || !placeholder.isConnected) return;
     if (entry.provider) clientSlotProviders.set(id, entry.provider);
     const rootAttrs = clientFallthroughAttrs(component, entry.fallthrough, entry.parentScopeId, entry.parentStyleScopeId).concat(entry.rootAttrs);

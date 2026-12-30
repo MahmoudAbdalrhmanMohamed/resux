@@ -65,17 +65,41 @@ describe("an interaction page holds a click only when something is already comin
     }
   });
 
-  it("holds a link whose destination the document already prefetched", async () => {
+  it("does not hold a click with a modifier, which the browser owns", async () => {
     const window = new Window({ url: "http://localhost/shop" });
     try {
-      window.document.head.innerHTML = '<link rel="prefetch" href="/cart">';
-      window.document.body.innerHTML = `${bootData}<main><a id="go" href="/cart">Cart</a></main>`;
+      window.document.body.innerHTML = `${bootData}<main><a id="go" href="/cart" data-rx-on-click="add">Cart</a></main>`;
       window.eval(bootstrap());
 
-      const event = press(window, window.document.getElementById("go") as Element);
+      const link = window.document.getElementById("go") as Element;
+      const event = new window.MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ctrlKey: true }) as unknown as Event;
+      link.dispatchEvent(event);
       await wait(60);
 
-      expect(event.defaultPrevented).toBe(true);
+      // Ctrl-click means a new tab. Holding it would swallow that, and the router would not open one.
+      expect(event.defaultPrevented).toBe(false);
+    } finally {
+      window.close();
+    }
+  });
+
+  it("does not hand a released click to the runtime afterwards", async () => {
+    const window = new Window({ url: "http://localhost/shop" });
+    try {
+      window.document.body.innerHTML = `${bootData}<main><a id="go" href="/cart" data-rx-on-click="add">Cart</a></main>`;
+      window.eval(bootstrap().replace("10000", "60000").replace("5000", "60"));
+
+      const handled: Event[] = [];
+      (window as unknown as { __RESUX_HANDLE_CLICK__?: (event: Event) => void }).__RESUX_HANDLE_CLICK__ = (event) => {
+        handled.push(event);
+      };
+      const event = press(window, window.document.getElementById("go") as Element);
+      await wait(200);
+      // The bound released it to the browser; the runtime registering afterwards must not navigate it again.
+      window.document.documentElement.dataset.rxResume = "resumed";
+      await wait(100);
+
+      expect(handled).toHaveLength(0);
     } finally {
       window.close();
     }

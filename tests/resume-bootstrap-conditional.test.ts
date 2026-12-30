@@ -15,10 +15,10 @@ describe("resume bootstrap: deferred code is conditional", () => {
     expect(source).not.toContain("__RESUX_ACTIVATE_DEFERRED__");
     // The ceiling was 6,000 while this variant measured ~5,9xx. The resume marker added 296 B to it, and the click-hold
     // release with its cancellation guards added 606 B more. Measured on this head, every variant this file can see:
-    //   this builder, plain ............................ 6,939 B
-    //   this builder, deferred enhancements + islands .. 15,541 B
-    //   getStaticResumeBootstrapSource(false) .......... 6,962 B (the text the byte-identity fixture pins)
-    //   getStaticResumeBootstrapSource(true) ........... 15,576 B (the same, deferred)
+    //   this builder, plain ............................ 6,903 B
+    //   this builder, deferred enhancements + islands .. 15,505 B
+    //   getStaticResumeBootstrapSource(false) .......... 6,926 B (the text the byte-identity fixture pins)
+    //   getStaticResumeBootstrapSource(true) ........... 15,540 B (the same, deferred)
     // The guard exists to prove a plain page carries no deferred trigger code, and 8,602 B separates the two
     // cases here, so 7,090 keeps the same room it had before without the margin shrinking to single bytes.
     expect(Buffer.byteLength(source)).toBeLessThan(7090);

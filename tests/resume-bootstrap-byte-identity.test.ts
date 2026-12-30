@@ -26,9 +26,10 @@ import { createRuntimeResult } from "./runtime-result-fixture.js";
 // the bootstrap now gives it back to the browser on the failure marker and at a five second bound, and it drops that
 // navigation if another listener cancels the click or a same-document navigation supersedes it, navigates natively when
 // a registered runtime has no click handler to take it, and refuses to hold a link that carries its own navigation
-// intent (a target or a download). Raw, that is 704 B on both texts: deferred 14,872 B to 15,576 B and plain 6,258 B to
-// 6,962 B, both measured against the text at 86f8d855, which is the head before the rule. Against a raw cap raised from
-// 14,960 B to 15,590 B. Its job is unchanged: pin what ships and fail when it drifts, so a CSP break is a decision rather
+// intent (a target or a download), and leaves a click with a modifier to the browser. Raw, that is 668 B on the deferred
+// text (14,872 B to 15,540 B) and 668 B on the plain text (6,258 B to 6,926 B), both measured against the text at
+// 86f8d855, which is the head before the rule, after the prefetch clause was spent to pay for the guards. Against a raw
+// cap raised from 14,960 B to 15,590 B. Its job is unchanged: pin what ships and fail when it drifts, so a CSP break is a decision rather
 // than a surprise.
 const fixture = JSON.parse(
   readFileSync(path.join(process.cwd(), "tests", "fixtures", "resume-bootstrap-1.8.7.json"), "utf8"),

@@ -313,7 +313,7 @@ let __rxHeldClick=null;
 function __rxReleaseHeldClick(){
   const held=__rxHeldClick;
   __rxHeldClick=null;
-  if(held&&!held.__rxCancelled&&location.href===held.__rxFrom) location.assign(held.__rxHref);
+  if(held&&!held.__rxCancelled&&location.href===held.__rxFrom){held.__rxReleased=true;location.assign(held.__rxHref);}
 }
 function __rxReportFailure(error){
   if(__rxFailureReported) return;
@@ -598,8 +598,7 @@ for(const name of __rxEvents){
     ) return;
     const target=__rxFindTarget(event.target,"data-rx-on-"+name);
     const link=name==="click"&&event.target&&event.target.closest?event.target.closest("a[href]"):null;
-    const prefetched=Boolean(link&&[].some.call(document.querySelectorAll('link[rel="prefetch"]'),(hint)=>hint.href===link.href));
-    const holdLink=Boolean(link&&!event.defaultPrevented&&link.origin===location.origin&&!link.target&&!link.hasAttribute("download")&&(target||prefetched));
+    const holdLink=Boolean(target&&link&&!event.defaultPrevented&&!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey&&link.origin===location.origin&&!link.target&&!link.hasAttribute("download"));
     if(!target&&!holdLink) return;
     const mods=target?__rxMods(target,name):[];
     if(target&&!__rxMatches(event,mods,name,target)) return;
@@ -620,7 +619,7 @@ for(const name of __rxEvents){
       __rxCleanup();
       const handleClick=globalThis.__RESUX_HANDLE_CLICK__;
       if(holdLink) __rxHeldClick=null;
-      if(holdLink&&!event.__rxCancelled&&location.href===event.__rxFrom){
+      if(holdLink&&!event.__rxReleased&&!event.__rxCancelled&&location.href===event.__rxFrom){
         return typeof handleClick==="function" ? handleClick(event) : location.assign(event.__rxHref);
       }
       const dispatch=globalThis.__RESUX_DISPATCH_RESUMED_EVENT__;

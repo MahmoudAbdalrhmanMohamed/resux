@@ -267,29 +267,43 @@ it("gives the dev server one module record too, by whichever specifier the islan
   try {
     const origin = await waitForAnnouncedDevServerUrl({ readOutput: () => output, child });
     const shared = new Map<string, Set<string>>();
+    const sharedUrls = new Set<string>();
     const copies = new Map<string, Set<string>>();
+    const copyUrls = new Set<string>();
     for (const island of ["Direct", "AliasAt", "Relative", "Lazy"]) {
       const graph = await reachableModuleUrls(origin, `/__resux/vue-islands/${island}.mjs`);
       for (const [url, code] of graph) {
         if (code.includes(DEV_MARKER)) {
+          sharedUrls.add(url);
           record(shared, await moduleKey(url), url);
         }
       }
     }
-    // One record, reached through "~", through "@", through a relative path and through a dynamic import: four
-    // specifiers, one file, one evaluation. The message carries the URLs, so a red run names the spellings that were
-    // counted apart rather than only how many there were.
+    // Two questions, asked separately, because one can be true while the other is not.
+    //
+    // A browser's module map keys on the URL exactly as written, so one evaluation needs one URL - not one file. Two
+    // URLs that a platform folds together still evaluate twice in the page, and a test that only asked the folded
+    // question would report that as one record.
+    expect(sharedUrls.size, `the dev server served the shared module at ${sharedUrls.size} URLs:\n${[...sharedUrls].join("\n")}`)
+      .toBe(1);
+    // And the folded question, which is what "one file" means on a platform that spells a path several ways: reached
+    // through "~", through "@", through a relative path and through a dynamic import, one file. Both messages carry the
+    // URLs, so a red run names the spellings instead of only the count.
     expect(shared.size, `the dev server reached the shared module under ${shared.size} records:\n${describeRecords(shared)}`)
       .toBe(1);
     const copyGraph = await reachableModuleUrls(origin, "/__resux/vue-islands/Copy.mjs");
     for (const [url, code] of copyGraph) {
-      if (code.includes(DEV_MARKER)) record(copies, await moduleKey(url), url);
+      if (code.includes(DEV_MARKER)) {
+        copyUrls.add(url);
+        record(copies, await moduleKey(url), url);
+      }
     }
     // The counting method itself: a second file holding the same code is a second record, and this walk finds it. A
     // walk that could not tell the difference - or a normalisation that folded two files together - would report one
     // record for the copy as well.
+    expect(copyUrls.size, `the copy island should be served at one URL:\n${[...copyUrls].join("\n")}`).toBe(1);
     expect(copies.size, `the copy island should be one record of its own:\n${describeRecords(copies)}`).toBe(1);
-    expect([...copies.keys()][0]).not.toBe([...shared.keys()][0]);
+    expect([...copyUrls][0]).not.toBe([...sharedUrls][0]);
   } finally {
     child.kill("SIGTERM");
     await new Promise((resolve) => child.once("exit", resolve));
@@ -308,6 +322,17 @@ it("folds Windows spellings of one file and keeps two files apart", async () => 
   expect(await moduleKey(upper, "win32")).not.toBe(await moduleKey(otherFile, "win32"));
   // A query is a different module URL, not a spelling of the same one.
   expect(await moduleKey(`${upper}?t=1`, "win32")).not.toBe(await moduleKey(`${upper}?t=2`, "win32"));
+
+  // Why the case above asserts on the raw URLs before the folded ones: these two spellings fold to one record, and a
+  // browser whose module map keys on the URL would still evaluate the file twice. A test that only asked the folded
+  // question would call this one record and stay green through it.
+  const raw = new Set([upper, lower]);
+  const folded = new Map<string, Set<string>>();
+  for (const url of raw) {
+    record(folded, await moduleKey(url, "win32"), url);
+  }
+  expect(raw.size).toBe(2);
+  expect(folded.size).toBe(1);
 });
 
 // The same guarantee on the production server, where it did not hold: the server bundle's own chunks import the entry

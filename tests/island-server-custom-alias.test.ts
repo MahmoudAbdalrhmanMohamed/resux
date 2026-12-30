@@ -66,10 +66,11 @@ describe("an alias the app configures itself", () => {
   }, 180_000);
 });
 
-// The behaviour change the plumbing accepts: an alias that points at something the build cannot read now stops the
-// island build and names the specifier, where before it was externalised and the island quietly lost its markup.
+// Not a change this branch makes, and pinned so it cannot become one: an alias whose target does not exist already
+// stops the build, in the client build, naming the import - the island build is never reached. What this branch changes
+// is which aliases resolve when the island build does run, so the loud failure stays loud.
 describe("an alias that points at nothing", () => {
-  it("fails the build naming the specifier instead of shipping it", async () => {
+  it("stops the build naming the import, in the client build, before the island build runs", async () => {
     const files = appFiles();
     files["modules/alias.ts"] = `import path from "node:path";
 

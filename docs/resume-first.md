@@ -16,7 +16,7 @@ Resux classifies each server-rendered document into one of three boot paths:
 | `interaction` | Serialized state plus the tiny Resume-First bootstrap | Resumable events or deferred client work |
 | `eager` | Full browser runtime | Client work that must start immediately |
 
-Normal links are not a reason to boot the framework. Before Resux resumes, the browser's native navigation behavior is the baseline.
+Normal links are not a reason to boot the framework. A same-origin link click is held only when something is already coming for it. On an `eager` page that is every same-origin link, because the runtime is already on its way. On an `interaction` page it is a link that carries a handler which has to run before the navigation; every other link is the browser's own navigation, including a link a click modifier was aimed at (a new tab, a download) and a link that names its own `target`. A held click is handed to the runtime when it registers, and it is never swallowed: each mode releases it to the browser at once when the page is marked failed, and at the latest 3 s after the click on an `eager` page (where the runtime is already downloading) or 5 s on an `interaction` page (where the download starts at the click). A held click is dropped rather than navigated if another listener cancels it, if the handler cancels it, if the link's own modifiers ask for no navigation, or if a same-document navigation supersedes it while it waits. A click the router declines after the hold - a hash-only href, a path the router does not own - goes back to the browser at the anchor's href rather than disappearing. Measured on the inline script a page serves, from `main`: the hold adds 1,257 B raw and 454 B gzip on an `eager` page (331 B to 1,588 B raw, 235 B to 689 B gzip), and the release with its guards adds 607 B raw and 97 B gzip on an `interaction` page (14,933 B to 15,540 B raw, 4,122 B to 4,219 B gzip). The `interaction` bootstrap is pinned by hash, so a strict Content-Security-Policy recomputes that hash on upgrade. A `none` page carries neither script and is unchanged.
 
 ### The payload block
 
@@ -211,7 +211,7 @@ Resux may use intent-based route prefetching after the client runtime is active,
 
 Rules:
 
-- native navigation is the pre-resume fallback;
+- native navigation is the pre-resume fallback for a link nothing is waiting on, and the release for a held click when the runtime is marked failed or does not arrive;
 - prefetch on clear intent rather than fetching every possible route;
 - a pointer over a link and keyboard focus on it are both intent: prefetch fires on `pointerover` and on `focusin`, so a keyboard user prefetches on Tab;
 - a speculative request that fails cools down before it is tried again, while a real navigation to the same route still recovers at once;

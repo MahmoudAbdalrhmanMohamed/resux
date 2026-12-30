@@ -218,6 +218,15 @@ function normalizeResumeBootstrapOptions(
 // chained to the load, not to this branch - so a load that finishes later still mounts the island, after the replay.
 // The queue is dropped in one place only, the catch: there a load or an activation rejected, and the retry is re-armed.
 //
+// The hold itself, in the delegated listener below, is bounded and never swallowed. A held click is released to the
+// browser when the runtime reports a failure, when the watchdog marks the page failed, and at a five second bound; five
+// rather than the eager page's three because here the runtime download starts at the click. Two things also cancel the
+// navigation a held click was going to make: a listener that calls preventDefault after this one has blocked the click,
+// which is why the hold wraps preventDefault to record it, and a same-document navigation that happens while the click
+// is held, which is why the hold records the URL it was taken on and compares it before navigating. Both checks live in
+// one place each, at the release and at the hand-over, and the reasoning is here rather than in the shipped text
+// because it costs bytes there and nothing here.
+//
 // It is written here rather than beside the race because this text ships inside every page's inline bootstrap, where a
 // strict CSP pins it by hash; see tests/resume-bootstrap-byte-identity.test.ts.
 
@@ -228,7 +237,7 @@ const __rxRuntime=${JSON.stringify(runtimeSrc)};
 const __rxRoot=document.documentElement;
 const __rxResume=(s)=>{__rxRoot.dataset.rxResume=s};
 __rxResume("pending");
-globalThis.__rxWatch=setTimeout(()=>{if(__rxRoot.dataset.rxResume!=="resumed"){__rxResume("failed");console.warn("[resux] the client runtime did not start: its script failed to load or it never registered.")}},10000);
+globalThis.__rxWatch=setTimeout(()=>{if(__rxRoot.dataset.rxResume!=="resumed"){__rxResume("failed");__rxReleaseHeldClick();console.warn("[resux] the client runtime did not start: its script failed to load or it never registered.")}},10000);
 const __rxDeferEnhancements=${options.deferEnhancements === true};
 const __rxDeferVueIslands=${options.deferVueIslands === true};
 const __rxCleanups=[];
@@ -300,10 +309,17 @@ function __rxLoad(){
   return __rxRuntimePromise;
 }
 let __rxFailureReported=false;
+let __rxHeldClick=null;
+function __rxReleaseHeldClick(){
+  const held=__rxHeldClick;
+  __rxHeldClick=null;
+  if(held&&!held.__rxCancelled&&location.href===held.__rxFrom){held.__rxReleased=true;location.assign(held.__rxHref);}
+}
 function __rxReportFailure(error){
   if(__rxFailureReported) return;
   __rxFailureReported=true;
   __rxResume("failed");
+  __rxReleaseHeldClick();
   if(typeof console==="undefined"||!console.warn) return;
   console.warn("[resux] The client runtime failed to start, so this page stays as rendered and its interactions do nothing. Check the runtime chunk URL and the page CSP.",error);
 }
@@ -581,23 +597,31 @@ for(const name of __rxEvents){
       && __rxFindInteractionBoundary(event.target)
     ) return;
     const target=__rxFindTarget(event.target,"data-rx-on-"+name);
-    // A same-origin link click is blocked here, synchronously: this bootstrap loads the runtime with an await, and the
-    // browser commits the native navigation before that resolves. The runtime then decides and performs the navigation,
-    // and reads the mark below as its own block rather than as a handler cancelling.
     const link=name==="click"&&event.target&&event.target.closest?event.target.closest("a[href]"):null;
-    const linkClick=Boolean(link&&link.origin===location.origin);
-    if(!target&&!linkClick) return;
+    const holdLink=Boolean(target&&link&&!event.defaultPrevented&&!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey&&link.origin===location.origin&&!link.target&&!link.hasAttribute("download"));
+    if(!target&&!holdLink) return;
     const mods=target?__rxMods(target,name):[];
     if(target&&!__rxMatches(event,mods,name,target)) return;
-    if((name==="submit"||mods.includes("prevent")||linkClick)&&!mods.includes("passive")&&event.cancelable){
+    if((name==="submit"||mods.includes("prevent")||holdLink)&&!mods.includes("passive")&&event.cancelable){
       event.preventDefault();
-      if(linkClick) event.__resuxNavigationBlocked=true;
+      if(holdLink){
+        event.__resuxNavigationBlocked=true;
+        event.__rxHref=link.href;
+        event.__rxFrom=location.href;
+        const nativePrevent=event.preventDefault;
+        event.preventDefault=function(){event.__rxCancelled=true;return nativePrevent.call(this)};
+        __rxHeldClick=event;
+        setTimeout(function(){if(__rxHeldClick===event)__rxReleaseHeldClick()},5000);
+      }
     }
     if(mods.includes("stop")) event.stopPropagation();
     void __rxLoad().then(()=>{
       __rxCleanup();
       const handleClick=globalThis.__RESUX_HANDLE_CLICK__;
-      if(linkClick&&typeof handleClick==="function") return handleClick(event);
+      if(holdLink) __rxHeldClick=null;
+      if(holdLink&&!event.__rxReleased&&!event.__rxCancelled&&location.href===event.__rxFrom){
+        return typeof handleClick==="function" ? handleClick(event) : location.assign(event.__rxHref);
+      }
       const dispatch=globalThis.__RESUX_DISPATCH_RESUMED_EVENT__;
       return typeof dispatch==="function" ? dispatch(name,event) : undefined;
     }).catch((error)=>{__rxReportFailure(error);});
@@ -663,6 +687,57 @@ export interface ResuxResumeBootData {
  * getResumeBootstrapSource(). The result is written to a JSON data block, not into script code.
  */
 /**
+ * How long an eager page holds a same-origin link click while its runtime is still arriving. Short on purpose: it is
+ * the tail of a module download that has already started, so a real connection finishes well inside it, and a runtime
+ * that never arrives costs a click this long rather than trapping it.
+ */
+const EAGER_LINK_HOLD_MS = 3000;
+
+/**
+ * The hold an eager page puts on a same-origin link click that lands before its runtime registers.
+ *
+ * The runtime of an eager page is a module, and a module is fetched and evaluated only after the document is parsed: on
+ * a slow connection the page looks ready for most of its load with nothing listening. A click there was the browser's
+ * own navigation, so the page a visitor asked for arrived as a full document load - the one outcome a resumable
+ * framework exists to avoid, and the case that matters most, because a visitor on a slow connection is the one who
+ * clicks early. An interaction page already blocks that click synchronously in its bootstrap and hands it to the
+ * runtime; an eager page has no bootstrap, so the block travels with the failure watch it already carries, which costs
+ * no extra script element and no extra request.
+ *
+ * The click is handed over through the same __RESUX_HANDLE_CLICK__ the bootstrap uses, and marked with the same
+ * __resuxNavigationBlocked, so the runtime reads it as its own block rather than as a handler cancelling. It is
+ * released when the runtime registers, and released to the browser at once when the page is marked failed, so a
+ * runtime that never loads cannot leave a click waiting.
+ *
+ * It carries the same two guards as the interaction bootstrap's hold, for the same reasons and because this is where a
+ * held click waits longest: a click another listener cancels after the block is not navigated, and neither is one whose
+ * page has moved on under a same-document navigation. A click a capture listener cancelled before this listener saw it
+ * is not held at all.
+ */
+const EAGER_LINK_HOLD_SOURCE = ';(function(){var held=null;'
+  + 'function release(){var event=held;if(!event)return;held=null;'
+  + 'if(event.__rxCancelled||location.href!==event.__rxFrom)return;'
+  + 'var handle=globalThis.__RESUX_HANDLE_CLICK__;'
+  + 'if(document.documentElement.dataset.rxResume==="resumed"&&typeof handle==="function"){handle(event);return}'
+  + 'location.assign(event.__rxHref);}'
+  + 'addEventListener("click",function(event){'
+  + 'if(held||event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;'
+  + 'if(document.documentElement.dataset.rxResume==="resumed")return;'
+  + 'var link=event.target&&event.target.closest?event.target.closest("a[href]"):null;'
+  + 'if(!link||link.origin!==location.origin||link.hasAttribute("target")||link.hasAttribute("download"))return;'
+  + 'event.preventDefault();event.__resuxNavigationBlocked=true;event.__rxHref=link.href;event.__rxFrom=location.href;'
+  + 'var nativePrevent=event.preventDefault;'
+  + 'event.preventDefault=function(){event.__rxCancelled=true;return nativePrevent.call(this)};'
+  + 'held=event;'
+  + 'var started=Date.now();'
+  + 'var tick=setInterval(function(){'
+  + 'var state=document.documentElement.dataset.rxResume;'
+  + 'if(state==="resumed"){clearInterval(tick);release()}'
+  + `else if(state==="failed"||Date.now()-started>${EAGER_LINK_HOLD_MS}){clearInterval(tick);release()}`
+  + '},50);'
+  + '},true);})();';
+
+/**
  * The script an eager page runs before its runtime module: it marks the page pending and catches the module failing to
  * load at all - a 404 on the hashed entry, a CSP block, a CDN rule that rewrote the URL - which an eager page has no
  * bootstrap to see. A classic script, not a module: it has to be listening before the module tag's fetch starts, and
@@ -677,7 +752,8 @@ export function getResumeFailureWatchSource(): string {
     + 'if(!target||target.tagName!=="SCRIPT")return;'
     + 'document.documentElement.dataset.rxResume="failed";'
     + 'console.warn("[resux] the client runtime did not start: its script failed to load (404, CSP, rewritten URL).")'
-    + '},true);';
+    + '},true);'
+    + EAGER_LINK_HOLD_SOURCE;
 }
 
 export function getResumeBootstrapData(options: ResuxResumeBootstrapOptions): ResuxResumeBootData {

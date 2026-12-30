@@ -65,7 +65,13 @@ describe("the runtime budget measures what ships", () => {
     // 14,900 since 2026-12-22: clearing the early-interaction ceiling timer on both paths costs 95 B, measured at
     // 14,786 B. A raise is a decision with a measurement behind it, so it lands in the change that needs it.
     // 14,960 since 2026-12-28: the resume marker costs +358 B raw (14,574 -> 14,932); the gzip cap does not move.
-    expect(budgets.generatedResumeBootstrapBytes).toBe(14960);
+    // 15,590 since 2026-12-30: the click-hold rule costs +607 B raw over main (14,933 -> 15,540 measured on the served
+    // inline script), because a held click has to be released rather than swallowed, dropped when another listener
+    // cancels it or a same-document navigation supersedes it, navigated natively when the router will not take it, and
+    // never taken at all when the link carries its own navigation intent or a modifier. The cap carries 50 B of room
+    // above that measurement; the gzip cap does not move. This figure is deliberately a literal: it is the one place a raise has to
+    // be written down by a person, and deriving it from the budget file would make it agree with itself.
+    expect(budgets.generatedResumeBootstrapBytes).toBe(15590);
     expect(budgets.generatedResumeBootstrapGzipBytes).toBe(5280);
   });
 

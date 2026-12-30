@@ -24,6 +24,27 @@ async function activateDeferredClientTarget(target) {
   return false;
 }
 
+// The resume bootstrap blocks a click before this runtime exists, and the router then declines some of those clicks: a
+// hash-only href, a path it does not own, an element inside the link it ignores. Nothing has navigated and the native
+// navigation is already prevented, so without this the click would simply be gone. It reads only the block mark the
+// bootstrap set and the anchor, never the router's list of refusals, so the two cannot disagree about what one is.
+function restoreBlockedNavigation(event) {
+  if (!event.__resuxNavigationBlocked || event.__resuxNavigationRestored) {
+    return false;
+  }
+  const actionTarget = event.target && event.target.closest ? event.target.closest("[data-rx-on-click]") : null;
+  if (actionTarget && readEventModifiers(actionTarget, "click").includes("prevent")) {
+    return false;
+  }
+  const anchor = event.target && event.target.closest ? event.target.closest("a[href]") : null;
+  if (!anchor || typeof location === "undefined" || event.__rxFrom !== location.href) {
+    return false;
+  }
+  event.__resuxNavigationRestored = true;
+  location.assign(anchor.href);
+  return true;
+}
+
 // A link that also carries a click handler runs the handler first and the navigation after it, but the browser's own
 // navigation has to be blocked before the first await: a delegated handler awaits the scope resume, and by the time it
 // returns Chrome has committed the native navigation. So the click listener decides the navigation synchronously,
@@ -32,16 +53,26 @@ async function activateDeferredClientTarget(target) {
 function handleLinkClickWithHandler(event) {
   const resolution = resolveNavigationClick(event);
   let cancelledByHandler = false;
+  // Installed even when the router declined the click: the handler still gets its say about the navigation that the
+  // restore would otherwise make.
+  const nativePreventDefault = event.preventDefault;
+  event.preventDefault = function () {
+    cancelledByHandler = true;
+    nativePreventDefault.call(this);
+  };
   if (resolution) {
-    const nativePreventDefault = event.preventDefault;
-    event.preventDefault = function () {
-      cancelledByHandler = true;
-      nativePreventDefault.call(this);
-    };
     nativePreventDefault.call(event);
   }
   void handleDelegatedEvent("click", event).then(() => {
-    if (!cancelledByHandler) performNavigationClick(event, resolution);
+    if (cancelledByHandler) {
+      return;
+    }
+    if (!performNavigationClick(event, resolution)) {
+      restoreBlockedNavigation(event);
+    }
+  }, () => {
+    // The handler module failed to load: the click still belongs to the visitor, so it ends where the anchor says.
+    restoreBlockedNavigation(event);
   });
 }
 
@@ -68,12 +99,20 @@ function installResux() {
     document.documentElement.dataset.rxResume = "resumed";
   }
   const handleClickEvent = (event) => {
+    // The click's own page, so the restore can tell a click the bootstrap blocked on this page from one it did not.
+    // Guarded the way the router block below guards location: a host with a document but no location (a test harness,
+    // a bare runtime) would otherwise throw here on every click and never reach the handler.
+    if (typeof location !== "undefined") {
+      event.__rxFrom = event.__rxFrom ?? location.href;
+    }
     const hasClickHandler = Boolean(event.target && event.target.closest && event.target.closest("[data-rx-on-click]"));
     if (hasClickHandler) {
       handleLinkClickWithHandler(event);
       return;
     }
-    handleNavigationClick(event);
+    if (!handleNavigationClick(event)) {
+      restoreBlockedNavigation(event);
+    }
   };
   // The resume bootstrap handles the first click before this runtime exists, and it cannot navigate on its own. It
   // calls this with the event it already blocked, so the handler and the navigation happen once, here.

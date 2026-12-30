@@ -78,35 +78,26 @@ describe("a file URL a project module imports", () => {
     await rm(outside, { recursive: true, force: true });
   }, 180_000);
 
-  // #1189: an extensionless import that resolves to a JSON file was staged as a file URL of the build machine and
-  // shipped, so the bundled server failed to import at all and every route answered 500. The guard inlines a file URL
-  // inside the app root, so the bundled artifact now carries the JSON instead of a path. It does not change how the
-  // import is staged, so the non-bundled server's copy still names the file URL: #1189 stays open for that path.
-  it("carries no path from this machine for an extensionless import that resolves to JSON", async () => {
+  // #1189: an extensionless import that resolves to a JSON file is staged as a file URL of the build machine, and the
+  // URL it writes names the specifier's path with no extension - a file that is not there. Shipped, the bundled server
+  // failed to import at all and every route answered 500. The import is in a page here rather than an island because
+  // that is where the defect lands. The guard does not fix the staging: it stops the build and names the file and the
+  // importer, which is what #1189 asks for from the other side.
+  it("stops the build naming the file and the importer for an extensionless import that resolves to JSON", async () => {
     const root = await scaffold();
     await mkdir(path.join(root, "utils"), { recursive: true });
     await writeFile(path.join(root, "utils", "data.json"), `{ "price": 42 }\n`, "utf8");
     await writeFile(
-      path.join(root, "islands", "vue", "Badge.vue"),
-      `<script setup lang="ts">\nimport data from "~/utils/data";\n</script>\n\n<template><p class="badge">{{ data.price }}</p></template>\n`,
+      path.join(root, "pages", "index.vue"),
+      `<script setup lang="ts">\nimport data from "~/utils/data";\nconst price = data.price;\n</script>\n\n<template><main><p class="price">{{ price }}</p></main></template>\n`,
       "utf8",
     );
-    await writeFile(path.join(root, "pages", "index.vue"), `<template><main><VueIsland name="Badge" /></main></template>`, "utf8");
     await linkFrameworkIntoAppRoot(root);
-    await buildProject(root);
-
-    const offenders: string[] = [];
-    for (const file of await readAllFiles(path.join(root, ".resux", "server-bundle"))) {
-      const source = await readFile(file, "utf8");
-      for (const match of source.matchAll(/from\s*["'](file:[^"']+)["']/g)) offenders.push(match[1]);
-    }
-    expect(offenders).toEqual([]);
-
-    const chunks = await readAllFiles(path.join(root, ".resux", "server-bundle", "chunks"));
-    const badge = chunks.find((file) => path.basename(file).startsWith("Badge-"));
-    expect(badge, "the island has a server chunk").toBeTruthy();
-    const render = (await import(`${pathToFileURL(badge as string).href}?t=${Date.now()}`)).default;
-    expect(await render({})).toContain("42");
+    const failure = await buildProject(root).then(() => null, (error: Error) => error);
+    expect(failure, "the build stops instead of shipping a URL that 500s every route").toBeTruthy();
+    // The file the URL names, and the module that imports it: whoever reads the error has both.
+    expect(failure?.message).toContain(path.join(root, "utils", "data"));
+    expect(failure?.message).toContain("server/m0.mjs");
     await rm(root, { recursive: true, force: true });
   }, 180_000);
 

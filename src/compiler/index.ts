@@ -1399,32 +1399,49 @@ export function isIslandServerAlias(
  * is what the artifact carries anyway; a file outside the app root is refused by name, because inlining it would put the
  * build machine back into the deployment, which is the property the output's paths rewrite exists to keep.
  */
-function resolveInlinedFileUrl(specifier: string, root: string): string {
+function resolveInlinedFileUrl(specifier: string, root: string, importer?: string): string {
+  // The importer is the file someone has to open, so every refusal below names it as well as the file it points at.
+  const from = importer ? ` imported from ${normalizePath(importer)}` : "";
   let file: string;
   try {
     file = fileURLToPath(specifier);
   } catch {
     throw new Error(
-      `[resux] the server bundle cannot read "${specifier}" as a file URL. A file: specifier has to name a file the ` +
-        "build can read, for example one the compiler wrote with fileUrl().",
+      `[resux] the server bundle cannot read "${specifier}"${from} as a file URL. A file: specifier has to name a file ` +
+        "the build can read, for example one the compiler wrote with fileUrl().",
     );
   }
   const resolved = normalizePath(path.resolve(file));
   const appRoot = normalizePath(path.resolve(root));
   if (!isPathWithinBoundary(appRoot, resolved)) {
     throw new Error(
-      `[resux] the server bundle will not inline ${resolved}, which "${specifier}" names: it is outside the app root ` +
-        `(${appRoot}). An artifact that carries a file from outside the app only runs on the machine that built it. ` +
-        "Move the file into the app, or import it as a package.",
+      `[resux] the server bundle will not inline ${resolved}, which "${specifier}"${from} names: it is outside the app ` +
+        `root (${appRoot}). An artifact that carries a file from outside the app only runs on the machine that built ` +
+        "it. Move the file into the app, or import it as a package.",
     );
   }
   if (!existsSync(resolved)) {
     throw new Error(
-      `[resux] the server bundle cannot read ${resolved}, which "${specifier}" names: the file is not there. A file: ` +
-        "specifier is a path on the build machine, so the file has to exist when the build runs.",
+      `[resux] the server bundle cannot read ${resolved}, which "${specifier}"${from} names: the file is not there. A ` +
+        "file: specifier is a path on the build machine, so the file has to exist when the build runs.",
     );
   }
   return resolved;
+}
+
+/**
+ * True when a file URL names a file inside node_modules, which is a package path rather than a project file.
+ *
+ * The package rule below keeps a package external so Node resolves it from the app's own install, and the alias
+ * plumbing keeps a package alias external for the same reason: a file URL that lands in node_modules is that same case,
+ * so it stays external and nothing about it changes here.
+ */
+function fileUrlNamesInstalledFile(specifier: string): boolean {
+  try {
+    return normalizePath(path.resolve(fileURLToPath(specifier))).includes("/node_modules/");
+  } catch {
+    return false;
+  }
 }
 
 async function buildServerBundle(
@@ -1467,8 +1484,8 @@ async function buildServerBundle(
         {
           name: "resux:file-url-specifier",
           enforce: "pre" as const,
-          resolveId(id: string) {
-            return id.startsWith("file:") ? resolveInlinedFileUrl(id, root) : null;
+          resolveId(id: string, importer?: string) {
+            return id.startsWith("file:") ? resolveInlinedFileUrl(id, root, importer) : null;
           },
         },
         halalInlinedModuleGuard(root, outDir, serverInlinedModuleViolations),
@@ -1508,7 +1525,7 @@ async function buildServerBundle(
             // A file URL names a path the build can read, not a package: externalising it ships a path that exists
             // only on the builder. resolveInlinedFileUrl decides whether it can be inlined, and refuses the ones it
             // cannot rather than leaving a dead specifier in the artifact.
-            if (id.startsWith("file:")) return false;
+            if (id.startsWith("file:")) return fileUrlNamesInstalledFile(id);
             if (id.includes("node_modules") || (!id.startsWith(".") && !path.isAbsolute(id))) return true;
             return false;
           },

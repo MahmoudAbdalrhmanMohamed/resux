@@ -4520,6 +4520,28 @@ const STYLESHEET_EXTENSIONS = new Set([
  */
 const compiledUserModuleSources = new Map<string, string>();
 
+/**
+ * The project module extensions the compiler turns into a copy the server can import from Node.
+ *
+ * Every other extension fell through to a file:// URL of the file on the build machine, which the bundled server build
+ * then called external and shipped: the artifact named a path that exists only where it was built, and the deployment
+ * failed at import time on every route with nothing to show for it at build time. A .mjs module is a project module
+ * like a .js one; the extension was the only thing that separated them.
+ * @internal
+ */
+export const COMPILED_USER_MODULE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".mts", ".cjs", ".cts"]);
+
+/** True for an extension whose project module is compiled into a copy. @internal */
+export function isCompiledUserModuleExtension(extension: string): boolean {
+  return COMPILED_USER_MODULE_EXTENSIONS.has(extension.toLowerCase());
+}
+
+/** The name a compiled copy is written under: the module syntax decides, so an ES module copy is .mjs, CommonJS .cjs. */
+function compiledCopyExtension(extension: string): string {
+  const normalized = extension.toLowerCase();
+  return normalized === ".cjs" || normalized === ".cts" ? ".cjs" : ".mjs";
+}
+
 function ensureCompiledUserModule(
   resolvedFile: string,
   projectRoot: string,
@@ -4536,7 +4558,7 @@ function ensureCompiledUserModule(
         .replace(/[%#?]/g, (character) => `_${character.codePointAt(0)!.toString(16).toUpperCase()}_`)
     )
     .join("/")
-    .replace(/\.[jt]sx?$/, ".mjs");
+    .replace(/\.([cm]?[jt]sx?)$/, (_match: string, extension: string) => compiledCopyExtension(`.${extension}`));
   const targetJsFile = path.join(outDir, "server", "imported", safeRelativePath);
   // Keyed by the copy's path relative to the build output: an absolute key carries the drive letter and the case the
   // platform happened to give it, and a Windows runner gave the same file two spellings - the fix then did nothing
@@ -4591,7 +4613,7 @@ function ensureCompiledUserModule(
             end: specifier.getEnd(),
             replacement: `${JSON.stringify(relativeImportPath(path.dirname(targetJsFile), staged))}${jsonImportAttribute(statement)}`,
           });
-        } else if ((ext === ".ts" || ext === ".tsx" || ext === ".js" || ext === ".jsx") && existsSync(resolvedImported)) {
+        } else if (isCompiledUserModuleExtension(ext) && existsSync(resolvedImported)) {
           const compiledTarget = ensureCompiledUserModule(resolvedImported, projectRoot, outDir, compiledSet, cacheBust);
           const relativeToCompiled = path.relative(path.dirname(targetJsFile), compiledTarget);
           const relativeImportPath = relativeToCompiled.startsWith(".")
@@ -4613,10 +4635,13 @@ function ensureCompiledUserModule(
     rewrittenSource = rewrittenSource.slice(0, r.start) + r.replacement + rewrittenSource.slice(r.end);
   }
 
+  // A CommonJS project module keeps its module syntax in the copy: transpiling it to ES modules would rewrite the very
+  // exports its importers read, and Node's interop reads a .cjs file as it is.
+  const isCommonJsCopy = targetJsFile.endsWith(".cjs");
   const transpiled = ts.transpileModule(rewrittenSource, {
     compilerOptions: {
       target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ES2022,
+      module: isCommonJsCopy ? ts.ModuleKind.CommonJS : ts.ModuleKind.ES2022,
       importsNotUsedAsValues: ts.ImportsNotUsedAsValues.Remove
     }
   }).outputText;
@@ -4641,6 +4666,31 @@ function resolveServerUserModuleImport(
   return relativeImportPath(path.join(buildOutDir, "server"), compiledTarget);
 }
 
+/**
+ * The import statement with its specifier text replaced, and everything around it left as it was. The three shapes that
+ * stage a JSON import all need this, so it is written once: the offsets are relative to the statement's own full text,
+ * which is what the compiler re-emits.
+ */
+function withReplacedSpecifier(
+  statement: ts.Statement,
+  sourceFile: ts.SourceFile,
+  specifier: ts.Node,
+  replacement: string,
+): string {
+  const fullText = statement.getFullText(sourceFile);
+  const start = specifier.getStart(sourceFile) - statement.getFullStart();
+  const end = specifier.getEnd() - statement.getFullStart();
+  return fullText.slice(0, start) + replacement + fullText.slice(end);
+}
+
+/** The specifier a component imports a staged JSON file by, with the attribute Node needs to read it. */
+function stagedJsonSpecifier(resolvedPath: string, file: string, outDir: string | undefined, statement: ts.Statement): string {
+  const projectRoot = findProjectRoot(file);
+  const buildOutDir = outDir ? path.resolve(outDir) : path.join(projectRoot, ".resux");
+  const staged = stageScannedJsonImport(resolvedPath, projectRoot, buildOutDir);
+  return JSON.stringify(relativeImportPath(path.join(buildOutDir, "server"), staged)) + jsonImportAttribute(statement);
+}
+
 function processImportDeclaration(
   statement: ts.ImportDeclaration | ts.ImportEqualsDeclaration,
   sourceFile: ts.SourceFile,
@@ -4658,6 +4708,18 @@ function processImportDeclaration(
     const isRelative = importPath.startsWith(".");
     const isAlias = importPath.startsWith("@/") || importPath.startsWith("~/");
     const ext = path.extname(importPath).toLowerCase();
+
+    // A JSON file is a project module like any other, and a file URL of it is a path that exists only on the machine
+    // that built the page. Every spelling - relative, "~", "@" - reaches this one site, so the staging is written once.
+    if (!client && ext === ".json" && (isRelative || isAlias)) {
+      const absoluteImported = isRelative
+        ? path.resolve(path.dirname(file), importPath)
+        : path.resolve(findProjectRoot(file), importPath.slice(2));
+      const resolvedJson = resolveFileExtension(absoluteImported);
+      if (path.extname(resolvedJson).toLowerCase() === ".json") {
+        return withReplacedSpecifier(statement, sourceFile, specifier, stagedJsonSpecifier(resolvedJson, file, outDir, statement));
+      }
+    }
 
     // A .vue import names a component the compiler has already produced a module for. Both output homes put the
     // modules side by side - the server's in <out>/server, the browser's in <out>/vite-client/handlers - so the
@@ -4752,9 +4814,9 @@ function processImportDeclaration(
       const absoluteImported = path.resolve(path.dirname(file), importPath);
       const resolvedPath = resolveFileExtension(absoluteImported);
       const resolvedExt = path.extname(resolvedPath).toLowerCase();
-      
+
       let normalized = "";
-      if (!client && (resolvedExt === ".ts" || resolvedExt === ".tsx" || resolvedExt === ".js" || resolvedExt === ".jsx")) {
+      if (!client && isCompiledUserModuleExtension(resolvedExt)) {
         normalized = resolveServerUserModuleImport(resolvedPath, file, outDir);
       } else {
         normalized = fileUrl(resolvedPath);
@@ -4771,9 +4833,11 @@ function processImportDeclaration(
       const absoluteImported = path.resolve(projectRoot, importPath.slice(2));
       const resolvedPath = resolveFileExtension(absoluteImported);
       const resolvedExt = path.extname(resolvedPath).toLowerCase();
-      
+
+      // A JSON file is a project module like any other, and a file URL of it is a path that exists only on the machine
+      // that built the page. It is staged the way the compiler already stages JSON inside a compiled module.
       let normalized = "";
-      if (resolvedExt === ".ts" || resolvedExt === ".tsx" || resolvedExt === ".js" || resolvedExt === ".jsx") {
+      if (isCompiledUserModuleExtension(resolvedExt)) {
         normalized = resolveServerUserModuleImport(resolvedPath, file, outDir);
       } else {
         normalized = fileUrl(resolvedPath);
@@ -4850,7 +4914,7 @@ function processImportDeclaration(
         const resolvedExt = path.extname(resolvedPath).toLowerCase();
         
         let normalized = "";
-        if (!client && (resolvedExt === ".ts" || resolvedExt === ".tsx" || resolvedExt === ".js" || resolvedExt === ".jsx")) {
+        if (!client && isCompiledUserModuleExtension(resolvedExt)) {
           normalized = resolveServerUserModuleImport(resolvedPath, file, outDir);
         } else {
           normalized = fileUrl(resolvedPath);
@@ -4869,7 +4933,7 @@ function processImportDeclaration(
         const resolvedExt = path.extname(resolvedPath).toLowerCase();
         
         let normalized = "";
-        if (resolvedExt === ".ts" || resolvedExt === ".tsx" || resolvedExt === ".js" || resolvedExt === ".jsx") {
+        if (isCompiledUserModuleExtension(resolvedExt)) {
           normalized = resolveServerUserModuleImport(resolvedPath, file, outDir);
         } else {
           normalized = fileUrl(resolvedPath);

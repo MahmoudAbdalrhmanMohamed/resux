@@ -511,11 +511,13 @@
       ],
       "internal": [
         "ASYNC_DATA_RESOURCE_REF_PROPERTIES",
+        "COMPILED_USER_MODULE_EXTENSIONS",
         "DEPENDENCY_CHUNKS_MANIFEST",
         "I18N_REF_PROPERTIES",
         "RESUMABLE_HANDLER_ALLOWED_GLOBALS",
         "collectIslandCssClosure",
         "findUnreferencedCssAssets",
+        "isCompiledUserModuleExtension",
         "isDependencyOnlyChunk",
         "isIslandServerAlias",
         "isIslandServerBuildFailure",

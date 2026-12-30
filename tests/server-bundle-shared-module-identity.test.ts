@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { buildProject } from "resuxjs/compiler";
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { linkFrameworkIntoAppRoot } from "./helpers/app-root-framework.js";
+import { buildFixtureApp, readAllFiles } from "./helpers/fixture-app.js";
 
 // A page and an island that import the same project module must share one instance while the server renders, or the
 // two renders disagree about state the module holds: a store filled by the page is empty inside the island, a registry
@@ -15,59 +13,41 @@ import { linkFrameworkIntoAppRoot } from "./helpers/app-root-framework.js";
 
 const MARKER = `__resux_shared_ssr_probe_${Math.random().toString(36).slice(2, 8)}`;
 
-async function buildApp() {
-  const root = path.join(os.tmpdir(), `resux-ssr-shared-${Date.now()}-${Math.random().toString(16).slice(2)}`);
-  await mkdir(path.join(root, "pages"), { recursive: true });
-  await mkdir(path.join(root, "islands", "vue"), { recursive: true });
-  await mkdir(path.join(root, "shared"), { recursive: true });
-  await writeFile(
-    path.join(root, "shared", "counter.ts"),
-    `const g = globalThis as unknown as Record<string, number>;
+const appFiles = (): Record<string, string> => ({
+  "shared/counter.ts": `const g = globalThis as unknown as Record<string, number>;
 g["${MARKER}"] = (g["${MARKER}"] ?? 0) + 1;
 export const evaluations = () => g["${MARKER}"] ?? 0;
 export const state: { depth: number } = { depth: 0 };\n`,
-  );
   // Two islands and two pages, so the boundary is pinned from both sides and not only page-to-island.
-  for (const name of ["Anchor", "Gauge"]) {
-    await writeFile(
-      path.join(root, "islands", "vue", `${name}.vue`),
-      `<script setup lang="ts">
+  "islands/vue/Anchor.vue": `<script setup lang="ts">
 import { evaluations, state } from "../../shared/counter";
 </script>
 
-<template><p class="${name.toLowerCase()}">{{ evaluations() }}:{{ state.depth }}</p></template>
+<template><p class="anchor">{{ evaluations() }}:{{ state.depth }}</p></template>
 `,
-    );
-  }
-  for (const name of ["index", "deep"]) {
-    await writeFile(
-      path.join(root, "pages", `${name}.vue`),
-      `<script setup lang="ts">
+  "islands/vue/Gauge.vue": `<script setup lang="ts">
+import { evaluations, state } from "../../shared/counter";
+</script>
+
+<template><p class="gauge">{{ evaluations() }}:{{ state.depth }}</p></template>
+`,
+  "pages/index.vue": `<script setup lang="ts">
 import { evaluations, state } from "../shared/counter";
 state.depth = 420;
 </script>
 
 <template><main><p class="page">{{ evaluations() }}:{{ state.depth }}</p><VueIsland name="Anchor" /><VueIsland name="Gauge" /></main></template>
 `,
-    );
-  }
-  await writeFile(path.join(root, "resux.config.ts"), `export default defineResuxConfig({})`);
-  await linkFrameworkIntoAppRoot(root);
-  await buildProject(root);
-  return root;
-}
+  "pages/deep.vue": `<script setup lang="ts">
+import { evaluations, state } from "../shared/counter";
+state.depth = 420;
+</script>
 
-async function readAllFiles(dir: string, found: string[] = []): Promise<string[]> {
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      await readAllFiles(full, found);
-    } else {
-      found.push(full);
-    }
-  }
-  return found;
-}
+<template><main><p class="page">{{ evaluations() }}:{{ state.depth }}</p><VueIsland name="Anchor" /><VueIsland name="Gauge" /></main></template>
+`,
+});
+
+const buildApp = (): Promise<string> => buildFixtureApp("resux-ssr-shared", appFiles());
 
 describe("a project module shared by pages and islands in the server bundle", () => {
   it("is emitted once, so one process holds one instance", async () => {

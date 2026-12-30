@@ -581,23 +581,22 @@ for(const name of __rxEvents){
       && __rxFindInteractionBoundary(event.target)
     ) return;
     const target=__rxFindTarget(event.target,"data-rx-on-"+name);
-    // A same-origin link click is blocked here, synchronously: this bootstrap loads the runtime with an await, and the
-    // browser commits the native navigation before that resolves. The runtime then decides and performs the navigation,
-    // and reads the mark below as its own block rather than as a handler cancelling.
+    // Held only when something is already coming for it: a handler on the path, or a destination already prefetched.
     const link=name==="click"&&event.target&&event.target.closest?event.target.closest("a[href]"):null;
-    const linkClick=Boolean(link&&link.origin===location.origin);
-    if(!target&&!linkClick) return;
+    const prefetched=Boolean(link&&[].some.call(document.querySelectorAll('link[rel="prefetch"]'),(hint)=>hint.href===link.href));
+    const holdLink=Boolean(link&&link.origin===location.origin&&(target||prefetched));
+    if(!target&&!holdLink) return;
     const mods=target?__rxMods(target,name):[];
     if(target&&!__rxMatches(event,mods,name,target)) return;
-    if((name==="submit"||mods.includes("prevent")||linkClick)&&!mods.includes("passive")&&event.cancelable){
+    if((name==="submit"||mods.includes("prevent")||holdLink)&&!mods.includes("passive")&&event.cancelable){
       event.preventDefault();
-      if(linkClick) event.__resuxNavigationBlocked=true;
+      if(holdLink) event.__resuxNavigationBlocked=true;
     }
     if(mods.includes("stop")) event.stopPropagation();
     void __rxLoad().then(()=>{
       __rxCleanup();
       const handleClick=globalThis.__RESUX_HANDLE_CLICK__;
-      if(linkClick&&typeof handleClick==="function") return handleClick(event);
+      if(holdLink&&typeof handleClick==="function") return handleClick(event);
       const dispatch=globalThis.__RESUX_DISPATCH_RESUMED_EVENT__;
       return typeof dispatch==="function" ? dispatch(name,event) : undefined;
     }).catch((error)=>{__rxReportFailure(error);});

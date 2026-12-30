@@ -18,8 +18,12 @@ import { createRuntimeResult } from "./runtime-result-fixture.js";
 // above getResumeBootstrapSource() in src/runtime/resume.ts, where it costs no bytes. The plain text did not move,
 // because the block it belonged to is cut from that variant. It moved once more for the resume marker: the bootstrap
 // now sets data-rx-resume="pending" and arms a ten second watchdog, which is 23 B on the plain text (6,296 B to
-// 6,319 B) and 100 B on the deferred text (14,833 B to 14,933 B). Its job is unchanged: pin what ships and fail when it
-// drifts, so a CSP break is a decision rather than a surprise.
+// 6,319 B) and 100 B on the deferred text (14,833 B to 14,933 B). It moved once more for the rule that a click is held
+// only when something is already coming for it: a same-origin link is held when it carries a handler or its destination
+// is already prefetched, and let through otherwise. That change is 61 B shorter on both texts (deferred 14,933 B to
+// 14,872 B, plain 6,319 B to 6,258 B), because the three-line note it replaced with one line cost more than the check
+// it added. Its job is
+// unchanged: pin what ships and fail when it drifts, so a CSP break is a decision rather than a surprise.
 const fixture = JSON.parse(
   readFileSync(path.join(process.cwd(), "tests", "fixtures", "resume-bootstrap-1.8.7.json"), "utf8"),
 ) as { deferred: string; plain: string };

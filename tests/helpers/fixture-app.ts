@@ -1,0 +1,35 @@
+import { buildProject } from "resuxjs/compiler";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { linkFrameworkIntoAppRoot } from "./app-root-framework.js";
+
+/**
+ * A throwaway app built from a file map: every key is a path under the app root, every value its contents. The config,
+ * the framework link and the build are the same for every fixture, so they live here rather than in each test file.
+ */
+export async function buildFixtureApp(prefix: string, files: Record<string, string>): Promise<string> {
+  const root = path.join(os.tmpdir(), `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  for (const [relative, contents] of Object.entries(files)) {
+    const file = path.join(root, relative);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, contents, "utf8");
+  }
+  await writeFile(path.join(root, "resux.config.ts"), `export default defineResuxConfig({})`, "utf8");
+  await linkFrameworkIntoAppRoot(root);
+  await buildProject(root);
+  return root;
+}
+
+/** Every file under a directory, recursively. */
+export async function readAllFiles(dir: string, found: string[] = []): Promise<string[]> {
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      await readAllFiles(full, found);
+    } else {
+      found.push(full);
+    }
+  }
+  return found;
+}

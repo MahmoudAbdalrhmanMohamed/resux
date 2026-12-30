@@ -4709,6 +4709,18 @@ function processImportDeclaration(
     const isAlias = importPath.startsWith("@/") || importPath.startsWith("~/");
     const ext = path.extname(importPath).toLowerCase();
 
+    // A JSON file is a project module like any other, and a file URL of it is a path that exists only on the machine
+    // that built the page. Every spelling - relative, "~", "@" - reaches this one site, so the staging is written once.
+    if (!client && ext === ".json" && (isRelative || isAlias)) {
+      const absoluteImported = isRelative
+        ? path.resolve(path.dirname(file), importPath)
+        : path.resolve(findProjectRoot(file), importPath.slice(2));
+      const resolvedJson = resolveFileExtension(absoluteImported);
+      if (path.extname(resolvedJson).toLowerCase() === ".json") {
+        return withReplacedSpecifier(statement, sourceFile, specifier, stagedJsonSpecifier(resolvedJson, file, outDir, statement));
+      }
+    }
+
     // A .vue import names a component the compiler has already produced a module for. Both output homes put the
     // modules side by side - the server's in <out>/server, the browser's in <out>/vite-client/handlers - so the
     // sibling specifier resolves in either one.
@@ -4803,12 +4815,6 @@ function processImportDeclaration(
       const resolvedPath = resolveFileExtension(absoluteImported);
       const resolvedExt = path.extname(resolvedPath).toLowerCase();
 
-      // A JSON file is a project module like any other, and a file URL of it is a path that exists only on the machine
-      // that built the page. It is staged the way the compiler already stages JSON inside a compiled module.
-      if (!client && resolvedExt === ".json") {
-        return withReplacedSpecifier(statement, sourceFile, specifier, stagedJsonSpecifier(resolvedPath, file, outDir, statement));
-      }
-
       let normalized = "";
       if (!client && isCompiledUserModuleExtension(resolvedExt)) {
         normalized = resolveServerUserModuleImport(resolvedPath, file, outDir);
@@ -4830,10 +4836,6 @@ function processImportDeclaration(
 
       // A JSON file is a project module like any other, and a file URL of it is a path that exists only on the machine
       // that built the page. It is staged the way the compiler already stages JSON inside a compiled module.
-      if (resolvedExt === ".json") {
-        return withReplacedSpecifier(statement, sourceFile, specifier, stagedJsonSpecifier(resolvedPath, file, outDir, statement));
-      }
-
       let normalized = "";
       if (isCompiledUserModuleExtension(resolvedExt)) {
         normalized = resolveServerUserModuleImport(resolvedPath, file, outDir);
@@ -4911,12 +4913,6 @@ function processImportDeclaration(
         const resolvedPath = resolveFileExtension(absoluteImported);
         const resolvedExt = path.extname(resolvedPath).toLowerCase();
         
-        // A JSON file is a project module like any other, and a file URL of it is a path that exists only on the machine
-        // that built the page. It is staged the way the compiler already stages JSON inside a compiled module.
-        if (!client && resolvedExt === ".json") {
-          return withReplacedSpecifier(statement, sourceFile, specifier, stagedJsonSpecifier(resolvedPath, file, outDir, statement));
-        }
-
         let normalized = "";
         if (!client && isCompiledUserModuleExtension(resolvedExt)) {
           normalized = resolveServerUserModuleImport(resolvedPath, file, outDir);

@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { buildProject } from "resuxjs/compiler";
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, realpath, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -184,6 +184,48 @@ onMounted(async () => {
   return root;
 }
 
+/**
+ * The key a module URL is counted by: the file it names, spelled the way the platform names files.
+ *
+ * Windows reaches one file under many spellings - drive-letter case, an 8.3 short name, a temp directory behind a
+ * junction - and a count that treated each spelling as its own record would fail on the platform instead of on the
+ * framework. Only spelling is folded: the path through `realpath`, separators, and case, which is the rule the platform
+ * itself applies. A query is not spelling and stays in the key, because it makes a different module URL in a document's
+ * module map. Two different files never fold together, so the copy island below still counts as its own record.
+ */
+async function moduleKey(url: string, platform: NodeJS.Platform = process.platform): Promise<string> {
+  const parsed = new URL(url);
+  const pathname = decodeURIComponent(parsed.pathname);
+  // Vite serves a file outside its root as /@fs/<absolute path>, so the path keeps its leading separator - except on
+  // Windows, where it is written as /@fs/C:/... and the separator in front of the drive letter is not part of it.
+  let fsPath = pathname.startsWith("/@fs/") ? pathname.slice("/@fs".length) : null;
+  if (fsPath !== null && /^\/[A-Za-z]:/.test(fsPath)) {
+    fsPath = fsPath.slice(1);
+  }
+  let resolved = pathname;
+  if (fsPath !== null) {
+    try {
+      resolved = await realpath(fsPath);
+    } catch {
+      // A URL that names no file on this machine keeps the spelling the server gave it.
+      resolved = fsPath;
+    }
+  }
+  const key = `${parsed.origin}${resolved.replace(/\\/g, "/")}${parsed.search}`;
+  return platform === "win32" ? key.toLowerCase() : key;
+}
+
+/** The records, each with every URL that produced it, so a failure names both spellings instead of only a count. */
+function describeRecords(records: Map<string, Set<string>>): string {
+  return [...records].map(([key, urls]) => `${key}\n    from ${[...urls].join("\n         ")}`).join("\n");
+}
+
+function record(records: Map<string, Set<string>>, key: string, url: string): void {
+  const urls = records.get(key) ?? new Set<string>();
+  urls.add(url);
+  records.set(key, urls);
+}
+
 /** Every module URL a page's module map reaches from `entry`, following static and dynamic imports inside the app. */
 async function reachableModuleUrls(origin: string, entry: string): Promise<Map<string, string>> {
   const seen = new Map<string, string>();
@@ -222,27 +264,46 @@ it("gives the dev server one module record too, by whichever specifier the islan
   child.stderr.on("data", (chunk) => { output += chunk; });
   try {
     const origin = await waitForAnnouncedDevServerUrl({ readOutput: () => output, child });
-    const shared = new Set<string>();
-    const copies = new Set<string>();
+    const shared = new Map<string, Set<string>>();
+    const copies = new Map<string, Set<string>>();
     for (const island of ["Direct", "AliasAt", "Relative", "Lazy"]) {
       const graph = await reachableModuleUrls(origin, `/__resux/vue-islands/${island}.mjs`);
       for (const [url, code] of graph) {
-        if (code.includes(DEV_MARKER) && !url.includes("singleton-copy")) shared.add(url);
+        if (code.includes(DEV_MARKER)) {
+          record(shared, await moduleKey(url), url);
+        }
       }
     }
     // One record, reached through "~", through "@", through a relative path and through a dynamic import: four
-    // specifiers, one URL, one evaluation.
-    expect([...shared]).toHaveLength(1);
+    // specifiers, one file, one evaluation. The message carries the URLs, so a red run names the spellings that were
+    // counted apart rather than only how many there were.
+    expect(shared.size, `the dev server reached the shared module under ${shared.size} records:\n${describeRecords(shared)}`)
+      .toBe(1);
     const copyGraph = await reachableModuleUrls(origin, "/__resux/vue-islands/Copy.mjs");
     for (const [url, code] of copyGraph) {
-      if (code.includes(DEV_MARKER)) copies.add(url);
+      if (code.includes(DEV_MARKER)) record(copies, await moduleKey(url), url);
     }
     // The counting method itself: a second file holding the same code is a second record, and this walk finds it. A
-    // walk that could not tell the difference would report one record for the copy as well.
-    expect(copies.size).toBe(1);
-    expect([...copies][0]).not.toBe([...shared][0]);
+    // walk that could not tell the difference - or a normalisation that folded two files together - would report one
+    // record for the copy as well.
+    expect(copies.size, `the copy island should be one record of its own:\n${describeRecords(copies)}`).toBe(1);
+    expect([...copies.keys()][0]).not.toBe([...shared.keys()][0]);
   } finally {
     child.kill("SIGTERM");
     await new Promise((resolve) => child.once("exit", resolve));
   }
 }, 240_000);
+
+// The rule above, checked without a Windows runner: two spellings of one path fold together where the platform folds
+// case, and stay two records where it does not. A normalisation that folded more than spelling would also merge the two
+// files in the case above, which is why that assertion is separate.
+it("folds Windows spellings of one file and keeps two files apart", async () => {
+  const upper = "http://127.0.0.1:1/@fs/C:/Users/App/shared/Singleton.ts";
+  const lower = "http://127.0.0.1:1/@fs/c:/users/app/shared/singleton.ts";
+  expect(await moduleKey(upper, "win32")).toBe(await moduleKey(lower, "win32"));
+  expect(await moduleKey(upper, "linux")).not.toBe(await moduleKey(lower, "linux"));
+  const otherFile = "http://127.0.0.1:1/@fs/c:/users/app/shared/singleton-copy.ts";
+  expect(await moduleKey(upper, "win32")).not.toBe(await moduleKey(otherFile, "win32"));
+  // A query is a different module URL, not a spelling of the same one.
+  expect(await moduleKey(`${upper}?t=1`, "win32")).not.toBe(await moduleKey(`${upper}?t=2`, "win32"));
+});

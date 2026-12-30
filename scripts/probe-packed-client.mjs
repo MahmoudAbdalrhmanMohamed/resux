@@ -12,7 +12,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { Window } from "happy-dom";
@@ -34,7 +34,12 @@ function npmCliPath() {
 
 // A tar reader small enough to keep in the repo, so unpacking the tarball needs no tar binary: 512-byte headers, an
 // octal size, the ustar prefix for long names, and the GNU longname and pax entries that carry paths over 100 bytes.
-// Entries outside the destination are refused rather than written.
+//
+// This is a reader for the tarball npm just produced, unpacked into a directory this harness owns. It is not a
+// general-purpose extractor and should not be reached for as one: symlink and hardlink entries are dropped rather
+// than followed or recreated, checksums are not verified, and malformed or truncated input is not detected - it
+// yields a short or empty file, which surfaces later as an import error instead of a clear one here. Path traversal
+// is the one thing it does defend against, because that defence costs nothing.
 function extractTarball(tarballPath, destination) {
   const archive = gunzipSync(readFileSync(tarballPath));
   const text = (buffer, start, length) => buffer.toString("utf8", start, start + length).replace(/\0.*$/s, "");
@@ -61,8 +66,14 @@ function extractTarball(tarballPath, destination) {
     } else if (type === "0" || type === "7") {
       const prefix = text(archive, offset + 345, 155);
       const name = paxPath || longName || (prefix ? `${prefix}/${text(archive, offset, 100)}` : text(archive, offset, 100));
-      const target = resolve(destination, name);
-      if (!target.startsWith(resolve(destination) + "/")) throw new Error(`tar entry escapes the destination: ${name}`);
+      const root = resolve(destination);
+      const target = resolve(root, name);
+      // Compared as a relative path, not as a string prefix with a separator glued on: on win32 a separator is a
+      // backslash, so a prefix check with "/" refuses every legitimate entry there while proving nothing extra here.
+      const inside = relative(root, target);
+      if (inside === "" || inside === ".." || inside.startsWith(".." + sep) || isAbsolute(inside)) {
+        throw new Error(`tar entry escapes the destination: ${name}`);
+      }
       mkdirSync(dirname(target), { recursive: true });
       writeFileSync(target, archive.subarray(dataStart, dataEnd));
       longName = null;

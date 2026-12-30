@@ -44,6 +44,7 @@ export default createClientComponent({ id: "m0", name: "Bare", file: "Bare.vue",
   window.document.body.innerHTML = `
     <button id="handled" data-rx-on-click="s0:m0:bump">bump</button>
     <span id="plain">no handler</span>
+    <a id="link" href="/other">other page</a>
     <span data-rx-text="s0:b0">0</span>
   `;
   Object.assign(globalThis, {
@@ -85,6 +86,23 @@ async function waitForCount(expected: number, timeoutMs = 1500): Promise<number 
   return read();
 }
 
+/**
+ * An async listener that throws rejects instead of raising a window error, so a prefetch failure in this host shows up
+ * here rather than in clickAndCollectErrors. Both are collected so neither path can go quiet.
+ */
+async function collectWhile(run: () => void, settleMs = 300): Promise<unknown[]> {
+  const rejections: unknown[] = [];
+  const onRejection = (reason: unknown) => rejections.push(reason);
+  process.on("unhandledRejection", onRejection);
+  try {
+    run();
+    await new Promise((resolve) => setTimeout(resolve, settleMs));
+  } finally {
+    process.off("unhandledRejection", onRejection);
+  }
+  return rejections;
+}
+
 describe("the click listener in a host with no location", () => {
   it("mounts without a location on the global", async () => {
     await mountBarePage();
@@ -105,5 +123,23 @@ describe("the click listener in a host with no location", () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(errors).toEqual([]);
     expect((globalThis as { __rxBareClickState?: { value: number } }).__rxBareClickState?.value).toBeUndefined();
+  });
+
+  it("survives a hover on a link, which prefetches without any click", async () => {
+    const window = await mountBarePage();
+    const rejections = await collectWhile(() => {
+      window.document
+        .querySelector("#link")!
+        .dispatchEvent(new window.MouseEvent("pointerover", { bubbles: true }));
+    });
+    expect(rejections).toEqual([]);
+    expect((globalThis as { __rxBareClickState?: { value: number } }).__rxBareClickState?.value).toBeUndefined();
+  });
+
+  it("survives a click on a same-origin link it cannot route", async () => {
+    const window = await mountBarePage();
+    const errors = clickAndCollectErrors(window, "#link");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(errors).toEqual([]);
   });
 });

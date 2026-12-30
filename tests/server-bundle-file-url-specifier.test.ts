@@ -26,6 +26,8 @@ async function scaffold(): Promise<string> {
   return root;
 }
 
+const slash = (value: string): string => value.split(path.sep).join("/");
+
 const island = (specifier: string): string => `<script setup lang="ts">
 import { label } from ${JSON.stringify(specifier)};
 </script>
@@ -95,8 +97,10 @@ describe("a file URL a project module imports", () => {
     await linkFrameworkIntoAppRoot(root);
     const failure = await buildProject(root).then(() => null, (error: Error) => error);
     expect(failure, "the build stops instead of shipping a URL that 500s every route").toBeTruthy();
-    // The file the URL names, and the module that imports it: whoever reads the error has both.
-    expect(failure?.message).toContain(path.join(root, "utils", "data"));
+    // The file the URL names, and the module that imports it: whoever reads the error has both. The message spells
+    // paths with forward slashes on every platform - it is one spelling everywhere - so the expectation is spelled the
+    // same way rather than with the separator this platform happens to use.
+    expect(failure?.message).toContain(slash(path.join(root, "utils", "data")));
     expect(failure?.message).toContain("server/m0.mjs");
     await rm(root, { recursive: true, force: true });
   }, 180_000);

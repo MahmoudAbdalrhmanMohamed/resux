@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
+import { createServer } from "node:http";
 import { describe, expect, it } from "vitest";
 import { buildProject } from "resuxjs/compiler";
+import { createResuxNodeHandler } from "resuxjs/node";
 import { mkdir, readFile, readdir, realpath, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -307,3 +309,31 @@ it("folds Windows spellings of one file and keeps two files apart", async () => 
   // A query is a different module URL, not a spelling of the same one.
   expect(await moduleKey(`${upper}?t=1`, "win32")).not.toBe(await moduleKey(`${upper}?t=2`, "win32"));
 });
+
+// The same guarantee on the production server, where it did not hold: the server bundle's own chunks import the entry
+// by its plain path, so an entry loaded with the revision query the runtime used to append was a second module record -
+// the page rendered against one and every island against the other. A module with module-level state reached by both
+// was evaluated twice, and the browser (which has one) hydrated against markup carrying the second value.
+it("evaluates a module shared with an island once when the server renders the page", async () => {
+  const root = await buildTwoIslandApp();
+  const handler = createResuxNodeHandler({ appRoot: root });
+  const server = createServer((request, response) => { handler(request, response); });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    const origin = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
+    const globals = globalThis as unknown as Record<string, number>;
+    delete globals[MARKER];
+    const html = await (await fetch(`${origin}/`)).text();
+    // The page renders the module's value, and so does each island the server renders. One record means one number.
+    const page = /class="page"[^>]*>(?:<span[^>]*>)?(\d+)/.exec(html)?.[1];
+    const islands = [...html.matchAll(/data-rx-vue-island="([^"]+)"[^>]*>(?:<p[^>]*>)?(\d*)/g)]
+      .filter((match) => match[2] !== "")
+      .map((match) => `${match[1]}=${match[2]}`);
+    expect(page).toBe("1");
+    // Lazy's 0 is its own ref, filled from the dynamic import after mount, so the server has nothing to show there.
+    expect(islands).toEqual(["Direct=1", "Lazy=0"]);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}, 180_000);

@@ -100,6 +100,9 @@ import { label } from "#missing/label";
     ).then(() => null, (error: Error) => error);
     expect(failure, "the build stops rather than shipping an island with no markup").toBeTruthy();
     expect(failure?.message).toContain("#missing/label");
+    // Pinned by the assertion, not only by the name: the failure has to be the client build's, which is the one that
+    // runs before the island build and names the import.
+    expect(failure?.message).toContain("client build");
   }, 180_000);
 });
 

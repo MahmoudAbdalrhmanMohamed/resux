@@ -1307,14 +1307,17 @@ async function buildServerBundle(root: string, outDir: string, compilesVueIsland
             const candidate = path.isAbsolute(id)
               ? id
               : (importer ? path.resolve(path.dirname(importer.split("?")[0]), id) : id);
-            // Compared as a path relative to the build output, never as an absolute one: the absolute form differs by
-            // drive letter and by case between the compiler and the bundler on Windows, and an exact-key lookup then
-            // silently misses - the copy stays a second module and the bug survives on that platform only.
-            const relative = normalizePath(path.relative(outDir, candidate));
-            if (relative.startsWith("..") || path.isAbsolute(relative)) return null;
-            if (!relative.startsWith("server/imported/")) return null;
-            const source = compiledUserModuleSources.get(relative)
-              ?? compiledUserModuleSources.get(relative.toLowerCase());
+            // Matched by the marker anywhere in the path and keyed by the part after it, which is the form the writer
+            // recorded. Comparing the two as absolute paths is not portable: Windows spelled the same file with a
+            // drive letter in one case from the compiler and another from the bundler, path.relative across those
+            // spellings returns an absolute path, and the exact-key lookup then missed - the copy stayed a second
+            // module there while Linux passed.
+            const normalized = normalizePath(candidate);
+            const marker = "/server/imported/";
+            const at = normalized.toLowerCase().indexOf(marker);
+            if (at === -1) return null;
+            const key = normalized.slice(at + 1);
+            const source = compiledUserModuleSources.get(key) ?? compiledUserModuleSources.get(key.toLowerCase());
             return source ?? null;
           },
         },

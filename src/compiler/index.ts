@@ -1335,6 +1335,15 @@ async function buildServerBundle(root: string, outDir: string, compilesVueIsland
               ? id
               : (importer ? path.resolve(path.dirname(importer.split("?")[0]), id) : id);
             const key = importedServerModuleKey(candidate, outDir);
+            if (process.env.RESUX_IMPORTED_ID_DIAG === "1" && /imported/i.test(id)) {
+              console.error(`[resux-diag] ${JSON.stringify({
+                id,
+                importer,
+                outDir,
+                key,
+                mapKeys: [...compiledUserModuleSources.keys()],
+              })}`);
+            }
             if (!key) return null;
             const source = compiledUserModuleSources.get(key) ?? compiledUserModuleSources.get(key.toLowerCase());
             return source ?? null;
@@ -4537,7 +4546,11 @@ function ensureCompiledUserModule(
   // Keyed by the copy's path relative to the build output: an absolute key carries the drive letter and the case the
   // platform happened to give it, and a Windows runner gave the same file two spellings - the fix then did nothing
   // there while passing on Linux.
-  const copyKey = normalizePath(path.relative(outDir, targetJsFile));
+  // The key is the path this function constructed, never one derived back from the emitted file: on a Windows runner
+  // the output directory and the file can disagree in shape (a short 8.3 name on one side, a long one on the other, or
+  // a drive letter in another case), and path.relative across those spellings yields something that is not the key at
+  // all - the lookup then misses and the copy stays a second module on that platform only.
+  const copyKey = `server/imported/${normalizePath(safeRelativePath)}`;
   compiledUserModuleSources.set(copyKey, resolvedFile);
   // A second key, lower-cased, for a platform whose two halves disagree about case; the lookup tries the exact one
   // first, so a case-sensitive filesystem is never merged by accident.

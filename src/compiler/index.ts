@@ -824,6 +824,9 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
     let runtimeClientSrc: string | undefined;
     let entrySrc: Record<string, string> | undefined;
     let islandCss: Record<string, string[]> | undefined;
+    // Empty for a dev build, which compiles no client assets and so runs no extender: the island server build then
+    // resolves the framework's three, exactly as it did before this was plumbed through.
+    let appResolveAliases: Array<{ find: string | RegExp; replacement: string }> = [];
     if (buildOptions.vite === "dev") {
       await writeViteClientRuntime(absoluteOut, packageRegistry, true);
       await hooks.callHook("vite:compiled", { outDir: absoluteOut, dev: true });
@@ -842,6 +845,7 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
       runtimeClientSrc = clientAssets.runtimeClientSrc;
       entrySrc = clientAssets.entrySrc;
       islandCss = clientAssets.islandCss;
+      appResolveAliases = clientAssets.appResolveAliases;
       await writeClientEnhancementManifests(absoluteOut, clientEnhancements, entrySrc, clientEnhancementPackages);
       await hooks.callHook("vite:compiled", { outDir: absoluteOut, dev: false });
     }
@@ -894,7 +898,7 @@ export async function buildProject(appRoot: string, outDir = path.join(appRoot, 
 
     if (buildOptions.server === "bundle") {
       try {
-        await buildServerBundle(absoluteRoot, absoluteOut, vueIslands.length > 0 && serverRendersIslands);
+        await buildServerBundle(absoluteRoot, absoluteOut, vueIslands.length > 0 && serverRendersIslands, appResolveAliases);
       } catch (error) {
         // Islands are a progressive enhancement, but shipping a page whose island is silently gone is a substitution
         // nobody asked for, so a build that cannot compile them for the server stops and names them. There is no
@@ -1289,32 +1293,109 @@ function warnIfFrameworkSubpathIsNotInDist(specifier: string, root: string): voi
 }
 
 /**
+ * The alias entries an app added on top of the framework's three, read from the config the client build ran with.
+ *
+ * Reading them there rather than from the module contributions is what makes a module's extendViteConfig and a
+ * `vite:extendConfig` hook both count: both ran on that config, and that config is what the browser build resolved
+ * with. The framework's own three are dropped here because islandServerAliases puts them first itself - keeping them
+ * would list them twice, and an entry the app added for "@" or "~" has already been outranked by the framework's.
+ */
+function appResolveAliasEntries(
+  config: { resolve?: { alias?: unknown } },
+): Array<{ find: string | RegExp; replacement: string }> {
+  const alias = config.resolve?.alias;
+  const entries: Array<{ find: string | RegExp; replacement: string }> = Array.isArray(alias)
+    ? alias.filter((entry): entry is { find: string | RegExp; replacement: string } => (
+        Boolean(entry)
+        && typeof entry === "object"
+        && "find" in (entry as object)
+        && typeof (entry as { replacement?: unknown }).replacement === "string"
+      ))
+    : alias && typeof alias === "object"
+      // Vite also accepts the record form, and an app that assigns it replaces the framework's array wholesale.
+      ? Object.entries(alias as Record<string, string>).map(([find, replacement]) => ({ find, replacement }))
+      : [];
+  return entries.filter((entry) => (
+    !["@", "~"].includes(entry.find as string) && !isVueAliasFind(entry.find)
+  ));
+}
+
+/**
  * The specifiers the island server build resolves itself rather than through Node: vue, and the app's own "@" and "~"
- * roots. The browser build resolves the same set, and an island whose markup is rendered on the server has to resolve
- * them the same way or its server render fails and it is served client-only.
+ * roots, then whatever else the app configured. The browser build resolves the same set, and an island whose markup is
+ * rendered on the server has to resolve them the same way or its server render fails and it is served client-only.
+ *
+ * The framework's three stay first, in this order: alias matching is first-match-wins, so an app entry that names "@" or
+ * "~" cannot outrank the root the framework documents. With no app entry the list is exactly the three, in the same
+ * order, so an app that configures no alias builds the bundle it built before this list was plumbed through.
  * @internal
  */
-export function islandServerAliases(root: string): Array<{ find: string | RegExp; replacement: string }> {
-  return [{ find: /^vue$/, replacement: vueRuntimeEntry() }, { find: "@", replacement: normalizePath(root) }, { find: "~", replacement: normalizePath(root) }];
+export function islandServerAliases(
+  root: string,
+  appAliases: Array<{ find: string | RegExp; replacement: string }> = [],
+): Array<{ find: string | RegExp; replacement: string }> {
+  return [
+    { find: /^vue$/, replacement: vueRuntimeEntry() },
+    { find: "@", replacement: normalizePath(root) },
+    { find: "~", replacement: normalizePath(root) },
+    ...appAliases,
+  ];
+}
+
+/** True for the /^vue$/ entry, which is never treated as an app alias: see isIslandServerAlias. */
+function isVueAliasFind(find: string | RegExp): boolean {
+  return find instanceof RegExp && find.source === "^vue$";
+}
+
+/**
+ * What an alias rewrites this specifier to, or null when it does not match. String finds match the specifier itself or
+ * a path under it, which is how the alias resolver matches them; a RegExp find replaces the way the resolver does.
+ */
+function aliasTarget(
+  alias: { find: string | RegExp; replacement: string },
+  id: string,
+): string | null {
+  if (typeof alias.find === "string") {
+    if (id !== alias.find && !id.startsWith(`${alias.find}/`)) return null;
+    return `${alias.replacement}${id.slice(alias.find.length)}`;
+  }
+  // A /g alias is stateful between test() calls, so the flag cannot be allowed to make the second question differ.
+  alias.find.lastIndex = 0;
+  const matches = alias.find.test(id);
+  alias.find.lastIndex = 0;
+  return matches ? id.replace(alias.find, alias.replacement) : null;
 }
 
 /**
  * True for a specifier one of the app's own aliases rewrites, matched the way the alias resolver matches it.
  *
- * Only the string aliases are consulted, never the /^vue$/ one: "vue" has to stay external so the output's `paths`
- * rewrite can map it to "resuxjs/vue-runtime", which resolves through the app's own install. Resolving it here instead
- * bakes the build machine's absolute path into the artifact and the artifact stops being relocatable - the exact
- * failure the `paths` rewrite exists to prevent.
+ * The /^vue$/ entry is never consulted: "vue" has to stay external so the output's `paths` rewrite can map it to
+ * "resuxjs/vue-runtime", which resolves through the app's own install. Resolving it here instead bakes the build
+ * machine's absolute path into the artifact and the artifact stops being relocatable - the exact failure the `paths`
+ * rewrite exists to prevent.
  * @internal
  */
-export function isIslandServerAlias(id: string, root: string): boolean {
-  return islandServerAliases(root).some((alias) => (
-    typeof alias.find === "string"
-      && (id === alias.find || id.startsWith(`${alias.find}/`))
-  ));
+export function isIslandServerAlias(
+  id: string,
+  root: string,
+  appAliases: Array<{ find: string | RegExp; replacement: string }> = [],
+): boolean {
+  return islandServerAliases(root, appAliases).some((alias) => {
+    if (isVueAliasFind(alias.find)) return false;
+    const target = aliasTarget(alias, id);
+    if (target === null) return false;
+    // An alias that points into node_modules names a package Node resolves on its own, so it stays external: inlining
+    // it would change the artifact for an app that aliases a package, which is not what this fix is about.
+    return !target.includes("node_modules");
+  });
 }
 
-async function buildServerBundle(root: string, outDir: string, compilesVueIslands = false): Promise<void> {
+async function buildServerBundle(
+  root: string,
+  outDir: string,
+  compilesVueIslands = false,
+  appAliases: Array<{ find: string | RegExp; replacement: string }> = [],
+): Promise<void> {
   const serverInlinedModuleViolations: string[] = [];
   try {
     await viteBuild({
@@ -1352,7 +1433,7 @@ async function buildServerBundle(root: string, outDir: string, compilesVueIsland
       // between the two: the browser build serves assets under /__resux/ and resolves "vue", "@" and "~" itself, so the
       // server build does the same. Left alone for an app without islands, whose output must not change.
       ...(compilesVueIslands
-        ? { base: "/__resux/", resolve: { alias: islandServerAliases(root) } }
+        ? { base: "/__resux/", resolve: { alias: islandServerAliases(root, appAliases) } }
         : {}),
       clearScreen: false,
       logLevel: "warn",
@@ -1368,7 +1449,7 @@ async function buildServerBundle(root: string, outDir: string, compilesVueIsland
             // An alias target is not a package: "~/shared/probe" starts with neither "." nor "/", so the rule below
             // called it external before the alias resolver ever saw it, and the island's server chunk shipped a
             // specifier Node cannot resolve ("Cannot find package '~'"), which dropped the island to client-only.
-            if (isIslandServerAlias(id, root)) return false;
+            if (isIslandServerAlias(id, root, appAliases)) return false;
             // `?url` is resolved by the bundler, not by Node, so it must stay inside the build. Externalising it
             // leaves a specifier Node cannot resolve, and the page that imports it fails at request time with
             // "does not provide an export named 'default'". Other Vite suffixes are not covered here; ?raw and
@@ -1503,7 +1584,12 @@ async function buildClientAssets(
   packageRegistry: ClientRuntimePackageRegistry,
   hooks?: ResuxHooks,
   contributions?: ResuxModuleContributions
-): Promise<{ runtimeClientSrc: string; entrySrc: Record<string, string>; islandCss: Record<string, string[]> }> {
+): Promise<{
+  runtimeClientSrc: string;
+  entrySrc: Record<string, string>;
+  islandCss: Record<string, string[]>;
+  appResolveAliases: Array<{ find: string | RegExp; replacement: string }>;
+}> {
   const inputRoot = path.join(outDir, "vite-client");
   // Vite canonicalizes module ids to real paths, so where the build root sits behind a symlink (/var -> /private/var on
   // macOS) the importer arrives in a different shape than inputRoot. Compare real paths on both sides.
@@ -1755,6 +1841,9 @@ async function buildClientAssets(
     if (hooks) {
       await hooks.callHook("vite:extendConfig", { config: viteConfig, dev: false });
     }
+    // The aliases this build resolved with, read after every extender and hook has had its say: the island server build
+    // resolves the same set so an island's markup does not depend on which build compiled it.
+    const appResolveAliases = appResolveAliasEntries(viteConfig as { resolve?: { alias?: unknown } });
     const clientBuildResult = await viteBuild(viteConfig as Parameters<typeof viteBuild>[0]);
     assertNoUnscannedInlinedModules(inlinedModuleViolations);
     // `/__resux/assets/**` is served immutable, which is only safe while every file there has a content hash in its name.
@@ -1798,7 +1887,7 @@ async function buildClientAssets(
       await mkdir(path.dirname(stubFile), { recursive: true });
       await writeFile(stubFile, `export * from ${target};\nexport { default } from ${target};\n`, "utf8");
     }
-    return { runtimeClientSrc, entrySrc: emittedEntries, islandCss: emittedIslandCss };
+    return { runtimeClientSrc, entrySrc: emittedEntries, islandCss: emittedIslandCss, appResolveAliases };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (message.startsWith("[resux]")) {

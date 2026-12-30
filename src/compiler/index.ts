@@ -1401,29 +1401,30 @@ export function isIslandServerAlias(
  */
 function resolveInlinedFileUrl(specifier: string, root: string, importer?: string): string {
   // The importer is the file someone has to open, so every refusal below names it as well as the file it points at.
-  const from = importer ? ` imported from ${normalizePath(importer)}` : "";
+  // It goes at the end of the message rather than inside the clause, where it split "which <specifier> names".
+  const from = importer ? ` The import is in ${normalizePath(importer)}.` : "";
   let file: string;
   try {
     file = fileURLToPath(specifier);
   } catch {
     throw new Error(
-      `[resux] the server bundle cannot read "${specifier}"${from} as a file URL. A file: specifier has to name a file ` +
-        "the build can read, for example one the compiler wrote with fileUrl().",
+      `[resux] the server bundle cannot read "${specifier}" as a file URL. A file: specifier has to name a file the ` +
+        `build can read, for example one the compiler wrote with fileUrl().${from}`,
     );
   }
   const resolved = normalizePath(path.resolve(file));
   const appRoot = normalizePath(path.resolve(root));
   if (!isPathWithinBoundary(appRoot, resolved)) {
     throw new Error(
-      `[resux] the server bundle will not inline ${resolved}, which "${specifier}"${from} names: it is outside the app ` +
-        `root (${appRoot}). An artifact that carries a file from outside the app only runs on the machine that built ` +
-        "it. Move the file into the app, or import it as a package.",
+      `[resux] the server bundle will not inline ${resolved}, which "${specifier}" names: it is outside the app root ` +
+        `(${appRoot}). An artifact that carries a file from outside the app only runs on the machine that built it. ` +
+        `Move the file into the app, or import it as a package.${from}`,
     );
   }
   if (!existsSync(resolved)) {
     throw new Error(
-      `[resux] the server bundle cannot read ${resolved}, which "${specifier}"${from} names: the file is not there. A ` +
-        "file: specifier is a path on the build machine, so the file has to exist when the build runs.",
+      `[resux] the server bundle cannot read ${resolved}, which "${specifier}" names: the file is not there. A file: ` +
+        `specifier is a path on the build machine, so the file has to exist when the build runs.${from}`,
     );
   }
   return resolved;

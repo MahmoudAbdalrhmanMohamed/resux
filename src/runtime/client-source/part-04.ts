@@ -24,11 +24,10 @@ async function activateDeferredClientTarget(target) {
   return false;
 }
 
-// A link that also carries a click handler runs the handler first and the navigation after it, but the browser's own
-// navigation has to be blocked before the first await: a delegated handler awaits the scope resume, and by the time it
-// returns Chrome has committed the native navigation. So the click listener decides the navigation synchronously,
-// prevents the native one, and performs the client navigation once the handler has run. The handler keeps its say:
-// calling event.preventDefault() marks the click cancelled, which is checked before the navigation is performed.
+// The resume bootstrap blocks a click before this runtime exists, and the router then declines some of those clicks: a
+// hash-only href, a path it does not own, an element inside the link it ignores. Nothing has navigated and the native
+// navigation is already prevented, so without this the click would simply be gone. It reads only the block mark the
+// bootstrap set and the anchor, never the router's list of refusals, so the two cannot disagree about what one is.
 function restoreBlockedNavigation(event) {
   if (!event.__resuxNavigationBlocked || event.__resuxNavigationRestored) {
     return false;
@@ -46,6 +45,11 @@ function restoreBlockedNavigation(event) {
   return true;
 }
 
+// A link that also carries a click handler runs the handler first and the navigation after it, but the browser's own
+// navigation has to be blocked before the first await: a delegated handler awaits the scope resume, and by the time it
+// returns Chrome has committed the native navigation. So the click listener decides the navigation synchronously,
+// prevents the native one, and performs the client navigation once the handler has run. The handler keeps its say:
+// calling event.preventDefault() marks the click cancelled, which is checked before the navigation is performed.
 function handleLinkClickWithHandler(event) {
   const resolution = resolveNavigationClick(event);
   let cancelledByHandler = false;

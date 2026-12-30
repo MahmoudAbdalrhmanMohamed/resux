@@ -3,9 +3,10 @@ import { describe, expect, it } from "vitest";
 import { getStaticResumeBootstrapSource } from "../src/runtime/resume.js";
 
 // The unified rule: a click is held only when something is already coming for it. On an interaction page that means a
-// handler on the click path, which has to run before the navigation, or a destination the document already asked the
-// browser to prefetch. A plain same-origin link is the browser's own navigation, because a normal link is not a reason
-// to boot the framework: holding it would download the whole runtime before the visitor sees the page they asked for.
+// handler on the click path, which has to run before the navigation. A plain same-origin link is the browser's own
+// navigation, because a normal link is not a reason to boot the framework: holding it would download the whole runtime
+// before the visitor sees the page they asked for. A link that carries its own intent - a target, a download, a click
+// modifier - is never held either, because a held click cannot reproduce what those ask for.
 //
 // These three cases are the interaction half of the rule. The eager half lives in eager-page-holds-a-link-click.
 

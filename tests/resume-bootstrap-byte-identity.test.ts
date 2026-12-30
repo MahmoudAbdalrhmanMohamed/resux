@@ -19,8 +19,8 @@ import { createRuntimeResult } from "./runtime-result-fixture.js";
 // because the block it belonged to is cut from that variant. It moved once more for the resume marker: the bootstrap
 // now sets data-rx-resume="pending" and arms a ten second watchdog, which is 23 B on the plain text (6,296 B to
 // 6,319 B) and 100 B on the deferred text (14,833 B to 14,933 B). It moved once more for the rule that a click is held
-// only when something is already coming for it: a same-origin link is held when it carries a handler or its destination
-// is already prefetched, and let through otherwise. That change is 61 B shorter on both texts (deferred 14,933 B to
+// only when something is already coming for it: a same-origin link is held when it carries a handler, and let through
+// otherwise. That change is 61 B shorter on both texts (deferred 14,933 B to
 // 14,872 B, plain 6,319 B to 6,258 B), because the three-line note it replaced with one line cost more than the check
 // it added. It moved once more for the release: a held click used to be a lost one when the runtime never arrived, so
 // the bootstrap now gives it back to the browser on the failure marker and at a five second bound, and it drops that

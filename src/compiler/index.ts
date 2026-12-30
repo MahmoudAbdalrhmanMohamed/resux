@@ -4666,6 +4666,23 @@ function resolveServerUserModuleImport(
   return relativeImportPath(path.join(buildOutDir, "server"), compiledTarget);
 }
 
+/**
+ * The import statement with its specifier text replaced, and everything around it left as it was. The three shapes that
+ * stage a JSON import all need this, so it is written once: the offsets are relative to the statement's own full text,
+ * which is what the compiler re-emits.
+ */
+function withReplacedSpecifier(
+  statement: ts.Statement,
+  sourceFile: ts.SourceFile,
+  specifier: ts.Node,
+  replacement: string,
+): string {
+  const fullText = statement.getFullText(sourceFile);
+  const start = specifier.getStart(sourceFile) - statement.getFullStart();
+  const end = specifier.getEnd() - statement.getFullStart();
+  return fullText.slice(0, start) + replacement + fullText.slice(end);
+}
+
 /** The specifier a component imports a staged JSON file by, with the attribute Node needs to read it. */
 function stagedJsonSpecifier(resolvedPath: string, file: string, outDir: string | undefined, statement: ts.Statement): string {
   const projectRoot = findProjectRoot(file);
@@ -4789,10 +4806,7 @@ function processImportDeclaration(
       // A JSON file is a project module like any other, and a file URL of it is a path that exists only on the machine
       // that built the page. It is staged the way the compiler already stages JSON inside a compiled module.
       if (!client && resolvedExt === ".json") {
-        const fullText = statement.getFullText(sourceFile);
-        const start = specifier.getStart(sourceFile) - statement.getFullStart();
-        const end = specifier.getEnd() - statement.getFullStart();
-        return fullText.slice(0, start) + stagedJsonSpecifier(resolvedPath, file, outDir, statement) + fullText.slice(end);
+        return withReplacedSpecifier(statement, sourceFile, specifier, stagedJsonSpecifier(resolvedPath, file, outDir, statement));
       }
 
       let normalized = "";
@@ -4817,10 +4831,7 @@ function processImportDeclaration(
       // A JSON file is a project module like any other, and a file URL of it is a path that exists only on the machine
       // that built the page. It is staged the way the compiler already stages JSON inside a compiled module.
       if (resolvedExt === ".json") {
-        const fullText = statement.getFullText(sourceFile);
-        const start = specifier.getStart(sourceFile) - statement.getFullStart();
-        const end = specifier.getEnd() - statement.getFullStart();
-        return fullText.slice(0, start) + stagedJsonSpecifier(resolvedPath, file, outDir, statement) + fullText.slice(end);
+        return withReplacedSpecifier(statement, sourceFile, specifier, stagedJsonSpecifier(resolvedPath, file, outDir, statement));
       }
 
       let normalized = "";
@@ -4903,10 +4914,7 @@ function processImportDeclaration(
         // A JSON file is a project module like any other, and a file URL of it is a path that exists only on the machine
         // that built the page. It is staged the way the compiler already stages JSON inside a compiled module.
         if (!client && resolvedExt === ".json") {
-          const fullText = statement.getFullText(sourceFile);
-          const start = specifier.getStart(sourceFile) - statement.getFullStart();
-          const end = specifier.getEnd() - statement.getFullStart();
-          return fullText.slice(0, start) + stagedJsonSpecifier(resolvedPath, file, outDir, statement) + fullText.slice(end);
+          return withReplacedSpecifier(statement, sourceFile, specifier, stagedJsonSpecifier(resolvedPath, file, outDir, statement));
         }
 
         let normalized = "";

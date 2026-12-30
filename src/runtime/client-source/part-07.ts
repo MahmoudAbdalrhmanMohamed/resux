@@ -5,12 +5,8 @@ function markCompletedRouteStylePrefetch(payload,url){let urls=routeStylePrefetc
 async function prefetchNavigationTarget(event){
   const anchor=event.target?.closest?.("a[href]"),routePath=getPrefetchPath(anchor,event.target);
   if(!routePath)return;
-  // The fallback below reads location.href bare. getPrefetchPath already declines a link this host cannot resolve, so
-  // this is the second lock on the same door: a reordering that let a route through without a page would otherwise
-  // throw here, on a listener that is installed on every page for pointerover and focusin.
-  const resolvedHref=resolveSameOriginAnchorTarget(anchor).url?.href;
-  if(!resolvedHref&&typeof location==="undefined")return;
-  const url=resolvedHref||new URL(routePath,location.href).href;
+  // getPrefetchPath declined a link this host cannot resolve, which is what keeps the bare location.href below safe.
+  const url=resolveSameOriginAnchorTarget(anchor).url?.href||new URL(routePath,location.href).href;
   const key=normalizeRoutePayloadKey(routePath);
   if(routeStylePrefetchPromises.has(url)||countInFlightRoutePrefetches() >= ROUTE_PREFETCH_MAX_IN_FLIGHT||isRoutePrefetchCoolingDown(key))return;
   try{

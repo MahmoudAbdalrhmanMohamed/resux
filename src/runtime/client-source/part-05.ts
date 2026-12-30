@@ -346,11 +346,6 @@ function resolveSameOriginAnchorTarget(anchor){
   if(!href)return{url:null,reason:"empty-href"};
   if(href==="#"||href.startsWith("#"))return{url:null,reason:"hash-only"};
   if(MEDIA_URL_SCHEME_RE.test(href))return{url:null,reason:"scheme"};
-  // Same-origin is a comparison against the page's own location, so a host without one has no router target at all.
-  // The catch below already swallows the ReferenceError this would throw, so this names the reason instead of leaving
-  // it as "invalid-href", and it is what makes the reads past it (resolveNavigationClick, navigateTo) unreachable
-  // rather than merely caught.
-  if(typeof location==="undefined")return{url:null,reason:"no-location"};
   let target;
   try{target=new URL(href,location.href)}catch{return{url:null,reason:"invalid-href"}}
   return target.origin===location.origin?{url:target,reason:null}:{url:null,reason:"external-origin"};

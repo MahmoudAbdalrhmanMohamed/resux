@@ -30,6 +30,20 @@ async function buildApp() {
     path.join(root, "utils", "legacy.cjs"),
     `module.exports = { legacy: true };\n`,
   );
+  // The same three shapes written relatively, from a second page. A test named "never reaches the bundle as a file URL"
+  // has to fail for any spelling, and the prefixed one is not the only spelling a project uses.
+  await writeFile(
+    path.join(root, "pages", "relative.vue"),
+    `<script setup lang="ts">
+import { state } from "../utils/state.mjs";
+import legacy from "../utils/legacy.cjs";
+import data from "../utils/data.json";
+const label = state.quote + ":" + legacy.legacy + ":" + data.price;
+</script>
+
+<template><main><p class="relative">{{ label }}</p></main></template>
+`,
+  );
   await writeFile(
     path.join(root, "pages", "index.vue"),
     `<script setup lang="ts">
@@ -84,6 +98,9 @@ describe("a project module a page imports", () => {
     expect(source).not.toContain("file://");
     expect(source).toContain("./imported/utils/state.mjs");
     expect(source).toContain("./imported/utils/legacy.cjs");
+    expect(source).toContain("imported-data/utils/data.json");
+    // The relative spelling of the same three, staged the same way.
+    expect(source).toContain("./imported/utils/state.mjs");
     expect(source).toContain("imported-data/utils/data.json");
   }, 180_000);
 });

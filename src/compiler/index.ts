@@ -4785,7 +4785,16 @@ function processImportDeclaration(
       const absoluteImported = path.resolve(path.dirname(file), importPath);
       const resolvedPath = resolveFileExtension(absoluteImported);
       const resolvedExt = path.extname(resolvedPath).toLowerCase();
-      
+
+      // A JSON file is a project module like any other, and a file URL of it is a path that exists only on the machine
+      // that built the page. It is staged the way the compiler already stages JSON inside a compiled module.
+      if (!client && resolvedExt === ".json") {
+        const fullText = statement.getFullText(sourceFile);
+        const start = specifier.getStart(sourceFile) - statement.getFullStart();
+        const end = specifier.getEnd() - statement.getFullStart();
+        return fullText.slice(0, start) + stagedJsonSpecifier(resolvedPath, file, outDir, statement) + fullText.slice(end);
+      }
+
       let normalized = "";
       if (!client && isCompiledUserModuleExtension(resolvedExt)) {
         normalized = resolveServerUserModuleImport(resolvedPath, file, outDir);

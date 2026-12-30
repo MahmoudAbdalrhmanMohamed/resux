@@ -104,4 +104,45 @@ describe("an eager page holds a same-origin link click until the runtime registe
       window.close();
     }
   });
+  // The same two guards the interaction bootstrap's hold carries, because this is where a held click waits longest: one
+  // a listener cancels after the block, and one whose page moved on under a same-document navigation.
+  it("drops the held navigation when another listener cancels the click", async () => {
+    const window = new Window({ url: "http://localhost/" });
+    try {
+      window.document.body.innerHTML = '<a id="go" href="/shop">Shop</a>';
+      window.eval(inlineScripts(renderDocument(eagerResult())).join(""));
+      // Registered after the script, so it runs after the hold: the app's own cancel, arriving while the click waits.
+      window.document.addEventListener("click", (event) => event.preventDefault());
+
+      const { event } = clickLink(window);
+      expect(event.defaultPrevented).toBe(true);
+
+      // The runtime never arrives, so the hold releases: the cancel is what must stop the navigation.
+      window.document.documentElement.dataset.rxResume = "failed";
+      await wait(300);
+
+      expect(window.location.pathname).toBe("/");
+    } finally {
+      window.close();
+    }
+  });
+
+  it("drops the held navigation when a same-document navigation supersedes it", async () => {
+    const window = new Window({ url: "http://localhost/" });
+    try {
+      window.document.body.innerHTML = '<a id="go" href="/shop">Shop</a>';
+      window.eval(inlineScripts(renderDocument(eagerResult())).join(""));
+
+      const { event } = clickLink(window);
+      expect(event.defaultPrevented).toBe(true);
+      window.history.pushState({}, "", "/elsewhere");
+
+      window.document.documentElement.dataset.rxResume = "failed";
+      await wait(300);
+
+      expect(window.location.pathname).toBe("/elsewhere");
+    } finally {
+      window.close();
+    }
+  });
 });

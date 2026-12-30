@@ -709,18 +709,27 @@ const EAGER_LINK_HOLD_MS = 3000;
  * __resuxNavigationBlocked, so the runtime reads it as its own block rather than as a handler cancelling. It is
  * released when the runtime registers, and released to the browser at once when the page is marked failed, so a
  * runtime that never loads cannot leave a click waiting.
+ *
+ * It carries the same two guards as the interaction bootstrap's hold, for the same reasons and because this is where a
+ * held click waits longest: a click another listener cancels after the block is not navigated, and neither is one whose
+ * page has moved on under a same-document navigation. A click a capture listener cancelled before this listener saw it
+ * is not held at all.
  */
 const EAGER_LINK_HOLD_SOURCE = ';(function(){var held=null;'
   + 'function release(){var event=held;if(!event)return;held=null;'
+  + 'if(event.__rxCancelled||location.href!==event.__rxFrom)return;'
   + 'var handle=globalThis.__RESUX_HANDLE_CLICK__;'
   + 'if(document.documentElement.dataset.rxResume==="resumed"&&typeof handle==="function"){handle(event);return}'
   + 'location.assign(event.__rxHref);}'
   + 'addEventListener("click",function(event){'
-  + 'if(held||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;'
+  + 'if(held||event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;'
   + 'if(document.documentElement.dataset.rxResume==="resumed")return;'
   + 'var link=event.target&&event.target.closest?event.target.closest("a[href]"):null;'
   + 'if(!link||link.origin!==location.origin||(link.target&&link.target!=="_self")||link.hasAttribute("download"))return;'
-  + 'event.preventDefault();event.__resuxNavigationBlocked=true;event.__rxHref=link.href;held=event;'
+  + 'event.preventDefault();event.__resuxNavigationBlocked=true;event.__rxHref=link.href;event.__rxFrom=location.href;'
+  + 'var nativePrevent=event.preventDefault;'
+  + 'event.preventDefault=function(){event.__rxCancelled=true;return nativePrevent.call(this)};'
+  + 'held=event;'
   + 'var started=Date.now();'
   + 'var tick=setInterval(function(){'
   + 'var state=document.documentElement.dataset.rxResume;'

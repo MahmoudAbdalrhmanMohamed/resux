@@ -203,4 +203,23 @@ describe("an interaction page holds a click only when something is already comin
       window.close();
     }
   });
+  // A click an earlier capture listener cancelled is not held, so nothing can later navigate it. The link carries a
+  // handler, which is the only kind the hold would take: the handler still gets to run, the navigation does not.
+  it("does not hold a click an earlier listener already cancelled", async () => {
+    const window = new Window({ url: "http://localhost/shop" });
+    try {
+      window.document.body.innerHTML = `${bootData}<main><a id="go" href="/cart" data-rx-on-click="add">Cart</a></main>`;
+      window.document.addEventListener("click", (event) => event.preventDefault(), true);
+      window.eval(bootstrap().replace("10000", "60"));
+
+      press(window, window.document.getElementById("go") as Element);
+
+      await wait(300);
+
+      expect(window.document.documentElement.dataset.rxResume).toBe("failed");
+      expect(window.location.pathname).toBe("/shop");
+    } finally {
+      window.close();
+    }
+  });
 });

@@ -73,7 +73,16 @@ function installResux() {
       handleLinkClickWithHandler(event);
       return;
     }
-    handleNavigationClick(event);
+    if (handleNavigationClick(event)) {
+      return;
+    }
+    // The click was already blocked by the bootstrap, and this runtime will not navigate it: a hash-only link, a link
+    // with a target attribute, a download, an image inside a link, a path this router does not own. Blocking a click
+    // and then doing nothing with it is a lost click, so give it back to the browser.
+    const blockedAnchor = event.__resuxNavigationBlocked && event.target && event.target.closest ? event.target.closest("a[href]") : null;
+    if (blockedAnchor) {
+      location.assign(blockedAnchor.href);
+    }
   };
   // The resume bootstrap handles the first click before this runtime exists, and it cannot navigate on its own. It
   // calls this with the event it already blocked, so the handler and the navigation happen once, here.

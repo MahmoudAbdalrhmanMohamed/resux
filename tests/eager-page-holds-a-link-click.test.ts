@@ -86,9 +86,11 @@ describe("an eager page holds a same-origin link click until the runtime registe
     const window = new Window({ url: "http://localhost/" });
     try {
       window.document.body.innerHTML = '<a id="go" href="/shop">Shop</a>';
+      // The bound is moved out of reach, so only the failure marker can release this click. With a short bound the
+      // bound itself would release it and the marker could be broken without this case noticing.
       const source = inlineScripts(renderDocument(eagerResult()))
         .join("")
-        .replace(">3000", ">600");
+        .replace(">3000", ">60000");
       window.eval(source);
 
       const { event } = clickLink(window);
@@ -97,7 +99,7 @@ describe("an eager page holds a same-origin link click until the runtime registe
       // The runtime never arrives: the failure watch marks the page, and the hold lets the click go rather than
       // leaving a visitor on a page that ignores them.
       window.document.documentElement.dataset.rxResume = "failed";
-      await wait(1200);
+      await wait(300);
 
       expect(window.location.pathname).toBe("/shop");
     } finally {

@@ -980,11 +980,22 @@ function mergeClientGlobalState(payload) {
 // mounted", and creates it a second time: setup and onMounted run again, which writes again. The keys a skipped
 // scope needed are re-queued when the last mount in flight settles, so no refresh is lost.
 const scopesMounting = new Set();
-// Parked keys are page-wide, not per scope: while any scope is mounting, a refresh that meets an uncached mounting
-// scope parks every key it was carrying for the whole page, and they are re-queued together when the last mount in
-// flight settles. That is deliberate for now and it has a cost worth knowing: a mount that hangs in setup - an await
-// that never resolves - keeps global-state updates parked until it settles, so the page stops reacting to writes it
-// would otherwise apply. A per-scope park is the shape this wants; it is a change of its own, not a detail of the fix.
+// Keys parked while a scope is mounting. Parking is a re-queue, not a block: a refresh that meets a mounting scope
+// skips that scope and every mounted scope reading the key still shows the write in the same pass, through the ref it
+// already holds, so a write made from inside a mount reaches the readers around it immediately. The parked keys are
+// re-added when the last mount in flight returns, and that is the pass in which the scope that made the write shows
+// the value itself - measured: a page scope that wrote at 20ms into a 300ms mount showed the value after the mount
+// returned, not during it, because its own bindings are wired when the mount finishes.
+//
+// What this buys is one setup instead of two for the scope that writes: the refresh no longer resumes the scope it is
+// already inside.
+//
+// The one cost left is pre-existing and narrow. The pass resumes the not-yet-resumed scopes in payload order, awaiting
+// each one, so a scope whose setup never settles holds up the scopes behind it in that same update, and they resume on
+// the next global-state change instead. Before this fix those scopes did not resume at all - the second pass re-entered
+// the hung scope and the reader never came back - so this improves the case without removing the wait. Removing it
+// means resuming those scopes without awaiting each one, or parking per scope rather than collecting keys for the
+// mounting scope's own pass; both are changes of their own, not details of this fix.
 const deferredGlobalStateKeys = new Set();
 
 // The mark is taken and released around the await itself, never by a helper that awaits a callback: the record reaches

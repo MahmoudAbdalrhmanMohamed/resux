@@ -1288,6 +1288,32 @@ function warnIfFrameworkSubpathIsNotInDist(specifier: string, root: string): voi
   );
 }
 
+/**
+ * The specifiers the island server build resolves itself rather than through Node: vue, and the app's own "@" and "~"
+ * roots. The browser build resolves the same set, and an island whose markup is rendered on the server has to resolve
+ * them the same way or its server render fails and it is served client-only.
+ * @internal
+ */
+export function islandServerAliases(root: string): Array<{ find: string | RegExp; replacement: string }> {
+  return [{ find: /^vue$/, replacement: vueRuntimeEntry() }, { find: "@", replacement: normalizePath(root) }, { find: "~", replacement: normalizePath(root) }];
+}
+
+/**
+ * True for a specifier one of the app's own aliases rewrites, matched the way the alias resolver matches it.
+ *
+ * Only the string aliases are consulted, never the /^vue$/ one: "vue" has to stay external so the output's `paths`
+ * rewrite can map it to "resuxjs/vue-runtime", which resolves through the app's own install. Resolving it here instead
+ * bakes the build machine's absolute path into the artifact and the artifact stops being relocatable - the exact
+ * failure the `paths` rewrite exists to prevent.
+ * @internal
+ */
+export function isIslandServerAlias(id: string, root: string): boolean {
+  return islandServerAliases(root).some((alias) => (
+    typeof alias.find === "string"
+      && (id === alias.find || id.startsWith(`${alias.find}/`))
+  ));
+}
+
 async function buildServerBundle(root: string, outDir: string, compilesVueIslands = false): Promise<void> {
   const serverInlinedModuleViolations: string[] = [];
   try {
@@ -1322,7 +1348,7 @@ async function buildServerBundle(root: string, outDir: string, compilesVueIsland
       // between the two: the browser build serves assets under /__resux/ and resolves "vue", "@" and "~" itself, so the
       // server build does the same. Left alone for an app without islands, whose output must not change.
       ...(compilesVueIslands
-        ? { base: "/__resux/", resolve: { alias: [{ find: /^vue$/, replacement: vueRuntimeEntry() }, { find: "@", replacement: normalizePath(root) }, { find: "~", replacement: normalizePath(root) }] } }
+        ? { base: "/__resux/", resolve: { alias: islandServerAliases(root) } }
         : {}),
       clearScreen: false,
       logLevel: "warn",
@@ -1335,6 +1361,10 @@ async function buildServerBundle(root: string, outDir: string, compilesVueIsland
         manifest: false,
         rollupOptions: {
           external: (id: string) => {
+            // An alias target is not a package: "~/shared/probe" starts with neither "." nor "/", so the rule below
+            // called it external before the alias resolver ever saw it, and the island's server chunk shipped a
+            // specifier Node cannot resolve ("Cannot find package '~'"), which dropped the island to client-only.
+            if (isIslandServerAlias(id, root)) return false;
             // `?url` is resolved by the bundler, not by Node, so it must stay inside the build. Externalising it
             // leaves a specifier Node cannot resolve, and the page that imports it fails at request time with
             // "does not provide an export named 'default'". Other Vite suffixes are not covered here; ?raw and

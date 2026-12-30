@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { importedServerModuleKey } from "./importedModuleKey.js";
 import { AUTO_IMPORTED_GLOBAL_NAMES, BUILTIN_AUTO_IMPORTS, RUNTIME_AUTO_IMPORT_NAMES } from "../auto-imports.js";
 import { resuxDocsUrl } from "../docs-links.js";
 import { bundleConfiguredCollectionIcons } from "../icons/collection-bundle.js";
@@ -1322,9 +1323,31 @@ async function buildServerBundle(root: string, outDir: string, compilesVueIsland
       publicDir: false,
       appType: "custom",
       // An app with islands compiles their .vue files for the server too; an app without any builds exactly as before.
-      plugins: compilesVueIslands
-        ? [halalInlinedModuleGuard(root, outDir, serverInlinedModuleViolations), serverAssetQueryGuard(), vuePlugin()]
-        : [halalInlinedModuleGuard(root, outDir, serverInlinedModuleViolations), serverAssetQueryGuard()],
+      plugins: [
+        // A copy under server/imported/ is the same module as the source it was compiled from. Resolving it to that
+        // source keeps one module id in the bundle, so a page render and an island render share the module's state
+        // instead of each holding its own copy. The non-bundled server keeps importing the copies from Node.
+        {
+          name: "resux:imported-module-identity",
+          enforce: "pre" as const,
+          resolveId(id: string, importer?: string) {
+            const candidate = path.isAbsolute(id)
+              ? id
+              : (importer ? path.resolve(path.dirname(importer.split("?")[0]), id) : id);
+            const key = importedServerModuleKey(candidate, outDir);
+            if (!key) return null;
+            const source = compiledUserModuleSources.get(key) ?? compiledUserModuleSources.get(key.toLowerCase());
+            // Forward slashes, because that is the form every other id in the graph has: the compiler records the
+            // source as path.resolve gave it, which on Windows is a backslash path, and returning that spelling made
+            // Rollup hold two module records for one file - the diagnostic showed the key and the map both correct on
+            // a Windows runner, so the spelling of the answer was the only thing left to differ.
+            return source ? normalizePath(source) : null;
+          },
+        },
+        halalInlinedModuleGuard(root, outDir, serverInlinedModuleViolations),
+        serverAssetQueryGuard(),
+        ...(compilesVueIslands ? [vuePlugin()] : []),
+      ],
       // An island compiles for the server through the same resolvers the browser build uses, or its markup differs
       // between the two: the browser build serves assets under /__resux/ and resolves "vue", "@" and "~" itself, so the
       // server build does the same. Left alone for an app without islands, whose output must not change.
@@ -4485,6 +4508,18 @@ const STYLESHEET_EXTENSIONS = new Set([
   ".css", ".scss", ".sass", ".less", ".styl", ".stylus"
 ]);
 
+/**
+ * Every project module the compiler compiled into .resux/server/imported/, by the file it wrote. A non-bundled server
+ * imports those copies from Node, so they are the right output for that path. A bundled server build resolves the same
+ * source twice - once through the copy a page component imports, once through the source an island's component imports -
+ * and two module records for one file is two evaluations, which for module-level state means the page render and the
+ * island render disagree. buildServerBundle maps a copy back to its source with this record, so the bundled build holds
+ * one module id. Keyed by the emitted file and filled by the only function that knows the naming, so the two cannot
+ * drift.
+ * @internal
+ */
+const compiledUserModuleSources = new Map<string, string>();
+
 function ensureCompiledUserModule(
   resolvedFile: string,
   projectRoot: string,
@@ -4503,6 +4538,18 @@ function ensureCompiledUserModule(
     .join("/")
     .replace(/\.[jt]sx?$/, ".mjs");
   const targetJsFile = path.join(outDir, "server", "imported", safeRelativePath);
+  // Keyed by the copy's path relative to the build output: an absolute key carries the drive letter and the case the
+  // platform happened to give it, and a Windows runner gave the same file two spellings - the fix then did nothing
+  // there while passing on Linux.
+  // The key is the path this function constructed, never one derived back from the emitted file: on a Windows runner
+  // the output directory and the file can disagree in shape (a short 8.3 name on one side, a long one on the other, or
+  // a drive letter in another case), and path.relative across those spellings yields something that is not the key at
+  // all - the lookup then misses and the copy stays a second module on that platform only.
+  const copyKey = `server/imported/${normalizePath(safeRelativePath)}`;
+  compiledUserModuleSources.set(copyKey, resolvedFile);
+  // A second key, lower-cased, for a platform whose two halves disagree about case; the lookup tries the exact one
+  // first, so a case-sensitive filesystem is never merged by accident.
+  compiledUserModuleSources.set(copyKey.toLowerCase(), resolvedFile);
 
   if (compiledSet.has(resolvedFile)) {
     return targetJsFile;

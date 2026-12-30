@@ -24,6 +24,8 @@ async function buildApp() {
     `const g = globalThis;\ng["${MARKER}"] = (g["${MARKER}"] ?? 0) + 1;\nexport const state = { quote: "pending" };\n`,
   );
   // A CommonJS project module, the other half of the same list.
+  // A JSON project module: the third shape of the same defect.
+  await writeFile(path.join(root, "utils", "data.json"), `{ "price": 42 }\n`);
   await writeFile(
     path.join(root, "utils", "legacy.cjs"),
     `module.exports = { legacy: true };\n`,
@@ -33,7 +35,8 @@ async function buildApp() {
     `<script setup lang="ts">
 import { state } from "~/utils/state.mjs";
 import legacy from "~/utils/legacy.cjs";
-const label = state.quote + ":" + legacy.legacy;
+import data from "~/utils/data.json";
+const label = state.quote + ":" + legacy.legacy + ":" + data.price;
 </script>
 
 <template><main><p class="state">{{ label }}</p></main></template>
@@ -80,5 +83,7 @@ describe("a project module a page imports", () => {
     const source = (await Promise.all(imports)).join("\n");
     expect(source).not.toContain("file://");
     expect(source).toContain("./imported/utils/state.mjs");
+    expect(source).toContain("./imported/utils/legacy.cjs");
+    expect(source).toContain("imported-data/utils/data.json");
   }, 180_000);
 });

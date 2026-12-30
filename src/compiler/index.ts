@@ -4666,6 +4666,14 @@ function resolveServerUserModuleImport(
   return relativeImportPath(path.join(buildOutDir, "server"), compiledTarget);
 }
 
+/** The specifier a component imports a staged JSON file by, with the attribute Node needs to read it. */
+function stagedJsonSpecifier(resolvedPath: string, file: string, outDir: string | undefined, statement: ts.Statement): string {
+  const projectRoot = findProjectRoot(file);
+  const buildOutDir = outDir ? path.resolve(outDir) : path.join(projectRoot, ".resux");
+  const staged = stageScannedJsonImport(resolvedPath, projectRoot, buildOutDir);
+  return JSON.stringify(relativeImportPath(path.join(buildOutDir, "server"), staged)) + jsonImportAttribute(statement);
+}
+
 function processImportDeclaration(
   statement: ts.ImportDeclaration | ts.ImportEqualsDeclaration,
   sourceFile: ts.SourceFile,
@@ -4796,7 +4804,16 @@ function processImportDeclaration(
       const absoluteImported = path.resolve(projectRoot, importPath.slice(2));
       const resolvedPath = resolveFileExtension(absoluteImported);
       const resolvedExt = path.extname(resolvedPath).toLowerCase();
-      
+
+      // A JSON file is a project module like any other, and a file URL of it is a path that exists only on the machine
+      // that built the page. It is staged the way the compiler already stages JSON inside a compiled module.
+      if (resolvedExt === ".json") {
+        const fullText = statement.getFullText(sourceFile);
+        const start = specifier.getStart(sourceFile) - statement.getFullStart();
+        const end = specifier.getEnd() - statement.getFullStart();
+        return fullText.slice(0, start) + stagedJsonSpecifier(resolvedPath, file, outDir, statement) + fullText.slice(end);
+      }
+
       let normalized = "";
       if (isCompiledUserModuleExtension(resolvedExt)) {
         normalized = resolveServerUserModuleImport(resolvedPath, file, outDir);
@@ -4874,6 +4891,15 @@ function processImportDeclaration(
         const resolvedPath = resolveFileExtension(absoluteImported);
         const resolvedExt = path.extname(resolvedPath).toLowerCase();
         
+        // A JSON file is a project module like any other, and a file URL of it is a path that exists only on the machine
+        // that built the page. It is staged the way the compiler already stages JSON inside a compiled module.
+        if (!client && resolvedExt === ".json") {
+          const fullText = statement.getFullText(sourceFile);
+          const start = specifier.getStart(sourceFile) - statement.getFullStart();
+          const end = specifier.getEnd() - statement.getFullStart();
+          return fullText.slice(0, start) + stagedJsonSpecifier(resolvedPath, file, outDir, statement) + fullText.slice(end);
+        }
+
         let normalized = "";
         if (!client && isCompiledUserModuleExtension(resolvedExt)) {
           normalized = resolveServerUserModuleImport(resolvedPath, file, outDir);

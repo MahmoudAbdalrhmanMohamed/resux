@@ -228,7 +228,7 @@ const __rxRuntime=${JSON.stringify(runtimeSrc)};
 const __rxRoot=document.documentElement;
 const __rxResume=(s)=>{__rxRoot.dataset.rxResume=s};
 __rxResume("pending");
-globalThis.__rxWatch=setTimeout(()=>{if(__rxRoot.dataset.rxResume!=="resumed"){__rxResume("failed");console.warn("[resux] the client runtime did not start: its script failed to load or it never registered.")}},10000);
+globalThis.__rxWatch=setTimeout(()=>{if(__rxRoot.dataset.rxResume!=="resumed"){__rxResume("failed");__rxReleaseHeldClick();console.warn("[resux] the client runtime did not start: its script failed to load or it never registered.")}},10000);
 const __rxDeferEnhancements=${options.deferEnhancements === true};
 const __rxDeferVueIslands=${options.deferVueIslands === true};
 const __rxCleanups=[];
@@ -300,10 +300,17 @@ function __rxLoad(){
   return __rxRuntimePromise;
 }
 let __rxFailureReported=false;
+let __rxHeldClick=null;
+function __rxReleaseHeldClick(){
+  const held=__rxHeldClick;
+  __rxHeldClick=null;
+  if(held) location.assign(held.__rxHref);
+}
 function __rxReportFailure(error){
   if(__rxFailureReported) return;
   __rxFailureReported=true;
   __rxResume("failed");
+  __rxReleaseHeldClick();
   if(typeof console==="undefined"||!console.warn) return;
   console.warn("[resux] The client runtime failed to start, so this page stays as rendered and its interactions do nothing. Check the runtime chunk URL and the page CSP.",error);
 }
@@ -581,7 +588,6 @@ for(const name of __rxEvents){
       && __rxFindInteractionBoundary(event.target)
     ) return;
     const target=__rxFindTarget(event.target,"data-rx-on-"+name);
-    // Held only when something is already coming for it: a handler on the path, or a destination already prefetched.
     const link=name==="click"&&event.target&&event.target.closest?event.target.closest("a[href]"):null;
     const prefetched=Boolean(link&&[].some.call(document.querySelectorAll('link[rel="prefetch"]'),(hint)=>hint.href===link.href));
     const holdLink=Boolean(link&&link.origin===location.origin&&(target||prefetched));
@@ -590,13 +596,18 @@ for(const name of __rxEvents){
     if(target&&!__rxMatches(event,mods,name,target)) return;
     if((name==="submit"||mods.includes("prevent")||holdLink)&&!mods.includes("passive")&&event.cancelable){
       event.preventDefault();
-      if(holdLink) event.__resuxNavigationBlocked=true;
+      if(holdLink){
+        event.__resuxNavigationBlocked=true;
+        event.__rxHref=link.href;
+        __rxHeldClick=event;
+        setTimeout(function(){if(__rxHeldClick===event)__rxReleaseHeldClick()},5000);
+      }
     }
     if(mods.includes("stop")) event.stopPropagation();
     void __rxLoad().then(()=>{
       __rxCleanup();
       const handleClick=globalThis.__RESUX_HANDLE_CLICK__;
-      if(holdLink&&typeof handleClick==="function") return handleClick(event);
+      if(holdLink&&typeof handleClick==="function"){__rxHeldClick=null;return handleClick(event);}
       const dispatch=globalThis.__RESUX_DISPATCH_RESUMED_EVENT__;
       return typeof dispatch==="function" ? dispatch(name,event) : undefined;
     }).catch((error)=>{__rxReportFailure(error);});

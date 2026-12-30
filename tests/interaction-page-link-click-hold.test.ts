@@ -73,4 +73,46 @@ describe("an interaction page holds a click only when something is already comin
       window.close();
     }
   });
+  // A held click used to be a lost click: the bootstrap prevented the navigation, and when the runtime never arrived
+  // nothing gave the click back. The page sat there having swallowed it. Two paths release it now - the failure marker
+  // and the bound - and each is proved on its own by moving the other one out of reach.
+  it("releases the held click to the browser when the page is marked failed", async () => {
+    const window = new Window({ url: "http://localhost/shop" });
+    try {
+      window.document.body.innerHTML = `${bootData}<main><a id="go" href="/cart" data-rx-on-click="add">Cart</a></main>`;
+      // The watchdog marks the page failed early; the bound is far away, so only the marker can release this click.
+      window.eval(bootstrap().replace("10000", "60").replace("5000", "60000"));
+
+      const event = press(window, window.document.getElementById("go") as Element);
+      expect(event.defaultPrevented).toBe(true);
+      expect(window.location.pathname).toBe("/shop");
+
+      await wait(300);
+
+      expect(window.document.documentElement.dataset.rxResume).toBe("failed");
+      expect(window.location.pathname).toBe("/cart");
+    } finally {
+      window.close();
+    }
+  });
+
+  it("releases the held click to the browser at the bound when nothing else happens", async () => {
+    const window = new Window({ url: "http://localhost/shop" });
+    try {
+      window.document.body.innerHTML = `${bootData}<main><a id="go" href="/cart" data-rx-on-click="add">Cart</a></main>`;
+      // The bound is 60 ms; the watchdog stays at its real ten seconds, so only the bound can release this click.
+      window.eval(bootstrap().replace("5000", "60"));
+
+      const event = press(window, window.document.getElementById("go") as Element);
+      expect(event.defaultPrevented).toBe(true);
+      expect(window.location.pathname).toBe("/shop");
+
+      await wait(300);
+
+      expect(window.document.documentElement.dataset.rxResume).toBe("pending");
+      expect(window.location.pathname).toBe("/cart");
+    } finally {
+      window.close();
+    }
+  });
 });

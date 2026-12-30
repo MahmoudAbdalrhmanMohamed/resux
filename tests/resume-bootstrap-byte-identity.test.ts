@@ -22,8 +22,11 @@ import { createRuntimeResult } from "./runtime-result-fixture.js";
 // only when something is already coming for it: a same-origin link is held when it carries a handler or its destination
 // is already prefetched, and let through otherwise. That change is 61 B shorter on both texts (deferred 14,933 B to
 // 14,872 B, plain 6,319 B to 6,258 B), because the three-line note it replaced with one line cost more than the check
-// it added. Its job is
-// unchanged: pin what ships and fail when it drifts, so a CSP break is a decision rather than a surprise.
+// it added. It moved once more for the release: a held click used to be a lost one when the runtime never arrived, so
+// the bootstrap now gives it back to the browser on the failure marker and at a five second bound, which is 269 B on
+// both texts (deferred 14,872 B to 15,141 B, plain 6,258 B to 6,527 B), against a raw cap raised from 14,960 B to
+// 15,200 B for it. Its job is unchanged: pin what ships and fail when it drifts, so a CSP break is a decision rather
+// than a surprise.
 const fixture = JSON.parse(
   readFileSync(path.join(process.cwd(), "tests", "fixtures", "resume-bootstrap-1.8.7.json"), "utf8"),
 ) as { deferred: string; plain: string };

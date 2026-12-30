@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { buildProject } from "resuxjs/compiler";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
@@ -5,6 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { linkFrameworkIntoAppRoot } from "./helpers/app-root-framework.js";
+import { waitForAnnouncedDevServerUrl } from "./helpers/dev-server-url.js";
+import { freePort } from "./helpers/free-port.js";
 
 // A module with module-level state - a singleton, a registry, a store, a cache, a scheduler - is evaluated once per
 // page, however many islands reach it and by whichever specifier. The page has one module record per URL, so the
@@ -15,6 +18,8 @@ import { linkFrameworkIntoAppRoot } from "./helpers/app-root-framework.js";
 // holding two instances of a store still render, and the bug shows up as state that does not cross between them.
 
 const MARKER = "__resux_shared_instance_probe";
+// The built CLI: `resux dev` is the pipeline under test, and the dev server compiles the fixture itself.
+const cliBin = path.join(path.resolve(import.meta.dirname, ".."), "dist", "bin.js");
 
 async function buildTwoIslandApp() {
   const root = path.join(os.tmpdir(), `resux-island-shared-${Date.now()}-${Math.random().toString(16).slice(2)}`);
@@ -114,3 +119,130 @@ describe("a module shared by two islands and a page", () => {
     }
   }, 180_000);
 });
+
+// The same guarantee on the dev server, measured rather than assumed. Dev serves each island as its own module graph
+// through Vite, so a module two islands import is one record only if both islands resolve it to the same URL - the
+// document's module map keys on the URL, and two URLs for one file is two evaluations, whatever the file says. The
+// production case above pins the bundled output; this pins the path a developer runs, over the app's own "@" and "~"
+// aliases and a relative path, plus the dynamic import an island with a lazily loaded scene uses.
+
+const DEV_MARKER = "__resux_shared_instance_probe";
+
+async function buildDevTwoIslandApp(): Promise<string> {
+  const root = path.join(os.tmpdir(), `resux-island-dev-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  await mkdir(path.join(root, "pages"), { recursive: true });
+  await mkdir(path.join(root, "islands", "vue"), { recursive: true });
+  await mkdir(path.join(root, "shared"), { recursive: true });
+  await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "island-dev-fixture", type: "module" }), "utf8");
+  await writeFile(
+    path.join(root, "shared", "singleton.ts"),
+    `const g = globalThis as unknown as Record<string, number>;
+g["${DEV_MARKER}"] = (g["${DEV_MARKER}"] ?? 0) + 1;
+export const instances = () => g["${DEV_MARKER}"] ?? 0;\n`,
+  );
+  await writeFile(path.join(root, "shared", "chain.ts"), `export { instances } from "./singleton";\n`);
+  // The negative control: the same code in a second file. Two files are two module records, so a count that calls this
+  // one shared would be counting nothing. The islands below reach it from exactly one of them.
+  await writeFile(
+    path.join(root, "shared", "singleton-copy.ts"),
+    `const g = globalThis as unknown as Record<string, number>;
+g["${DEV_MARKER}"] = (g["${DEV_MARKER}"] ?? 0) + 1;
+export const instances = () => g["${DEV_MARKER}"] ?? 0;\n`,
+  );
+  for (const [name, importLine] of [
+    ["Direct", 'import { instances } from "~/shared/singleton";'],
+    ["AliasAt", 'import { instances } from "@/shared/singleton";'],
+    ["Relative", 'import { instances } from "../../shared/singleton";'],
+    ["Copy", 'import { instances } from "../../shared/singleton-copy";'],
+  ]) {
+    await writeFile(
+      path.join(root, "islands", "vue", `${name}.vue`),
+      `<script setup lang="ts">\n${importLine}\n</script>\n\n<template><p class="${name.toLowerCase()}">{{ instances() }}</p></template>\n`,
+    );
+  }
+  await writeFile(
+    path.join(root, "islands", "vue", "Lazy.vue"),
+    `<script setup lang="ts">
+import { ref, onMounted } from "vue";
+const seen = ref(0);
+onMounted(async () => {
+  const chain = await import("~/shared/chain");
+  seen.value = chain.instances();
+});
+</script>
+
+<template><p class="lazy">{{ seen }}</p></template>
+`,
+  );
+  await writeFile(
+    path.join(root, "pages", "index.vue"),
+    `<template><main><VueIsland name="Direct" /><VueIsland name="AliasAt" /><VueIsland name="Relative" /><VueIsland name="Lazy" /><VueIsland name="Copy" /></main></template>
+`,
+  );
+  await writeFile(path.join(root, "resux.config.ts"), `export default defineResuxConfig({})`);
+  await linkFrameworkIntoAppRoot(root);
+  return root;
+}
+
+/** Every module URL a page's module map reaches from `entry`, following static and dynamic imports inside the app. */
+async function reachableModuleUrls(origin: string, entry: string): Promise<Map<string, string>> {
+  const seen = new Map<string, string>();
+  const queue = [new URL(entry, origin).href];
+  while (queue.length > 0 && seen.size < 200) {
+    const url = queue.shift()!;
+    if (seen.has(url)) continue;
+    const response = await fetch(url);
+    if (!response.ok) {
+      seen.set(url, "");
+      continue;
+    }
+    const code = await response.text();
+    seen.set(url, code);
+    // The installed dependencies are not followed: vue and the runtime are reached through one URL each by
+    // construction, and walking their bundles costs seconds per run and answers nothing this test asks.
+    if (url.includes("/node_modules/")) continue;
+    for (const match of code.matchAll(/(?:from|import)\s*\(?\s*["']([^"']+)["']/g)) {
+      const specifier = match[1]!;
+      if (specifier.startsWith(".")) queue.push(new URL(specifier, url).href);
+      else if (specifier.startsWith("/")) queue.push(new URL(specifier, origin).href);
+    }
+  }
+  return seen;
+}
+
+it("gives the dev server one module record too, by whichever specifier the islands reach it", async () => {
+  const root = await buildDevTwoIslandApp();
+  const port = await freePort();
+  const child = spawn(process.execPath, [cliBin, "dev", ".", "--port", String(port)], {
+    cwd: root,
+    env: { ...process.env, NO_COLOR: "1" },
+  });
+  let output = "";
+  child.stdout.on("data", (chunk) => { output += chunk; });
+  child.stderr.on("data", (chunk) => { output += chunk; });
+  try {
+    const origin = await waitForAnnouncedDevServerUrl({ readOutput: () => output, child });
+    const shared = new Set<string>();
+    const copies = new Set<string>();
+    for (const island of ["Direct", "AliasAt", "Relative", "Lazy"]) {
+      const graph = await reachableModuleUrls(origin, `/__resux/vue-islands/${island}.mjs`);
+      for (const [url, code] of graph) {
+        if (code.includes(DEV_MARKER) && !url.includes("singleton-copy")) shared.add(url);
+      }
+    }
+    // One record, reached through "~", through "@", through a relative path and through a dynamic import: four
+    // specifiers, one URL, one evaluation.
+    expect([...shared]).toHaveLength(1);
+    const copyGraph = await reachableModuleUrls(origin, "/__resux/vue-islands/Copy.mjs");
+    for (const [url, code] of copyGraph) {
+      if (code.includes(DEV_MARKER)) copies.add(url);
+    }
+    // The counting method itself: a second file holding the same code is a second record, and this walk finds it. A
+    // walk that could not tell the difference would report one record for the copy as well.
+    expect(copies.size).toBe(1);
+    expect([...copies][0]).not.toBe([...shared][0]);
+  } finally {
+    child.kill("SIGTERM");
+    await new Promise((resolve) => child.once("exit", resolve));
+  }
+}, 240_000);

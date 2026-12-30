@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { importedServerModuleKey } from "./importedModuleKey.js";
 import { AUTO_IMPORTED_GLOBAL_NAMES, BUILTIN_AUTO_IMPORTS, RUNTIME_AUTO_IMPORT_NAMES } from "../auto-imports.js";
 import { resuxDocsUrl } from "../docs-links.js";
 import { bundleConfiguredCollectionIcons } from "../icons/collection-bundle.js";
@@ -1307,16 +1308,8 @@ async function buildServerBundle(root: string, outDir: string, compilesVueIsland
             const candidate = path.isAbsolute(id)
               ? id
               : (importer ? path.resolve(path.dirname(importer.split("?")[0]), id) : id);
-            // Matched by the marker anywhere in the path and keyed by the part after it, which is the form the writer
-            // recorded. Comparing the two as absolute paths is not portable: Windows spelled the same file with a
-            // drive letter in one case from the compiler and another from the bundler, path.relative across those
-            // spellings returns an absolute path, and the exact-key lookup then missed - the copy stayed a second
-            // module there while Linux passed.
-            const normalized = normalizePath(candidate);
-            const marker = "/server/imported/";
-            const at = normalized.toLowerCase().indexOf(marker);
-            if (at === -1) return null;
-            const key = normalized.slice(at + 1);
+            const key = importedServerModuleKey(candidate, outDir);
+            if (!key) return null;
             const source = compiledUserModuleSources.get(key) ?? compiledUserModuleSources.get(key.toLowerCase());
             return source ?? null;
           },

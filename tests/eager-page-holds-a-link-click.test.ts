@@ -38,6 +38,32 @@ function clickLink(window: Window): { event: Event; link: Element } {
 
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
+// The one guard on the eager hold that no test covered. A capture listener registered before the eager script can
+// cancel the click on its way in; the hold must leave it alone, because a click the page has already cancelled is not
+// one the framework gets to take over. Without the guard the hold blocks it anyway, and the visitor's click ends up
+// held for a runtime that was never going to receive it as a navigation.
+describe("an eager page and a click another listener already cancelled", () => {
+  it("does not hold a click whose default a capture listener prevented first", () => {
+    const result = eagerResult();
+    const window = new Window({ url: "http://localhost/" });
+    try {
+      window.document.body.innerHTML = '<a id="go" href="/shop">Shop</a>';
+      // Registered before the eager script, so it runs first on the same capture phase.
+      window.addEventListener("click", (event) => event.preventDefault(), true);
+      for (const source of inlineScripts(renderDocument(result))) window.eval(source);
+
+      const { event } = clickLink(window);
+
+      expect(event.defaultPrevented).toBe(true);
+      // The eager hold marks what it takes, and hands the runtime the click it marked. Neither may happen here.
+      expect((event as unknown as { __resuxNavigationBlocked?: boolean }).__resuxNavigationBlocked).toBeUndefined();
+      expect((event as unknown as { __rxHref?: string }).__rxHref).toBeUndefined();
+    } finally {
+      window.close();
+    }
+  });
+});
+
 describe("an eager page holds a same-origin link click until the runtime registers", () => {
   it("blocks the native navigation of a click that lands before the runtime", () => {
     const result = eagerResult();

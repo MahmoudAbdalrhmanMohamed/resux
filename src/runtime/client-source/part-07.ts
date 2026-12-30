@@ -5,7 +5,6 @@ function markCompletedRouteStylePrefetch(payload,url){let urls=routeStylePrefetc
 async function prefetchNavigationTarget(event){
   const anchor=event.target?.closest?.("a[href]"),routePath=getPrefetchPath(anchor,event.target);
   if(!routePath)return;
-  // getPrefetchPath declined a link this host cannot resolve, which is what keeps the bare location.href below safe.
   const url=resolveSameOriginAnchorTarget(anchor).url?.href||new URL(routePath,location.href).href;
   const key=normalizeRoutePayloadKey(routePath);
   if(routeStylePrefetchPromises.has(url)||countInFlightRoutePrefetches() >= ROUTE_PREFETCH_MAX_IN_FLIGHT||isRoutePrefetchCoolingDown(key))return;

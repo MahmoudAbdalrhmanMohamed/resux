@@ -10,13 +10,67 @@
 // loaded, so a run that silently loaded nothing cannot pass as green.
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { gunzipSync } from "node:zlib";
 import { Window } from "happy-dom";
 
-const repoRoot = new URL("..", import.meta.url).pathname;
+const repoRoot = fileURLToPath(new URL("..", import.meta.url));
+
+// Nothing here is spawned by name. A command looked up on PATH is a command the environment can substitute, which is
+// what the scanner flags; both steps below run a binary we already hold a path to - the running node, and this file's
+// own reader for the archive - so the probe's behaviour cannot change with the PATH it was started under.
+function npmCliPath() {
+  const candidates = [
+    resolve(dirname(process.execPath), "..", "lib", "node_modules", "npm", "bin", "npm-cli.js"),
+    resolve(dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js"),
+  ];
+  const found = candidates.find((candidate) => existsSync(candidate));
+  if (!found) throw new Error(`cannot find npm's cli next to ${process.execPath}; looked in ${candidates.join(", ")}`);
+  return found;
+}
+
+// A tar reader small enough to keep in the repo, so unpacking the tarball needs no tar binary: 512-byte headers, an
+// octal size, the ustar prefix for long names, and the GNU longname and pax entries that carry paths over 100 bytes.
+// Entries outside the destination are refused rather than written.
+function extractTarball(tarballPath, destination) {
+  const archive = gunzipSync(readFileSync(tarballPath));
+  const text = (buffer, start, length) => buffer.toString("utf8", start, start + length).replace(/\0.*$/s, "");
+  let offset = 0;
+  let longName = null;
+  let paxPath = null;
+  while (offset + 512 <= archive.length) {
+    // The archive ends with zero blocks; a zero header is not an entry.
+    let zeroHeader = true;
+    for (let i = offset; i < offset + 512; i++) if (archive[i] !== 0) { zeroHeader = false; break; }
+    if (zeroHeader) break;
+    const sizeField = text(archive, offset + 124, 12).trim();
+    const size = sizeField ? parseInt(sizeField, 8) : 0;
+    if (!Number.isFinite(size)) throw new Error(`bad tar size at ${offset}`);
+    const type = archive[offset + 156] === 0 ? "0" : String.fromCharCode(archive[offset + 156]);
+    const dataStart = offset + 512;
+    const dataEnd = dataStart + size;
+    if (type === "L") {
+      longName = text(archive, dataStart, size).replace(/\0+$/, "");
+    } else if (type === "x") {
+      const body = archive.toString("utf8", dataStart, dataEnd);
+      const match = /(?:^|\n)\d+ path=([^\n]*)\n/.exec(body);
+      if (match) paxPath = match[1];
+    } else if (type === "0" || type === "7") {
+      const prefix = text(archive, offset + 345, 155);
+      const name = paxPath || longName || (prefix ? `${prefix}/${text(archive, offset, 100)}` : text(archive, offset, 100));
+      const target = resolve(destination, name);
+      if (!target.startsWith(resolve(destination) + "/")) throw new Error(`tar entry escapes the destination: ${name}`);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, archive.subarray(dataStart, dataEnd));
+      longName = null;
+      paxPath = null;
+    }
+    offset = dataStart + Math.ceil(size / 512) * 512;
+  }
+}
 
 // A page scope whose mount writes a global state key it declares. With the mount mark this sets up once and the
 // deferred value still lands on the page.
@@ -123,10 +177,10 @@ const CASES = [
 
 const workDir = mkdtempSync(join(tmpdir(), "resux-packed-probe-"));
 try {
-  execFileSync("npm", ["pack", "--json", "--pack-destination", workDir], { cwd: repoRoot, stdio: "pipe" });
+  execFileSync(process.execPath, [npmCliPath(), "pack", "--json", "--pack-destination", workDir], { cwd: repoRoot, stdio: "pipe" });
   const tarball = readdirSync(workDir).find((f) => f.endsWith(".tgz"));
   if (!tarball) throw new Error("npm pack produced no tarball");
-  execFileSync("tar", ["-xzf", join(workDir, tarball), "-C", workDir], { stdio: "pipe" });
+  extractTarball(join(workDir, tarball), workDir);
   const packageDir = join(workDir, "package");
   // The unpacked package's own imports (h3 and the rest) resolve through this tree's node_modules, so the probe needs
   // no registry and no install step: the runtime source still comes out of the tarball, only its dependencies are ours.

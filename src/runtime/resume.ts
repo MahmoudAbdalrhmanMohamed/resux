@@ -218,6 +218,15 @@ function normalizeResumeBootstrapOptions(
 // chained to the load, not to this branch - so a load that finishes later still mounts the island, after the replay.
 // The queue is dropped in one place only, the catch: there a load or an activation rejected, and the retry is re-armed.
 //
+// The hold itself, in the delegated listener below, is bounded and never swallowed. A held click is released to the
+// browser when the runtime reports a failure, when the watchdog marks the page failed, and at a five second bound; five
+// rather than the eager page's three because here the runtime download starts at the click. Two things also cancel the
+// navigation a held click was going to make: a listener that calls preventDefault after this one has blocked the click,
+// which is why the hold wraps preventDefault to record it, and a same-document navigation that happens while the click
+// is held, which is why the hold records the URL it was taken on and compares it before navigating. Both checks live in
+// one place each, at the release and at the hand-over, and the reasoning is here rather than in the shipped text
+// because it costs bytes there and nothing here.
+//
 // It is written here rather than beside the race because this text ships inside every page's inline bootstrap, where a
 // strict CSP pins it by hash; see tests/resume-bootstrap-byte-identity.test.ts.
 
@@ -304,7 +313,7 @@ let __rxHeldClick=null;
 function __rxReleaseHeldClick(){
   const held=__rxHeldClick;
   __rxHeldClick=null;
-  if(held) location.assign(held.__rxHref);
+  if(held&&!held.__rxCancelled&&location.href===held.__rxFrom) location.assign(held.__rxHref);
 }
 function __rxReportFailure(error){
   if(__rxFailureReported) return;
@@ -590,7 +599,7 @@ for(const name of __rxEvents){
     const target=__rxFindTarget(event.target,"data-rx-on-"+name);
     const link=name==="click"&&event.target&&event.target.closest?event.target.closest("a[href]"):null;
     const prefetched=Boolean(link&&[].some.call(document.querySelectorAll('link[rel="prefetch"]'),(hint)=>hint.href===link.href));
-    const holdLink=Boolean(link&&link.origin===location.origin&&(target||prefetched));
+    const holdLink=Boolean(link&&!event.defaultPrevented&&link.origin===location.origin&&(target||prefetched));
     if(!target&&!holdLink) return;
     const mods=target?__rxMods(target,name):[];
     if(target&&!__rxMatches(event,mods,name,target)) return;
@@ -599,6 +608,9 @@ for(const name of __rxEvents){
       if(holdLink){
         event.__resuxNavigationBlocked=true;
         event.__rxHref=link.href;
+        event.__rxFrom=location.href;
+        const nativePrevent=event.preventDefault;
+        event.preventDefault=function(){event.__rxCancelled=true;return nativePrevent.call(this)};
         __rxHeldClick=event;
         setTimeout(function(){if(__rxHeldClick===event)__rxReleaseHeldClick()},5000);
       }
@@ -607,7 +619,10 @@ for(const name of __rxEvents){
     void __rxLoad().then(()=>{
       __rxCleanup();
       const handleClick=globalThis.__RESUX_HANDLE_CLICK__;
-      if(holdLink&&typeof handleClick==="function"){__rxHeldClick=null;return handleClick(event);}
+      if(holdLink) __rxHeldClick=null;
+      if(holdLink&&!event.__rxCancelled&&location.href===event.__rxFrom){
+        return typeof handleClick==="function" ? handleClick(event) : location.assign(event.__rxHref);
+      }
       const dispatch=globalThis.__RESUX_DISPATCH_RESUMED_EVENT__;
       return typeof dispatch==="function" ? dispatch(name,event) : undefined;
     }).catch((error)=>{__rxReportFailure(error);});

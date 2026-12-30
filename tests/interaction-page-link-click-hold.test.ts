@@ -11,10 +11,17 @@ import { getStaticResumeBootstrapSource } from "../src/runtime/resume.js";
 
 const bootData = '<script type="application/json" id="__rxb">{"e":["click"],"r":"/__resux/runtime-client.mjs","d":false,"v":false}</script>';
 
-/** The shipped bootstrap with its runtime import replaced by a counter, so "did this click start a load" is observable. */
-function bootstrap(): string {
-  return getStaticResumeBootstrapSource(false, false)
-    .replace("import(request)", "(window.__rxImports=(window.__rxImports||0)+1,new Promise(()=>{}))");
+/**
+ * The shipped bootstrap with its runtime import replaced, so what a click started is observable: a counter that never
+ * settles by default, or a load that rejects or resolves on demand.
+ */
+function bootstrap(load: "never" | "reject" | "resolve" = "never"): string {
+  const replacement = load === "reject"
+    ? 'Promise.reject(new Error("runtime chunk 404"))'
+    : load === "resolve"
+      ? "Promise.resolve({})"
+      : "(window.__rxImports=(window.__rxImports||0)+1,new Promise(()=>{}))";
+  return getStaticResumeBootstrapSource(false, false).replace("import(request)", replacement);
 }
 
 function press(window: Window, target: Element): Event {
@@ -110,6 +117,87 @@ describe("an interaction page holds a click only when something is already comin
       await wait(300);
 
       expect(window.document.documentElement.dataset.rxResume).toBe("pending");
+      expect(window.location.pathname).toBe("/cart");
+    } finally {
+      window.close();
+    }
+  });
+  // Two things must also stop a held click from navigating, and both arrive after the click was blocked: a listener that
+  // cancels it, and a same-document navigation that makes it stale. Each case holds the click, sets one of those two, and
+  // fires the failure marker so the release is attempted with the condition in place.
+  it("drops the held navigation when another listener cancels the click", async () => {
+    const window = new Window({ url: "http://localhost/shop" });
+    try {
+      window.document.body.innerHTML = `${bootData}<main><a id="go" href="/cart" data-rx-on-click="add">Cart</a></main>`;
+      window.eval(bootstrap().replace("10000", "60").replace("5000", "60000"));
+      // Registered after the bootstrap, so it runs after the hold: the app's own cancel, arriving while the click waits.
+      window.document.addEventListener("click", (event) => event.preventDefault());
+
+      const event = press(window, window.document.getElementById("go") as Element);
+      expect(event.defaultPrevented).toBe(true);
+
+      await wait(300);
+
+      expect(window.document.documentElement.dataset.rxResume).toBe("failed");
+      expect(window.location.pathname).toBe("/shop");
+    } finally {
+      window.close();
+    }
+  });
+
+  it("drops the held navigation when a same-document navigation supersedes it", async () => {
+    const window = new Window({ url: "http://localhost/shop" });
+    try {
+      window.document.body.innerHTML = `${bootData}<main><a id="go" href="/cart" data-rx-on-click="add">Cart</a></main>`;
+      window.eval(bootstrap().replace("10000", "60").replace("5000", "60000"));
+
+      const event = press(window, window.document.getElementById("go") as Element);
+      expect(event.defaultPrevented).toBe(true);
+      // The page moves on while the click waits: the held destination is stale and must not be visited.
+      window.history.pushState({}, "", "/elsewhere");
+
+      await wait(300);
+
+      expect(window.location.pathname).toBe("/elsewhere");
+    } finally {
+      window.close();
+    }
+  });
+  // The two remaining release paths, each with the others out of reach. The first is the one a broken runtime actually
+  // takes: the import rejects, so __rxReportFailure runs and must give the click back rather than only logging.
+  it("releases the held click when the runtime load rejects", async () => {
+    const window = new Window({ url: "http://localhost/shop" });
+    try {
+      window.document.body.innerHTML = `${bootData}<main><a id="go" href="/cart" data-rx-on-click="add">Cart</a></main>`;
+      // The import rejects at once; the watchdog is ten seconds away and the bound is far away, so only the failure path
+      // can release this click.
+      window.eval(bootstrap("reject").replace("5000", "60000"));
+
+      const event = press(window, window.document.getElementById("go") as Element);
+      expect(event.defaultPrevented).toBe(true);
+
+      await wait(300);
+
+      expect(window.document.documentElement.dataset.rxResume).toBe("failed");
+      expect(window.location.pathname).toBe("/cart");
+    } finally {
+      window.close();
+    }
+  });
+
+  // A runtime that registers without a click handler must not leave the click where it was: nothing would take it, and
+  // the bound would then navigate a page the runtime has already resumed.
+  it("navigates natively when the runtime registers without a click handler", async () => {
+    const window = new Window({ url: "http://localhost/shop" });
+    try {
+      window.document.body.innerHTML = `${bootData}<main><a id="go" href="/cart" data-rx-on-click="add">Cart</a></main>`;
+      window.eval(bootstrap("resolve"));
+
+      const event = press(window, window.document.getElementById("go") as Element);
+      expect(event.defaultPrevented).toBe(true);
+
+      await wait(120);
+
       expect(window.location.pathname).toBe("/cart");
     } finally {
       window.close();

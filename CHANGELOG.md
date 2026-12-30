@@ -4,6 +4,22 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [1.20.2] - 2026-12-31
+
+### Fixed
+
+- server: a page and its islands now see one copy of a module's module-level state. On the production server render the server bundle was imported with a revision query on its URL while its own chunks import the entry by plain path, so the entry existed as two module URLs and Node evaluated it twice. A module with module-level state that a page and an island both import was therefore evaluated once for the page and once for the islands: the page rendered one value, the islands another, and the browser logged "Hydration completed but contains mismatches". The query is appended only in development now. Measured on the shipped tarball: before, the page rendered 1 and the islands 2 and 2; after, 1 and 1. A test renders the page through `createResuxNodeHandler` on the bundled build and asserts that the page and the island that reads the module during render both render 1.
+
+- runtime: a page whose mount writes a global-state value is set up once, not twice. A scope's record reached the cache only after its setup and mounted callbacks had run, so for the whole of a mount the scope looked like one that had never mounted. A global-state write from inside that mount queued a refresh that resumed the scope it was already in, and the scope was created a second time - setup and mounted ran again, and a mount that wrote again fed itself. That is the loop a data-loading page hit: a cart page whose mount wrote a global key ran its setup six times on one page load and fetched six times, and the storefront's cart page showed it as eleven requests for four items. Parking is now a re-queue, not a block: a refresh that meets a mount in flight skips the mounting scope and re-queues the keys it was carrying, and every mounted scope that reads one of those keys still updates in that same pass, through the ref it already holds. What the fix buys is one setup instead of two for the scope that writes. Every place that creates a scope takes the mark - the page mount, a client child's mount, the slot parent that has not resumed yet, and the refresh path's own resume - because a helper that awaited between releasing the mark and caching the record put the extra microtask back and made it two. A mount that throws stays resumable: the scope is created again and the queued refresh lands (measured against the packed 1.20.2 tarball: one setup, one setup for the slot parent, and one setup that throws followed by a second that succeeds). The one cost left is pre-existing and narrow: the pass resumes not-yet-resumed scopes in payload order, awaiting each one, so a scope whose setup never settles holds up the scopes behind it in that same update, and they resume on the next global-state change instead. Before this fix those scopes did not resume at all, so this improves the case without removing the wait.
+
+- build: `npm run probe:packed` proves the three mount cases against the packed tarball instead of against this tree's build output. It packs the framework, unpacks the tarball into a temporary directory, imports the client runtime source from that copy and runs the probes against it, and it prints the byte length it loaded so a run that loaded nothing cannot read as green. Against this tree's tarball: one setup for the page, one setup for the slot parent, and the throwing mount resumable - from 455,305 B of loaded source. Run it after any client runtime change, beside the suite.
+
+### Changed
+
+- server: a running `preview` or `start` server now serves the build it started with, so a rebuild needs a restart. Before, it picked up a rebuild without one - measured on the pre-fix package - and that is what the fix above costs.
+- runtime: the mount fix costs 350 B raw and 118 B gzipped on the runtime chunk - 187,807 B raw, 58,837 B gzipped and 50,815 B brotli on this tree's build, against 187,457 / 58,719 / 50,671 at 1.20.1. The chunk caps did not move.
+- tests: the client-source split cap is 82,000 characters per part, raised from 80,000 for the 2,000 this fix adds to part-07. It is one constant applied to every part, so the ceiling moved for all of them; splitting part-07 is still owed as its own change.
+
 ## [1.20.1] - 2026-12-30
 
 ### Fixed

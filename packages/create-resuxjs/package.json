@@ -1,6 +1,6 @@
 {
   "name": "create-resuxjs",
-  "version": "1.20.0",
+  "version": "1.20.1",
   "private": false,
   "type": "module",
   "description": "Create a Resux app from a starter template: a resumable, Vue-style web framework.",
@@ -36,7 +36,7 @@
     "create-resuxjs": "index.js"
   },
   "dependencies": {
-    "resuxjs": "^1.20.0"
+    "resuxjs": "^1.20.1"
   },
   "engines": {
     "node": ">=22.19.0"

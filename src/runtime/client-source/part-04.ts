@@ -29,6 +29,24 @@ async function activateDeferredClientTarget(target) {
 // returns Chrome has committed the native navigation. So the click listener decides the navigation synchronously,
 // prevents the native one, and performs the client navigation once the handler has run. The handler keeps its say:
 // calling event.preventDefault() marks the click cancelled, which is checked before the navigation is performed.
+// The bootstrap blocks a click before this runtime exists and hands it over. When the router then declines the click -
+// a hash-only href, a path this router does not own, an element inside the link it ignores - nothing has navigated and
+// the native navigation is already prevented, so the click would simply be gone. This gives it back to the browser at
+// the anchor's own href, once per click. It reads only the block mark the bootstrap set, never the router's list of
+// refusals, so the two cannot disagree about what a refusal is.
+function restoreBlockedNavigation(event) {
+  if (!event.__resuxNavigationBlocked || event.__resuxNavigationRestored) {
+    return false;
+  }
+  const anchor = event.target && event.target.closest ? event.target.closest("a[href]") : null;
+  if (!anchor) {
+    return false;
+  }
+  event.__resuxNavigationRestored = true;
+  location.assign(anchor.href);
+  return true;
+}
+
 function handleLinkClickWithHandler(event) {
   const resolution = resolveNavigationClick(event);
   let cancelledByHandler = false;
@@ -41,7 +59,15 @@ function handleLinkClickWithHandler(event) {
     nativePreventDefault.call(event);
   }
   void handleDelegatedEvent("click", event).then(() => {
-    if (!cancelledByHandler) performNavigationClick(event, resolution);
+    if (cancelledByHandler) {
+      return;
+    }
+    if (!performNavigationClick(event, resolution)) {
+      restoreBlockedNavigation(event);
+    }
+  }, () => {
+    // The handler module failed to load: the click still belongs to the visitor, so it ends where the anchor says.
+    restoreBlockedNavigation(event);
   });
 }
 
@@ -73,15 +99,8 @@ function installResux() {
       handleLinkClickWithHandler(event);
       return;
     }
-    if (handleNavigationClick(event)) {
-      return;
-    }
-    // The click was already blocked by the bootstrap, and this runtime will not navigate it: a hash-only link, a link
-    // with a target attribute, a download, an image inside a link, a path this router does not own. Blocking a click
-    // and then doing nothing with it is a lost click, so give it back to the browser.
-    const blockedAnchor = event.__resuxNavigationBlocked && event.target && event.target.closest ? event.target.closest("a[href]") : null;
-    if (blockedAnchor) {
-      location.assign(blockedAnchor.href);
+    if (!handleNavigationClick(event)) {
+      restoreBlockedNavigation(event);
     }
   };
   // The resume bootstrap handles the first click before this runtime exists, and it cannot navigate on its own. It

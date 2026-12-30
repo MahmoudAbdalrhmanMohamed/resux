@@ -222,4 +222,24 @@ describe("an interaction page holds a click only when something is already comin
       window.close();
     }
   });
+  // A link that carries its own navigation intent is never held: a new tab for target, a download for download. Holding
+  // and replaying those cannot reproduce what the link asked for, and the router refuses both anyway.
+  it("does not hold a link that carries its own navigation intent", async () => {
+    for (const markup of [
+      '<a id="go" href="/cart" target="_blank" data-rx-on-click="add">Cart</a>',
+      '<a id="go" href="/cart" download data-rx-on-click="add">Cart</a>',
+    ]) {
+      const window = new Window({ url: "http://localhost/shop" });
+      try {
+        window.document.body.innerHTML = `${bootData}<main>${markup}</main>`;
+        window.eval(bootstrap());
+
+        const event = press(window, window.document.getElementById("go") as Element);
+
+        expect(event.defaultPrevented).toBe(false);
+      } finally {
+        window.close();
+      }
+    }
+  });
 });

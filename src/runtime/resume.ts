@@ -599,7 +599,7 @@ for(const name of __rxEvents){
     const target=__rxFindTarget(event.target,"data-rx-on-"+name);
     const link=name==="click"&&event.target&&event.target.closest?event.target.closest("a[href]"):null;
     const prefetched=Boolean(link&&[].some.call(document.querySelectorAll('link[rel="prefetch"]'),(hint)=>hint.href===link.href));
-    const holdLink=Boolean(link&&!event.defaultPrevented&&link.origin===location.origin&&(target||prefetched));
+    const holdLink=Boolean(link&&!event.defaultPrevented&&link.origin===location.origin&&!link.target&&!link.hasAttribute("download")&&(target||prefetched));
     if(!target&&!holdLink) return;
     const mods=target?__rxMods(target,name):[];
     if(target&&!__rxMatches(event,mods,name,target)) return;
@@ -725,7 +725,7 @@ const EAGER_LINK_HOLD_SOURCE = ';(function(){var held=null;'
   + 'if(held||event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;'
   + 'if(document.documentElement.dataset.rxResume==="resumed")return;'
   + 'var link=event.target&&event.target.closest?event.target.closest("a[href]"):null;'
-  + 'if(!link||link.origin!==location.origin||(link.target&&link.target!=="_self")||link.hasAttribute("download"))return;'
+  + 'if(!link||link.origin!==location.origin||link.hasAttribute("target")||link.hasAttribute("download"))return;'
   + 'event.preventDefault();event.__resuxNavigationBlocked=true;event.__rxHref=link.href;event.__rxFrom=location.href;'
   + 'var nativePrevent=event.preventDefault;'
   + 'event.preventDefault=function(){event.__rxCancelled=true;return nativePrevent.call(this)};'

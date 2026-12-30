@@ -24,9 +24,10 @@ import { createRuntimeResult } from "./runtime-result-fixture.js";
 // 14,872 B, plain 6,319 B to 6,258 B), because the three-line note it replaced with one line cost more than the check
 // it added. It moved once more for the release: a held click used to be a lost one when the runtime never arrived, so
 // the bootstrap now gives it back to the browser on the failure marker and at a five second bound, and it drops that
-// navigation if another listener cancels the click or a same-document navigation supersedes it, and navigates natively
-// when a registered runtime has no click handler to take it, which is 658 B on both texts (deferred 14,872 B to
-// 15,530 B, plain 6,258 B to 6,916 B), against a raw cap raised from 14,960 B to 15,590 B. Its job is unchanged: pin what ships and fail when it drifts, so a CSP break is a decision rather
+// navigation if another listener cancels the click or a same-document navigation supersedes it, navigates natively when
+// a registered runtime has no click handler to take it, and refuses to hold a link that carries its own navigation
+// intent (a target or a download), which is 704 B on both texts (deferred 14,872 B to 15,576 B, plain 6,258 B to
+// 6,962 B), against a raw cap raised from 14,960 B to 15,590 B. Its job is unchanged: pin what ships and fail when it drifts, so a CSP break is a decision rather
 // than a surprise.
 const fixture = JSON.parse(
   readFileSync(path.join(process.cwd(), "tests", "fixtures", "resume-bootstrap-1.8.7.json"), "utf8"),

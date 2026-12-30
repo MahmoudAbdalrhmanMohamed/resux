@@ -40,7 +40,27 @@ describe("the key a bundled server build looks a compiled copy up by", () => {
   });
 
   it("falls back to the marker when the id is not spelled from the output directory", () => {
-    expect(importedServerModuleKey("/elsewhere/.resux/server/imported/shared/counter.mjs", "/work/app/.resux"))
+    // The Windows shape the fallback exists for: the same output directory, spelled from a root the compiler and the
+    // bundler do not agree on. Its own name in front of the marker is what makes it a copy.
+    expect(importedServerModuleKey("/mnt/other/.resux/server/imported/shared/counter.mjs", "/work/app/.resux"))
+      .toBe("server/imported/shared/counter.mjs");
+  });
+
+  it("refuses a lookalike directory that is not the output directory", () => {
+    // An app may hold a directory literally named server/imported. Mapping it would hand the bundle a source the id
+    // never named - a wrong module rather than a missing one.
+    expect(importedServerModuleKey("/etc/server/imported/shared/counter.mjs", "/work/app/.resux")).toBeNull();
+    expect(importedServerModuleKey("C:\\etc\\server\\imported\\shared\\counter.mjs", "C:\\work\\app\\.resux")).toBeNull();
+  });
+
+  it("refuses a marker that appears only in a query", () => {
+    expect(importedServerModuleKey("/work/app/pages/index.mjs?v=/server/imported/shared/counter.mjs", "/work/app/.resux"))
+      .toBeNull();
+    expect(importedServerModuleKey("/tmp/x?v=/.resux/server/imported/shared/counter.mjs", "/work/app/.resux")).toBeNull();
+  });
+
+  it("still keys a copy that carries a query", () => {
+    expect(importedServerModuleKey("/work/app/.resux/server/imported/shared/counter.mjs?t=1798587909623", "/work/app/.resux"))
       .toBe("server/imported/shared/counter.mjs");
   });
 

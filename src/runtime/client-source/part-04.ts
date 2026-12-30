@@ -37,7 +37,7 @@ function restoreBlockedNavigation(event) {
     return false;
   }
   const anchor = event.target && event.target.closest ? event.target.closest("a[href]") : null;
-  if (!anchor || event.__rxFrom !== location.href) {
+  if (!anchor || typeof location === "undefined" || event.__rxFrom !== location.href) {
     return false;
   }
   event.__resuxNavigationRestored = true;
@@ -99,7 +99,12 @@ function installResux() {
     document.documentElement.dataset.rxResume = "resumed";
   }
   const handleClickEvent = (event) => {
-    event.__rxFrom = event.__rxFrom ?? location.href;
+    // The click's own page, so the restore can tell a click the bootstrap blocked on this page from one it did not.
+    // Guarded the way the router block below guards location: a host with a document but no location (a test harness,
+    // a bare runtime) would otherwise throw here on every click and never reach the handler.
+    if (typeof location !== "undefined") {
+      event.__rxFrom = event.__rxFrom ?? location.href;
+    }
     const hasClickHandler = Boolean(event.target && event.target.closest && event.target.closest("[data-rx-on-click]"));
     if (hasClickHandler) {
       handleLinkClickWithHandler(event);

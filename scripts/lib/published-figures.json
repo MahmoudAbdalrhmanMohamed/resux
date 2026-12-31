@@ -29,5 +29,15 @@
     "mediaBrotli": 8428,
     "_measured": "30 Dec 2026, re-measured from the published resuxjs-1.20.1.tgz (2,153,391 B, sha512 xcH2YupOzGCJ2GGHvdN/2Y2OUZ3Y+gB1Vq5y/cpuqUxgIlahZ0cPAiJdTevAzyYjNL0lxOn1aIWvZTGmg66DlQ==, sha512 hex c5c1f662ea4ecc6089d86187bdd37fd98d8e519dd8fa007556ae72fdca6ea94c602256a167470f02225d4debc0cf262334bd25c4e9f56885af6531a683ae8395), scaffolded with create-resuxjs@1.20.1 (3,548 B, sha1 eedb3bde8896308b585cb9899b1aaae3ec19346c), vite 8.4.6, vue 3.5.48, chunk runtime-client-Bnatm7pf.mjs sha256 712b0cc55977d77ed60a6a4c017da6d770404ae9dff63ae693fdef1df92421ac. The default-template build from that tarball reproduces the six figures byte for byte - runtime 187,457 raw / 58,719 gzipped / 50,671 brotli, media 40,943 / 9,402 / 8,428 - so nothing differed from the build this tree produces, and these are the bytes the registry serves.",
     "vue": "3.5.48"
+  },
+  "1.20.2": {
+    "runtimeRaw": 187807,
+    "runtimeGzip": 58837,
+    "runtimeBrotli": 50815,
+    "mediaRaw": 40943,
+    "mediaGzip": 9404,
+    "mediaBrotli": 8427,
+    "_measured": "30 Dec 2026, from the default-template app an install of this tree's packed tarball builds - the figures check:docs-numbers measures and reports on a976b96d (runtime 187,807 raw / 58,837 gzipped / 50,815 brotli, media 40,943 / 9,404 / 8,427, inline bootstrap 15,540 B with 50 B of headroom), with the Vue 3.5.48 that install resolves. Re-measured against the resuxjs-1.20.2.tgz the registry serves once the publish workflow has run, and corrected if any figure differs.",
+    "vue": "3.5.48"
   }
 }

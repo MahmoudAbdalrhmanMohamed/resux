@@ -22,7 +22,7 @@ import { RESUX_IMAGE_MAX_SOURCE_BYTES, RESUX_VIDEO_MAX_SOURCE_BYTES, ResuxMediaF
 import { isPathWithinBoundary, isRealPathWithinBoundary, prepareSafeFileWriteWithinBoundary, resolveRequestPathWithinBoundary } from "../security/path-boundary.js";
 import { createServerHandlerErrorResponse, resolveErrorStatusCode, resolveErrorStatusMessage } from "../server-handler-error.js";
 import { spawn } from "node:child_process";
-import { readdirSync, statSync } from "node:fs";
+import { readdirSync, realpathSync, statSync } from "node:fs";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createRequire } from "node:module";
@@ -576,7 +576,12 @@ export function devSourceSnapshot(targets: string[], appRoot: string, outDir: st
 
 /** The key a snapshot entry and an event are compared by. Windows reports a path in the case it was created with. */
 export function devSourceKey(appRoot: string, candidate: string): string {
-  const relative = path.relative(path.resolve(appRoot), path.resolve(candidate));
+  // Both sides resolved, for the same reason the compiler resolves them: a snapshot entry and the event for the same
+  // save are compared by this string, and an app root with two spellings (a link, a Windows short name) makes the plain
+  // relative climb out of the project, so the entry and its event get different keys and the match never happens. Both
+  // sides rather than the root alone: the candidate's spelling comes from whichever watcher produced it, so resolving
+  // only the root would move the mismatch instead of removing it. This runs per filesystem event, not per import.
+  const relative = path.relative(resolvedPath(appRoot), resolvedPath(candidate));
   return process.platform === "win32" ? relative.toLowerCase() : relative;
 }
 
@@ -5087,11 +5092,39 @@ export function isViteInternalRequest(pathname: string): boolean {
   );
 }
 
+/**
+ * The entry's path as the platform resolves it, before it becomes a module URL.
+ *
+ * One file has more than one spelling and a module registry keys by URL, so the entry has to be imported under the one
+ * the platform resolves it to. The bundle's own chunks import the entry by a relative path, which resolves from the
+ * entry's URL to whatever spelling the platform gives it - on macOS a root under `/var` is `/private/var`, and on
+ * Windows a short name is the long one. Imported under the other spelling, the entry is a second module record: the
+ * page renders against the first and every island against the second, so a project module with module-level state is
+ * evaluated twice and the island's markup disagrees with what the browser hydrates. Measured on a symlinked root: page
+ * 1, island 2, and the module's own `import.meta.url` listed both spellings; 1 and one spelling after this.
+ */
+function resolvedPath(value: string): string {
+  // A path that realpath cannot resolve - an unlink or a rename event's target - comes back in the spelling it arrived
+  // in. That is deliberate: the failure direction is safe, because a key built from it misses the snapshot entry and a
+  // miss means rebuild, which is what a deleted file should cause.
+  let resolved = value;
+  try {
+    // The JavaScript realpath, matching the resolution the bundle's own ids went through: on Windows the native call
+    // expands an 8.3 short name to the long one, which is a spelling no id in the graph carries, and it can return an
+    // extended-length `\\?\` form that is not a path a module URL can be built from.
+    resolved = realpathSync(value);
+  } catch {
+    return value;
+  }
+  return resolved.replace(/^\\\\\?\\UNC\\/, "\\\\").replace(/^\\\\\?\\/, "");
+}
+
 export async function importManifest(outDir: string, dev = false): Promise<LoadedManifest> {
-  const file =
+  const file = resolvedPath(
     !dev && (await exists(path.join(outDir, "server-bundle", "index.mjs")))
       ? path.join(outDir, "server-bundle", "index.mjs")
-      : path.join(outDir, "server", "manifest.mjs");
+      : path.join(outDir, "server", "manifest.mjs"),
+  );
   const stats = await stat(file);
   // The revision query is for the dev server, which loads a rebuilt manifest while it runs. A production server imports
   // its bundle once per process, and there the query costs a module record: the bundled server's own chunks import the

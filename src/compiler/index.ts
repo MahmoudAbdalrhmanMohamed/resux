@@ -1452,6 +1452,11 @@ async function buildServerBundle(
   appAliases: Array<{ find: string | RegExp; replacement: string }> = [],
 ): Promise<void> {
   const serverInlinedModuleViolations: string[] = [];
+  // Resolved once here, because the output directory cannot change during a build and resolveId runs for every import
+  // in the graph. Same reason the input root below is resolved once.
+  const outDirReal = canonicalModuleIdentityPath(outDir);
+  // Per build: the ids this build asks about, resolved once each.
+  const idSpellings = new Map<string, string>();
   try {
     await viteBuild({
       root,
@@ -1467,17 +1472,7 @@ async function buildServerBundle(
           name: "resux:imported-module-identity",
           enforce: "pre" as const,
           resolveId(id: string, importer?: string) {
-            const candidate = path.isAbsolute(id)
-              ? id
-              : (importer ? path.resolve(path.dirname(importer.split("?")[0]), id) : id);
-            const key = importedServerModuleKey(candidate, outDir);
-            if (!key) return null;
-            const source = compiledUserModuleSources.get(key) ?? compiledUserModuleSources.get(key.toLowerCase());
-            // Forward slashes, because that is the form every other id in the graph has: the compiler records the
-            // source as path.resolve gave it, which on Windows is a backslash path, and returning that spelling made
-            // Rollup hold two module records for one file - the diagnostic showed the key and the map both correct on
-            // a Windows runner, so the spelling of the answer was the only thing left to differ.
-            return source ? normalizePath(source) : null;
+            return resolveImportedModuleSource(id, importer, outDirReal, idSpellings);
           },
         },
         // A file URL is a path on the build machine, never a package: resolve it to the file it names so the build
@@ -4708,6 +4703,130 @@ function compiledCopyExtension(extension: string): string {
   return normalized === ".cjs" || normalized === ".cts" ? ".cjs" : ".mjs";
 }
 
+/**
+ * `\\?\UNC\server\share` and `\\?\C:\path` are the extended-length spellings of `\\server\share` and `C:\path`.
+ * Kept separate from the resolution so it can be tested where the prefix does not exist.
+ *
+ * @internal
+ */
+export function stripExtendedLengthPrefix(value: string): string {
+  return value.replace(/^\\\\\?\\UNC\\/, "\\\\").replace(/^\\\\\?\\/, "");
+}
+
+/**
+ * Whether a project-relative path names something inside the project.
+ *
+ * The argument is the normalised (forward-slash) form `projectRelativePath` returns, so the needle is "../" and not
+ * `..${path.sep}`: on Windows `path.sep` is a backslash, and testing a backslash needle against a forward-slash value
+ * never matches - an import that resolved outside the project then reads as inside it and its web path is emitted as
+ * `/../shared/x.ts`. One form throughout, rather than a native relative for the decision and a normalised one for the URL.
+ *
+ * @internal
+ */
+export function isInsideProjectRelative(relative: string): boolean {
+  // Both separators, the way src/security/path-boundary.ts guards its own boundary: the value here is normalised, but a
+  // guard that only knows the separator of the machine it runs on is the bug this replaces, and testing both means the
+  // answer does not depend on which form it is handed.
+  return (
+    relative === ""
+    || (relative !== ".."
+      && !relative.startsWith("../")
+      && !relative.startsWith("..\\")
+      && !path.isAbsolute(relative))
+  );
+}
+
+/**
+ * A path relative to the project root, with both sides in the resolved spelling.
+ *
+ * `path.relative` between two spellings of one tree does not give the path inside it: a root reached through a symlink
+ * and a file resolved through it are `../../<link name>/shared/x.ts` apart, which reads as "outside the project" and, as
+ * a key under `server/imported*`, writes the copy outside the directory it belongs in. Every place that turns a file
+ * into a project-relative path goes through here, so one spelling on both sides is the rule rather than a habit.
+ *
+ * @internal
+ */
+export function projectRelativePath(projectRoot: string, target: string, cache?: Map<string, string>): string {
+  return normalizePath(
+    path.relative(canonicalModuleIdentityPath(projectRoot, cache), canonicalModuleIdentityPath(target, cache)),
+  );
+}
+
+/**
+ * A path in the platform's own resolved spelling, for the module-identity map's keys.
+ *
+ * One file has more than one spelling and two spellings are two keys, so both sides of the lookup go through this. Which
+ * spelling to settle on is not a free choice: it has to be one the platform itself produces for both sides, and the
+ * platform's own resolution is the only call that does that - `realpathSync.native` expands a Windows 8.3 short name to
+ * the long one, follows a junction or a symlink to its target, and returns an extended-length `\\?\` form in the cases
+ * where the path needs one (stripped below, because an id carrying that prefix is not an id the bundler asked about). The
+ * JavaScript `realpathSync` is the fallback: it follows links but leaves a short name short, which is how a root that is
+ * both short-named and linked produced two keys.
+ *
+ * This is the KEY side only. The id handed back to the bundler must stay in the spelling the bundler uses, so
+ * `resolveImportedModuleSource` rebuilds the answer from the id it was asked about rather than returning a path in this
+ * form.
+ *
+ * @internal
+ */
+export function canonicalModuleIdentityPath(value: string, cache?: Map<string, string>): string {
+  const cached = cache?.get(value);
+  if (cached !== undefined) {
+    return cached;
+  }
+  let resolved = value;
+  try {
+    resolved = typeof realpathSync.native === "function" ? realpathSync.native(value) : realpathSync(value);
+  } catch {
+    try {
+      resolved = realpathSync(value);
+    } catch {
+      // A path that does not exist yet keeps its spelling; the copy it names is written later.
+    }
+  }
+  const withoutPrefix = path.sep === "\\" ? stripExtendedLengthPrefix(resolved) : resolved;
+  const spelling = normalizePath(withoutPrefix);
+  cache?.set(value, spelling);
+  return spelling;
+}
+
+/**
+ * The source a copy stands for, or null when the id is not a copy.
+ *
+ * The key is looked up in the platform's resolved spelling, so whichever spelling the bundler hands over lands on the
+ * entry the compiler wrote. The answer is then rebuilt in the spelling the id arrived in - `<app root as this id spells
+ * it>/<the source's path inside the project>` - because the value becomes a module id: returning a path in another
+ * spelling than the one the graph already holds for that source is what made Rollup keep two records of one file on a
+ * Windows runner, and a root that is both short-named and linked has a third spelling to get wrong.
+ *
+ * @internal
+ */
+export function resolveImportedModuleSource(
+  id: string,
+  importer: string | undefined,
+  outDir: string,
+  cache?: Map<string, string>,
+): string | null {
+  const candidate = path.isAbsolute(id)
+    ? id
+    : (importer ? path.resolve(path.dirname(importer.split("?")[0]), id) : id);
+  const candidatePath = candidate.split("?")[0];
+  const key = importedServerModuleKey(canonicalModuleIdentityPath(candidatePath, cache), outDir);
+  if (!key) return null;
+  const relativeToOut = compiledUserModuleSources.get(key) ?? compiledUserModuleSources.get(key.toLowerCase());
+  if (!relativeToOut) return null;
+  // The copy sits at <output directory>/server/imported/<path>, so everything before the marker is the output directory
+  // in whatever spelling this id used, and the source is that same path relative to the output directory. Last index,
+  // not first: a project whose own path contains /server/imported/ would otherwise cut the id inside its own path.
+  const normalizedCandidate = normalizePath(candidatePath);
+  const marker = "/server/imported/";
+  const at = normalizedCandidate.toLowerCase().lastIndexOf(marker);
+  if (at === -1) return null;
+  const outDirOfId = normalizedCandidate.slice(0, at);
+  return normalizePath(path.resolve(outDirOfId, relativeToOut));
+}
+
+
 function ensureCompiledUserModule(
   resolvedFile: string,
   projectRoot: string,
@@ -4715,7 +4834,18 @@ function ensureCompiledUserModule(
   compiledSet = new Set<string>(),
   cacheBust?: string
 ): string {
-  const relativePath = normalizePath(path.relative(projectRoot, resolvedFile));
+  // Both sides in the resolved spelling: a project root that is a symlink (or reached through one) and a file resolved
+  // through it are two spellings of one tree, and `path.relative` between two spellings climbs out of the app root - the
+  // key stops naming a copy, the lookup misses, and the module is emitted twice.
+  const identityRoot = canonicalModuleIdentityPath(projectRoot);
+  const identityFile = canonicalModuleIdentityPath(resolvedFile);
+  const relativePath = normalizePath(path.relative(identityRoot, identityFile));
+  // The source's path relative to the OUTPUT directory, which is what the lookup rebuilds an id from: the output
+  // directory is a direct child of the app root only for the default `buildDir`, and a project that sets
+  // `buildDir: "dist/out"` would otherwise get `dist/shared/x.ts` and fail to load. Canonicalised once per compiled
+  // module, not per import - the per-import cost was the one that mattered.
+  const identityOutDir = canonicalModuleIdentityPath(outDir);
+  const relativeToOut = normalizePath(path.relative(identityOutDir, identityFile));
   const safeRelativePath = relativePath
     .split("/")
     .map((segment) =>
@@ -4734,10 +4864,12 @@ function ensureCompiledUserModule(
   // a drive letter in another case), and path.relative across those spellings yields something that is not the key at
   // all - the lookup then misses and the copy stays a second module on that platform only.
   const copyKey = `server/imported/${normalizePath(safeRelativePath)}`;
-  compiledUserModuleSources.set(copyKey, resolvedFile);
+  // The source's path inside the project, not an absolute path: the answer the lookup gives is rebuilt in the spelling
+  // the id arrived in, so a path recorded here in this build's spelling would be the wrong spelling there.
+  compiledUserModuleSources.set(copyKey, relativeToOut);
   // A second key, lower-cased, for a platform whose two halves disagree about case; the lookup tries the exact one
   // first, so a case-sensitive filesystem is never merged by accident.
-  compiledUserModuleSources.set(copyKey.toLowerCase(), resolvedFile);
+  compiledUserModuleSources.set(copyKey.toLowerCase(), relativeToOut);
 
   if (compiledSet.has(resolvedFile)) {
     return targetJsFile;
@@ -4940,11 +5072,8 @@ function processImportDeclaration(
         }
 
         let webPath = importPath;
-        const relativeToRoot = path.relative(projectRoot, absolutePath);
-        const isInsideProject = relativeToRoot === ""
-          || (relativeToRoot !== ".."
-            && !relativeToRoot.startsWith(`..${path.sep}`)
-            && !path.isAbsolute(relativeToRoot));
+        const relativeToRoot = projectRelativePath(projectRoot, absolutePath);
+        const isInsideProject = isInsideProjectRelative(relativeToRoot);
         if (isInsideProject) {
           webPath = "/" + relativeToRoot.replace(/\\/g, "/");
         }
@@ -5058,11 +5187,8 @@ function processImportDeclaration(
           }
 
           let webPath = importPath;
-          const relativeToRoot = path.relative(projectRoot, absolutePath);
-          const isInsideProject = relativeToRoot === ""
-            || (relativeToRoot !== ".."
-              && !relativeToRoot.startsWith(`..${path.sep}`)
-              && !path.isAbsolute(relativeToRoot));
+          const relativeToRoot = projectRelativePath(projectRoot, absolutePath);
+          const isInsideProject = isInsideProjectRelative(relativeToRoot);
           if (isInsideProject) {
             webPath = "/" + relativeToRoot.replace(/\\/g, "/");
           }
@@ -7111,7 +7237,7 @@ const USER_MODULE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx"]);
 // A server file may import a .json file only when the Halal content scanner reads it in full (it sits in one of the
 // bundled source folders). The file is copied into the build output and the import keeps a JSON import attribute.
 function stageScannedJsonImport(resolved: string, projectRoot: string, buildOutDir: string): string {
-  const relativePath = normalizePath(path.relative(projectRoot, resolved));
+  const relativePath = projectRelativePath(projectRoot, resolved);
   const target = path.join(buildOutDir, "server", "imported-data", relativePath);
   mkdirSync(path.dirname(target), { recursive: true });
   writeFileSync(target, readFileSync(resolved));

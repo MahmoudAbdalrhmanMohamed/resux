@@ -576,7 +576,12 @@ export function devSourceSnapshot(targets: string[], appRoot: string, outDir: st
 
 /** The key a snapshot entry and an event are compared by. Windows reports a path in the case it was created with. */
 export function devSourceKey(appRoot: string, candidate: string): string {
-  const relative = path.relative(path.resolve(appRoot), path.resolve(candidate));
+  // Both sides resolved, for the same reason the compiler resolves them: a snapshot entry and the event for the same
+  // save are compared by this string, and an app root with two spellings (a link, a Windows short name) makes the plain
+  // relative climb out of the project, so the entry and its event get different keys and the match never happens. Both
+  // sides rather than the root alone: the candidate's spelling comes from whichever watcher produced it, so resolving
+  // only the root would move the mismatch instead of removing it. This runs per filesystem event, not per import.
+  const relative = path.relative(resolvedPath(appRoot), resolvedPath(candidate));
   return process.platform === "win32" ? relative.toLowerCase() : relative;
 }
 
@@ -5098,7 +5103,7 @@ export function isViteInternalRequest(pathname: string): boolean {
  * evaluated twice and the island's markup disagrees with what the browser hydrates. Measured on a symlinked root: page
  * 1, island 2, and the module's own `import.meta.url` listed both spellings; 1 and one spelling after this.
  */
-function resolvedEntryPath(value: string): string {
+function resolvedPath(value: string): string {
   let resolved = value;
   try {
     // The JavaScript realpath, matching the resolution the bundle's own ids went through: on Windows the native call
@@ -5112,7 +5117,7 @@ function resolvedEntryPath(value: string): string {
 }
 
 export async function importManifest(outDir: string, dev = false): Promise<LoadedManifest> {
-  const file = resolvedEntryPath(
+  const file = resolvedPath(
     !dev && (await exists(path.join(outDir, "server-bundle", "index.mjs")))
       ? path.join(outDir, "server-bundle", "index.mjs")
       : path.join(outDir, "server", "manifest.mjs"),

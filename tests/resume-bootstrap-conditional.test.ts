@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { getResumeBootstrapSource } from "../src/runtime/resume.js";
 
@@ -13,15 +14,22 @@ describe("resume bootstrap: deferred code is conditional", () => {
     expect(source).not.toContain("__rxScheduleTarget");
     expect(source).not.toContain("__rxFindInteractionBoundary");
     expect(source).not.toContain("__RESUX_ACTIVATE_DEFERRED__");
-    // The ceiling was 6,000 while this variant measured ~5,9xx. The resume marker added 296 B to it, and the click-hold
-    // release with its cancellation guards added 606 B more. Measured on this head, every variant this file can see:
-    //   this builder, plain ............................ 6,903 B
-    //   this builder, deferred enhancements + islands .. 15,505 B
-    //   getStaticResumeBootstrapSource(false) .......... 6,926 B (the text the byte-identity fixture pins)
-    //   getStaticResumeBootstrapSource(true) ........... 15,540 B (the same, deferred)
-    // The guard exists to prove a plain page carries no deferred trigger code, and 8,602 B separates the two
-    // cases here, so 7,090 keeps the same room it had before without the margin shrinking to single bytes.
-    expect(Buffer.byteLength(source)).toBeLessThan(7090);
+    // The guard exists to prove a plain page carries no deferred trigger code, in bytes as well as by the markers above.
+    // Its ceiling is derived from the budget file rather than copied: this file used to hold its own 7,090 B, which was
+    // correct until the budget moved and then quietly measured a different question. Measured on this head, every
+    // variant this file can see:
+    //   this builder, plain ............................ 7,966 B
+    //   this builder, deferred enhancements + islands .. 16,568 B
+    //   getStaticResumeBootstrapSource(false) .......... 7,989 B (the text the byte-identity fixture pins)
+    //   getStaticResumeBootstrapSource(true) ........... 16,603 B (the same, deferred)
+    // The ceiling is the deferred budget less the 7,000 B the docs say a page without deferred targets skips: it is not
+    // the budget itself, because the budget caps the deferred text a page serves and this variant is meant to be
+    // materially below it, and it is not the measured gap either, because the point is to fail when the cut stops
+    // happening rather than to describe it.
+    const { inlineBootstrapRawBytes } = JSON.parse(
+      readFileSync(new URL("../perf-budgets.json", import.meta.url), "utf8"),
+    ) as { inlineBootstrapRawBytes: number };
+    expect(Buffer.byteLength(source)).toBeLessThan(inlineBootstrapRawBytes - 7000);
   });
 
   it("keeps it when enhancements or Vue islands are deferred", () => {

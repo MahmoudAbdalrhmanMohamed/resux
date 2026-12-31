@@ -2634,10 +2634,11 @@ export async function renderApp(options: RenderAppOptions): Promise<RenderResult
   return renderAppAsync(options);
 }
 
+// Attributes that make a page need the client runtime with the document. Managed media is deliberately not in this
+// list: an image or a video marked lazy is deferred by definition, and the bootstrap watches it instead - see
+// hasDeferredManagedMedia and __rxScheduleLazyMedia in the bootstrap. Only the immediate form, data-resux-img="loading"
+// or data-resux-video="loading", still means "this page cannot paint without the runtime".
 const EAGER_CLIENT_RUNTIME_HTML_ATTRIBUTES = [
-  "data-rx-lazy-image",
-  "data-rx-lazy-video",
-  "data-resux-img",
   "data-rx-teleport-source",
 ] as const;
 
@@ -2661,6 +2662,19 @@ function htmlHasAttribute(html: string, attribute: string): boolean {
 
 function htmlHasAttributePrefix(html: string, prefix: string): boolean {
   return new RegExp(`<[A-Za-z][^>]*\\s${htmlAttributePattern(prefix, true)}`, "i").test(html);
+}
+
+function htmlHasAttributeValue(html: string, attribute: string, value: string): boolean {
+  return new RegExp(`<[A-Za-z][^>]*\\s${escapeRegExp(attribute)}="${escapeRegExp(value)}"`, "i").test(html);
+}
+
+/**
+ * Managed media whose whole contract is to load later: the image or video the build marked lazy, which the browser
+ * cannot handle alone because it carries a placeholder, a fallback, or a custom root margin. It needs the runtime, but
+ * not with the document - the bootstrap watches it and loads the runtime when it approaches the viewport.
+ */
+function hasDeferredManagedMedia(html: string): boolean {
+  return htmlHasAttribute(html, "data-rx-lazy-image") || htmlHasAttribute(html, "data-rx-lazy-video");
 }
 
 function collectHtmlTagsWithAttribute(html: string, attribute: string): string[] {
@@ -2802,6 +2816,10 @@ function hasEagerClientRuntimeWork(
   if (
     EAGER_CLIENT_RUNTIME_HTML_ATTRIBUTES.some((attribute) => htmlHasAttribute(result.html, attribute))
     || htmlHasEagerManagedTeleport(result.html)
+    // The immediate form of managed media: the image or video has to be picked now, so the runtime is on the critical
+    // path. The lazy form is handled by the bootstrap instead.
+    || htmlHasAttributeValue(result.html, "data-resux-img", "loading")
+    || htmlHasAttributeValue(result.html, "data-resux-video", "loading")
   ) {
     return true;
   }
@@ -2938,7 +2956,7 @@ export function getClientRuntimeBootPlan(result: RenderResult): ResuxClientBootP
   ) {
     return { mode: "eager", eventNames, deferEnhancements: false, deferVueIslands: false };
   }
-  if (eventNames.length > 0 || deferEnhancements || deferVueIslands) {
+  if (eventNames.length > 0 || deferEnhancements || deferVueIslands || hasDeferredManagedMedia(result.html)) {
     return { mode: "interaction", eventNames, deferEnhancements, deferVueIslands };
   }
   return { mode: "none", eventNames: [], deferEnhancements: false, deferVueIslands: false };

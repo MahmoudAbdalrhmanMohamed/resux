@@ -1,0 +1,7 @@
+{
+  "measuredAt": "2026-12-31",
+  "command": "npm run test:modes",
+  "page": "the boot-mode check's /m-32-events page, 32 distinct event types on one page, loaded cold",
+  "inlineRawBytes": 8389,
+  "inlineGzipBytes": 2886
+}

@@ -8,17 +8,28 @@
  * @param {object} input
  * @param {Array<{label: string, phrase: RegExp, number?: number|null, key?: string, owner?: () => number}>} input.claims
  * @param {string} input.readme
+ * @param {Record<string, string>} [input.documents]
  * @param {Record<string, number>} input.measured
  * @param {(claim: object) => string} [input.sourceOf]
  * @returns {{checked: number, problems: Array<object>}}
  */
-export function collectClaimMismatches({ claims, readme, measured, sourceOf = () => "" }) {
+export function collectClaimMismatches({ claims, readme, documents = {}, measured, sourceOf = () => "" }) {
   const problems = [];
   let checked = 0;
   for (const claim of claims) {
-    const match = readme.match(claim.phrase);
+    // A claim names the file it lives in, so the docs are covered as well as the README without every claim being
+    // searched in every document: a phrase that moved files should fail, not quietly match somewhere else.
+    const file = claim.file ?? "README.md";
+    // A claim that names a document this run did not read is a problem, not a fallback to the README: falling back lets
+    // a claim pass while checking the wrong file, which is the defect this whole check exists to prevent.
+    if (claim.file && !(claim.file in documents)) {
+      problems.push({ kind: "missing-file", label: claim.label, file, phraseText: String(claim.phrase) });
+      continue;
+    }
+    const text = documents[file] ?? readme;
+    const match = text.match(claim.phrase);
     if (!match) {
-      problems.push({ kind: "missing", label: claim.label, phraseText: String(claim.phrase) });
+      problems.push({ kind: "missing", label: claim.label, file, phraseText: String(claim.phrase) });
       continue;
     }
     const stated = claim.number ?? Number(match[1].replace(/,/g, ""));
@@ -27,6 +38,7 @@ export function collectClaimMismatches({ claims, readme, measured, sourceOf = ()
       problems.push({
         kind: "mismatch",
         label: claim.label,
+        file,
         stated,
         actual,
         phrase: claim.phrase,

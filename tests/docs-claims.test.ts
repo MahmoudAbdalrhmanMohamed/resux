@@ -45,3 +45,33 @@ describe("docs claims", () => {
     expect(sentenceAround(readme, /gzipped ([\d,]+) B/)).toContain("gzipped 58,782 B");
   });
 });
+
+describe("a claim that names a document", () => {
+  it("is checked against that document, not against the README", () => {
+    const claims = [{ label: "docs figure", file: "docs/a.md", phrase: /says (\d+) B/, number: null, key: "size" }];
+    const result = collectClaimMismatches({
+      claims,
+      readme: "the readme says 9 B",
+      documents: { "docs/a.md": "the docs says 9 B" },
+      measured: { size: 9 },
+    });
+    expect(result.checked).toBe(1);
+    expect(result.problems).toEqual([]);
+  });
+
+  // Falling back to the README would let a claim pass while checking the wrong file: the failure mode this check exists
+  // to prevent, one level up.
+  it("reports a claim whose document this run did not read instead of falling back to the README", () => {
+    const claims = [{ label: "docs figure", file: "docs/missing.md", phrase: /says (\d+) B/, number: null, key: "size" }];
+    const result = collectClaimMismatches({
+      claims,
+      readme: "the readme says 9 B",
+      documents: {},
+      measured: { size: 9 },
+    });
+    expect(result.checked).toBe(0);
+    expect(result.problems).toEqual([
+      { kind: "missing-file", label: "docs figure", file: "docs/missing.md", phraseText: String(claims[0].phrase) },
+    ]);
+  });
+});

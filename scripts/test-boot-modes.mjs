@@ -11,6 +11,8 @@
 // Needs a build (`npm run build`), playwright-core and Chrome, like the other browser checks. The two builds here take
 // about 44 s cold and 27 s warm on a 2-vCPU sandbox with Node 22.24, so nothing in this file puts a clock on them; the
 // harness waits for the server for 60 s after the build returns, and the CI job's own timeout is the backstop.
+import { gzipSync } from "node:zlib";
+import { readFileSync, writeFileSync } from "node:fs";
 import { startBrowserApp } from "./browser-harness.mjs";
 
 const json = process.argv.includes("--json");
@@ -198,6 +200,30 @@ try {
   // so the bound moves with it to 8,800 B (8,389 B measured): still far below the synthetic worst case in
   // runtime-size-budget.json, and the point of the row - a real page at the event bound stays small - is unchanged.
   check("32 event types bytes", boundBytes < 8800, `${boundBytes} B of inline script and event data at the bound`);
+  // The docs quote this page's total, and they quoted it as arithmetic (5,960 + 400 raw, 2,083 + 247 gzip) until
+  // 31 Dec 2026, when both halves had moved. Recorded here from the page itself, so check:docs-numbers can assert the
+  // sentence against a measurement rather than a sum: the raw total is the inline module plus the JSON data block, and
+  // the gzip is those same bytes through gzip, which is what the sentence means by "in total".
+  const boundRecordUrl = new URL("./lib/event-bound-figures.json", import.meta.url);
+  const boundRecord = {
+    measuredAt: new Date().toISOString().slice(0, 10),
+    command: "npm run test:modes",
+    page: "the boot-mode check's /m-32-events page, 32 distinct event types on one page, loaded cold",
+    inlineRawBytes: boundBytes,
+    inlineGzipBytes: gzipSync(Buffer.from(boundInline + boundBoot)).length,
+  };
+  const previousBoundRecord = (() => {
+    try {
+      return JSON.parse(readFileSync(boundRecordUrl, "utf8"));
+    } catch {
+      return null;
+    }
+  })();
+  if (!previousBoundRecord || previousBoundRecord.inlineRawBytes !== boundRecord.inlineRawBytes
+    || previousBoundRecord.inlineGzipBytes !== boundRecord.inlineGzipBytes) {
+    writeFileSync(boundRecordUrl, `${JSON.stringify(boundRecord, null, 2)}\n`);
+    console.log(`[browser] scripts/lib/event-bound-figures.json now records ${boundRecord.inlineRawBytes} / ${boundRecord.inlineGzipBytes} B (raw / gzip) for the page at the event bound.`);
+  }
 
   // 2c. The README's image promise: a plain ResuxImg with native lazy pulls no script. An image that needs a placeholder,
   //     a fallback or a custom root margin needs the runtime, but not with the document - it is deferred by definition, so

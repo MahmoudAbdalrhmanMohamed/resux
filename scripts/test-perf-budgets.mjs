@@ -10,7 +10,7 @@
 //
 // Needs a build (`npm run build`), playwright-core and Chrome, like the other browser checks.
 import { gzipSync, brotliCompressSync } from "node:zlib";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -258,6 +258,29 @@ if (json) {
   const warning = toolchainWarning(toolchain);
   if (warning) console.error(`\n${warning}`);
 }
+// The docs quote this page's three figures (docs/resume-first.md, "a plain resumable page with one click handler"), and
+// check:docs-numbers asserts that sentence against this record instead of building a second app to measure it: one
+// producer, one consumer. The record is rewritten only when a figure moves, so its date means "when these numbers were
+// last measured" rather than "the last time anyone ran the gate".
+const recordUrl = new URL("./lib/resume-page-figures.json", import.meta.url);
+const record = {
+  measuredAt: new Date().toISOString().slice(0, 10),
+  command: "npm run test:perf",
+  page: "the perf scaffold's resumable page with one click handler, loaded cold",
+  inlineRawBytes: results.resumeBootstrapRaw,
+  inlineGzipBytes: results.resumeBootstrapGzip,
+  payloadBytes: results.resumePayloadBytes,
+};
+const previousRecord = existsSync(recordUrl) ? JSON.parse(readFileSync(recordUrl, "utf8")) : null;
+const recordMoved = !previousRecord
+  || previousRecord.inlineRawBytes !== record.inlineRawBytes
+  || previousRecord.inlineGzipBytes !== record.inlineGzipBytes
+  || previousRecord.payloadBytes !== record.payloadBytes;
+if (recordMoved) {
+  writeFileSync(recordUrl, `${JSON.stringify(record, null, 2)}\n`);
+  console.log(`[perf] scripts/lib/resume-page-figures.json now records ${record.inlineRawBytes} / ${record.inlineGzipBytes} / ${record.payloadBytes} B (raw / gzip / payload): the docs sentence that quotes them has to move with it.`);
+}
+
 if (failures.length > 0) {
   console.error(`\n${failures.length} budget failure(s):`);
   for (const failure of failures) console.error(`  - ${failure}`);

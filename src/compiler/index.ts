@@ -4788,7 +4788,12 @@ function ensureCompiledUserModule(
   compiledSet = new Set<string>(),
   cacheBust?: string
 ): string {
-  const relativePath = normalizePath(path.relative(projectRoot, resolvedFile));
+  // Both sides in the resolved spelling: a project root that is a symlink (or reached through one) and a file resolved
+  // through it are two spellings of one tree, and `path.relative` between two spellings climbs out of the app root - the
+  // key stops naming a copy, the lookup misses, and the module is emitted twice.
+  const identityRoot = canonicalModuleIdentityPath(projectRoot);
+  const identityFile = canonicalModuleIdentityPath(resolvedFile);
+  const relativePath = normalizePath(path.relative(identityRoot, identityFile));
   const safeRelativePath = relativePath
     .split("/")
     .map((segment) =>
@@ -4808,7 +4813,6 @@ function ensureCompiledUserModule(
   // all - the lookup then misses and the copy stays a second module on that platform only.
   const copyKey = `server/imported/${normalizePath(safeRelativePath)}`;
   // The resolved spelling, not the one this function was handed: see canonicalModuleIdentityPath.
-  const identityFile = canonicalModuleIdentityPath(resolvedFile);
   compiledUserModuleSources.set(copyKey, identityFile);
   // A second key, lower-cased, for a platform whose two halves disagree about case; the lookup tries the exact one
   // first, so a case-sensitive filesystem is never merged by accident.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, symlink } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, symlink } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -101,6 +101,10 @@ describe("a project module shared by pages and islands in the server bundle", ()
     const real = await mkdtemp(path.join(os.tmpdir(), "resux-ssr-symlink-"));
     const link = `${real}-link`;
     await symlink(real, link, "dir");
+    // Loudly, because a platform that cannot create the link would otherwise leave this test building an ordinary app and
+    // asserting a property it never set up. Windows creates it with Developer Mode; a copy or junction still reports as a
+    // link here, which is enough: what the case needs is a root reached by a name that is not the directory's own.
+    expect((await lstat(link)).isSymbolicLink(), `the fixture root must be reached through a link: ${link}`).toBe(true);
     const root = await buildFixtureAppIn(link, appFiles(marker));
     const bundleDir = path.join(root, ".resux", "server-bundle");
     const carriers: string[] = [];

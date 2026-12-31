@@ -515,6 +515,7 @@
         "DEPENDENCY_CHUNKS_MANIFEST",
         "I18N_REF_PROPERTIES",
         "RESUMABLE_HANDLER_ALLOWED_GLOBALS",
+        "canonicalModuleIdentityPath",
         "collectIslandCssClosure",
         "findUnreferencedCssAssets",
         "isCompiledUserModuleExtension",
@@ -527,7 +528,9 @@
         "readPackageVersion",
         "resetUnroutablePageWarnings",
         "resolveClientEnhancementPackages",
+        "resolveImportedModuleSource",
         "setCompileIconsConfig",
+        "stripExtendedLengthPrefix",
         "stubClientOnlyPackageImports",
         "warnAboutSnapshotOverrides"
       ]

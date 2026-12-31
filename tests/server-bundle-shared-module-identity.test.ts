@@ -108,7 +108,9 @@ describe("a project module shared by pages and islands in the server bundle", ()
       if ((await readFile(file, "utf8")).includes(marker)) carriers.push(path.relative(bundleDir, file));
     }
     expect(carriers).toHaveLength(1);
-    expect(renderIsland(bundleDir, "Anchor")).toContain("1:");
+    const html = renderIsland(bundleDir, "Anchor");
+    expect(html).toContain("1:");
+    expect(html).not.toContain("2:");
   }, 180_000);
 });
 

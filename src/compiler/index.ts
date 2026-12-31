@@ -1452,6 +1452,9 @@ async function buildServerBundle(
   appAliases: Array<{ find: string | RegExp; replacement: string }> = [],
 ): Promise<void> {
   const serverInlinedModuleViolations: string[] = [];
+  // Resolved once here, because the output directory cannot change during a build and resolveId runs for every import
+  // in the graph. Same reason the input root below is resolved once.
+  const outDirReal = canonicalModuleIdentityPath(outDir);
   try {
     await viteBuild({
       root,
@@ -1471,7 +1474,7 @@ async function buildServerBundle(
               ? id
               : (importer ? path.resolve(path.dirname(importer.split("?")[0]), id) : id);
             // Against the resolved output directory, because the bundler hands back ids it has canonicalised itself.
-            const key = importedServerModuleKey(candidate, canonicalModuleIdentityPath(outDir));
+            const key = importedServerModuleKey(candidate, outDirReal);
             if (!key) return null;
             const source = compiledUserModuleSources.get(key) ?? compiledUserModuleSources.get(key.toLowerCase());
             // Forward slashes, because that is the form every other id in the graph has: the compiler records the

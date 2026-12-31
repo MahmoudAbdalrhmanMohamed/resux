@@ -1,6 +1,7 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { runResuxCli } from "../src/cli.ts";
 
@@ -24,6 +25,9 @@ async function project(nitroConfig: string): Promise<{ root: string; configFile:
     `${JSON.stringify({ name: "alias-test", private: true, type: "module", dependencies: { resuxjs: "workspace:*" } }, null, 2)}\n`,
     "utf8",
   );
+  // The config the framework writes imports resuxjs, so the project resolves it from its own node_modules.
+  await mkdir(path.join(root, "node_modules"), { recursive: true });
+  await symlink(path.resolve(import.meta.dirname, ".."), path.join(root, "node_modules", "resuxjs"), "dir");
   const configFile = path.join(root, "nitro.config.ts");
   await writeFile(configFile, nitroConfig, "utf8");
   return { root, configFile };
@@ -36,9 +40,14 @@ describe("nitro config @ and ~ aliases for server handlers", () => {
     );
     await runResuxCli(["prepare", root]);
     const out = await readFile(configFile, "utf8");
-    expect(out).toContain('"@": process.cwd()');
-    expect(out).toContain('"~": process.cwd()');
     expect(out).toContain('customFlag: "keep-me"');
+    // What matters is the value Nitro receives, not that a line is present: the aliases have to name the directory the
+    // config itself resolves, canonically, because a spelling that differs from the ids Vite and Nitro resolve is what
+    // gave one file two URLs. The config is executed for that reason.
+    const config = (await import(`${pathToFileURL(configFile).href}?t=${Date.now()}`)).default as { alias: Record<string, string> };
+    expect(config.alias["@"]).toBe(await realpath(root));
+    expect(config.alias["~"]).toBe(await realpath(root));
+    expect(out).not.toContain('"@": process.cwd()');
   }, 120000);
 
   it("does not touch a Nitro config that already defines alias", async () => {
@@ -52,8 +61,13 @@ describe("nitro config @ and ~ aliases for server handlers", () => {
   }, 120000);
 
   it("ships the aliases in the project template", async () => {
-    const template = await readFile(path.resolve(__dirname, "../templates/default/nitro.config.ts"), "utf8");
-    expect(template).toContain('"@": process.cwd()');
-    expect(template).toContain('"~": process.cwd()');
+    const template = await readFile(path.resolve(import.meta.dirname, "../templates/default/nitro.config.ts"), "utf8");
+    // The template carries the same block the generator writes - compared byte for byte in
+    // scaffold-nitro-config-matches-prepare - so it names the file's own directory rather than the cwd it was generated
+    // in, which is what makes it the same file on every machine.
+    expect(template).toContain('"@": appRootAlias');
+    expect(template).toContain('"~": appRootAlias');
+    expect(template).toContain("fileURLToPath(import.meta.url)");
+    expect(template).not.toContain('"@": process.cwd()');
   });
 });

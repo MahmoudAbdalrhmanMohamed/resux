@@ -4,7 +4,7 @@ import { contentTypeFromImageBytes } from "./media/imageContentType.js";
 import { createDeploymentGuide, createDockerfile, createDockerignore } from "./deploy/files.js";
 import { formatAiDeliveryReport, scanAiDelivery } from "./geo/delivery.js";
 import { spawn, type ChildProcess } from "node:child_process";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import {
   createServer as createHttpServer,
   type IncomingMessage,
@@ -3042,6 +3042,127 @@ async function resolveResuxTraceIncludes(appRoot: string): Promise<string[]> {
   return includes;
 }
 
+/**
+ * Converges a project's nitro.config.ts on the app-root alias the generator writes.
+ *
+ * An app scaffolded before this block existed carries `"@": process.cwd()` (or no alias at all), and leaving it there
+ * keeps two problems alive: the short-name spelling on Windows, and a file that disagrees with what the generator would
+ * write, which is what makes the Nitro deploy preset refuse with "nitro.config.ts already exists". So the pair is
+ * rewritten in place - the same text, the same imports - rather than left alone.
+ *
+ * A project that wrote its own alias values is not touched: those are its statement about its own imports, and this is
+ * the framework's own shape being brought forward, not a rewrite of someone's config.
+ */
+/**
+ * The offset just past the last top-level `import` statement.
+ *
+ * A line-anchored pattern is not enough: a prettier-formatted named import spans several lines, and inserting after its
+ * first line puts the new imports inside the braces. The scan walks each statement to its `;`, or - in a file that
+ * writes no semicolons - to the line break that follows its from-clause.
+ */
+function endOfLastImport(source: string): number {
+  const starts = /^import\b/gm;
+  let end = 0;
+  let match: RegExpExecArray | null;
+  while ((match = starts.exec(source)) !== null) {
+    let depth = 0;
+    let quote: string | null = null;
+    let i = match.index;
+    for (; i < source.length; i += 1) {
+      const character = source[i]!;
+      if (quote) {
+        if (character === quote) quote = null;
+        continue;
+      }
+      if (character === '"' || character === "'" || character === "`") {
+        quote = character;
+        continue;
+      }
+      if (character === "{") depth += 1;
+      else if (character === "}") depth -= 1;
+      else if (depth === 0 && character === ";") {
+        i += 1;
+        break;
+      } else if (depth === 0 && character === "\n" && /\bfrom\s*["'][^"']*["']\s*$/.test(source.slice(match.index, i))) {
+        break;
+      }
+    }
+    // The newline that ends the statement belongs to it, so the insertion goes on a line of its own.
+    end = source[i] === "\n" ? i + 1 : i;
+    starts.lastIndex = end;
+  }
+  return end;
+}
+
+export function withCanonicalAppRootAlias(source: string): string {
+  if (source.includes("appRootAlias")) {
+    return source;
+  }
+  const frameworkPair = /(["'])@\1\s*:\s*process\.cwd\(\)/.test(source) || /(["'])~\1\s*:\s*process\.cwd\(\)/.test(source);
+  const hasAliasBlock = /^\s*alias\s*:/m.test(source);
+  if (hasAliasBlock && !frameworkPair) {
+    return source;
+  }
+  let body = source;
+  const missingImports: string[] = [];
+  const nodeFsNamed = /^import\s*\{([^}]*)\}\s*from\s*(["'])node:fs\2(\s*;?)(\s*)$/m.exec(body);
+  const nodeFsAny = /^import\s[^;\n]*?from\s*(["'])node:fs\1\s*;?\s*$/m.test(body);
+  // By binding, not by text: `import { realpathSync as rp }` mentions the name and binds `rp`, so a text test would
+  // decide realpathSync was already available and the block would fail at run time - inside two try/catch levels that
+  // swallow it - leaving the root un-canonicalised with nothing reporting it.
+  const nodeFsLocals = new Set(
+    (nodeFsNamed?.[1] ?? "")
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter(Boolean)
+      .map((entry) => {
+        const parts = entry.split(/\s+as\s+/);
+        return (parts[1] ?? parts[0]!).trim();
+      }),
+  );
+  const bindsRealpathSync = nodeFsLocals.has("realpathSync");
+  if (nodeFsNamed && !bindsRealpathSync) {
+    // Folded into the named list, tolerating what formatters emit: a trailing comma before the brace, and no semicolon.
+    const names = nodeFsNamed[1]!.replace(/^\s+/, "").replace(/[\s,]+$/, "");
+    body = body.replace(
+      nodeFsNamed[0],
+      `import { ${names}, realpathSync } from ${nodeFsNamed[2]}node:fs${nodeFsNamed[2]}${nodeFsNamed[3]}`,
+    );
+  } else if (!nodeFsAny || !bindsRealpathSync) {
+    // A namespace, default or aliased import of node:fs has no binding called realpathSync to use, so the helper's own
+    // import is added beside it - legal, because the local names differ. A typeof guard would not save a missing
+    // binding: it guards a bare name, not a property read on an object that was never declared.
+    missingImports.push('import { realpathSync } from "node:fs";');
+  }
+  if (!/from\s+["']node:path["']/.test(body)) {
+    missingImports.push('import path from "node:path";');
+  }
+  if (!/from\s+["']node:url["']/.test(body)) {
+    missingImports.push('import { fileURLToPath } from "node:url";');
+  }
+  if (hasAliasBlock) {
+    body = body
+      .replace(/(["'])@\1\s*:\s*process\.cwd\(\)/g, (_match, quote: string) => `${quote}@${quote}: appRootAlias`)
+      .replace(/(["'])~\1\s*:\s*process\.cwd\(\)/g, (_match, quote: string) => `${quote}~${quote}: appRootAlias`);
+  } else {
+    body = body.replace(
+      /(export\s+default\s+(?:defineNitroConfig\s*\(\s*)?\{)/,
+      (match) => `${match}\n  alias: {\n    "@": appRootAlias,\n    "~": appRootAlias\n  },`,
+    );
+  }
+  // The imports and the block go where the generator puts them - after the last import and before the first function -
+  // so an upgraded config is the file the generator would write, not a file that differs in ordering. That equality is
+  // what stops the Nitro deploy preset refusing a config it would itself have produced.
+  const insertAt = endOfLastImport(body);
+  const head = body.slice(0, insertAt);
+  const tail = body.slice(insertAt).replace(/^\s*\n/, "");
+  const added = missingImports.length > 0 ? `${missingImports.join("\n")}\n` : "";
+  return `${head}${added}\n${APP_ROOT_ALIAS_SOURCE}\n\n${tail}`;
+}
+
+/** The configs whose rewrite has already been announced, so prepare and build do not each print it. */
+const announcedNitroConfigUpdates = new Set<string>();
+
 async function upgradeNitroConfigForResux(configFile: string, traceIncludes: string[] = []): Promise<void> {
   let source: string;
   try {
@@ -3052,8 +3173,8 @@ async function upgradeNitroConfigForResux(configFile: string, traceIncludes: str
 
   let updated = upgradeNitroConfigSpecifier(source);
   updated = withResuxRouteOwnership(updated);
-  // Every existing project takes this path - createNitroConfig only writes a config the project does not have - so the
-  // trace has to be told here too. JSON, interpolated once: the block cannot be mis-escaped, and the generated file can
+  // A project that already has a config takes this path - createNitroConfig only writes a config the project does not
+  // have - so the trace has to be told here too. JSON, interpolated once: the block cannot be mis-escaped, and the generated file can
   // be read and asserted before a build runs.
   if (traceIncludes.length > 0) {
     // The scaffold ships the block with an empty list, so an app that has not built yet carries the key: fill it rather
@@ -3095,13 +3216,7 @@ async function upgradeNitroConfigForResux(configFile: string, traceIncludes: str
     updated = withNoStoreModuleRule(updated, route);
   }
 
-  if (!/^\s*alias\s*:/m.test(updated)) {
-    updated = updated.replace(
-      /(export\s+default\s+(?:defineNitroConfig\s*\(\s*)?\{)/,
-      (match) =>
-        `${match}\n  alias: {\n    "@": process.cwd(),\n    "~": process.cwd()\n  },`,
-    );
-  }
+  updated = withCanonicalAppRootAlias(updated);
 
   updated = withResuxGeneratedPlugins(updated);
   updated = withResuxGeneratedPublicAssets(updated);
@@ -3126,7 +3241,12 @@ async function upgradeNitroConfigForResux(configFile: string, traceIncludes: str
   }
 
   await writeFile(configFile, updated, "utf8");
-  console.log("Updated nitro.config.ts with Resux compatibility defaults.");
+  // Once per file per process: prepare and build both call this, and two identical lines read as two rewrites.
+  const announced = path.resolve(configFile);
+  if (!announcedNitroConfigUpdates.has(announced)) {
+    announcedNitroConfigUpdates.add(announced);
+    console.log("Updated nitro.config.ts with Resux compatibility defaults.");
+  }
 }
 
 /**
@@ -3517,6 +3637,31 @@ async function resolveConfiguredPerformanceHeaders(appRoot: string): Promise<Res
  * app whose root cannot see nitropack (an isolated installer such as pnpm) cannot resolve that specifier. The subpath
  * resolves through the app's resuxjs install, which is always visible, and re-exports the same identity function.
  */
+/**
+ * The app-root alias block the generated config carries, and the one an upgrade writes into an existing config.
+ *
+ * One text for both, because two copies drift: the scaffold test compares the template to `createNitroConfig()`, and an
+ * upgrade that wrote a different block would leave an existing app's file disagreeing with the generator - which is what
+ * made the Nitro deploy preset refuse a config it would have written itself.
+ */
+export const APP_ROOT_ALIAS_SOURCE = `// The app root is this file's own directory, resolved when the config runs rather than written into it: a config that
+// carried a path from the machine that generated it would only be right there, and a fresh clone would disagree with
+// its own scaffold. Windows reaches one directory under an 8.3 short name and a long one, and an alias built from the
+// short spelling resolves the app's imports to a path the compiler's own root comparison does not recognise, so the root
+// is canonicalised here - the platform's realpath first, because it is the only one that expands a short name.
+const appRootAlias = (() => {
+  const root = path.dirname(fileURLToPath(import.meta.url));
+  try {
+    return typeof realpathSync.native === "function" ? realpathSync.native(root) : realpathSync(root);
+  } catch {
+    try {
+      return realpathSync(root);
+    } catch {
+      return root;
+    }
+  }
+})();`;
+
 const NITRO_CONFIG_IMPORT = 'import { defineNitroConfig } from "resuxjs/nitro-config";';
 const LEGACY_NITRO_CONFIG_IMPORT = 'import { defineNitroConfig } from "nitropack/config";';
 
@@ -3552,8 +3697,11 @@ export function createNitroConfig(
 `
     : "";
   return `${NITRO_CONFIG_IMPORT}
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+${APP_ROOT_ALIAS_SOURCE}
 
 function getServerPlugins(): string[] {
   const dir = path.resolve("server/plugins");
@@ -3582,8 +3730,8 @@ export default defineNitroConfig({
   // Same "@/" and "~/" app-root aliases the Vite client build and resux start use,
   // so server handlers can import them in the built Nitro output too.
   alias: {
-    "@": process.cwd(),
-    "~": process.cwd()
+    "@": appRootAlias,
+    "~": appRootAlias
   },
   // Resux uses top-level /plugins, /modules, and /middleware for app features.
   // Nitro auto-scans these folders too. Resux owns api/routes so handlers receive the Resux event shape.
@@ -3795,25 +3943,73 @@ export function createDevResolveAlias(
   appRoot: string,
   outDir: string,
 ): Record<string, string> {
+  // The root as the platform names it, because this value is used verbatim: a root reached in a spelling Vite does not
+  // use produces two URLs for one file. See canonicalDevPath.
+  const root = canonicalDevPath(appRoot);
   return {
     "/__resux/runtime-client.mjs": path.join(
-      outDir,
+      canonicalDevPath(outDir),
       "vite-client",
       "runtime-client.mjs",
     ),
     vue: vueRuntimeEntry(),
-    "@": normalizePath(appRoot),
-    "~": normalizePath(appRoot),
+    "@": normalizePath(root),
+    "~": normalizePath(root),
   };
 }
 
-async function startViteDevServer(
+/**
+ * A path as the platform names it, for the dev server's own path arithmetic.
+ *
+ * Windows reaches one directory under two names: an 8.3 short name (`C:\Users\RUNNER~1\AppData\Local\Temp`, which
+ * is what `os.tmpdir()` answers with) and the long one (`C:\Users\runneradmin\AppData\Local\Temp`). The JavaScript
+ * realpath resolves links and junctions but leaves a short name alone; only the platform's own does. That difference
+ * mattered here: the alias value below is used verbatim, while every import Vite resolves itself is canonicalised with
+ * the native realpath, so a project root reached in its short spelling produced one module URL through "~" and another
+ * through a relative import - two URLs for one file, and a document's module map answers each URL with its own
+ * evaluation. Measured on windows-latest: `/@fs/C:/Users/RUNNER~1/.../shared/singleton.ts` and
+ * `/@fs/C:/Users/runneradmin/.../shared/singleton.ts`, two evaluations of a module with module-level state.
+ */
+export function canonicalDevPath(value: string): string {
+  try {
+    return typeof realpathSync.native === "function" ? realpathSync.native(value) : realpathSync(value);
+  } catch {
+    try {
+      return realpathSync(value);
+    } catch {
+      // A path that does not exist yet keeps the spelling it was given; the aliases name files that do.
+      return value;
+    }
+  }
+}
+
+/**
+ * The three paths the dev server is built from, all derived from one canonicalised output directory.
+ *
+ * `startViteDevServer` takes its Vite root and its aliases from here rather than from the directory it was handed: a
+ * short-name spelling in one of them and the canonical spelling in the other is the disagreement that put one file
+ * behind two URLs on Windows, so there is one place to be right and one place to test.
+ */
+export function devServerPaths(outDir: string): { outDir: string; appRoot: string; viteRoot: string } {
+  const canonical = canonicalDevPath(outDir);
+  return {
+    outDir: canonical,
+    appRoot: path.dirname(canonical),
+    viteRoot: path.join(canonical, "vite-client"),
+  };
+}
+
+export async function startViteDevServer(
   outDir: string,
   buildOptions: BuildOptions,
   cliOptions: CliOptions,
   contributions?: ResuxModuleContributions,
 ): Promise<ViteDevServer> {
-  const appRoot = path.dirname(outDir);
+  // Both the Vite root and the aliases come from this, so it is canonicalised once, before either is derived from it:
+  // a short-name spelling here is what put one file behind two URLs on Windows (see canonicalDevPath).
+  const devPaths = devServerPaths(outDir);
+  outDir = devPaths.outDir;
+  const appRoot = devPaths.appRoot;
   const [{ createServer: createViteServer }, { default: vuePlugin }] =
     await Promise.all([
       importRuntimeModule<typeof import("vite")>("vite"),
@@ -3821,7 +4017,7 @@ async function startViteDevServer(
     ]);
   const hmrPort = 30000 + Math.floor(Math.random() * 20000);
   const viteConfig: Record<string, unknown> = {
-    root: path.join(outDir, "vite-client"),
+    root: devPaths.viteRoot,
     configFile: false,
     publicDir: false,
     appType: "custom",

@@ -1,5 +1,5 @@
 import { trimTrailingSlashes } from "../core/text.js";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { htmlToText } from "../aeo/llms.js";
 
@@ -14,10 +14,32 @@ export interface AiDeliveryRow {
   jsonLd: number;
 }
 
-export interface AiDeliveryReport {
-  rows: AiDeliveryRow[];
+/**
+ * A report with pages in it. There is nothing to explain, so it carries no reason: a reason beside rows would be a
+ * sentence about nothing, and a consumer would start reading it.
+ */
+export interface AiDeliveryReportWithRows {
+  rows: [AiDeliveryRow, ...AiDeliveryRow[]];
   empty: number;
+  reason?: never;
 }
+
+/**
+ * A report with no pages at all. It always says why, because "there was nothing to check" and "the pages were checked
+ * and came back empty" are different answers that used to look identical in the JSON.
+ */
+export interface AiDeliveryReportEmpty {
+  rows: [];
+  empty: 0;
+  reason: string;
+}
+
+/**
+ * The report is a union on its rows rather than one interface with an optional reason. A hand-built empty report used to
+ * compile and then throw at format time; the shape a caller cannot produce is the shape it cannot get wrong, so an empty
+ * report has to name its reason at the call site or not typecheck at all.
+ */
+export type AiDeliveryReport = AiDeliveryReportWithRows | AiDeliveryReportEmpty;
 
 const JSON_LD = /<script[^>]*type=["']application\/ld\+json["'][^>]*>/gi;
 
@@ -58,6 +80,16 @@ export function analyzeHtml(route: string, html: string): AiDeliveryRow {
 }
 
 /** Reads the HTML a build emitted and reports what a crawler that does not run JavaScript receives for each route. */
+/** Whether the directory is there at all: a build for a target that renders per request never writes one. */
+async function pathExists(target: string): Promise<boolean> {
+  try {
+    await stat(target);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function scanAiDelivery(publicDir: string): Promise<AiDeliveryReport> {
   const files = (await collectHtml(publicDir)).sort((left, right) => left.localeCompare(right));
   const rows: AiDeliveryRow[] = [];
@@ -65,7 +97,17 @@ export async function scanAiDelivery(publicDir: string): Promise<AiDeliveryRepor
     rows.push(analyzeHtml(routeFromHtmlFile(publicDir, file), await readFile(file, "utf8")));
   }
   rows.sort((left, right) => left.route.localeCompare(right.route));
-  return { rows, empty: rows.filter((row) => row.content === "empty").length };
+  const [first, ...rest] = rows;
+  if (!first) {
+    return {
+      rows: [],
+      empty: 0,
+      reason: (await pathExists(publicDir))
+        ? `No HTML files in ${publicDir}: the build rendered no pages.`
+        : `No build output at ${publicDir}: this target renders per request, so there is no build-time HTML to check.`,
+    };
+  }
+  return { rows: [first, ...rest], empty: rows.filter((row) => row.content === "empty").length };
 }
 
 export function formatAiDeliveryReport(report: AiDeliveryReport, bypassAgents: string[] = []): string {
@@ -73,10 +115,14 @@ export function formatAiDeliveryReport(report: AiDeliveryReport, bypassAgents: s
     ? []
     : [`[resux:geo] robots.txt cannot stop ${bypassAgents.join(", ")}: their operators document that they may not follow it.`];
   if (report.rows.length === 0) {
-    return [
-      "[resux:geo] No rendered HTML in .output/public. This target renders per request, so there is no build-time HTML to check.",
-      ...bypassNote,
-    ].join("\n");
+    // The sentence lives in the report, not here: `scanAiDelivery` writes it once and the JSON carries the same string,
+    // so a formatter copy would be a second sentence for one situation. The union makes `reason` required on this shape;
+    // the check is a belt for a caller that reached this without types.
+    const reason = report.reason;
+    if (!reason) {
+      throw new Error("an AI delivery report with no rows must carry a reason");
+    }
+    return [`[resux:geo] ${reason}`, ...bypassNote].join("\n");
   }
   const width = Math.max(5, ...report.rows.map((row) => row.route.length));
   const lines = [

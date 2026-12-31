@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { analyzeHtml, formatAiDeliveryReport } from "../src/geo/delivery.js";
+import { analyzeHtml, formatAiDeliveryReport, scanAiDelivery } from "../src/geo/delivery.js";
 import { buildRobotsTxt, buildSitemapXml } from "../src/seo/sitemap.js";
 import seoModule from "../src/seo/index.js";
 import { createThemeScript, resolveThemeConfig } from "../src/theme/index.js";
@@ -35,10 +35,20 @@ describe("geo delivery report text", () => {
     );
   });
 
-  it("says there is no build-time HTML on a target that renders per request", () => {
-    expect(formatAiDeliveryReport({ rows: [], empty: 0 })).toContain(
-      "No rendered HTML in .output/public. This target renders per request, so there is no build-time HTML to check.",
-    );
+  it("says there is no build-time HTML on a target that renders per request", async () => {
+    // Built the way the product builds it, so this asserts the sentence the scan writes rather than a copy of it.
+    const { mkdtemp, rm } = await import("node:fs/promises");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const missing = path.join(await mkdtemp(path.join(os.tmpdir(), "resux-ai-delivery-")), ".output", "public");
+    try {
+      const report = await scanAiDelivery(missing);
+      expect(formatAiDeliveryReport(report)).toContain(
+        `No build output at ${missing}: this target renders per request, so there is no build-time HTML to check.`,
+      );
+    } finally {
+      await rm(path.dirname(path.dirname(missing)), { recursive: true, force: true });
+    }
   });
 });
 

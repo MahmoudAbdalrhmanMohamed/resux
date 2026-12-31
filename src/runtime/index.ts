@@ -10686,7 +10686,11 @@ export function hasFallthroughRoot(template: TemplateNode[], components?: Record
 }
 
 // attrs hold data-rx-on-<event> (plus locals and modifiers) for the parent's handlers. An event the root already
-// listens to itself is left alone: one element carries one handler per event.
+// listens to itself is merged rather than dropped: the root's entries keep their place and the parent's are appended,
+// each with its own modifiers and locals. A root that cannot take fallthrough attributes at all still loses the parent's
+// handlers, and that is a separate defect, not this one: several roots and a component root that cannot take them warn
+// when the page renders (warnDroppedFallthrough, called from renderComponent), while a v-for root, a slot, template or
+// teleport root and a non-element root drop them with no warning at all.
 /** @internal */
 export function injectRootEventAttributes(template: TemplateNode[], html: string, attrs: string[], components?: Record<string, ComponentDefinition>): string {
   if (!hasFallthroughRoot(template, components)) return html;
@@ -10714,6 +10718,91 @@ function encodeFallthroughComment(attrs: string[]): string {
   return encodeURIComponent(JSON.stringify(attrs)).replace(/-/g, "%2D");
 }
 
+
+// Merges the parent's handlers for an event the root already listens to into the root's own attribute. The root's
+// entries keep their place, the parent's are appended, and the modifiers and locals attributes are rebuilt so every
+// entry still has its own: the dispatcher reads one entry per handler in the same order in all three attributes.
+function decodeAttributeText(value: string): string {
+  return value
+    .replaceAll("&quot;", '"')
+    .replaceAll("&#39;", "'")
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&");
+}
+
+function mergeRootEventAttributes(
+  openTag: string,
+  attrs: string[],
+  own: Set<string>,
+): { open: string; rest: string[] } {
+  const byName = (prefix: string, name: string): string | null => {
+    const match = new RegExp(`\\s${prefix}-${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}="([^"]*)"`).exec(openTag);
+    return match ? match[1] : null;
+  };
+  let open = openTag;
+  const rest: string[] = [];
+  const consumed = new Set<string>();
+  for (const name of own) {
+    const parentOn = attrs.find((attr) => attr.startsWith(`data-rx-on-${name}=`));
+    if (!parentOn) continue;
+    const parentEntries = (parentOn.slice(`data-rx-on-${name}="`.length, -1) || "").trim().split(/\s+/).filter(Boolean);
+    const rootOn = byName("data-rx-on", name) || "";
+    const rootEntries = rootOn.trim() ? rootOn.trim().split(/\s+/).filter(Boolean) : [];
+    if (rootEntries.length === 0 || parentEntries.length === 0) continue;
+    const listFor = (prefix: string, value: string | null, count: number): string[] => {
+      if (value === null) return new Array(count).fill("");
+      const lists = value.split("|");
+      if (lists.length === count) return lists;
+      if (lists.length === 1) return [...new Array(count - 1).fill(""), lists[0]];
+      return lists;
+    };
+    const rootEachValue = byName("data-rx-mod", name + "-each") ?? byName("data-rx-mod", name);
+    const rootEach = listFor("data-rx-mod", rootEachValue, rootEntries.length);
+    const parentEachRaw = attrs.find((attr) => attr.startsWith(`data-rx-mod-${name}-each=`));
+    const parentEachValue = parentEachRaw ? parentEachRaw.slice(`data-rx-mod-${name}-each="`.length, -1) : byName("data-rx-mod", name);
+    const parentEach = listFor("data-rx-mod", parentEachValue, parentEntries.length);
+    const localsOf = (value: string | null, count: number): string[] => {
+      if (value === null) return new Array(count).fill("{}");
+      try {
+        const parsed = JSON.parse(decodeAttributeText(value));
+        const list = Array.isArray(parsed) ? parsed : [parsed];
+        return list.length === count ? list.map((entry) => JSON.stringify(entry)) : [...new Array(count - 1).fill("{}"), JSON.stringify(list[list.length - 1] ?? {})];
+      } catch {
+        return new Array(count).fill("{}");
+      }
+    };
+    const rootLocals = localsOf(byName("data-rx-locals", name), rootEntries.length);
+    const parentLocalsRaw = attrs.find((attr) => attr.startsWith(`data-rx-locals-${name}=`));
+    const parentLocals = localsOf(parentLocalsRaw ? parentLocalsRaw.slice(`data-rx-locals-${name}="`.length, -1) : null, parentEntries.length);
+    const entries = [...rootEntries, ...parentEntries];
+    const each = [...rootEach, ...parentEach];
+    const locals = [...rootLocals, ...parentLocals];
+    const eventLevel = [...new Set([...(byName("data-rx-mod", name) || "").split(",").filter(Boolean), ...(parentEachValue || "").split("|").flatMap((list) => list.split(",")).filter(Boolean)])];
+    const setAttr = (name: string, value: string) => {
+      const pattern = new RegExp(`\\s${name}="[^"]*"`);
+      open = pattern.test(open) ? open.replace(pattern, ` ${name}="${value}"`) : `${open} ${name}="${value}"`;
+    };
+    setAttr(`data-rx-on-${name}`, entries.join(" "));
+    if (each.some((entry) => entry.length > 0)) {
+      setAttr(`data-rx-mod-${name}-each`, each.join("|"));
+    }
+    if (eventLevel.length > 0) {
+      setAttr(`data-rx-mod-${name}`, eventLevel.join(","));
+    }
+    if (locals.some((entry) => entry !== "{}")) {
+      setAttr(`data-rx-locals-${name}`, escapeAttribute(`[${locals.join(",")}]`));
+    }
+    consumed.add(name);
+  }
+  for (const attr of attrs) {
+    const match = /^data-rx-(?:on|locals|mod)-([\w:-]+?)(?:-each)?=/.exec(attr);
+    if (match && consumed.has(match[1])) continue;
+    rest.push(attr);
+  }
+  return { open, rest };
+}
+
 function applyRootAttributes(html: string, attrs: string[]): string {
   const start = html.search(/<[A-Za-z]/);
   if (start < 0 || html.slice(0, start).trim().length > 0) return html;
@@ -10721,22 +10810,13 @@ function applyRootAttributes(html: string, attrs: string[]): string {
   if (end < 0) return html;
   const openTag = html.slice(start, end);
   const own = new Set([...openTag.matchAll(/\sdata-rx-on-([\w:-]+)=/g)].map((match) => match[1]));
-  const kept: string[] = [];
-  let skip = "";
-  for (const attr of attrs) {
-    const match = /^data-rx-(?:on|locals|mod)-([\w:-]+)=/.exec(attr);
-    if (match && own.has(match[1])) {
-      skip = match[1];
-      continue;
-    }
-    if (match && skip === match[1]) {
-      continue;
-    }
-    kept.push(attr);
-    skip = "";
-  }
-  if (kept.length === 0) return html;
-  let open = html.slice(start, end);
+  // An event the root already listens to is merged, not dropped: the root's handlers keep their place and the parent's
+  // are appended after them, with the modifiers and locals lists rebuilt to match. Dropping them was silent - no
+  // error, no warning, no handler - which is the same shape as the duplicate-attribute bug this sits next to.
+  const merged = mergeRootEventAttributes(openTag, attrs, own);
+  let open = merged.open;
+  const kept: string[] = merged.rest;
+  if (kept.length === 0) return html.slice(0, start) + open + html.slice(end);
   const extra: string[] = [];
   for (const attr of kept) {
     const merge = /^(class|style)="(.*)"$/s.exec(attr);

@@ -1227,8 +1227,6 @@ function blockRangeFallthrough(range, value) {
   return injectAttrsIntoHtml(value, attrs);
 }
 
-// Puts the parent's attributes on the first element of html (a component's root). class and style are merged
-// (the element's own first), id/aria-*/data-* replace, a listener the root already has is left alone.
 // Per-handler modifiers and locals for one event name, read off the element the event was delegated from. Modifiers are
 // "|"-separated (a single handler writes none), and the locals attribute is parsed whole: a local's value is arbitrary
 // text, so a separator inside it would lose them all.
@@ -1248,24 +1246,65 @@ function readEventEntries(target, eventName) {
   ];
 }
 
+// A parent's listener for an event the child's root already listens to is merged into the root's attribute, not
+// dropped: the root's entries keep their place and the parent's are appended, with the per-entry modifier list and
+// the locals list joined in the same order. Dropping them was silent - no error, no warning, no handler.
+function mergeClientRootEventAttrs(open, attrs) {
+  const pattern = /\sdata-rx-on-([\w:-]+)="[^"]*"/g;
+  const names = [];
+  for (let match = pattern.exec(open); match; match = pattern.exec(open)) names.push(match[1]);
+  // The parent's attributes are read out of one text, the root's out of the open tag: both are attribute text.
+  const parentText = " " + attrs.join(" ");
+  const value = function (name, from) {
+    const found = new RegExp("\\s" + name + '="([^"]*)"').exec(from);
+    return found ? found[1] : "";
+  };
+  const set = function (name, text) {
+    const found = new RegExp("\\s" + name + '="[^"]*"');
+    const next = open.replace(found, " " + name + '="' + text + '"');
+    open = next === open ? open + " " + name + '="' + text + '"' : next;
+  };
+  const pad = function (count, separator) {
+    return new Array(count).fill(separator === "|" ? "" : "{}").join(separator);
+  };
+  const taken = {};
+  for (const name of names) {
+    const rootOn = value("data-rx-on-" + name, open);
+    const parentOn = value("data-rx-on-" + name, parentText);
+    if (!parentOn) continue;
+    const rootCount = rootOn.split(" ").length;
+    const parentCount = parentOn.split(" ").length;
+    // An entry with no list of its own still holds its place: the dispatcher reads these lists by index, so a side
+    // that wrote none is padded rather than dropped.
+    const rootEach = value("data-rx-mod-" + name + "-each", open) || value("data-rx-mod-" + name, open) || pad(rootCount, "|");
+    const parentEach = value("data-rx-mod-" + name + "-each", parentText) || value("data-rx-mod-" + name, parentText) || pad(parentCount, "|");
+    const locals = [value("data-rx-locals-" + name, open) || pad(rootCount, ","), value("data-rx-locals-" + name, parentText) || pad(parentCount, ",")]
+      .map((text) => text.replace(/^\[/, "").replace(/\]$/, ""))
+      .join(",");
+    const union = (rootEach + "|" + parentEach).match(/prevent|passive|stop/g) || [];
+    set("data-rx-on-" + name, rootOn + " " + parentOn);
+    if (rootEach || parentEach) set("data-rx-mod-" + name + "-each", rootEach + "|" + parentEach);
+    if (union.length) set("data-rx-mod-" + name, [...new Set(union)].join(","));
+    if (/[^{},]/.test(locals)) set("data-rx-locals-" + name, "[" + locals + "]");
+    taken[name] = 1;
+  }
+  const rest = attrs.filter((attr) => !taken[attr.slice(8).split("=")[0].replace(/^(on|locals|mod)-/, "").replace(/-each$/, "")]);
+  return { open: open, rest: rest };
+}
+
+// Puts the parent's attributes on the first element of html (a component's root). class and style are merged
+// (the element's own first), id/aria-*/data-* replace, and a listener the root already has is merged: the element's
+// own entries first, the parent's appended after them.
 function injectAttrsIntoHtml(html, attrs) {
   const start = html.indexOf("<");
   if (start < 0 || html.slice(0, start).trim().length > 0 || !/[A-Za-z]/.test(html.charAt(start + 1))) return html;
   const end = html.indexOf(">", start);
   if (end < 0) return html;
   const openTag = html.slice(start, end);
-  const kept = [];
-  let skipped = "";
-  for (const attr of attrs) {
-    const eventName = attr.slice(attr.indexOf("data-rx-") + 8).split("=")[0].replace(/^(on|locals|mod)-/, "");
-    const isOn = attr.startsWith("data-rx-on-");
-    if (isOn && openTag.includes(" data-rx-on-" + eventName + "=")) { skipped = eventName; continue; }
-    if (!isOn && skipped === eventName && attr.startsWith("data-rx-")) continue;
-    kept.push(attr);
-    if (isOn) skipped = "";
-  }
-  if (kept.length === 0) return html;
-  let open = openTag;
+  const rootMerged = mergeClientRootEventAttrs(openTag, attrs);
+  const kept = rootMerged.rest;
+  if (kept.length === 0) return html.slice(0, start) + rootMerged.open + html.slice(end);
+  let open = rootMerged.open;
   const extra = [];
   for (const attr of kept) {
     const eq = attr.indexOf("=");

@@ -35,10 +35,15 @@ describe("server: native events on a component tag", () => {
     expect(result.html).toContain("<button>hi</button>");
   });
 
-  it("skips a root that already handles the same event, and fragments", async () => {
+  // A root that already listens for the event used to swallow the parent's handler. The two are merged into one
+  // attribute now, the root's entry first, so both run. A fragment is still skipped - that is a separate defect.
+  it("merges into a root that already handles the same event, and still skips a fragment", async () => {
     const own: TemplateNode[] = [{ type: "element", tag: "button", attrs: [], events: [{ name: "click", handler: "inc" }], children: [] }];
     const result = await render(makeChild(own), [{ name: "click", handler: "go", native: true }]);
-    expect(result.html).not.toContain("s0:p1:go");
+    const merged = /data-rx-on-click="([^"]*)"/.exec(String(result.html))?.[1] ?? "";
+    expect(merged, "the root's own handler keeps its place").toContain("inc");
+    expect(merged, "and the parent's runs after it").toContain("go");
+    expect(merged.indexOf("inc")).toBeLessThan(merged.indexOf("go"));
     const fragment: TemplateNode[] = [...button, ...button];
     const second = await render(makeChild(fragment), [{ name: "click", handler: "go", native: true }]);
     expect(second.html).not.toContain("s0:p1:go");

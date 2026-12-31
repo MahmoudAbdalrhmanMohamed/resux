@@ -39,5 +39,15 @@
     "mediaBrotli": 8427,
     "_measured": "30 Dec 2026, from the default-template app an install of this tree's packed tarball builds - the figures check:docs-numbers measures and reports on a976b96d (runtime 187,807 raw / 58,837 gzipped / 50,815 brotli, media 40,943 / 9,404 / 8,427, inline bootstrap 15,540 B with 50 B of headroom), with the Vue 3.5.48 that install resolves. Re-measured against the resuxjs-1.20.2.tgz the registry serves once the publish workflow has run, and corrected if any figure differs.",
     "vue": "3.5.48"
+  },
+  "1.20.3": {
+    "runtimeRaw": 189937,
+    "runtimeGzip": 59524,
+    "runtimeBrotli": 51455,
+    "mediaRaw": 40946,
+    "mediaGzip": 9409,
+    "mediaBrotli": 8415,
+    "_measured": "31 Dec 2026, from the default-template app this tree's packed tarball builds - the same six figures check:docs-numbers measures and reports on 9ac804c1 (runtime 189,937 raw / 59,524 gzipped / 51,455 brotli, media 40,946 / 9,409 / 8,415), with the Vue 3.5.48 that install resolves. Re-measured against the resuxjs-1.20.3.tgz the registry serves once the publish workflow has run, and corrected if any figure differs.",
+    "vue": "3.5.48"
   }
 }

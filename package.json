@@ -1,6 +1,6 @@
 {
   "name": "resuxjs",
-  "version": "1.20.2",
+  "version": "1.20.3",
   "private": false,
   "description": "Resumable web framework with Vue-style single-file components and file-based routing: the server renders HTML, the browser loads handlers on interaction.",
   "type": "module",

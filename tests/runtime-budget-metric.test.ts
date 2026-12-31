@@ -71,7 +71,10 @@ describe("the runtime budget measures what ships", () => {
     // never taken at all when the link carries its own navigation intent or a modifier. The cap carries 50 B of room
     // above that measurement; the gzip cap does not move. This figure is deliberately a literal: it is the one place a raise has to
     // be written down by a person, and deriving it from the budget file would make it agree with itself.
-    expect(budgets.generatedResumeBootstrapBytes).toBe(15590);
+    // 16,700 since 2026-12-31: a lazy managed image no longer counts as immediate client work, so the bootstrap
+    // watches it and loads the runtime when it approaches the viewport instead of with the document. Measured
+    // +1,063 B raw on both variants (15,540 to 16,603 deferred, 6,926 to 7,989 plain); the gzip cap does not move.
+    expect(budgets.generatedResumeBootstrapBytes).toBe(16700);
     expect(budgets.generatedResumeBootstrapGzipBytes).toBe(5280);
   });
 

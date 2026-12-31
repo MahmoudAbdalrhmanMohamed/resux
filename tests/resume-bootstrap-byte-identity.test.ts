@@ -29,7 +29,11 @@ import { createRuntimeResult } from "./runtime-result-fixture.js";
 // intent (a target or a download), and leaves a click with a modifier to the browser. Raw, that is 668 B on the deferred
 // text (14,872 B to 15,540 B) and 668 B on the plain text (6,258 B to 6,926 B), both measured against the text at
 // 86f8d855, which is the head before the rule, after the prefetch clause was spent to pay for the guards. Against a raw
-// cap raised from 14,960 B to 15,590 B. Its job is unchanged: pin what ships and fail when it drifts, so a CSP break is a decision rather
+// cap raised from 14,960 B to 15,590 B. It moved once more for the lazy-media deferral: a managed image the build marked lazy
+// stops forcing the eager boot, and the bootstrap gains the observer that loads the runtime when the picture approaches
+// the viewport, with a fallback that loads it at once where the observer is missing or refuses an element's options. That
+// is 1,063 B on both texts (deferred 15,540 B to 16,603 B, plain 6,926 B to 7,989 B), against a raw cap raised from
+// 15,590 B to 16,700 B. Its job is unchanged: pin what ships and fail when it drifts, so a CSP break is a decision rather
 // than a surprise.
 const fixture = JSON.parse(
   readFileSync(path.join(process.cwd(), "tests", "fixtures", "resume-bootstrap-1.8.7.json"), "utf8"),

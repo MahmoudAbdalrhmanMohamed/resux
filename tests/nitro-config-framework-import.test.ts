@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { createNitroConfig, upgradeNitroConfigSpecifier } from "../src/cli.js";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { describe, expect, it, vi } from "vitest";
+import { createNitroConfig, upgradeNitroConfigSpecifier, withCanonicalAppRootAlias } from "../src/cli.js";
 import { defineNitroConfig } from "../src/nitro-config.js";
 
 // The generated nitro.config.ts is loaded by Nitro from the app root, so its import has to resolve from the app root.
@@ -47,5 +51,176 @@ describe("upgrading a nitro.config.ts the framework generated earlier", () => {
   it("is a no-op once the config already imports the subpath", () => {
     const source = `${FRAMEWORK_IMPORT}\nexport default defineNitroConfig({});\n`;
     expect(upgradeNitroConfigSpecifier(source)).toBe(source);
+  });
+});
+
+// The same "@"/"~" disagreement the dev server had, on the build side: the generated config handed Nitro a root that was
+// not canonicalised, so a build started from a short-name path aliased the app's imports to a spelling the compiler's own
+// root comparison does not recognise. The config is executed here rather than read, and the file is imported through a
+// second name for its own directory, so the assertion is about the value Nitro receives.
+describe("the generated nitro.config.ts aliases", () => {
+  it("name the app root the way the platform does, resolved where the config runs", async () => {
+    const real = await mkdtemp(path.join(os.tmpdir(), "resux-nitro-alias-"));
+    const link = `${real}-link`;
+    await symlink(real, link, "dir");
+    // The generated config imports resuxjs, which a project resolves from its own node_modules.
+    await mkdir(path.join(real, "node_modules"), { recursive: true });
+    await symlink(path.resolve(import.meta.dirname, ".."), path.join(real, "node_modules", "resuxjs"), "dir");
+    await writeFile(path.join(real, "nitro.config.ts"), createNitroConfig(), "utf8");
+    try {
+      // Imported through the second name: the config resolves its own directory, so that is the spelling it has to
+      // canonicalise, and the value Nitro receives is what the assertion reads.
+      const config = (await import(`${pathToFileURL(path.join(link, "nitro.config.ts")).href}?t=${Date.now()}`))
+        .default as { alias: Record<string, string> };
+      const canonical = await realpath(real);
+      expect(config.alias["@"]).toBe(canonical);
+      expect(config.alias["~"]).toBe(canonical);
+    } finally {
+      await rm(link, { force: true });
+      await rm(real, { recursive: true, force: true });
+    }
+  });
+});
+
+// An app scaffolded before the app-root block existed carries the old pair, and leaving it there keeps two problems
+// alive: the short-name spelling on Windows, and a file that disagrees with what the generator writes - which is what
+// made the Nitro deploy preset refuse a config it would have written itself. These pin the upgrade that converges it,
+// and pin that a project's own alias values are not touched.
+describe("upgrading a project's app-root aliases", () => {
+  const oldScaffold = `import { defineNitroConfig } from "resuxjs/nitro-config";
+import path from "node:path";
+
+export default defineNitroConfig({
+  compatibilityDate: "2026-05-02",
+  alias: {
+    "@": process.cwd(),
+    "~": process.cwd()
+  }
+});
+`;
+
+  it("rewrites the old pair to the block the generator writes, with the imports it needs", () => {
+    const upgraded = withCanonicalAppRootAlias(oldScaffold);
+    expect(upgraded).toContain('"@": appRootAlias');
+    expect(upgraded).toContain('"~": appRootAlias');
+    expect(upgraded).not.toContain("process.cwd()");
+    expect(upgraded).toContain("fileURLToPath(import.meta.url)");
+    expect(upgraded).toContain('import { fileURLToPath } from "node:url";');
+    // path was already imported, so it is not imported twice; realpathSync is added to the existing node:fs import or
+    // brought in on its own line.
+    expect(upgraded.match(/from "node:path"/g)).toHaveLength(1);
+    expect(upgraded).toContain("realpathSync");
+    // Idempotent: an upgrade that runs again on its own output changes nothing.
+    expect(withCanonicalAppRootAlias(upgraded)).toBe(upgraded);
+  });
+
+  it("converges an app scaffolded before the block on exactly what the generator writes", () => {
+    // The pre-1.20.2 scaffold: the generated text with the block swapped back for the old pair and the import it no
+    // longer needed removed. The upgrade has to land on the generated text byte for byte, because that equality is what
+    // stops the Nitro deploy preset refusing a config it would itself have written.
+    const generated = createNitroConfig();
+    const old = generated
+      .replace('import { fileURLToPath } from "node:url";\n', "")
+      .replace(/\/\/ The app root is this file's own directory[\s\S]*?\}\)\(\);\n\n/, "")
+      .replace('"@": appRootAlias', '"@": process.cwd()')
+      .replace('"~": appRootAlias', '"~": process.cwd()');
+    expect(old).toContain('"@": process.cwd()');
+    expect(withCanonicalAppRootAlias(old)).toBe(generated);
+  });
+
+  it("injects the block when the config has no alias at all", () => {
+    const upgraded = withCanonicalAppRootAlias('import { defineNitroConfig } from "resuxjs/nitro-config";\n\nexport default defineNitroConfig({\n  compatibilityDate: "2026-05-02"\n});\n');
+    expect(upgraded).toContain('"@": appRootAlias');
+    expect(upgraded).toContain("const appRootAlias");
+  });
+
+  it("leaves a project's own alias values alone", () => {
+    const own = 'export default defineNitroConfig({\n  alias: {\n    "@": path.resolve("src")\n  }\n});\n';
+    expect(withCanonicalAppRootAlias(own)).toBe(own);
+  });
+
+  // The shapes a real file can have, because the fold used to break two of them: a trailing comma in the named list
+  // became `,,` and the file stopped parsing, and a namespace or default node:fs import has no named list to fold into,
+  // so the old code never imported realpathSync and the block died on it. Each is written out and imported, so the
+  // assertion is that the file parses and evaluates, not that the text looks right.
+  const shapes: Array<[string, string]> = [
+    ["trailing comma", 'import { existsSync, readdirSync, } from "node:fs";\n'],
+    ["no semicolon", 'import { existsSync } from "node:fs"\n'],
+    ["single quotes", "import { existsSync } from 'node:fs';\n"],
+    ["namespace import", 'import * as fs from "node:fs";\n'],
+    ["default import", 'import fs from "node:fs";\n'],
+    ["no node:fs import", ""],
+  ];
+
+  for (const [name, imports] of shapes) {
+    it(`upgrades a config whose imports use ${name}`, async () => {
+      const real = await mkdtemp(path.join(os.tmpdir(), "resux-nitro-shape-"));
+      await mkdir(path.join(real, "node_modules"), { recursive: true });
+      await symlink(path.resolve(import.meta.dirname, ".."), path.join(real, "node_modules", "resuxjs"), "dir");
+      const source = `import { defineNitroConfig } from "resuxjs/nitro-config";\n${imports}\nexport default defineNitroConfig({\n  alias: {\n    "@": process.cwd(),\n    "~": process.cwd()\n  }\n});\n`;
+      const file = path.join(real, "nitro.config.ts");
+      await writeFile(file, withCanonicalAppRootAlias(source), "utf8");
+      try {
+        const config = (await import(`${pathToFileURL(file).href}?t=${Date.now()}`)).default as { alias: Record<string, string> };
+        expect(config.alias["@"]).toBe(await realpath(real));
+        expect(config.alias["~"]).toBe(await realpath(real));
+      } finally {
+        await rm(real, { recursive: true, force: true });
+      }
+    });
+  }
+
+  // The multi-line named import is what prettier writes, and it broke the insertion point: a line-anchored pattern
+  // inserted the new imports after `import {`, inside the braces. The aliased import is worse - `realpathSync as rp`
+  // mentions the name and binds `rp`, so a text test decided realpathSync was available, the block threw inside two
+  // try/catch levels that swallowed it, and the root stayed un-canonicalised with nothing reporting it.
+  const awkward: Array<[string, string]> = [
+    ["a multi-line named import", 'import {\n  existsSync\n} from "node:fs";\n'],
+    ["an aliased realpathSync", 'import { realpathSync as rp } from "node:fs";\n'],
+    // A multi-line import the fold does not rewrite, so this is the insertion point on its own: the block has to go
+    // after the closing brace, not after `import {`.
+    ["a multi-line import the fold leaves alone", 'import {\n  fileURLToPath\n} from "node:url";\n'],
+  ];
+
+  for (const [name, imports] of awkward) {
+    it(`upgrades a config with ${name} and still canonicalises the root`, async () => {
+      const real = await mkdtemp(path.join(os.tmpdir(), "resux-nitro-awkward-"));
+      const link = `${real}-link`;
+      await symlink(real, link, "dir");
+      await mkdir(path.join(real, "node_modules"), { recursive: true });
+      await symlink(path.resolve(import.meta.dirname, ".."), path.join(real, "node_modules", "resuxjs"), "dir");
+      const source = `import { defineNitroConfig } from "resuxjs/nitro-config";\n${imports}\nexport default defineNitroConfig({\n  alias: {\n    "@": process.cwd(),\n    "~": process.cwd()\n  }\n});\n`;
+      const file = path.join(real, "nitro.config.ts");
+      await writeFile(file, withCanonicalAppRootAlias(source), "utf8");
+      try {
+        // Imported through the second name, and asserted against the canonical one: a file that merely parses is not
+        // enough here, because the failure this pins is one that parses, evaluates and silently returns the wrong root.
+        const config = (await import(`${pathToFileURL(path.join(link, "nitro.config.ts")).href}?t=${Date.now()}`))
+          .default as { alias: Record<string, string> };
+        expect(config.alias["@"]).toBe(await realpath(real));
+        expect(config.alias["~"]).toBe(await realpath(real));
+      } finally {
+        await rm(link, { force: true });
+        await rm(real, { recursive: true, force: true });
+      }
+    });
+  }
+
+  it("produces a config that runs, with the canonical directory as the alias", async () => {
+    const real = await mkdtemp(path.join(os.tmpdir(), "resux-nitro-upgrade-"));
+    const link = `${real}-link`;
+    await symlink(real, link, "dir");
+    await mkdir(path.join(real, "node_modules"), { recursive: true });
+    await symlink(path.resolve(import.meta.dirname, ".."), path.join(real, "node_modules", "resuxjs"), "dir");
+    const file = path.join(real, "nitro.config.ts");
+    await writeFile(file, withCanonicalAppRootAlias(oldScaffold), "utf8");
+    try {
+      const config = (await import(`${pathToFileURL(path.join(link, "nitro.config.ts")).href}?t=${Date.now()}`))
+        .default as { alias: Record<string, string> };
+      expect(config.alias["@"]).toBe(await realpath(real));
+    } finally {
+      await rm(link, { force: true });
+      await rm(real, { recursive: true, force: true });
+    }
   });
 });

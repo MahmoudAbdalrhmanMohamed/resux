@@ -565,7 +565,7 @@ async function runResuxCliCommand(args: string[]): Promise<void> {
       // The completed-build line goes after every step that can fail. Printed earlier, it told a user the build was
       // done and then showed them the error, which is worse than saying nothing: the reassurance is the part they read.
       console.log(
-        `Built ${result.routes.length} route(s) into ${path.relative(process.cwd(), outDir)}`,
+        `Built ${result.routes.length} route(s) into ${toAppRelativePath(process.cwd(), outDir)}`,
       );
     } else if (command === "compile") {
       // A compile writes the report a start reads, so it answers the same question a build does: is this a deployment.
@@ -587,7 +587,7 @@ async function runResuxCliCommand(args: string[]): Promise<void> {
       // The same record a build leaves: a start identifies the output it enforces by it, not by the directory's shape.
       mirrorFoldedPolicyIntoBuiltOutput(appRoot, outDir);
       console.log(
-        `Compiled ${result.routes.length} route(s) into ${path.relative(process.cwd(), outDir)}`,
+        `Compiled ${result.routes.length} route(s) into ${toAppRelativePath(process.cwd(), outDir)}`,
       );
     } else if (command === "deploy") {
       enforceDeploymentGuard(outDir);
@@ -601,13 +601,13 @@ async function runResuxCliCommand(args: string[]): Promise<void> {
     } else if (command === "check") {
       const report = await checkProject(appRoot, outDir, { fix: cliOptions.fix, debug: cliOptions.debug });
       const aiDelivery = cliOptions.aiDelivery
-        ? await scanAiDelivery(path.join(appRoot, ".output", "public"))
+        ? await scanAiDelivery(path.join(appRoot, ".output", "public"), appRoot)
         : null;
       if (cliOptions.json) {
         console.log(JSON.stringify(aiDelivery ? { ...report, aiDelivery } : report, null, 2));
       } else {
         console.log(`Resux check: ${report.ok ? "ok" : "issues found"}`);
-        console.log(`Root: ${report.appRoot}`);
+        console.log(`Root: ${toAppRelativePath(process.cwd(), report.appRoot)}`);
         if (report.details.createdSafeFiles && Array.isArray(report.details.createdSafeFiles) && report.details.createdSafeFiles.length > 0) {
           console.log("\nCreated safe files");
           for (const created of report.details.createdSafeFiles as string[]) {
@@ -674,7 +674,7 @@ async function runResuxCliCommand(args: string[]): Promise<void> {
           { hint: "Run \"resux check --fix\" and retry." },
         );
       }
-      console.log(`Prepared Resux project at ${path.relative(process.cwd(), appRoot) || "."}.`);
+      console.log(`Prepared Resux project at ${toAppRelativePath(process.cwd(), appRoot)}.`);
     } else if (command === "dev") {
       warnOnSymlinkedFramework(appRoot);
       await enforceDevGuard(appRoot, outDir);
@@ -737,7 +737,7 @@ async function runResuxCliCommand(args: string[]): Promise<void> {
       // Only an explicit loopback --host serves nothing beyond this machine: with no --host the server listens on
       // every interface, so the report really is reachable from elsewhere and the warning stays.
       enforcePreviewGuard(outDir, { localOnly: bindsToLoopbackOnly(cliOptions.host) });
-      if (await previewNeedsBuild(outDir, buildOptions)) {
+      if (await previewNeedsBuild(outDir, buildOptions, appRoot)) {
         await runTailwindBuild(appRoot, tailwind, true);
         await runCompilerBuild(appRoot, outDir, { ...buildOptions, vite: "build" });
         await ensureGeneratedDirectories(appRoot, outDir, { debug: cliOptions.debug === true });
@@ -854,7 +854,7 @@ async function runTailwindBuild(
 
   await runChildProcess(process.execPath, args, appRoot);
   console.log(
-    `Tailwind build ${minify ? "(minified) " : ""}${path.relative(appRoot, pipeline.inputFile)} -> ${path.relative(appRoot, pipeline.outputFile)}`,
+    `Tailwind build ${minify ? "(minified) " : ""}${toAppRelativePath(appRoot, pipeline.inputFile)} -> ${toAppRelativePath(appRoot, pipeline.outputFile)}`,
   );
 }
 
@@ -883,7 +883,7 @@ function startTailwindWatch(
   });
 
   console.log(
-    `Tailwind watch ${path.relative(appRoot, pipeline.inputFile)} -> ${path.relative(appRoot, pipeline.outputFile)}`,
+    `Tailwind watch ${toAppRelativePath(appRoot, pipeline.inputFile)} -> ${toAppRelativePath(appRoot, pipeline.outputFile)}`,
   );
 
   child.on("exit", (code, signal) => {
@@ -1120,6 +1120,7 @@ export function readDeployPreset(value: string): DeployPreset {
 export async function previewNeedsBuild(
   outDir: string,
   buildOptions: BuildOptions,
+  root: string = process.cwd(),
 ): Promise<boolean> {
   if (!(await exists(path.join(outDir, "server", "manifest.mjs")))) {
     return true;
@@ -1131,7 +1132,7 @@ export async function previewNeedsBuild(
   const manifestFile = path.join(outDir, "manifest.json");
   if (!(await exists(manifestFile))) {
     console.warn(
-      `[resux] ${outDir} has no manifest.json, so the client assets cannot be checked and the project is being rebuilt. `
+      `[resux] ${toAppRelativePath(root, outDir)} has no manifest.json, so the client assets cannot be checked and the project is being rebuilt. `
       + `Ship the build directory beside the server to serve the artifact exactly as it was built.`,
     );
     return true;
@@ -1167,7 +1168,7 @@ export async function previewNeedsBuild(
     return false;
   } catch (error) {
     console.warn(
-      `[resux] ${manifestFile} could not be read (${error instanceof Error ? error.message : String(error)}), `
+      `[resux] ${toAppRelativePath(root, manifestFile)} could not be read (${error instanceof Error ? error.message : String(error)}), `
       + `so the project is being rebuilt.`,
     );
     return true;
@@ -1264,6 +1265,16 @@ function normalizePath(value: string): string {
   return value.split(path.sep).join("/");
 }
 
+/**
+ * The app root as a sentence names it: "this directory" when the command was run there, otherwise the path relative to
+ * where it was run. A resolved absolute path in a message is the machine's business, not the reader's, and it is the
+ * one part of a sentence that changes between Windows and POSIX.
+ */
+function describeRoot(appRoot: string): string {
+  const shown = toAppRelativePath(process.cwd(), appRoot);
+  return shown === "." ? "this directory" : shown;
+}
+
 async function inspectProject(
   appRoot: string,
   outDir: string,
@@ -1271,7 +1282,7 @@ async function inspectProject(
   json = false,
   target?: string,
 ): Promise<void> {
-  if (await previewNeedsBuild(outDir, buildOptions)) {
+  if (await previewNeedsBuild(outDir, buildOptions, appRoot)) {
     await runCompilerBuild(appRoot, outDir, { ...buildOptions, vite: "build" });
   }
 
@@ -1373,8 +1384,8 @@ async function inspectProject(
     return;
   }
 
-  console.log(`Resux app: ${summary.appRoot}`);
-  console.log(`Build dir: ${summary.outDir}`);
+  console.log(`Resux app: ${toAppRelativePath(process.cwd(), summary.appRoot)}`);
+  console.log(`Build dir: ${toAppRelativePath(appRoot, summary.outDir)}`);
   console.log(`Routes: ${summary.counts.routes}`);
   console.log(`Components: ${summary.counts.components}`);
   console.log(`Layouts: ${summary.counts.layouts}`);
@@ -1398,7 +1409,7 @@ async function inspectProject(
   if (summary.routes.length) {
     console.log("\nRoutes");
     for (const route of summary.routes) {
-      console.log(`  ${route.path} -> ${path.relative(appRoot, route.file)}`);
+      console.log(`  ${route.path} -> ${toAppRelativePath(appRoot, route.file)}`);
     }
   }
 
@@ -1406,7 +1417,7 @@ async function inspectProject(
     console.log("\nServer handlers");
     for (const handler of summary.serverHandlers) {
       console.log(
-        `  ${handler.method ? `${handler.method} ` : ""}${handler.path} -> ${path.relative(appRoot, handler.file)}`,
+        `  ${handler.method ? `${handler.method} ` : ""}${handler.path} -> ${toAppRelativePath(appRoot, handler.file)}`,
       );
     }
   }
@@ -1430,7 +1441,7 @@ async function inspectProject(
       const props = Object.entries(transform.props ?? {})
         .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
         .join(" ");
-      console.log(`  <${transform.tag}> ${props} (${path.relative(appRoot, String(transform.file))}:${transform.line})`);
+      console.log(`  <${transform.tag}> ${props} (${toAppRelativePath(appRoot, String(transform.file))}:${transform.line})`);
     }
     if (summary.images.unread.dynamicTags || summary.images.unread.computedOptions) {
       console.log(
@@ -1832,7 +1843,7 @@ export async function assertResuxProject(command: string, appRoot: string): Prom
   const project = await inspectResuxProject(appRoot);
   if (project.packageJsonError !== null) {
     throw new ResuxCliError(
-      `package.json in ${appRoot} could not be read: ${project.packageJsonError}`,
+      `package.json in ${describeRoot(appRoot)} could not be read: ${project.packageJsonError}`,
       { hint: "Fix the JSON and run the command again." },
     );
   }
@@ -1841,7 +1852,7 @@ export async function assertResuxProject(command: string, appRoot: string): Prom
   // sentence instead of looping.
   if (!project.packageJsonPresent) {
     throw new ResuxCliError(
-      `resux ${command} runs inside a Resux project, and ${appRoot} has no package.json.\n`
+      `resux ${command} runs inside a Resux project, and ${describeRoot(appRoot)} has no package.json.\n`
       + "Nothing was written.",
       {
         hint: "Run the command from your app's directory, or create a new app with \"npm create resuxjs@latest\".",
@@ -1860,7 +1871,7 @@ export async function assertResuxProject(command: string, appRoot: string): Prom
   missing.push("there is no resux.config.ts, resux.config.mjs or resux.config.js");
   missing.push("there is no .resux build output, so no Resux build has run here");
   throw new ResuxCliError(
-    `resux ${command} runs inside a Resux project, and ${appRoot} is not one:\n`
+    `resux ${command} runs inside a Resux project, and ${describeRoot(appRoot)} is not one:\n`
     + `${missing.map((line) => `  - ${line}`).join("\n")}\n`
     + "Nothing was written.",
     {
@@ -1881,9 +1892,9 @@ export async function assertFrameworkInstalled(appRoot: string): Promise<void> {
     return;
   }
   throw new ResuxCliError(
-    `package.json in ${appRoot} lists resuxjs, but the package cannot be found from there, so the Nitro config this `
+    `package.json in ${describeRoot(appRoot)} lists resuxjs, but the package cannot be found from there, so the Nitro config this `
     + "build writes cannot import it.",
-    { hint: `Run "npm install" in ${appRoot} and run the command again.` },
+    { hint: `Run "npm install" in ${describeRoot(appRoot)} and run the command again.` },
   );
 }
 
@@ -2812,7 +2823,7 @@ function nitroFromPackageJson(packageJsonPath: string): ResolvedNitro {
       ? String((dot as Record<string, unknown>).import)
       : null;
   if (!importPath) {
-    throw new ResuxCliError(`${packageJsonPath} exports no ESM entry for ".", so this build cannot load Nitro from it.`);
+    throw new ResuxCliError(`${toAppRelativePath(process.cwd(), packageJsonPath)} exports no ESM entry for ".", so this build cannot load Nitro from it.`);
   }
   return {
     entry: path.resolve(path.dirname(packageJsonPath), importPath),
@@ -2881,7 +2892,7 @@ function assertSupportedNitro(resolved: ResolvedNitro): void {
   if (major(resolved.version) === "") {
     // A manifest without a readable version is not evidence of a wrong Nitro, so it is named rather than refused.
     console.warn(
-      `[resux] The Nitro at ${resolved.packageJson} carries no readable version, so this build cannot check it against `
+      `[resux] The Nitro at ${toAppRelativePath(process.cwd(), resolved.packageJson)} carries no readable version, so this build cannot check it against `
       + `the framework's Nitro ${frameworkVersion}.`,
     );
     return;
@@ -2890,7 +2901,7 @@ function assertSupportedNitro(resolved: ResolvedNitro): void {
     return;
   }
   throw new ResuxCliError(
-    `This build resolved Nitro ${resolved.version} from ${resolved.packageJson}, but the framework runs Nitro `
+    `This build resolved Nitro ${resolved.version} from ${toAppRelativePath(process.cwd(), resolved.packageJson)}, but the framework runs Nitro `
     + `${frameworkVersion}. A hoisted or plugin-provided Nitro must not replace the app's: remove the duplicate install, `
     + `or install Nitro ${major(frameworkVersion)}.x at the app root.`,
   );
@@ -3405,7 +3416,7 @@ async function runNitroBuild(
 async function assertDirectory(directory: string): Promise<void> {
   const stats = await stat(directory);
   if (!stats.isDirectory()) {
-    throw new ResuxCliError(`${directory} is not a directory.`);
+    throw new ResuxCliError(`${toAppRelativePath(process.cwd(), directory)} is not a directory.`);
   }
 }
 

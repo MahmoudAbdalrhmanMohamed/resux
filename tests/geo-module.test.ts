@@ -85,12 +85,16 @@ describe("resux:geo answer-time agents", () => {
     expect(robotsBypassAgents("closed")).toEqual(["Amzn-User", "Meta-ExternalFetcher"]);
   });
 
-  it("says so in the delivery report, with and without built HTML", () => {
-    const empty = formatAiDeliveryReport({ rows: [], empty: 0 }, ["Amzn-User", "Meta-ExternalFetcher"]);
-    expect(empty).toContain("robots.txt cannot stop Amzn-User, Meta-ExternalFetcher");
+  it("says so in the delivery report, with and without built HTML", async () => {
+    // A report with no rows is built the way the product builds one, not hand-written: an empty report has to name its
+    // reason, so the only way to hold one is to ask the scanner for it.
+    const empty = await scanAiDelivery(path.join(await mkdtemp(path.join(os.tmpdir(), "resux-geo-bypass-")), ".output", "public"));
+    expect(formatAiDeliveryReport(empty, ["Amzn-User", "Meta-ExternalFetcher"])).toContain(
+      "robots.txt cannot stop Amzn-User, Meta-ExternalFetcher",
+    );
     const withRows = formatAiDeliveryReport({ rows: [analyzeHtml("/", "<main>Hi there</main>")], empty: 0 }, ["Amzn-User"]);
     expect(withRows).toContain("robots.txt cannot stop Amzn-User");
-    expect(formatAiDeliveryReport({ rows: [], empty: 0 })).not.toContain("cannot stop");
+    expect(formatAiDeliveryReport(empty)).not.toContain("cannot stop");
   });
 });
 

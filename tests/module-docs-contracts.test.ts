@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { analyzeHtml, formatAiDeliveryReport } from "../src/geo/delivery.js";
+import { analyzeHtml, formatAiDeliveryReport, scanAiDelivery } from "../src/geo/delivery.js";
 import { buildRobotsTxt, buildSitemapXml } from "../src/seo/sitemap.js";
 import seoModule from "../src/seo/index.js";
 import { createThemeScript, resolveThemeConfig } from "../src/theme/index.js";
@@ -35,10 +35,26 @@ describe("geo delivery report text", () => {
     );
   });
 
-  it("says there is no build-time HTML on a target that renders per request", () => {
-    expect(formatAiDeliveryReport({ rows: [], empty: 0 })).toContain(
-      "No rendered HTML in .output/public. This target renders per request, so there is no build-time HTML to check.",
-    );
+  it("says there is no build-time HTML on a target that renders per request", async () => {
+    // Built the way the product builds it, so this asserts the sentence the scan writes rather than a copy of it. The
+    // sentence names the directory inside the project, never the temp directory it happened to run in: the same words
+    // have to come out on Windows, where an absolute path carries backslashes.
+    const { mkdtemp, rm } = await import("node:fs/promises");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const root = await mkdtemp(path.join(os.tmpdir(), "resux-ai-delivery-"));
+    const missing = path.join(root, ".output", "public");
+    try {
+      const report = await scanAiDelivery(missing, root);
+      const said = formatAiDeliveryReport(report);
+      expect(said).toContain(
+        "No build output at .output/public: this target renders per request, so there is no build-time HTML to check.",
+      );
+      expect(said, "the report names the project's directory, not this machine's").not.toContain(root);
+      expect(said).not.toContain("\\");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });
 

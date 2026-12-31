@@ -62,6 +62,16 @@ describe("the runtime budget measures what ships", () => {
   it("holds the caps at their real values, not the temporary raises", async () => {
     const budgets = await readRuntimeBudgets();
     expect(budgets.generatedClientRuntimeGzipBytes).toBe(63000);
+    // The raw ceiling is not in this file: perf-budgets.json owns it, because the perf gate measures the same chunk
+    // through the network and the two files used to hold 190,000 and 196,500 for one number. This asserts the reader
+    // takes it from the owner, so a future edit that re-adds a local copy fails here.
+    const perfBudgets = JSON.parse(await readFile(path.join(rootDir, "perf-budgets.json"), "utf8"));
+    // Both sides checked as numbers: without that, this passes as undefined === undefined the day the key is removed
+    // from both files, which is a guard that reports success when nothing is budgeted at all.
+    expect(typeof perfBudgets.shippedChunkRawBytes).toBe("number");
+    expect(typeof budgets.generatedClientRuntimeBytes).toBe("number");
+    expect(budgets.generatedClientRuntimeBytes).toBe(perfBudgets.shippedChunkRawBytes);
+    expect(Object.hasOwn(JSON.parse(await readFile(path.join(rootDir, "runtime-size-budget.json"), "utf8")), "generatedClientRuntimeBytes")).toBe(false);
     // 14,900 since 2026-12-22: clearing the early-interaction ceiling timer on both paths costs 95 B, measured at
     // 14,786 B. A raise is a decision with a measurement behind it, so it lands in the change that needs it.
     // 14,960 since 2026-12-28: the resume marker costs +358 B raw (14,574 -> 14,932); the gzip cap does not move.

@@ -12,6 +12,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 const budgetPath = path.join(rootDir, "runtime-size-budget.json");
+const perfBudgetPath = path.join(rootDir, "perf-budgets.json");
 
 /**
  * Where a user's page actually gets the runtime from: `resux build` hands `.resux/client` to Nitro as a public asset at
@@ -328,7 +329,14 @@ export async function collectRuntimeMetrics(options = {}) {
 }
 
 export async function readRuntimeBudgets() {
-  return JSON.parse(await readFile(budgetPath, "utf8"));
+  const budgets = JSON.parse(await readFile(budgetPath, "utf8"));
+  // The client runtime's raw bytes are measured here and capped there: perf-budgets.json owns the ceiling, because the
+  // perf gate measures the same file through the network and the two used to hold 190,000 and 196,500 for one number.
+  // One ceiling, two readers. The gzip line stays in this file because it is a different ruler - the .gz the build wrote,
+  // not the gate's own recompression - and the note beside it says so.
+  const perf = JSON.parse(await readFile(perfBudgetPath, "utf8"));
+  budgets.generatedClientRuntimeBytes = perf.shippedChunkRawBytes;
+  return budgets;
 }
 
 const REQUIRED_RUNTIME_BUDGETS = [
@@ -430,7 +438,7 @@ function renderText(metrics, budgets) {
     `built runtime JS: ${formatBytes(metrics.distRuntimeJavaScriptBytes)}`,
     `built runtime declarations: ${formatBytes(metrics.distRuntimeDeclarationBytes)}`,
     `built runtime directory (includes source maps, reported only): ${formatBytes(metrics.distRuntimeTotalBytes)}`,
-    `generated client runtime, the chunk a deploy serves (${metrics.generatedClientRuntimeChunk}): ${formatBytes(metrics.generatedClientRuntimeBytes)}`,
+    `generated client runtime, the chunk a deploy serves (${metrics.generatedClientRuntimeChunk}): ${formatBytes(metrics.generatedClientRuntimeBytes)} (ceiling from perf-budgets.json)`,
     `generated client runtime gzip, the .gz the build writes beside it: ${formatBytes(metrics.generatedClientRuntimeGzipBytes)}`,
     `generated client runtime brotli, what a browser that accepts br receives: ${formatBytes(metrics.generatedClientRuntimeBrotliBytes)} (reported, not budgeted)`,
     `generated media runtime (lazy, ${metrics.generatedMediaRuntimeChunk}): ${formatBytes(metrics.generatedMediaRuntimeBytes)}`,

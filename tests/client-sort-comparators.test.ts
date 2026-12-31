@@ -4,6 +4,7 @@ import { expectAllPass, runClientEngineProbe } from "./helpers/client-engine-pro
 import { clientRuntimePart02 } from "../src/runtime/client-source/part-02.js";
 import { clientRuntimePart03 } from "../src/runtime/client-source/part-03.js";
 import { clientRuntimePart07 } from "../src/runtime/client-source/part-07.js";
+import { clientRuntimeRender } from "../src/runtime/client-source/part-render.js";
 
 // Three client-runtime sorts order strings to make a stable value: a serialized child's props, an image
 // signature's extra modifiers, and a package cache key's CSS list. All three need code-unit order and
@@ -14,7 +15,7 @@ import { clientRuntimePart07 } from "../src/runtime/client-source/part-07.js";
 // their locale order (a before B), so the signature text itself changes if the comparator does.
 describe("client runtime sorts", () => {
   it("states the comparator at each site", () => {
-    expect(clientRuntimePart07).toContain("Object.keys(value).sort(compareCodeUnits)");
+    expect(clientRuntimeRender).toContain("Object.keys(value).sort(compareCodeUnits)");
     expect(clientRuntimePart03).toContain(".sort(compareCodeUnits);");
     expect(clientRuntimePart02).toContain('normalizePackageCssInput(options.css).sort(compareCodeUnits).join(",")');
   });
@@ -24,6 +25,7 @@ describe("client runtime sorts", () => {
       ["part-02", clientRuntimePart02],
       ["part-03", clientRuntimePart03],
       ["part-07", clientRuntimePart07],
+      ["part-render", clientRuntimeRender],
     ] as const) {
       expect(source, name).not.toMatch(/\.sort\(\)/);
     }

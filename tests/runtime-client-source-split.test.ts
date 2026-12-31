@@ -7,11 +7,13 @@ const partsDir = new URL("client-source/", runtimeDir);
 
 // The cap exists to stop one part becoming monolithic, not to freeze a size: the runtime is joined from these files,
 // so a part that grows past it is a part that has taken on a second job. 82,000 since 2026-12-30, set for part-07 - the
-// mount and render half - which reached the point where any change to it needed room; it sits at 81,557 today, 443 B
-// under, so the next change to that part is a split rather than a little more room. Every .ts file in client-source is
-// capped, whatever it is called: the directory is the unit, not a naming convention, because a pattern is a hole one
-// shape over - part-[a-z0-9-]+ misses the next helpers.ts or partMedia.ts the same way part-\d+ missed part-media.ts.
-// A file added to that folder is a part the moment it exists, without anyone remembering to widen a pattern.
+// mount and render half - which reached the point where any change to it needed room. That split landed on 2026-12-31:
+// the client renderer - patches, nodes, blocks and the client children a block holds - is part-render.ts now, joined in
+// part-07's old position, and part-07 is 37,053 characters against this cap instead of 81,557. Every .ts file in
+// client-source is capped, whatever it is called: the directory is the unit, not a naming convention, because a pattern
+// is a hole one shape over - part-[a-z0-9-]+ misses the next helpers.ts or partMedia.ts the same way part-\d+ missed
+// part-media.ts. A file added to that folder is a part the moment it exists, without anyone remembering to widen a
+// pattern.
 const PART_LIMIT = 82_000;
 
 describe("client runtime source is split into parts", () => {

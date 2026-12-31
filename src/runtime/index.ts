@@ -60,6 +60,7 @@ import { clientRuntimePart04 } from "./client-source/part-04.js";
 import { clientRuntimePart05 } from "./client-source/part-05.js";
 import { clientRuntimePart06 } from "./client-source/part-06.js";
 import { clientRuntimePart07 } from "./client-source/part-07.js";
+import { clientRuntimeRender } from "./client-source/part-render.js";
 import { clientRuntimePart08 } from "./client-source/part-08.js";
 import { clientRuntimePart09 } from "./client-source/part-09.js";
 import { clientRuntimeMediaBody } from "./client-source/part-media.js";
@@ -10287,7 +10288,7 @@ type ClientPatch =
 
 /**
  * The keys of the element children a block patch brings, for the exported patch producer. It has to agree with
- * src/runtime/client-source/part-07.ts, which builds the same list for the runtime the browser actually loads: a
+ * src/runtime/client-source/part-render.ts, which builds the same list for the runtime the browser actually loads: a
  * patch from either side is applied by the same code, and a block patch without keys marks every child it brings as
  * new.
  */
@@ -11158,6 +11159,7 @@ function assembleClientRuntimeSource(options: ClientRuntimeSourceOptions = {}): 
     clientRuntimePart05,
     clientRuntimePart06,
     clientRuntimePart07,
+    clientRuntimeRender,
     JSON.stringify([...unsafeTransitionContainerTags]),
     clientRuntimePart08,
     `const BOOLEAN_ATTRIBUTES=new Set(${JSON.stringify([...BOOLEAN_ATTRIBUTES])});`,

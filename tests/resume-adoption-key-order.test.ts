@@ -6,7 +6,7 @@ import { expectAllPass, runClientEngineProbe } from "./helpers/client-engine-pro
 // Regression coverage for the resume path: a server-rendered child inside a block is adopted by the client when
 // the block re-renders, and the adoption decision compares props.
 //
-// Four call sites in `src/runtime/client-source/part-07.ts` decide that comparison, in two families:
+// Four call sites in `src/runtime/client-source/part-render.ts` decide that comparison, in two families:
 //
 //   server family
 //     the props the server wrote are recorded with `stableChildJson(withoutKey(scope.props))`
@@ -138,7 +138,7 @@ describe("the client family compares props with the same form on both sides", ()
   it("records and compares a child's props with the one stable form, at every site", () => {
     // windows-latest checks the repository out with CRLF, and this is a text comparison.
     const source = readFileSync(
-      new URL("../src/runtime/client-source/part-07.ts", import.meta.url),
+      new URL("../src/runtime/client-source/part-render.ts", import.meta.url),
       "utf8",
     ).replace(/\r\n/g, "\n");
     expect(
@@ -149,7 +149,7 @@ describe("the client family compares props with the same form on both sides", ()
       source.includes("const nextPropsJson = stableChildJson(pending.props);"),
       "the held-child site no longer reads a held child's props with stableChildJson, which is the form every other site in this family uses.",
     ).toBe(true);
-    // The refresh at part-07.ts:1488 passes a throwaway meta object to updateClientChildProps and never stores it.
+    // The refresh at part-render.ts:832 passes a throwaway meta object to updateClientChildProps and never stores it.
     // If it were made to write the real meta, the stored value would become a stableChildJson string and the plain
     // compare above would be comparing across families, which is the defect this file exists to catch.
     expect(

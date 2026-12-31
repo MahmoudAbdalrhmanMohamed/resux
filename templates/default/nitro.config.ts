@@ -1,6 +1,25 @@
 import { defineNitroConfig } from "resuxjs/nitro-config";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+// The app root is this file's own directory, resolved when the config runs rather than written into it: a config that
+// carried a path from the machine that generated it would only be right there, and a fresh clone would disagree with
+// its own scaffold. Windows reaches one directory under an 8.3 short name and a long one, and an alias built from the
+// short spelling resolves the app's imports to a path the compiler's own root comparison does not recognise, so the root
+// is canonicalised here - the platform's realpath first, because it is the only one that expands a short name.
+const appRootAlias = (() => {
+  const root = path.dirname(fileURLToPath(import.meta.url));
+  try {
+    return typeof realpathSync.native === "function" ? realpathSync.native(root) : realpathSync(root);
+  } catch {
+    try {
+      return realpathSync(root);
+    } catch {
+      return root;
+    }
+  }
+})();
 
 function getServerPlugins(): string[] {
   const dir = path.resolve("server/plugins");
@@ -29,8 +48,8 @@ export default defineNitroConfig({
   // Same "@/" and "~/" app-root aliases the Vite client build and resux start use,
   // so server handlers can import them in the built Nitro output too.
   alias: {
-    "@": process.cwd(),
-    "~": process.cwd()
+    "@": appRootAlias,
+    "~": appRootAlias
   },
   // Resux uses top-level /plugins, /modules, and /middleware for app features.
   // Nitro auto-scans these folders too. Resux owns api/routes so handlers receive the Resux event shape.

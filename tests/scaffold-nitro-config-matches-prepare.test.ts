@@ -36,9 +36,11 @@ describe("the scaffold's nitro.config.ts", () => {
     expect(template).toContain('"cache-control": "no-store"');
     expect(template).toContain("immutable");
     expect(template).toContain("cloudflare");
-    // The app-root aliases server handlers import through have to survive the move to the generated file.
-    expect(template).toContain('"@": process.cwd()');
-    expect(template).toContain('"~": process.cwd()');
+    // The app-root aliases server handlers import through have to survive the move to the generated file. They name the
+    // directory the config itself sits in, resolved when it runs, so the file is the same on every machine.
+    expect(template).toContain('"@": appRootAlias');
+    expect(template).toContain('"~": appRootAlias');
+    expect(template).toContain("fileURLToPath(import.meta.url)");
   });
 
   it("is left alone by prepare, with nothing to warn about", async () => {

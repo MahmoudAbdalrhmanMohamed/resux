@@ -1662,10 +1662,19 @@ async function buildClientAssets(
   // Vite canonicalizes module ids to real paths, so where the build root sits behind a symlink (/var -> /private/var on
   // macOS) the importer arrives in a different shape than inputRoot. Compare real paths on both sides.
   const realPath = (value: string): string => {
+    // The platform's own realpath first: it is the only one that expands a Windows 8.3 short name, and the JavaScript
+    // one resolves links and junctions while leaving the short name alone. A build root reached under its short name
+    // would then not compare equal to the importer ids Vite canonicalises natively - the same disagreement the dev
+    // server's "@"/"~" aliases had. The JavaScript realpath is the fallback where the platform's is missing or throws,
+    // and a path that exists under neither keeps the spelling it was given.
     try {
-      return normalizePath(realpathSync(value));
+      return normalizePath(typeof realpathSync.native === "function" ? realpathSync.native(value) : realpathSync(value));
     } catch {
-      return normalizePath(value);
+      try {
+        return normalizePath(realpathSync(value));
+      } catch {
+        return normalizePath(value);
+      }
     }
   };
   const inputRootReal = realPath(inputRoot);

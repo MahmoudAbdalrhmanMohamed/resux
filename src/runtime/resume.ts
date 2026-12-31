@@ -630,6 +630,27 @@ for(const name of __rxEvents){
   document.addEventListener(name,listener,useCapture);
   __rxCleanups.push(()=>document.removeEventListener(name,listener,useCapture));
 }
+// A lazy managed image needs the runtime, but not with the document: watch each one and load when the first approaches.
+function __rxScheduleLazyMedia(){
+  const media=document.querySelectorAll("[data-rx-lazy-image],[data-rx-lazy-video]");
+  if(!media.length) return;
+  const load=()=>{void __rxLoad().then(__rxCleanup).catch((error)=>{__rxReportFailure(error);});};
+  // No observer, or one that refuses these options: the runtime comes now rather than leave a hole in the page.
+  if(typeof IntersectionObserver!=="function"){load();return;}
+  for(const node of media){
+    const threshold=Number(node.getAttribute("data-rx-lazy-threshold"))||0;
+    try{
+      const observer=new IntersectionObserver((entries)=>{
+        if(!entries.some((entry)=>entry.isIntersecting)) return;
+        observer.disconnect();
+        load();
+      },{rootMargin:node.getAttribute("data-rx-lazy-root-margin")||"200px",threshold});
+      observer.observe(node);
+      __rxCleanups.push(()=>observer.disconnect());
+    }catch(error){load();return;}
+  }
+}
+__rxScheduleLazyMedia();
 __rxScheduleDeferredTargets();
 function __rxResumeAtLoad(){
   const marked=typeof document.querySelector==="function"?document.querySelector('[data-rx-resume-at-load="true"]'):null;

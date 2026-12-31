@@ -84,6 +84,57 @@ function expectEagerClientRuntime(result: ReturnType<typeof createRuntimeResult>
   expect(renderDocument(result)).toContain('src="/__resux/runtime-client.mjs"');
 }
 
+// A managed image the build marked lazy carries a placeholder, a fallback, or a custom root margin, so the browser
+// cannot load it alone and the runtime has to do it - but not with the document. It used to force the eager boot: every
+// page with one lazy image fetched the whole runtime chunk before any interaction, which on a store that shows a picture
+// on every page meant the runtime on every page. The bootstrap watches these now and loads the runtime when one
+// approaches the viewport, so the page ships the bootstrap and nothing else until a picture is about to be seen.
+describe("managed media that loads later", () => {
+  it("defers a lazy managed image instead of booting the runtime with the document", () => {
+    const lazy = createRuntimeResult(
+      '<img data-resux-media="img" data-resux-img="idle" data-rx-lazy-image="true" data-rx-lazy-src="/a.jpg" data-src="/a.jpg">',
+    );
+    expect(getClientRuntimeBootPlan(lazy).mode).toBe("interaction");
+    const document = renderDocument(lazy);
+    expect(document).not.toContain('src="/__resux/runtime-client.mjs"');
+    expect(document).toContain("__rxBoot");
+    // The scheduler has to survive the plain bootstrap: a page whose only client work is a picture has no deferred
+    // enhancements or islands, so it ships the trimmed source, and if the trim took the observer with it the image
+    // would never load at all. The invocation is asserted with its parentheses, not the bare name: the function's own
+    // definition satisfies a bare name, so that assertion passes with the call deleted and the feature disabled.
+    expect(document).toMatch(/^__rxScheduleLazyMedia\(\);$/m);
+  });
+
+  it("defers a lazy managed video the same way", () => {
+    const lazy = createRuntimeResult(
+      '<video data-resux-media="video" data-resux-video="idle" data-rx-lazy-video="true" data-rx-lazy-src="/a.mp4"></video>',
+    );
+    expect(getClientRuntimeBootPlan(lazy).mode).toBe("interaction");
+  });
+
+  it("still boots eagerly for the immediate form of managed media", () => {
+    expectEagerClientRuntime(createRuntimeResult('<img data-resux-media="img" data-resux-img="loading">'));
+    expectEagerClientRuntime(createRuntimeResult('<video data-resux-media="video" data-resux-video="loading"></video>'));
+  });
+
+  it("ships the observer that loads the runtime when a lazy image approaches", async () => {
+    const bootstrap = createDeferredResumeBootstrapSource();
+    expect(bootstrap).toContain("data-rx-lazy-image");
+    expect(bootstrap).toContain("data-rx-lazy-video");
+    expect(bootstrap).toContain("data-rx-lazy-root-margin");
+    expect(bootstrap).toMatch(/^__rxScheduleLazyMedia\(\);$/m);
+  });
+
+  // The deferral must never be able to leave an image unloaded. Without the observer API, or with one that refuses the
+  // options an element carries, the runtime comes now instead: the old behaviour, chosen deliberately, rather than a
+  // blank picture where the eager boot used to show one.
+  it("falls back to loading the runtime when the observer is missing or refuses the options", () => {
+    const bootstrap = createDeferredResumeBootstrapSource();
+    expect(bootstrap).toContain('if(typeof IntersectionObserver!=="function"){load();return;}');
+    expect(bootstrap).toContain("}catch(error){load();return;}");
+  });
+});
+
 describe("demand-driven client work", () => {
   it("renders Vue island trigger metadata without importing its client module on the server", async () => {
     const page = createVueIslandPage("page", "Chart", "visible");

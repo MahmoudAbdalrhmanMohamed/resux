@@ -56,6 +56,9 @@ const files = {
   "pages/m-32-events.vue": thirtyTwoEvents,
   "pages/m-native-image.vue": `<template>\n  <main><h1>Native lazy image</h1><ResuxImg src="/pic.svg" alt="a" loading="lazy" /></main>\n</template>\n`,
   "pages/m-runtime-image.vue": `<template>\n  <main><h1>Runtime lazy image</h1><ResuxImg src="/pic.svg" alt="a" loading="lazy" placeholder="blur" root-margin="200px 0px" /></main>\n</template>\n`,
+  // The image is 3,000 px down, so it is not on screen at load: this is the page shape the deferral exists for. On
+  // the page above, the runtime still arrives at load, because that picture is about to be seen as the page paints.
+  "pages/m-runtime-image-below.vue": `<template>\n  <main><h1>Runtime lazy image below the fold</h1><div style="height:3000px"></div><ResuxImg src="/pic.svg" alt="a" loading="lazy" placeholder="blur" root-margin="200px 0px" /></main>\n</template>`,
   "pages/m-long-event.vue": `<script setup lang="ts">\nconst count = ref(0);\nfunction bump() { count.value++; }\n</script>\n<template>\n  <main><h1>Long event name</h1><button id="long" @${longEvent}="bump">long: {{ count }}</button></main>\n</template>\n`,
   "pages/m-client-middleware.vue": `<script setup lang="ts">\ndefinePageMeta({ middleware: "mode-client" });\n</script>\n<template>\n  <main><h1>Client middleware</h1><p>No other client work.</p></main>\n</template>\n`,
   "pages/m-visible-island.vue": `<template>\n  <main><h1>Visible island</h1><VueIsland name="ModeIsland" trigger="visible" :props="{ label: 'visible' }" /></main>\n</template>\n`,
@@ -112,6 +115,45 @@ async function measure(path, clickSelector) {
   return { path, declared, atLoad, interacted, teleported };
 }
 
+/** A page whose client work is a lazy managed image: nothing at load, the runtime when the picture is scrolled to. */
+async function measureLazyImage(path, options = {}) {
+  const html = await (await fetch(`http://127.0.0.1:${app.port}${path}`)).text();
+  const declared = declaredFromHtml(html);
+  const context = await app.browser.newContext();
+  if (options.withoutObserver) {
+    // Removed before any page script runs, the way an old browser would simply not have it.
+    await context.addInitScript(() => { delete window.IntersectionObserver; });
+  }
+  const page = await context.newPage();
+  const scripts = [];
+  const bytes = [];
+  page.on("response", (response) => {
+    if (response.request().resourceType() !== "script") return;
+    scripts.push(new URL(response.url()).pathname);
+    // The bytes the browser actually downloaded, not the file size on disk: this is the number a page pays.
+    const length = Number(response.headers()["content-length"] ?? 0);
+    bytes.push(Number.isFinite(length) ? length : 0);
+  });
+  const sum = (list) => list.reduce((total, value) => total + value, 0);
+  await page.goto(`http://127.0.0.1:${app.port}${path}`, { waitUntil: "load" });
+  await page.waitForTimeout(400);
+  const atLoad = [...scripts];
+  const atLoadBytes = sum(bytes);
+  const readyBefore = await page.evaluate(() => Boolean(document.querySelector('[data-rx-lazy-ready="true"]')));
+  if (!readyBefore) {
+    await page.evaluate(() => {
+      const image = document.querySelector("[data-rx-lazy-image], img");
+      if (image) image.scrollIntoView({ block: "center" });
+    });
+    await page.waitForTimeout(1200);
+  }
+  const onView = scripts.slice(atLoad.length);
+  const onViewBytes = sum(bytes) - atLoadBytes;
+  const ready = await page.evaluate(() => Boolean(document.querySelector('[data-rx-lazy-ready="true"]')));
+  await context.close();
+  return { path, declared, atLoad, atLoadBytes, onView, onViewBytes, ready };
+}
+
 const hasRuntimeChunk = (list) => list.some((url) => url.includes("/chunks/runtime-client"));
 const handlerModules = (list) => list.filter((url) => url.includes("/runtime/handlers/"));
 
@@ -152,19 +194,50 @@ try {
   const boundInline = (boundHtml.match(/<script type="module"[^>]*>([\s\S]*?)<\/script>/) ?? [])[1] ?? "";
   const boundBoot = (boundHtml.match(/<script[^>]*id="__rxb"[^>]*>([\s\S]*?)<\/script>/) ?? [])[1] ?? "";
   const boundBytes = Buffer.byteLength(boundInline) + Buffer.byteLength(boundBoot);
-  check("32 event types bytes", boundBytes < 8000, `${boundBytes} B of inline script and event data at the bound`);
+  // The bound was the 6,360 B measured at cb8472d plus 25%. The lazy-media deferral adds 1,063 B to the same bootstrap,
+  // so the bound moves with it to 8,800 B (8,389 B measured): still far below the synthetic worst case in
+  // runtime-size-budget.json, and the point of the row - a real page at the event bound stays small - is unchanged.
+  check("32 event types bytes", boundBytes < 8800, `${boundBytes} B of inline script and event data at the bound`);
 
-  // 2c. The README's image promise: a plain ResuxImg with native lazy pulls no script, and one that needs a placeholder,
-  //     a fallback or a custom threshold pulls the runtime and the media chunk at load. Measured at main 5859bcf.
+  // 2c. The README's image promise: a plain ResuxImg with native lazy pulls no script. An image that needs a placeholder,
+  //     a fallback or a custom root margin needs the runtime, but not with the document - it is deferred by definition, so
+  //     the bootstrap watches it and loads the runtime when the picture is about to be seen. This row used to assert the
+  //     opposite (the runtime and the media chunk at load), which is the behaviour the deferral replaces.
   const nativeImage = await measure("/m-native-image");
   rows.push(nativeImage);
   check("native lazy image script tags", nativeImage.declared.scriptTags === 0, `${nativeImage.declared.scriptTags} script tags`);
   check("native lazy image requests", nativeImage.atLoad.length === 0, `${nativeImage.atLoad.length} script requests at load`);
-  const runtimeImage = await measure("/m-runtime-image");
+  // An image on screen when the page paints is about to be seen, so the runtime arrives at load: the deferral never
+  // delays a picture the reader is already looking at.
+  const runtimeImage = await measureLazyImage("/m-runtime-image");
   rows.push(runtimeImage);
-  check("runtime lazy image declaration", runtimeImage.declared.runtimeScript, "the runtime script tag is missing");
-  check("runtime lazy image runtime", hasRuntimeChunk(runtimeImage.atLoad), "the runtime did not load at load");
-  check("runtime lazy image media chunk", runtimeImage.atLoad.some((url) => url.includes("/chunks/media-")), "the media chunk did not load at load");
+  check("runtime lazy image declaration", !runtimeImage.declared.runtimeScript, "the document loaded the runtime eagerly");
+  check("runtime lazy image in view", runtimeImage.atLoad.some((url) => url.includes("/chunks/runtime-client")), "an on-screen lazy image did not pull the runtime");
+  check("runtime lazy image swapped", runtimeImage.ready, "the image was never marked ready, so the swap never happened");
+  // Below the fold: the document carries the bootstrap and nothing else, and the runtime arrives when the picture is
+  // about to be seen. These are the rows that fail if the deferral is reverted.
+  const below = await measureLazyImage("/m-runtime-image-below");
+  rows.push(below);
+  check("below-fold lazy image declaration", !below.declared.runtimeScript, "the document loaded the runtime eagerly");
+  check("below-fold lazy image load", below.atLoad.length === 0, `${below.atLoad.length} script requests at load`);
+  // The number this change is for: no script bytes at all before the picture is about to be seen, then the runtime and
+  // the media chunk arrive together when it is.
+  check("below-fold lazy image bytes", below.atLoadBytes === 0, `${below.atLoadBytes} B of script at load`);
+  // The bytes here are what the browser downloaded, so they are the compressed ones the server sent (content-length),
+  // not the file sizes on disk: the runtime chunk is 189,937 B raw and 51,406 B brotli. 60,491 B measured on this build.
+  check("below-fold lazy image bytes on view", below.onViewBytes > 50000, `${below.onViewBytes} B of script arrived when the image came into view`);
+  check("below-fold lazy image bootstrap", below.declared.bootData, "the document carried no resume bootstrap to watch the image");
+  check("below-fold lazy image on view", below.onView.some((url) => url.includes("/chunks/runtime-client")), "the runtime did not arrive when the image came into view");
+  check("below-fold lazy image media chunk", below.onView.some((url) => url.includes("/chunks/media-")), "the media chunk did not arrive when the image came into view");
+  check("below-fold lazy image swapped", below.ready, "the image was never marked ready, so the swap never happened");
+  // The deferral must never be able to leave an image unloaded. With no IntersectionObserver the bootstrap has to load
+  // the runtime at once, which is the eager behaviour this change replaces: a runtime loaded early costs bytes, an image
+  // that never loads is a hole in the page.
+  const noObserver = await measureLazyImage("/m-runtime-image-below", { withoutObserver: true });
+  rows.push(noObserver);
+  check("lazy image without observer runtime", noObserver.atLoad.some((url) => url.includes("/chunks/runtime-client")), "the runtime did not load at load without IntersectionObserver");
+  check("lazy image without observer media", noObserver.atLoad.some((url) => url.includes("/chunks/media-")), "the media chunk did not load at load without IntersectionObserver");
+  check("lazy image without observer swapped", noObserver.ready, "the image was never marked ready without IntersectionObserver");
 
   // 3. eager: the runtime at load. Each documented trigger gets its own page.
   for (const [path, label] of [

@@ -2266,10 +2266,17 @@ export async function generateDeploymentFiles(
       ? [
           {
             relativePath: "nitro.config.ts",
+            // The same inputs the framework writes the file with, so the comparison is like for like. It was not: the
+            // trace includes are resolved from the built server bundle, and this call left them empty, so on any app
+            // that had ever built the file it would write carried `traceInclude: []` while the app's own file carried
+            // the framework's entries - and writeDeploymentFile refuses on any difference, so every app that had built
+            // was told "nitro.config.ts already exists. Re-run with --force to overwrite it." The performance headers
+            // had the same shape of gap: a config that set them was compared against the defaults.
             contents: createNitroConfig(
               await resolveConfiguredCompatibilityDate(appRoot),
-              DEFAULT_PERFORMANCE_HEADERS,
+              await resolveConfiguredPerformanceHeaders(appRoot),
               await resolveConfiguredPrerenderRoutes(appRoot),
+              await resolveResuxTraceIncludes(appRoot),
             ),
           },
           {

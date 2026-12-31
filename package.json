@@ -41,7 +41,13 @@
     "partial-hydration",
     "routing",
     "typescript",
-    "metaframework"
+    "metaframework",
+    "zero-js",
+    "nitro",
+    "h3",
+    "i18n",
+    "rtl",
+    "arabic"
   ],
   "repository": {
     "type": "git",
@@ -50,7 +56,7 @@
   "bugs": {
     "url": "https://github.com/MahmoudAbdalrhmanMohamed/resux/issues"
   },
-  "homepage": "https://github.com/MahmoudAbdalrhmanMohamed/resux#readme",
+  "homepage": "https://resux-docs.vercel.app/",
   "files": [
     "dist",
     "!dist/runtime-build-stamp.json",

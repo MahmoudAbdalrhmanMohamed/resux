@@ -1455,6 +1455,8 @@ async function buildServerBundle(
   // Resolved once here, because the output directory cannot change during a build and resolveId runs for every import
   // in the graph. Same reason the input root below is resolved once.
   const outDirReal = canonicalModuleIdentityPath(outDir);
+  // Per build: the ids this build asks about, resolved once each.
+  const idSpellings = new Map<string, string>();
   try {
     await viteBuild({
       root,
@@ -1470,7 +1472,7 @@ async function buildServerBundle(
           name: "resux:imported-module-identity",
           enforce: "pre" as const,
           resolveId(id: string, importer?: string) {
-            return resolveImportedModuleSource(id, importer, outDirReal);
+            return resolveImportedModuleSource(id, importer, outDirReal, idSpellings);
           },
         },
         // A file URL is a path on the build machine, never a package: resolve it to the file it names so the build
@@ -4702,6 +4704,16 @@ function compiledCopyExtension(extension: string): string {
 }
 
 /**
+ * `\\?\UNC\server\share` and `\\?\C:\path` are the extended-length spellings of `\\server\share` and `C:\path`.
+ * Kept separate from the resolution so it can be tested where the prefix does not exist.
+ *
+ * @internal
+ */
+export function stripExtendedLengthPrefix(value: string): string {
+  return value.replace(/^\\\\\?\\UNC\\/, "\\\\").replace(/^\\\\\?\\/, "");
+}
+
+/**
  * A path in the spelling the bundler uses, for the module-identity map.
  *
  * One file has more than one spelling and two spellings are two module records, so both sides of the map go through
@@ -4720,15 +4732,27 @@ function compiledCopyExtension(extension: string): string {
  *
  * @internal
  */
-export function canonicalModuleIdentityPath(value: string): string {
+export function canonicalModuleIdentityPath(value: string, cache?: Map<string, string>): string {
+  // resolveId runs for every import in the graph and most ids are not copies, so a build with thousands of imports pays
+  // realpath thousands of times for an answer that is thrown away. The cache is the caller's, per build, keyed by the
+  // exact id string: a repeated id costs nothing and a distinct one pays realpath once. What is cached is the spelling,
+  // never the verdict - the answer for a given id is the same with or without it.
+  const cached = cache?.get(value);
+  if (cached !== undefined) {
+    return cached;
+  }
   let resolved = value;
   try {
     resolved = realpathSync(value);
   } catch {
     // A path that does not exist yet keeps its spelling; the copy it names is written later.
   }
-  const withoutPrefix = resolved.replace(/^\\\\\?\\UNC\\/, "\\\\").replace(/^\\\\\?\\/, "");
-  return normalizePath(withoutPrefix);
+  // Only where the separator is a backslash: on POSIX the two characters are a legal filename, not a prefix, and
+  // stripping them there would mangle a file that really is named that way.
+  const withoutPrefix = path.sep === "\\" ? stripExtendedLengthPrefix(resolved) : resolved;
+  const spelling = normalizePath(withoutPrefix);
+  cache?.set(value, spelling);
+  return spelling;
 }
 
 /**
@@ -4737,11 +4761,16 @@ export function canonicalModuleIdentityPath(value: string): string {
  *
  * @internal
  */
-export function resolveImportedModuleSource(id: string, importer: string | undefined, outDir: string): string | null {
+export function resolveImportedModuleSource(
+  id: string,
+  importer: string | undefined,
+  outDir: string,
+  cache?: Map<string, string>,
+): string | null {
   const candidate = path.isAbsolute(id)
     ? id
     : (importer ? path.resolve(path.dirname(importer.split("?")[0]), id) : id);
-  const key = importedServerModuleKey(canonicalModuleIdentityPath(candidate), outDir);
+  const key = importedServerModuleKey(canonicalModuleIdentityPath(candidate, cache), outDir);
   if (!key) return null;
   const source = compiledUserModuleSources.get(key) ?? compiledUserModuleSources.get(key.toLowerCase());
   // Forward slashes, because that is the form every other id in the graph has: the compiler records the source as

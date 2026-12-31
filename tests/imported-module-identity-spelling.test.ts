@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { buildProject, canonicalModuleIdentityPath, resolveImportedModuleSource } from "resuxjs/compiler";
+import {
+  buildProject,
+  canonicalModuleIdentityPath,
+  resolveImportedModuleSource,
+  stripExtendedLengthPrefix,
+} from "resuxjs/compiler";
 import { importedServerModuleKey } from "../src/compiler/importedModuleKey.js";
 import { linkFrameworkIntoAppRoot } from "./helpers/app-root-framework.js";
 
@@ -12,14 +17,50 @@ import { linkFrameworkIntoAppRoot } from "./helpers/app-root-framework.js";
 // the link spelling. The inputs below are constructed rather than measured on Windows, because a runner that folds
 // spellings cannot produce the short-name one on Linux.
 
+async function buildIdentityApp(): Promise<string> {
+  const root = path.join(os.tmpdir(), `resux-identity-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  await mkdir(path.join(root, "pages"), { recursive: true });
+  await mkdir(path.join(root, "shared"), { recursive: true });
+  await writeFile(path.join(root, "shared", "counter.ts"), `export const state = { depth: 0 };\n`);
+  await writeFile(
+    path.join(root, "pages", "index.vue"),
+    `<script setup lang="ts">\nimport { state } from "../shared/counter";\nstate.depth = 1;\n</script>\n\n<template><main>{{ state.depth }}</main></template>\n`,
+  );
+  await writeFile(path.join(root, "resux.config.ts"), `export default defineResuxConfig({})`);
+  await linkFrameworkIntoAppRoot(root);
+  await buildProject(root);
+  return root;
+}
+
 describe("the module-identity map, whichever spelling the id arrives in", () => {
-  it("strips an extended-length prefix from a resolved path", () => {
-    expect(canonicalModuleIdentityPath("\\\\?\\C:\\Users\\RUNNER~1\\Temp\\app\\shared\\counter.ts")).toBe(
-      "C:/Users/RUNNER~1/Temp/app/shared/counter.ts",
+  it("strips an extended-length prefix, and only where it is a prefix", () => {
+    expect(stripExtendedLengthPrefix("\\\\?\\C:\\Users\\RUNNER~1\\Temp\\app\\shared\\counter.ts")).toBe(
+      "C:\\Users\\RUNNER~1\\Temp\\app\\shared\\counter.ts",
     );
-    expect(canonicalModuleIdentityPath("\\\\?\\UNC\\server\\share\\app\\shared\\counter.ts")).toBe(
-      "//server/share/app/shared/counter.ts",
+    expect(stripExtendedLengthPrefix("\\\\?\\UNC\\server\\share\\app\\shared\\counter.ts")).toBe(
+      "\\\\server\\share\\app\\shared\\counter.ts",
     );
+    // On POSIX those characters are a filename, so the resolution leaves them alone: nothing is stripped.
+    if (path.sep === "/") {
+      const literal = "\\\\?\\not-a-prefix\\counter.ts";
+      const resolved = canonicalModuleIdentityPath(literal);
+      expect(resolved).toContain("?");
+      expect(resolved).toContain("not-a-prefix");
+    }
+  });
+
+  it("resolves a repeated id from the cache without asking the filesystem again", async () => {
+    const root = await buildIdentityApp();
+    const copy = path.join(root, ".resux", "server", "imported", "shared", "counter.mjs");
+    const outDir = canonicalModuleIdentityPath(path.join(root, ".resux"));
+    const cache = new Map<string, string>();
+    const first = resolveImportedModuleSource(copy, undefined, outDir, cache);
+    const second = resolveImportedModuleSource(copy, undefined, outDir, cache);
+    expect(first).toContain("shared/counter.ts");
+    expect(second).toBe(first);
+    // One entry for one id, and the answer is the same as the uncached one: the cache changes the count, not the answer.
+    expect(cache.size).toBe(1);
+    expect(resolveImportedModuleSource(copy, undefined, outDir)).toBe(first);
   });
 
   it("keys one copy the same from a short name and from a long name", () => {
@@ -31,25 +72,19 @@ describe("the module-identity map, whichever spelling the id arrives in", () => 
     expect(importedServerModuleKey(longName, outDir)).toBe(expected);
     // The plugin resolves the id before it asks, so an extended-length id reaches the map in the bare form; unresolved it
     // is not a key at all, which is why the resolution has to happen on this side of the lookup and not only at the store.
-    expect(importedServerModuleKey(canonicalModuleIdentityPath(`\\\\?\\${longName}`), canonicalModuleIdentityPath(outDir))).toBe(expected);
-    expect(importedServerModuleKey(`\\\\?\\${longName}`, canonicalModuleIdentityPath(outDir))).toBeNull();
+    // The prefix is Windows-only, so on POSIX the same characters are a filename and the strip is what has to do the work.
+    if (path.sep === "\\") {
+      expect(importedServerModuleKey(canonicalModuleIdentityPath(`\\\\?\\${longName}`), canonicalModuleIdentityPath(outDir))).toBe(expected);
+      expect(importedServerModuleKey(`\\\\?\\${longName}`, canonicalModuleIdentityPath(outDir))).toBeNull();
+    } else {
+      expect(importedServerModuleKey(stripExtendedLengthPrefix(`\\\\?\\${longName}`), canonicalModuleIdentityPath(outDir))).toBe(expected);
+    }
     // A path that is not a copy stays one: the folding must not turn anything into a copy.
     expect(importedServerModuleKey(`${outDir}\\server\\imported\\..\\shared\\counter.mjs`, outDir)).toBeNull();
   });
 
   it("resolves a copy whose id is spelled through a symlinked app root", async () => {
-    const root = path.join(os.tmpdir(), `resux-identity-${Date.now()}-${Math.random().toString(16).slice(2)}`);
-    await mkdir(path.join(root, "pages"), { recursive: true });
-    await mkdir(path.join(root, "shared"), { recursive: true });
-    await writeFile(path.join(root, "shared", "counter.ts"), `export const state = { depth: 0 };\n`);
-    await writeFile(
-      path.join(root, "pages", "index.vue"),
-      `<script setup lang="ts">\nimport { state } from "../shared/counter";\nstate.depth = 1;\n</script>\n\n<template><main>{{ state.depth }}</main></template>\n`,
-    );
-    await writeFile(path.join(root, "resux.config.ts"), `export default defineResuxConfig({})`);
-    await linkFrameworkIntoAppRoot(root);
-    await buildProject(root);
-
+    const root = await buildIdentityApp();
     const link = `${root}-link`;
     await symlink(root, link, "dir");
     // The copy as an id that names it through the link spelling, against an output directory in the resolved one: the

@@ -5093,7 +5093,14 @@ export async function importManifest(outDir: string, dev = false): Promise<Loade
       ? path.join(outDir, "server-bundle", "index.mjs")
       : path.join(outDir, "server", "manifest.mjs");
   const stats = await stat(file);
-  return import(`${pathToFileURL(file).href}?t=${stats.mtimeMs}`) as Promise<LoadedManifest>;
+  // The revision query is for the dev server, which loads a rebuilt manifest while it runs. A production server imports
+  // its bundle once per process, and there the query costs a module record: the bundled server's own chunks import the
+  // entry by its plain path, so `index.mjs?t=<mtime>` and `index.mjs` are two module URLs and a document's module map
+  // answers each with its own evaluation. The page rendered from the first and every island from the second, which is
+  // two evaluations of any module with module-level state that both reach - visible as a hydration mismatch, because
+  // the browser has one. Measured: page 1, islands 2, before this line stopped appending the query outside dev.
+  const revision = dev ? `?t=${stats.mtimeMs}` : "";
+  return import(`${pathToFileURL(file).href}${revision}`) as Promise<LoadedManifest>;
 }
 
 export function readQuery(url: URL): Record<string, string | string[]> {

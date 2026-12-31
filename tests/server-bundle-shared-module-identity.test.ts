@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { readFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, symlink } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
-import { buildFixtureApp, readAllFiles } from "./helpers/fixture-app.js";
+import { fileURLToPath } from "node:url";
+import { buildFixtureApp, buildFixtureAppIn, readAllFiles } from "./helpers/fixture-app.js";
 
 // A page and an island that import the same project module must share one instance while the server renders, or the
 // two renders disagree about state the module holds: a store filled by the page is empty inside the island, a registry
@@ -13,10 +15,12 @@ import { buildFixtureApp, readAllFiles } from "./helpers/fixture-app.js";
 
 const MARKER = `__resux_shared_ssr_probe_${Math.random().toString(36).slice(2, 8)}`;
 
-const appFiles = (): Record<string, string> => ({
+// The marker is a parameter because a global counter keyed by one marker would count every build in the process, and a
+// test that loads its own bundle would then start above one for a reason that has nothing to do with module identity.
+const appFiles = (marker: string = MARKER): Record<string, string> => ({
   "shared/counter.ts": `const g = globalThis as unknown as Record<string, number>;
-g["${MARKER}"] = (g["${MARKER}"] ?? 0) + 1;
-export const evaluations = () => g["${MARKER}"] ?? 0;
+g["${marker}"] = (g["${marker}"] ?? 0) + 1;
+export const evaluations = () => g["${marker}"] ?? 0;
 export const state: { depth: number } = { depth: 0 };\n`,
   // Two islands and two pages, so the boundary is pinned from both sides and not only page-to-island.
   "islands/vue/Anchor.vue": `<script setup lang="ts">
@@ -49,6 +53,17 @@ state.depth = 420;
 
 const buildApp = (): Promise<string> => buildFixtureApp("resux-ssr-shared", appFiles());
 
+const RENDER_HELPER = path.join(path.dirname(fileURLToPath(import.meta.url)), "helpers", "render-island-in-node.mjs");
+
+/**
+ * The island's server render, produced the way the server produces it: a plain Node process imports the bundled entry and
+ * calls the renderer off the manifest. Done here rather than in the test's own process because the test runner is not the
+ * server: it resolves a file under a second module URL when the app root has two spellings, which is a property of the
+ * runner. The renderer still has to see the page's module instance, so a second copy of the module still prints 2.
+ */
+const renderIsland = (bundleDir: string, islandName: string): string =>
+  execFileSync(process.execPath, [RENDER_HELPER, bundleDir, islandName], { encoding: "utf8", cwd: bundleDir });
+
 describe("a project module shared by pages and islands in the server bundle", () => {
   it("is emitted once, so one process holds one instance", async () => {
     const root = await buildApp();
@@ -67,14 +82,33 @@ describe("a project module shared by pages and islands in the server bundle", ()
     const chunks = await readAllFiles(path.join(bundleDir, "chunks"));
     const anchorFile = chunks.find((file) => path.basename(file).startsWith("Anchor-"));
     expect(anchorFile).toBeTruthy();
-    // The bundled entry first, as a request does: it loads the page components, which import the shared module.
-    await import(`${pathToFileURL(path.join(bundleDir, "index.mjs")).href}?t=${Date.now()}`);
-    const render = (await import(`${pathToFileURL(anchorFile as string).href}?t=${Date.now()}`)).default;
-    const html = await render({});
+    // Loaded the way a request loads it: the bundled entry once, then the renderer off the manifest it exports, which is
+    // what the server does - `importManifest` imports the entry and `renderVueIslandOnServer` calls
+    // `context.vueIslandRenderers[name]`. In the bundle that export is a relative `import("./chunks/Anchor-....mjs")`,
+    // so the entry's own module URL is the base.
+    const html = renderIsland(bundleDir, "Anchor");
     // The page's import of the module and the island's render are one evaluation: the module counts itself, so a
     // second copy would print 2. That is the whole property - the island's server render shares the page's instance.
     expect(html).toContain("1:");
     expect(html).not.toContain("2:");
+  }, 180_000);
+
+  it("holds when the app root is reached through a symlink", async () => {
+    // The shape macOS puts every fixture app in: TMPDIR is under /var, a symlink to /private/var, so the root the build
+    // is handed and the root the bundler resolves are two spellings of one directory. A copy keyed by the spelling the
+    // build was handed misses the source the bundler asks about, and the module is emitted twice.
+    const marker = `__resux_shared_ssr_symlink_${Math.random().toString(36).slice(2, 8)}`;
+    const real = await mkdtemp(path.join(os.tmpdir(), "resux-ssr-symlink-"));
+    const link = `${real}-link`;
+    await symlink(real, link, "dir");
+    const root = await buildFixtureAppIn(link, appFiles(marker));
+    const bundleDir = path.join(root, ".resux", "server-bundle");
+    const carriers: string[] = [];
+    for (const file of await readAllFiles(bundleDir)) {
+      if ((await readFile(file, "utf8")).includes(marker)) carriers.push(path.relative(bundleDir, file));
+    }
+    expect(carriers).toHaveLength(1);
+    expect(renderIsland(bundleDir, "Anchor")).toContain("1:");
   }, 180_000);
 });
 

@@ -13,7 +13,18 @@ export async function buildFixtureApp(
   files: Record<string, string>,
   configSource = "export default defineResuxConfig({})",
 ): Promise<string> {
-  const root = path.join(os.tmpdir(), `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  return buildFixtureAppIn(path.join(os.tmpdir(), `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`), files, configSource);
+}
+
+/**
+ * The same build at a root the caller chose, so a test can put the app where the platform puts one: macOS ships TMPDIR
+ * under `/var`, a symlink to `/private/var`, so a fixture's root has two spellings before any framework code runs.
+ */
+export async function buildFixtureAppIn(
+  root: string,
+  files: Record<string, string>,
+  configSource = "export default defineResuxConfig({})",
+): Promise<string> {
   for (const [relative, contents] of Object.entries(files)) {
     const file = path.join(root, relative);
     await mkdir(path.dirname(file), { recursive: true });

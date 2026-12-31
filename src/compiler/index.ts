@@ -1470,7 +1470,8 @@ async function buildServerBundle(
             const candidate = path.isAbsolute(id)
               ? id
               : (importer ? path.resolve(path.dirname(importer.split("?")[0]), id) : id);
-            const key = importedServerModuleKey(candidate, outDir);
+            // Against the resolved output directory, because the bundler hands back ids it has canonicalised itself.
+            const key = importedServerModuleKey(candidate, canonicalModuleIdentityPath(outDir));
             if (!key) return null;
             const source = compiledUserModuleSources.get(key) ?? compiledUserModuleSources.get(key.toLowerCase());
             // Forward slashes, because that is the form every other id in the graph has: the compiler records the
@@ -4708,6 +4709,29 @@ function compiledCopyExtension(extension: string): string {
   return normalized === ".cjs" || normalized === ".cts" ? ".cjs" : ".mjs";
 }
 
+/**
+ * A path as the platform resolves it, for the module-identity map.
+ *
+ * One file has more than one spelling, and the bundler and the compiler can hold different ones: a project reached
+ * through a symlink (`/var` -> `/private/var` on macOS, which is what TMPDIR is there, or a short 8.3 name on Windows)
+ * arrives as the link spelling from the compiler's own path arithmetic and as the real path from the bundler, which
+ * canonicalises what it resolves. Two spellings of one module are two module records, so the map stores the resolved
+ * spelling and the plugin answers with it.
+ *
+ * @internal
+ */
+function canonicalModuleIdentityPath(value: string): string {
+  try {
+    return normalizePath(typeof realpathSync.native === "function" ? realpathSync.native(value) : realpathSync(value));
+  } catch {
+    try {
+      return normalizePath(realpathSync(value));
+    } catch {
+      return normalizePath(value);
+    }
+  }
+}
+
 function ensureCompiledUserModule(
   resolvedFile: string,
   projectRoot: string,
@@ -4734,10 +4758,12 @@ function ensureCompiledUserModule(
   // a drive letter in another case), and path.relative across those spellings yields something that is not the key at
   // all - the lookup then misses and the copy stays a second module on that platform only.
   const copyKey = `server/imported/${normalizePath(safeRelativePath)}`;
-  compiledUserModuleSources.set(copyKey, resolvedFile);
+  // The resolved spelling, not the one this function was handed: see canonicalModuleIdentityPath.
+  const identityFile = canonicalModuleIdentityPath(resolvedFile);
+  compiledUserModuleSources.set(copyKey, identityFile);
   // A second key, lower-cased, for a platform whose two halves disagree about case; the lookup tries the exact one
   // first, so a case-sensitive filesystem is never merged by accident.
-  compiledUserModuleSources.set(copyKey.toLowerCase(), resolvedFile);
+  compiledUserModuleSources.set(copyKey.toLowerCase(), identityFile);
 
   if (compiledSet.has(resolvedFile)) {
     return targetJsFile;

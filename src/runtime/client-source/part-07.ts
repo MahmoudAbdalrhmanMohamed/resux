@@ -537,14 +537,24 @@ async function handleDelegatedEvent(eventName, event) {
   if (!target) {
     return;
   }
-  const modifiers = readEventModifiers(target, eventName);
+  // One attribute names every handler bound to the event, space separated: a v-model control with its own handler has
+  // two, and as two attributes of one name the parser kept the first and dropped the rest.
+  const markers = (target.getAttribute("data-rx-on-" + eventName) || "").split(/\s+/).filter(Boolean);
+  const [modifiers, locals] = readEventEntries(target, eventName);
+  for (let index = 0; index < markers.length; index++) {
+    await runDelegatedEventEntry(eventName, event, target, markers[index], modifiers[index] || [], locals[index] || {}, index, markers.length);
+  }
+}
+
+async function runDelegatedEventEntry(eventName, event, target, marker, modifiers, eventLocals, index, entryCount) {
   if (modifiers.includes("self") && event.target !== target) {
     return;
   }
   if (!eventMatchesModifiers(event, modifiers, eventName)) {
     return;
   }
-  const onceMarker = "data-rx-once-" + eventName;
+  // The .once marker is per entry, so two handlers carrying it do not stop each other; one entry keeps the bare name.
+  const onceMarker = "data-rx-once-" + eventName + (entryCount > 1 ? ":" + index : "");
   if (modifiers.includes("once")) {
     if (target.hasAttribute(onceMarker)) {
       return;
@@ -556,10 +566,6 @@ async function handleDelegatedEvent(eventName, event) {
   }
   if (modifiers.includes("stop")) {
     event.stopPropagation();
-  }
-  const marker = target.getAttribute("data-rx-on-" + eventName);
-  if (!marker) {
-    return;
   }
   const [scopeId, moduleId, handlerName] = marker.split(":");
   if (!scopeId || !moduleId || !handlerName) {
@@ -577,10 +583,10 @@ async function handleDelegatedEvent(eventName, event) {
     const component = resumed.component;
     const scopeRecord = resumed.record;
     // The browser only sets currentTarget while it is dispatching, and resuming a scope awaited above, so a
-    // handler that reads event.currentTarget saw null. Put the element the event was delegated from back on
-    // the event, which is what a directly bound listener would have given the handler.
+    // handler that reads event.currentTarget saw null. Put the element the event was delegated from back on the
+    // event, which is what a directly bound listener would have given the handler.
     restoreEventCurrentTarget(event, target);
-    const patches = await component.run(scopeRecord, handlerName, event, readEventLocals(target, eventName));
+    const patches = await component.run(scopeRecord, handlerName, event, eventLocals);
     // A handler that navigates returns after the next page is already in the document: an awaited router.push
     // resolves once the swap is done, and a handler that clears a cart before pushing returns after that too. Its
     // scope is then the previous page's, and a block id is only unique inside its own scope, so the ids in these
@@ -660,17 +666,6 @@ async function drainComponentEmits(scopeId, record) {
         message: error instanceof Error ? error.message : String(error)
       });
     }
-  }
-}
-
-function readEventLocals(target, eventName) {
-  const encoded = target.getAttribute("data-rx-locals-" + eventName);
-  if (!encoded) return {};
-  try {
-    const parsed = JSON.parse(encoded);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
   }
 }
 
@@ -1005,6 +1000,9 @@ function clientChildProps(node, scope, locals) {
   return props;
 }
 
+// The modifiers the inline bootstrap acts on, and therefore the only ones an event-level attribute may carry.
+const EVENT_LEVEL_MODIFIERS = new Set(["prevent", "passive", "stop"]);
+
 function renderClientChildPlaceholder(node, moduleId, scope, locals, styleScopeId, scopeId, parentModuleId) {
   const props = clientChildProps(node, scope, locals);
   let key = "";
@@ -1060,18 +1058,27 @@ function renderClientChildPlaceholder(node, moduleId, scope, locals, styleScopeI
     }
   }
   const rootAttrs = [];
+  const nativeByName = new Map();
   for (const event of node.events || []) {
-    if (!event.native) continue;
-    rootAttrs.push('data-rx-on-' + event.name + '="' + scopeId + ':' + parentModuleId + ':' + event.handler + '"');
-    if (event.locals && event.locals.length) {
-      const eventLocals = {};
-      for (const name of event.locals) {
-        if (Object.prototype.hasOwnProperty.call(locals, name) && locals[name] !== undefined) eventLocals[name] = locals[name];
-      }
-      rootAttrs.push('data-rx-locals-' + event.name + '=\"' + escapeAttribute(JSON.stringify(eventLocals)) + '\"');
+    if (event.native) nativeByName.set(event.name, [...(nativeByName.get(event.name) || []), event]);
+  }
+  for (const [eventName, events] of nativeByName) {
+    const markers = events.map((event) => scopeId + ':' + parentModuleId + ':' + event.handler);
+    rootAttrs.push('data-rx-on-' + eventName + '="' + markers.join(" ") + '"');
+    const localsEntries = events.map((event) => JSON.stringify(Object.fromEntries(
+      (event.locals || []).filter((name) => Object.hasOwn(locals, name) && locals[name] !== undefined).map((name) => [name, locals[name]])
+    )));
+    if (events.some((event) => event.locals && event.locals.length)) {
+      rootAttrs.push('data-rx-locals-' + eventName + '=\"' + escapeAttribute(events.length === 1 ? localsEntries[0] : '[' + localsEntries.join(",") + ']') + '\"');
     }
-    if (event.modifiers && event.modifiers.length) {
-      rootAttrs.push('data-rx-mod-' + event.name + '="' + escapeAttribute(event.modifiers.join(",")) + '"');
+    const union = [...new Set(events.flatMap((event) => (event.modifiers || []).filter((modifier) => EVENT_LEVEL_MODIFIERS.has(modifier))))];
+    const each = events.map((event) => (event.modifiers || []).join(","));
+    if (events.length === 1) {
+      // One handler keeps its own full list, the shape every page already wrote.
+      if (each[0].length > 0) rootAttrs.push('data-rx-mod-' + eventName + '="' + escapeAttribute(each[0]) + '"');
+    } else {
+      if (union.length > 0) rootAttrs.push('data-rx-mod-' + eventName + '="' + escapeAttribute(union.join(",")) + '"');
+      if (each.some((entry) => entry.length > 0)) rootAttrs.push('data-rx-mod-' + eventName + '-each="' + escapeAttribute(each.join("|")) + '"');
     }
   }
   // Attributes that may fall through to the child's root; the child's declared props filter them once it is loaded.

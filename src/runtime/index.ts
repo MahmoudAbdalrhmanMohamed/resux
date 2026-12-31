@@ -5266,28 +5266,80 @@ function renderElement(node: ElementTemplateNode, context: RenderTemplateContext
   return renderNativeElement(node, context, locals);
 }
 
+// Every handler bound to one event name on one element travels in one attribute: the handlers separated by a space,
+// with one modifiers entry and one locals entry per handler in the same order, separated by "|". Two attributes of the
+// same name are not two listeners - an HTML parser keeps the first and discards the rest - so a control with v-model
+// and its own handler for the same event lost the author's handler silently. A single handler writes no separator, so
+// the bytes every existing page carries are unchanged.
+// Events of one element grouped by name, in first-seen order, so handlers that share a name are written as one
+// attribute instead of two of the same name.
+function groupEventsByName<T extends { name: string }>(events: T[]): T[][] {
+  const groups = new Map<string, T[]>();
+  for (const event of events) {
+    const group = groups.get(event.name);
+    if (group) {
+      group.push(event);
+    } else {
+      groups.set(event.name, [event]);
+    }
+  }
+  return [...groups.values()];
+}
+
+// The modifiers the inline bootstrap acts on, and therefore the only ones an event-level attribute may carry.
+const EVENT_LEVEL_MODIFIERS = new Set(["prevent", "passive", "stop"]);
+
 function appendNativeEventAttributes(
   attrs: string[],
-  event: ElementTemplateNode["events"][number],
+  events: ElementTemplateNode["events"],
   context: RenderTemplateContext,
   locals: Record<string, unknown>,
 ): void {
-  attrs.push(`data-rx-on-${event.name}="${context.scopeId}:${context.moduleId}:${event.handler}"`);
+  if (events.length === 0) {
+    return;
+  }
+  const eventName = events[0].name;
+  attrs.push(`data-rx-on-${eventName}="${escapeAttribute(events.map((event) => `${context.scopeId}:${context.moduleId}:${event.handler}`).join(" "))}"`);
 
-  if (event.locals?.length) {
+  const localsEntries = events.map((event) => {
     const eventLocals: Record<string, unknown> = {};
-    for (const name of event.locals) {
+    for (const name of event.locals ?? []) {
       if (!Object.hasOwn(locals, name)) continue;
       const value = locals[name];
       if (value === undefined) continue;
       assertJsonSerializable(value, `event local "${name}"`);
       eventLocals[name] = value;
     }
-    attrs.push(`data-rx-locals-${event.name}="${escapeAttribute(JSON.stringify(eventLocals))}"`);
+    return JSON.stringify(eventLocals);
+  });
+  if (events.some((event) => event.locals?.length)) {
+    // One handler keeps the plain JSON object it always wrote; several handlers write a JSON array of those objects.
+    // The payload is parsed whole and never split on a separator, because a local's value is arbitrary text - a caption
+    // or a search string with a "|" in it would otherwise split into fragments that do not parse.
+    const encoded = events.length === 1 ? localsEntries[0] : `[${localsEntries.join(",")}]`;
+    attrs.push(`data-rx-locals-${eventName}="${escapeAttribute(encoded)}"`);
   }
 
-  if (event.modifiers?.length) {
-    attrs.push(`data-rx-mod-${event.name}="${escapeAttribute(event.modifiers.join(","))}"`);
+  // The bootstrap reads data-rx-mod-<event> for the decisions that belong to the event - prevent, passive, stop - so
+  // with several handlers it carries their union, which is exactly the event-level answer. Each handler's own list
+  // travels in a second attribute that only the dispatcher reads, so a page with one handler per event writes neither
+  // anything new nor anything bigger.
+  const modifierEntries = events.map((event) => (event.modifiers ?? []).join(","));
+  // Only the modifiers the bootstrap acts on belong to the event. A gating modifier (ctrl, key, self, button) is a
+  // property of the handler that wrote it: putting it here would gate the model's own handler out of the event, which
+  // is the same silent disagreement between control and state this shape exists to remove.
+  const union = [...new Set(events.flatMap((event) => (event.modifiers ?? []).filter((modifier) => EVENT_LEVEL_MODIFIERS.has(modifier))))];
+  if (events.length > 1) {
+    if (union.length > 0) {
+      attrs.push(`data-rx-mod-${eventName}="${escapeAttribute(union.join(","))}"`);
+    }
+    if (modifierEntries.some((entry) => entry.length > 0)) {
+      attrs.push(`data-rx-mod-${eventName}-each="${escapeAttribute(modifierEntries.join("|"))}"`);
+    }
+  } else if (modifierEntries[0].length > 0) {
+    // One handler keeps its own full list: with nothing to disagree with, the attribute the bootstrap reads is also the
+    // list the dispatcher gates on, which is what a page wrote before there could be several handlers.
+    attrs.push(`data-rx-mod-${eventName}="${escapeAttribute(modifierEntries[0])}"`);
   }
 }
 
@@ -5329,8 +5381,8 @@ function collectNativeElementAttributes(
     attrs.push(`data-rx-ref="${escapeAttribute(`${context.scopeId}:${effectiveRef}`)}"`);
   }
 
-  for (const event of node.events) {
-    appendNativeEventAttributes(attrs, event, context, locals);
+  for (const events of groupEventsByName(node.events)) {
+    appendNativeEventAttributes(attrs, events, context, locals);
   }
 
   if (node.html) {
@@ -10573,8 +10625,8 @@ function collectFallthroughEventAttributes(
     return undefined;
   }
   const attrs: string[] = [];
-  for (const event of native) {
-    appendNativeEventAttributes(attrs, event, context, locals);
+  for (const events of groupEventsByName(native)) {
+    appendNativeEventAttributes(attrs, events, context, locals);
   }
   return attrs;
 }

@@ -1229,6 +1229,25 @@ function blockRangeFallthrough(range, value) {
 
 // Puts the parent's attributes on the first element of html (a component's root). class and style are merged
 // (the element's own first), id/aria-*/data-* replace, a listener the root already has is left alone.
+// Per-handler modifiers and locals for one event name, read off the element the event was delegated from. Modifiers are
+// "|"-separated (a single handler writes none), and the locals attribute is parsed whole: a local's value is arbitrary
+// text, so a separator inside it would lose them all.
+function readEventEntries(target, eventName) {
+  const each = target.getAttribute("data-rx-mod-" + eventName + "-each");
+  const raw = each !== null ? each : (target.getAttribute("data-rx-mod-" + eventName) || "");
+  let parsed = [];
+  try {
+    parsed = JSON.parse(target.getAttribute("data-rx-locals-" + eventName) || "[]");
+  } catch {
+    parsed = [];
+  }
+  const list = Array.isArray(parsed) ? parsed : [parsed];
+  return [
+    raw ? raw.split("|").map((entry) => entry.split(",").map((modifier) => modifier.trim()).filter(Boolean)) : [],
+    list.map((entry) => (entry && typeof entry === "object" ? entry : {}))
+  ];
+}
+
 function injectAttrsIntoHtml(html, attrs) {
   const start = html.indexOf("<");
   if (start < 0 || html.slice(0, start).trim().length > 0 || !/[A-Za-z]/.test(html.charAt(start + 1))) return html;

@@ -261,6 +261,52 @@ try {
   // Each claim is a sentence in a file and the measurement it states. `number` is what the sentence says, `key` is what
   // this build measured, and `phrase` is the text that has to be there for the number to mean what the claim says.
   const readme = readFileSync(path.join(root, "README.md"), "utf8");
+  // The docs are covered too, from the same build: a figure quoted in docs/ rots exactly like one quoted in the README,
+  // and on 31 Dec 2026 one had (5,960 / 2,083 / 2,098 against 7,989 / 2,689 / 2,147) while this gate was green.
+  const documents = Object.fromEntries([
+    ["README.md", readme],
+    ...readdirSync(path.join(root, "docs"))
+      .filter((name) => name.endsWith(".md"))
+      .sort()
+      .map((name) => [`docs/${name}`, readFileSync(path.join(root, "docs", name), "utf8")]),
+  ]);
+  const budgetGzip = JSON.parse(readFileSync(path.join(root, "perf-budgets.json"), "utf8")).inlineBootstrapGzipBytes;
+  // The resumable page's three figures are measured by npm run test:perf, on the page shape the sentence describes, and
+  // recorded there. They are not measured here: the default template's index carries async data, middleware, a counter
+  // and an island, so its inline script is a different page, and building a second app here to measure the right one
+  // would be a fourth ruler rather than one more claim.
+  const readRecord = (name, producer) => {
+    try {
+      return JSON.parse(readFileSync(path.join(root, "scripts", "lib", name), "utf8"));
+    } catch (error) {
+      fail(`scripts/lib/${name} could not be read (${error.code ?? error.message}). It is written by ${producer}, which is `
+        + "the only thing that measures those figures: run it, and the claim reads what it recorded. This check does not "
+        + "measure that page itself, because building a second app here would be a second ruler for the same bytes.");
+    }
+  };
+  const resumePage = readRecord("resume-page-figures.json", "npm run test:perf");
+  const eventBound = readRecord("event-bound-figures.json", "npm run test:modes");
+
+  // WHAT IS ASSERTED HERE, and what is not. Five of docs/resume-first.md's figures are checked (the two guardrails, the
+  // resumable page's raw/gzip/payload, the event-bound total) plus one from halal-runtime.md when it is added. The rest
+  // are a work list, named so the next pass starts from a list rather than an audit:
+  //   docs/resume-first.md line 19, the click-hold history: 1,257 B raw, 1,588 B raw, 331 B, 235 B, 454 B gzip, 689 B
+  //     gzip, 607 B raw, 97 B gzip, and the 14,933 B -> 15,540 B raw / 4,122 B -> 4,219 B gzip pair. Dated history.
+  //   docs/resume-first.md, "32 names of 40 characters each add 1,584 B (measured at main cb8472d)". Dated, and measured
+  //     on a page this build does not have.
+  //   docs/halal-runtime.md, "100 KB". Not asserted: no build here produces that artifact, so it stays a manual figure.
+  // Why each of those is manual rather than pending:
+  //   - every millisecond figure (time to first effect, the observer tick, build times): machine-specific, printed by
+  //     npm run test:perf and never asserted, so a docs sentence quoting one is a note about a machine, not a claim.
+  //   - figures dated to a past commit ("measured at main cb8472d"): a record of a moment, not a statement about this
+  //     build. Asserting them would fail forever and teach people to edit the check.
+  //   - the click-hold history numbers (607 B raw, 454 B gzip, 689 B gzip): same class, they describe a change that has
+  //     already landed.
+  //   - anything about the live store or a third party: no build here can measure it.
+  //   - the 32-event figures (6,360 B raw, 2,330 B gzip, 1,584 B for 32 long names): arithmetic on the pre-31-Dec
+  //     baseline (5,960 + 400 raw, 2,083 + 247 gzip), not measurements, and this build has no page at the event bound to
+  //     measure them on. They must be taken from a real page at the bound before they are quoted again; recomputing them
+  //     from a moved baseline would inherit exactly the defect this coverage exists to end.
   const claims = [
     { label: "runtime chunk raw, together with the media chunk", phrase: /about (\d+) KB raw together/, number: null, key: "togetherKb" },
     { label: "runtime chunk raw in the same sentence", phrase: /about \d+ KB raw together on a default template build, ([\d,]+) B and [\d,]+ B raw/, number: null, key: "runtimeRaw" },
@@ -285,26 +331,48 @@ try {
     { label: "the inline bootstrap's worst case", phrase: /worst case at ([\d,]+) B raw/, number: null, key: "bootstrapRaw" },
     { label: "the bootstrap's raw headroom", phrase: /which leaves ([\d,]+) B of raw headroom/, number: null, key: "headroom" },
     { label: "the bootstrap budget the README names", phrase: /budgeted at ([\d,]+) B raw/, number: null, owner: () => bootstrapCap, ownerSource: "budget" },
+    { label: "the docs' bootstrap raw guardrail", file: "docs/resume-first.md", phrase: /guardrails are ([\d,]+) B raw/, number: null, owner: () => bootstrapCap, ownerSource: "budget" },
+    { label: "the docs' bootstrap gzip guardrail", file: "docs/resume-first.md", phrase: /guardrails are [\d,]+ B raw and ([\d,]+) B gzip/, number: null, owner: () => budgetGzip, ownerSource: "budget" },
+    { label: "the docs' resumable page inline script, raw", file: "docs/resume-first.md", phrase: /ships ([\d,]+) B raw and [\d,]+ B gzip of inline script in the served HTML/, number: null, owner: () => resumePage.inlineRawBytes, ownerSource: "perf-record" },
+    { label: "the docs' resumable page inline script, gzip", file: "docs/resume-first.md", phrase: /ships [\d,]+ B raw and ([\d,]+) B gzip of inline script in the served HTML/, number: null, owner: () => resumePage.inlineGzipBytes, ownerSource: "perf-record" },
+    { label: "the docs' resumable page payload", file: "docs/resume-first.md", phrase: /beside a ([\d,]+) B JSON payload/, number: null, owner: () => resumePage.payloadBytes, ownerSource: "perf-record" },
+    { label: "the docs' event-bound total, raw", file: "docs/resume-first.md", phrase: /serves ([\d,]+) B raw and [\d,]+ B gzip of inline script and event data in total/, number: null, owner: () => eventBound.inlineRawBytes, ownerSource: "modes-record" },
+    { label: "the docs' event-bound total, gzip", file: "docs/resume-first.md", phrase: /serves [\d,]+ B raw and ([\d,]+) B gzip of inline script and event data in total/, number: null, owner: () => eventBound.inlineGzipBytes, ownerSource: "modes-record" },
   ];
 
   const { checked, problems } = collectClaimMismatches({
     claims,
     readme,
+    documents,
     measured,
     sourceOf: (claim) => {
       if (claim.ownerSource === "published") {
         return `scripts/lib/published-figures.json, recorded from the resuxjs ${published.named} tarball at its release`;
       }
-      if (claim.ownerSource === "budget") return "runtime-size-budget.json";
+      if (claim.ownerSource === "budget") return "runtime-size-budget.json and perf-budgets.json";
+      if (claim.ownerSource === "modes-record") {
+        return `scripts/lib/event-bound-figures.json, measured ${eventBound.measuredAt} by \`${eventBound.command}\` on ${eventBound.page}`;
+      }
+      if (claim.ownerSource === "perf-record") {
+        return `scripts/lib/resume-page-figures.json, measured ${resumePage.measuredAt} by \`${resumePage.command}\` on ${resumePage.page}`;
+      }
       return path.relative(appRoot, String(claim.key).startsWith("media") ? media : runtime) + " and the served page";
     },
   });
   if (problems.length > 0) {
     // Every problem in one pass, not the first: a reader with four stale figures should learn that from one run.
     for (const problem of problems) {
+      if (problem.kind === "missing-file") {
+        console.error(
+          `[docs-numbers] "${problem.label}" names ${problem.file}, which this run did not read, so it cannot be checked.\n`
+          + "  Either the file is not in the list this gate reads or the claim's file is misspelled; a claim is never "
+          + "checked against a different document than the one it names.",
+        );
+        continue;
+      }
       if (problem.kind === "missing") {
         console.error(
-          `[docs-numbers] README.md no longer states "${problem.label}" in the form this check knows: it looked for ${problem.phraseText} and found nothing.\n`
+          `[docs-numbers] ${problem.file} no longer states "${problem.label}" in the form this check knows: it looked for ${problem.phraseText} and found nothing.\n`
           + "  A claim that cannot be found is a failure, not a skip: either the sentence moved and this check goes with it, or the figure was removed and the check should be too.",
         );
         continue;
@@ -312,14 +380,14 @@ try {
       const claim = claims.find((entry) => entry.label === problem.label);
       const compared = claim?.ownerSource === "published" ? "the recorded release figure is" : "this build measured";
       console.error(
-        `[docs-numbers] README.md says ${problem.stated} for "${problem.label}" and ${compared} ${problem.actual}.\n`
-        + `  the sentence: ...${sentenceAround(readme, problem.phrase)}\n`
+        `[docs-numbers] ${problem.file} says ${problem.stated} for "${problem.label}" and ${compared} ${problem.actual}.\n`
+        + `  the sentence: ...${sentenceAround(documents[problem.file] ?? readme, problem.phrase)}\n`
         + `  read from: ${problem.source}`,
       );
     }
-    fail(`${problems.length} of ${claims.length} claim(s) in README.md do not match this build (listed above).`);
+    fail(`${problems.length} of ${claims.length} claim(s) in README.md and docs/ do not match this build (listed above).`);
   }
-  console.log(`[docs-numbers] ${checked} claim(s) in README.md match: this tree builds runtime ${measured.runtimeRaw} B raw, ${measured.runtimeGzip} gzipped, ${measured.runtimeBrotli} brotli and media ${measured.mediaRaw} B raw, ${measured.mediaGzip} gzipped, ${measured.mediaBrotli} brotli; inline bootstrap ${measured.bootstrapRaw} B with ${measured.headroom} B of headroom; the published row is resuxjs ${published.named} at ${published.figures.runtimeRaw} / ${published.figures.runtimeGzip} / ${published.figures.runtimeBrotli} B.`);
+  console.log(`[docs-numbers] ${checked} claim(s) in README.md and docs/ match: this tree builds runtime ${measured.runtimeRaw} B raw, ${measured.runtimeGzip} gzipped, ${measured.runtimeBrotli} brotli and media ${measured.mediaRaw} B raw, ${measured.mediaGzip} gzipped, ${measured.mediaBrotli} brotli; inline bootstrap ${measured.bootstrapRaw} B with ${measured.headroom} B of headroom; the published row is resuxjs ${published.named} at ${published.figures.runtimeRaw} / ${published.figures.runtimeGzip} / ${published.figures.runtimeBrotli} B.`);
 } finally {
   rmSync(work, { recursive: true, force: true });
   for (const name of readdirSync(root)) {

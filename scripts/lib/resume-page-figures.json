@@ -1,0 +1,8 @@
+{
+  "measuredAt": "2026-12-31",
+  "command": "npm run test:perf",
+  "page": "the perf scaffold's resumable page with one click handler, loaded cold",
+  "inlineRawBytes": 7989,
+  "inlineGzipBytes": 2689,
+  "payloadBytes": 2147
+}

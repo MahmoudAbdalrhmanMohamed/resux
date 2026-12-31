@@ -18,7 +18,7 @@
 
 ![Network panel: a page with one click handler requests no JavaScript until the click](https://raw.githubusercontent.com/MahmoudAbdalrhmanMohamed/resux/main/.github/assets/network-first-load.png)
 
-A page with one click handler, built with resuxjs 1.20.0 and loaded cold in Chrome 159 on 30 December 2026: **11.9 kB of HTML, 5.3 kB of it on the wire, and zero JavaScript requests**. The click asks for three files, 53.2 kB in total, and the counter answers in the same moment. A page with no client work at all is served with no script element: 4.3 kB of HTML and nothing else.
+A page with one click handler, built with resuxjs 1.20.0 and loaded cold in Chrome 159 on 30 December 2026: **11.9 kB of HTML, 5.3 kB of it on the wire, and zero JavaScript requests**. Of that 11.9 kB, 6.3 kB is the inline resume bootstrap before compression, so the bootstrap's own raw bytes are larger than what the whole document costs on the wire. The click asks for three files, 53.2 kB in total, and the counter answers in the same moment. A page with no client work at all is served with no script element: 4.3 kB of HTML and nothing else.
 
 Don't take the picture's word for it: [open the demo](https://resux-zero-js.vercel.app), press F12, open **Network**, filter it to **JS** and reload. Nothing arrives until you press the button. If you would rather read the numbers than the panel, [the measurement page](https://resux-js-proof.vercel.app/measure) reads the bytes in your own browser and prints what arrived and when.
 

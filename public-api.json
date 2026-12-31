@@ -520,6 +520,7 @@
         "findUnreferencedCssAssets",
         "isCompiledUserModuleExtension",
         "isDependencyOnlyChunk",
+        "isInsideProjectRelative",
         "isIslandServerAlias",
         "isIslandServerBuildFailure",
         "islandServerAliases",

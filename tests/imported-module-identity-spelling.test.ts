@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   buildProject,
   canonicalModuleIdentityPath,
+  isInsideProjectRelative,
   projectRelativePath,
   resolveImportedModuleSource,
   stripExtendedLengthPrefix,
@@ -78,6 +79,21 @@ describe("the module-identity map, whichever spelling the id arrives in", () => 
     expect(projectRelativePath(root, file)).toBe(path.relative(root, file).split(path.sep).join("/"));
     expect(projectRelativePath(root, path.join(root, "pages", "index.vue"))).toBe("pages/index.vue");
   }, 120_000);
+
+  it("decides containment on the normalised form, with a separator the platform cannot change", () => {
+    // The value these guards see has been through normalizePath, so it is forward-slashed on every platform. A needle
+    // built from path.sep never matches it on Windows, and the answer flips to "inside" for a path that left the project.
+    expect(isInsideProjectRelative("shared/x.ts")).toBe(true);
+    expect(isInsideProjectRelative("")).toBe(true);
+    expect(isInsideProjectRelative("..")).toBe(false);
+    expect(isInsideProjectRelative("../shared/x.ts")).toBe(false);
+    expect(isInsideProjectRelative("../../x.ts")).toBe(false);
+    // And the same answers when the value arrives with Windows separators, which is the case a needle built from
+    // `path.sep` gets wrong on the platform that has them: it must not read as inside.
+    expect(isInsideProjectRelative("shared\\x.ts")).toBe(true);
+    expect(isInsideProjectRelative("..\\shared\\x.ts")).toBe(false);
+    expect(isInsideProjectRelative("..\\..\\x.ts")).toBe(false);
+  });
 
   it("keys one copy the same from a short name and from a long name", () => {
     const outDir = "C:\\Users\\runneradmin\\AppData\\Local\\Temp\\resux-app\\.resux";

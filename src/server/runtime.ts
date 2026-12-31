@@ -5104,6 +5104,9 @@ export function isViteInternalRequest(pathname: string): boolean {
  * 1, island 2, and the module's own `import.meta.url` listed both spellings; 1 and one spelling after this.
  */
 function resolvedPath(value: string): string {
+  // A path that realpath cannot resolve - an unlink or a rename event's target - comes back in the spelling it arrived
+  // in. That is deliberate: the failure direction is safe, because a key built from it misses the snapshot entry and a
+  // miss means rebuild, which is what a deleted file should cause.
   let resolved = value;
   try {
     // The JavaScript realpath, matching the resolution the bundle's own ids went through: on Windows the native call

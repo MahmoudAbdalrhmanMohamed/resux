@@ -4714,6 +4714,29 @@ export function stripExtendedLengthPrefix(value: string): string {
 }
 
 /**
+ * Whether a project-relative path names something inside the project.
+ *
+ * The argument is the normalised (forward-slash) form `projectRelativePath` returns, so the needle is "../" and not
+ * `..${path.sep}`: on Windows `path.sep` is a backslash, and testing a backslash needle against a forward-slash value
+ * never matches - an import that resolved outside the project then reads as inside it and its web path is emitted as
+ * `/../shared/x.ts`. One form throughout, rather than a native relative for the decision and a normalised one for the URL.
+ *
+ * @internal
+ */
+export function isInsideProjectRelative(relative: string): boolean {
+  // Both separators, the way src/security/path-boundary.ts guards its own boundary: the value here is normalised, but a
+  // guard that only knows the separator of the machine it runs on is the bug this replaces, and testing both means the
+  // answer does not depend on which form it is handed.
+  return (
+    relative === ""
+    || (relative !== ".."
+      && !relative.startsWith("../")
+      && !relative.startsWith("..\\")
+      && !path.isAbsolute(relative))
+  );
+}
+
+/**
  * A path relative to the project root, with both sides in the resolved spelling.
  *
  * `path.relative` between two spellings of one tree does not give the path inside it: a root reached through a symlink
@@ -5036,10 +5059,7 @@ function processImportDeclaration(
 
         let webPath = importPath;
         const relativeToRoot = projectRelativePath(projectRoot, absolutePath);
-        const isInsideProject = relativeToRoot === ""
-          || (relativeToRoot !== ".."
-            && !relativeToRoot.startsWith(`..${path.sep}`)
-            && !path.isAbsolute(relativeToRoot));
+        const isInsideProject = isInsideProjectRelative(relativeToRoot);
         if (isInsideProject) {
           webPath = "/" + relativeToRoot.replace(/\\/g, "/");
         }
@@ -5154,10 +5174,7 @@ function processImportDeclaration(
 
           let webPath = importPath;
           const relativeToRoot = projectRelativePath(projectRoot, absolutePath);
-          const isInsideProject = relativeToRoot === ""
-            || (relativeToRoot !== ".."
-              && !relativeToRoot.startsWith(`..${path.sep}`)
-              && !path.isAbsolute(relativeToRoot));
+          const isInsideProject = isInsideProjectRelative(relativeToRoot);
           if (isInsideProject) {
             webPath = "/" + relativeToRoot.replace(/\\/g, "/");
           }

@@ -1,5 +1,5 @@
 import { trimTrailingSlashes } from "../core/text.js";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { htmlToText } from "../aeo/llms.js";
 
@@ -17,6 +17,12 @@ export interface AiDeliveryRow {
 export interface AiDeliveryReport {
   rows: AiDeliveryRow[];
   empty: number;
+  /**
+   * Why the report has no rows, when it has none. The human report has always said it in a sentence; a consumer reading
+   * the JSON could not tell "there was nothing to check" from "the pages were checked and came back empty", which are
+   * different answers to the same shape.
+   */
+  reason?: string;
 }
 
 const JSON_LD = /<script[^>]*type=["']application\/ld\+json["'][^>]*>/gi;
@@ -58,6 +64,16 @@ export function analyzeHtml(route: string, html: string): AiDeliveryRow {
 }
 
 /** Reads the HTML a build emitted and reports what a crawler that does not run JavaScript receives for each route. */
+/** Whether the directory is there at all: a build for a target that renders per request never writes one. */
+async function pathExists(target: string): Promise<boolean> {
+  try {
+    await stat(target);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function scanAiDelivery(publicDir: string): Promise<AiDeliveryReport> {
   const files = (await collectHtml(publicDir)).sort((left, right) => left.localeCompare(right));
   const rows: AiDeliveryRow[] = [];
@@ -65,7 +81,13 @@ export async function scanAiDelivery(publicDir: string): Promise<AiDeliveryRepor
     rows.push(analyzeHtml(routeFromHtmlFile(publicDir, file), await readFile(file, "utf8")));
   }
   rows.sort((left, right) => left.route.localeCompare(right.route));
-  return { rows, empty: rows.filter((row) => row.content === "empty").length };
+  const report: AiDeliveryReport = { rows, empty: rows.filter((row) => row.content === "empty").length };
+  if (rows.length === 0) {
+    report.reason = (await pathExists(publicDir))
+      ? `No HTML files in ${publicDir}: the build rendered no pages`
+      : `No build output at ${publicDir}: this target renders per request, so there is no build-time HTML to check`;
+  }
+  return report;
 }
 
 export function formatAiDeliveryReport(report: AiDeliveryReport, bypassAgents: string[] = []): string {
@@ -73,8 +95,9 @@ export function formatAiDeliveryReport(report: AiDeliveryReport, bypassAgents: s
     ? []
     : [`[resux:geo] robots.txt cannot stop ${bypassAgents.join(", ")}: their operators document that they may not follow it.`];
   if (report.rows.length === 0) {
+    // One sentence, written once: the JSON carries the same reason, so the two outputs cannot drift apart.
     return [
-      "[resux:geo] No rendered HTML in .output/public. This target renders per request, so there is no build-time HTML to check.",
+      `[resux:geo] ${report.reason ?? "No rendered HTML in .output/public. This target renders per request, so there is no build-time HTML to check."}`,
       ...bypassNote,
     ].join("\n");
   }

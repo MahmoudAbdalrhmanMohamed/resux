@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promis
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { scanAiDelivery } from "../src/geo/delivery.js";
 
 // Four flags were documented in the help text and exercised nowhere: --https, --json, --ai-delivery and --version. Each
 // of these runs the built binary the way a person does, from a shell, and reads what it prints, so a flag that stops
@@ -106,10 +107,41 @@ describe("the CLI flags the help text documents", () => {
     expect(build.status, `build failed: ${build.stderr.slice(-400)}`).toBe(0);
 
     // The default target renders per request, so there is no build-time HTML: the report has to say that rather than
-    // read as "the pages are empty".
+    // read as "the pages are empty". The JSON has to say the same thing, or a consumer cannot tell the two apart.
     const { stdout } = runCli(["check", "--ai-delivery"], { cwd: root });
     expect(stdout).toContain("AI delivery");
-    expect(stdout, "the report explains why there is nothing to check").toContain("No rendered HTML in .output/public");
+    const humanReason = stdout.split("\n").map((line) => line.trim()).find((line) => line.startsWith("[resux:geo] ")) ?? "";
+    expect(humanReason, "the human report explains why there is nothing to check").not.toBe("");
+
+    const asJson = JSON.parse(runCli(["check", "--ai-delivery", "--json"], { cwd: root }).stdout) as {
+      aiDelivery?: { rows?: unknown[]; reason?: string };
+    };
+    expect(asJson.aiDelivery?.rows, "there is nothing to list").toEqual([]);
+    expect(asJson.aiDelivery?.reason, "the JSON carries the reason, and it is the sentence the human report prints")
+      .toBe(humanReason.replace("[resux:geo] ", ""));
+  }, 180_000);
+
+  it("--ai-delivery --json distinguishes an empty build from a build with no pages", async () => {
+    // A prerendered build that genuinely rendered nothing: the output directory exists, and holds no HTML.
+    const root = await mkdtemp(path.join(os.tmpdir(), "resux-cli-flag-nopages-"));
+    roots.push(root);
+    await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "cli-flag-nopages", type: "module" }));
+    await mkdir(path.join(root, "node_modules"), { recursive: true });
+    await symlink(repoRoot, path.join(root, "node_modules", "resuxjs"), "dir");
+    await writeFile(path.join(root, "resux.config.ts"), 'export default defineResuxConfig({ deploy: { target: "static" } });\n', "utf8");
+    const build = spawnSync(process.execPath, [bin, "build"], {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 180_000,
+      env: { ...process.env, NO_COLOR: "1", RESUX_HALAL_REPORT_SIGNING_SECRET: "0123456789abcdef0123456789abcdef" },
+    });
+    expect(build.status, `build failed: ${(build.stderr ?? "").slice(-400)}`).toBe(0);
+
+    const asJson = JSON.parse(runCli(["check", "--ai-delivery", "--json"], { cwd: root }).stdout) as {
+      aiDelivery?: { rows?: unknown[]; reason?: string };
+    };
+    expect(asJson.aiDelivery?.rows).toEqual([]);
+    expect(asJson.aiDelivery?.reason, "the reason names the cause").toContain("the build rendered no pages");
   }, 180_000);
 
   it("--https prints an https URL while the server listens on http", async () => {
@@ -153,4 +185,16 @@ describe("the CLI flags the help text documents", () => {
       await new Promise((resolve) => child.once("exit", resolve));
     }
   }, 180_000);
+});
+
+describe("the AI delivery report on a target that never writes HTML", () => {
+  it("says the target renders per request rather than that the pages are empty", async () => {
+    // No build output at all: what a per-request target leaves behind. The scan has to say that, and the JSON and the
+    // human sentence come from the same string.
+    const missing = path.join(os.tmpdir(), "resux-ai-delivery-absent-does-not-exist");
+    const report = await scanAiDelivery(missing);
+    expect(report.rows).toEqual([]);
+    expect(report.reason).toContain("renders per request");
+    expect(report.reason).toContain(missing);
+  });
 });

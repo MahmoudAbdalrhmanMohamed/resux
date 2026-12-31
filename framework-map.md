@@ -69,7 +69,7 @@ Registered but never dispatched: `dev:before`. A registration is not a dispatch 
 | `build` | Build server/client output into .resux and Nitro .output |
 | `compile` | Build only the lower-level .resux output |
 | `prepare` | Generate safe files, generated directories, manifests, and type stubs |
-| `preview` | Serve the built app, rebuilding when needed |
+| `preview` | Serve the built app, rebuilding only when the build is incomplete |
 | `start` | Alias for preview, intended for production Node servers |
 | `inspect` | Print build/debug metadata (routes/plugins/enhancements/middleware/imports/components/build/images/server/packages/templates/bundles/seo) |
 | `check` | Validate a Resux user project structure and build readiness |

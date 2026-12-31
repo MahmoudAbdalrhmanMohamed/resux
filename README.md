@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src=".github/assets/resux-logo.svg" alt="Resux" width="320">
+<img src="https://raw.githubusercontent.com/MahmoudAbdalrhmanMohamed/resux/main/.github/assets/resux-logo.svg" alt="Resux" width="320">
 
 **HTML-first web framework with a resumable runtime.** The server renders the page and saves the state it needs to continue; the browser downloads no JavaScript until an interaction asks for it.
 
@@ -10,17 +10,17 @@
 [![license](https://img.shields.io/npm/l/resuxjs)](https://github.com/MahmoudAbdalrhmanMohamed/resux/blob/main/LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/MahmoudAbdalrhmanMohamed/resux)](https://github.com/MahmoudAbdalrhmanMohamed/resux/stargazers)
 
-[Live demo](https://resux-zero-js.vercel.app) · [Documentation](https://resux-docs.vercel.app) · [npm](https://www.npmjs.com/package/resuxjs)
+[Live demo](https://resux-zero-js.vercel.app) · [Measure it in your browser](https://resux-js-proof.vercel.app/measure) · [Documentation](https://resux-docs.vercel.app) · [Changelog](https://github.com/MahmoudAbdalrhmanMohamed/resux/blob/main/CHANGELOG.md) · [npm](https://www.npmjs.com/package/resuxjs)
 
 </div>
 
 ## The proof
 
-![Network panel: a page with one click handler requests no JavaScript until the click](.github/assets/network-first-load.png)
+![Network panel: a page with one click handler requests no JavaScript until the click](https://raw.githubusercontent.com/MahmoudAbdalrhmanMohamed/resux/main/.github/assets/network-first-load.png)
 
 A page with one click handler, built with resuxjs 1.20.0 and loaded cold in Chrome 159 on 30 December 2026: **11.9 kB of HTML, 5.3 kB of it on the wire, and zero JavaScript requests**. The click asks for three files, 53.2 kB in total, and the counter answers in the same moment. A page with no client work at all is served with no script element: 4.3 kB of HTML and nothing else.
 
-Don't take the picture's word for it: [open the demo](https://resux-zero-js.vercel.app), press F12, open **Network**, filter it to **JS** and reload. Nothing arrives until you press the button.
+Don't take the picture's word for it: [open the demo](https://resux-zero-js.vercel.app), press F12, open **Network**, filter it to **JS** and reload. Nothing arrives until you press the button. If you would rather read the numbers than the panel, [the measurement page](https://resux-js-proof.vercel.app/measure) reads the bytes in your own browser and prints what arrived and when.
 
 ## Compared to a hydration framework
 
@@ -63,7 +63,7 @@ That page is rendered to HTML on the server. `ref` is not shipped, nothing is hy
 
 ## Roadmap
 
-**Done:** resumable runtime and compiler on `.vue` files; resume-at-load, interaction and no-JavaScript boot modes; Vue islands with trigger control; first-party images, video, icons, fonts and i18n; Halal Core build scanning; deploy targets for Node, static and Vercel; both packages published to npm at 1.20.0.
+**Done:** resumable runtime and compiler on `.vue` files; resume-at-load, interaction and no-JavaScript boot modes; Vue islands with trigger control; first-party images, video, icons, fonts and i18n; Halal Core build scanning; deploy targets for Node, static and Vercel; both packages published to npm at 1.20.2.
 
 **Next:** the Netlify deploy target fix (in review); lazy managed media should stop forcing the runtime at load; replaying input on islands that have not mounted yet; and the same measurement published for a Vue island page, so the cost of each boundary is documented rather than argued about.
 
@@ -104,7 +104,12 @@ Resux uses a **Resume-First** startup model:
 - Vue islands remain explicit client boundaries and can opt into the same trigger model while preserving immediate mounting by default; a bundled server build renders each island to HTML and the browser hydrates it, `client-only` opts one out, and interaction islands keep their fallback children until activation;
 - normal links keep native browser navigation before the application has a real reason to resume.
 
+<details>
+<summary>The bytes behind that claim, measured on a checkout and on an install</summary>
+
 A page with no client work requests no JavaScript. A resumable page with no island requests no Vue, and fetches the Resux runtime only when the interaction happens; what it carries at load is the inline resume bootstrap, not a module. The client work that changes this is a resumable event handler, a deferred enhancement or island, lazy media, a teleport, client middleware, or a client plugin. A client plugin counts as client work on every page, because a plugin is code that runs when the app starts in the browser and the resume bootstrap cannot run it; a project that wants pages to stay script-free should keep that plugin server-only with a `.server.ts` name, or move the client work into the page that needs it. Client work is not free either: a teleport, or an image that needs a placeholder, a fallback or a custom threshold, pulls the runtime chunk and the media chunk at load - about 229 KB raw together on a default template build, 187,807 B and 40,943 B raw, 58,837 B and 9,404 B gzipped - while a plain `<ResuxImg>` with native lazy does not. `resux build` writes that chunk to `.output/public/__resux/chunks/runtime-client-*.mjs` with `.br` and `.gz` copies beside it, so you can measure it in your own output, and two builds are worth keeping apart. This tree builds 187,807 B on disk, 58,837 B gzipped and 50,815 B brotli, and a media chunk of 40,943 B raw, 9,404 B gzipped and 8,427 B brotli. An app installed from the published package - resuxjs 1.20.2, built on the Vite 8.4.6 an app install resolves and the Vue 3.5.48 it resolved at that release - put 187,807 B on disk, 58,837 B gzipped and 50,815 B brotli, with a media chunk of 40,943 B raw, 9,404 B gzipped and 8,427 B brotli; that is what installing 1.20.2 costs, and at this release the two rows are one build: the published tarball is the 1.20.2 tree's build, so a checkout and an install of 1.20.2 put the same bytes on disk. Both are read from the chunk and the `.gz` and `.br` copies `resux build` writes beside it. `npm run test:perf` measures those bytes on every run of the browser job, on the packed framework in Chrome, and the Node version that builds the framework does not move them: at 1.19.1 the same checkout built under Node 22.24.0 and under Node 24.11.0 produced the same chunk byte for byte, and a framework built under 22 with the app built under 24 gave the same three numbers, so what moves these bytes is the Vite the app build resolves, not the Node that built the framework. Read the number off your own build. (Two size budgets read that chunk. `tests/headline-budgets.test.ts` measures the copy the compiler writes under `.resux/client/chunks`, which within one build is the same bytes as the deployed copy, and `npm run check:runtime-size` reads the deployed chunk in `.output/public/__resux/chunks` with the `.gz` and `.br` the build writes beside it.) An app install resolves its own Vite, and that moves these bytes in both directions: the 1.19.0 app build measured here came out 71 B larger raw than the checkout figure this paragraph used to carry, with gzip 140 B and brotli 64 B smaller. So read the number off your own build rather than treating it as a constant, because the minifier decides what it inlines and the Vite version the build resolves decides the minifier: a build run from a checkout of the framework resolves that checkout's Vite rather than the app's, so measure with the app's own `node_modules/.bin/resux`. The deployed server, `node .output/server/index.mjs`, and `resux start` both answer a browser that accepts brotli with the `.br` copy; a client that asks for no encoding gets the file itself. A page that carried no JavaScript now carries about 183 KiB on disk, and about 49 KiB over the wire when the server sends brotli. A static `<Transition>` alone does not: it sets no eager marker and adds no resumable work, so a page whose only client work is a transition still requests no JavaScript.
+
+</details>
 
 `full` is the exception to the resume-first startup: it ships two client plugins (`client-only.client.ts` and `package-enhancements.client.ts`), and a client plugin forces the runtime at load on every page, so `full` fetches the Resux runtime before the first interaction. Its island is visible-triggered and is not the cause. `default` and `minimal` fetch no JavaScript at load: `default`'s island is visible-triggered, so its Vue module downloads when the island scrolls into view, or at once if it is on screen, and `minimal` created without optional features downloads nothing until the first interaction. A `minimal` app created with `--features` inherits what those features add, and a feature that writes a client plugin (`package-compatibility` does) fetches the runtime at load. That holds while the island is off screen. A `visible` island fires as soon as it is in the viewport, including at load, so whether a starter fetches JavaScript at load depends on the window: in the default template the island starts below the fold on a phone-sized window (390 by 844) and nothing is requested at load, while a desktop-sized window (1280 by 800) has it on screen and requests the runtime and the island module then.
 
@@ -386,6 +391,9 @@ Run `resux --help` and the CLI reference for the complete current options instea
 
 ## Halal Core report signing
 
+<details>
+<summary>What the allow-unverifiable flag cannot override</summary>
+
 `resux build` scans the project with Halal Core, and the scan report is signed so `start` can prove the build it serves
 is the one that was scanned. A local build with no secret still completes: it writes a report with an unauthenticated
 `sha256:` checksum and a warning, and `start` serves it with a warning that the report is not authenticated. A
@@ -403,6 +411,8 @@ inside the signed report, and `start` refuses that artifact whatever the flag sa
 the start process is itself asked to require authentication, or when it holds a secret: it covers only the case where
 no `RESUX_HALAL_REPORT_SIGNING_SECRET` is present at all. If authentication was turned on for the build, the serving
 environment needs the same secret.
+
+</details>
 
 Set one secret of at least 32 characters, and set the same value for the build and for the server:
 

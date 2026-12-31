@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { lstat, mkdtemp, readFile, symlink } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, realpath, symlink } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -111,7 +111,19 @@ describe("a project module shared by pages and islands in the server bundle", ()
     for (const file of await readAllFiles(bundleDir)) {
       if ((await readFile(file, "utf8")).includes(marker)) carriers.push(path.relative(bundleDir, file));
     }
-    expect(carriers).toHaveLength(1);
+    // The count alone cannot say which two files, and the answer to a Windows-only failure is in the paths: two copies of
+    // one module, or one module under two spellings of one path, are different defects. Print both, and the root in the
+    // spelling the build was handed and in the spelling the platform resolves it to.
+    expect(
+      carriers,
+      `the bundle should hold one copy of this module. It holds ${carriers.length}:\n${carriers.join("\n") || "(none)"}\n`
+        + `tmpdir: ${os.tmpdir()}\n`
+        + `app root as given: ${root}\n`
+        + `app root as resolved: ${await realpath(root)}\n`
+        + `link as given: ${link}\n`
+        + `link as resolved: ${await realpath(link)}\n`
+        + `target as resolved: ${await realpath(real)}`,
+    ).toHaveLength(1);
     const html = renderIsland(bundleDir, "Anchor");
     expect(html).toContain("1:");
     expect(html).not.toContain("2:");

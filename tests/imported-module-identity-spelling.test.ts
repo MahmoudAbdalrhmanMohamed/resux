@@ -121,8 +121,15 @@ describe("the module-identity map, whichever spelling the id arrives in", () => 
     await symlink(root, link, "dir");
     // The copy as an id that names it through the link spelling, against an output directory in the resolved one: the
     // two spellings are one file, so the lookup has to land on the copy's source.
-    const id = path.join(link, ".resux", "server", "imported", "shared", "counter.mjs");
     const outDir = canonicalModuleIdentityPath(path.join(root, ".resux"));
-    expect(resolveImportedModuleSource(id, undefined, outDir)).toContain("shared/counter.ts");
+    const throughLink = path.join(link, ".resux", "server", "imported", "shared", "counter.mjs");
+    const throughReal = path.join(root, ".resux", "server", "imported", "shared", "counter.mjs");
+    // The answer is a module id, so it comes back in the spelling the id arrived in: a copy asked about through the link
+    // is the source through the link, and the same copy asked about through the target is the source through the target.
+    // Returning one fixed spelling is what leaves the bundler holding two records of one file.
+    expect(resolveImportedModuleSource(throughLink, undefined, outDir)).toContain("shared/counter.ts");
+    expect(resolveImportedModuleSource(throughLink, undefined, outDir)).toContain(path.basename(link));
+    expect(resolveImportedModuleSource(throughReal, undefined, outDir)).toContain(path.basename(root));
+    expect(resolveImportedModuleSource(throughReal, undefined, outDir)).not.toContain(path.basename(link));
   }, 120_000);
 });

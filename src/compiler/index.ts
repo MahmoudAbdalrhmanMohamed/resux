@@ -1470,18 +1470,7 @@ async function buildServerBundle(
           name: "resux:imported-module-identity",
           enforce: "pre" as const,
           resolveId(id: string, importer?: string) {
-            const candidate = path.isAbsolute(id)
-              ? id
-              : (importer ? path.resolve(path.dirname(importer.split("?")[0]), id) : id);
-            // Against the resolved output directory, because the bundler hands back ids it has canonicalised itself.
-            const key = importedServerModuleKey(candidate, outDirReal);
-            if (!key) return null;
-            const source = compiledUserModuleSources.get(key) ?? compiledUserModuleSources.get(key.toLowerCase());
-            // Forward slashes, because that is the form every other id in the graph has: the compiler records the
-            // source as path.resolve gave it, which on Windows is a backslash path, and returning that spelling made
-            // Rollup hold two module records for one file - the diagnostic showed the key and the map both correct on
-            // a Windows runner, so the spelling of the answer was the only thing left to differ.
-            return source ? normalizePath(source) : null;
+            return resolveImportedModuleSource(id, importer, outDirReal);
           },
         },
         // A file URL is a path on the build machine, never a package: resolve it to the file it names so the build
@@ -4713,27 +4702,55 @@ function compiledCopyExtension(extension: string): string {
 }
 
 /**
- * A path as the platform resolves it, for the module-identity map.
+ * A path in the spelling the bundler uses, for the module-identity map.
  *
- * One file has more than one spelling, and the bundler and the compiler can hold different ones: a project reached
- * through a symlink (`/var` -> `/private/var` on macOS, which is what TMPDIR is there, or a short 8.3 name on Windows)
- * arrives as the link spelling from the compiler's own path arithmetic and as the real path from the bundler, which
- * canonicalises what it resolves. Two spellings of one module are two module records, so the map stores the resolved
- * spelling and the plugin answers with it.
+ * One file has more than one spelling and two spellings are two module records, so both sides of the map go through
+ * this: the store in `ensureCompiledUserModule`, and the id the plugin is handed. Which spelling to settle on is not a
+ * free choice - it has to be the one the bundler puts on the ids it hands back, or the answer names a module the graph
+ * does not already hold and the file becomes two records anyway. Vite resolves with `fs.realpath`, so this does too:
+ *
+ * - the JavaScript `realpathSync`, not `realpathSync.native`. On Windows the native call expands an 8.3 short name to
+ *   the long one and can hand back an extended-length `\\?\` form; the bundler's ids keep the short name the app root
+ *   arrived in, so answering with the long name was a third spelling and put Windows back to two records.
+ * - POSIX symlinks still resolve, because the JavaScript implementation resolves them: an app under macOS's TMPDIR
+ *   (`/var` -> `/private/var`) is one spelling here and in the bundler.
+ *
+ * An extended-length prefix is stripped when the platform hands one over anyway, because an id carrying `\\?\` is not
+ * an id the bundler ever asked about.
  *
  * @internal
  */
-function canonicalModuleIdentityPath(value: string): string {
+export function canonicalModuleIdentityPath(value: string): string {
+  let resolved = value;
   try {
-    return normalizePath(typeof realpathSync.native === "function" ? realpathSync.native(value) : realpathSync(value));
+    resolved = realpathSync(value);
   } catch {
-    try {
-      return normalizePath(realpathSync(value));
-    } catch {
-      return normalizePath(value);
-    }
+    // A path that does not exist yet keeps its spelling; the copy it names is written later.
   }
+  const withoutPrefix = resolved.replace(/^\\\\\?\\UNC\\/, "\\\\").replace(/^\\\\\?\\/, "");
+  return normalizePath(withoutPrefix);
 }
+
+/**
+ * The source a copy stands for, or null when the id is not a copy. Both the id and the stored source are put in the
+ * bundler's spelling before they are compared, so whichever side arrives raw still lands on one key.
+ *
+ * @internal
+ */
+export function resolveImportedModuleSource(id: string, importer: string | undefined, outDir: string): string | null {
+  const candidate = path.isAbsolute(id)
+    ? id
+    : (importer ? path.resolve(path.dirname(importer.split("?")[0]), id) : id);
+  const key = importedServerModuleKey(canonicalModuleIdentityPath(candidate), outDir);
+  if (!key) return null;
+  const source = compiledUserModuleSources.get(key) ?? compiledUserModuleSources.get(key.toLowerCase());
+  // Forward slashes, because that is the form every other id in the graph has: the compiler records the source as
+  // path.resolve gave it, which on Windows is a backslash path, and returning that spelling made Rollup hold two module
+  // records for one file - the diagnostic showed the key and the map both correct on a Windows runner, so the spelling
+  // of the answer was the only thing left to differ.
+  return source ? normalizePath(source) : null;
+}
+
 
 function ensureCompiledUserModule(
   resolvedFile: string,

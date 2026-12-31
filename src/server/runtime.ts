@@ -5099,15 +5099,16 @@ export function isViteInternalRequest(pathname: string): boolean {
  * 1, island 2, and the module's own `import.meta.url` listed both spellings; 1 and one spelling after this.
  */
 function resolvedEntryPath(value: string): string {
+  let resolved = value;
   try {
-    return typeof realpathSync.native === "function" ? realpathSync.native(value) : realpathSync(value);
+    // The JavaScript realpath, matching the resolution the bundle's own ids went through: on Windows the native call
+    // expands an 8.3 short name to the long one, which is a spelling no id in the graph carries, and it can return an
+    // extended-length `\\?\` form that is not a path a module URL can be built from.
+    resolved = realpathSync(value);
   } catch {
-    try {
-      return realpathSync(value);
-    } catch {
-      return value;
-    }
+    return value;
   }
+  return resolved.replace(/^\\\\\?\\UNC\\/, "\\\\").replace(/^\\\\\?\\/, "");
 }
 
 export async function importManifest(outDir: string, dev = false): Promise<LoadedManifest> {

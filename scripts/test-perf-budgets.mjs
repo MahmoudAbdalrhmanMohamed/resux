@@ -13,7 +13,9 @@ import { gzipSync, brotliCompressSync } from "node:zlib";
 import { existsSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { startBrowserApp } from "./browser-harness.mjs";
+import { readToolchain, toolchainVerdict, toolchainWarning } from "./lib/perf-toolchain.mjs";
 
 // The payload element's id comes from the runtime, not from a string copied here: the docs quote the bytes of that block
 // beside the inline script, and a page that renamed the element would otherwise be measured as carrying none.
@@ -226,10 +228,16 @@ check("resumable page inline bootstrap gzip", results.resumeBootstrapGzip, resul
 check("resumable page scripts after first click", results.resume.clickScripts.length, results.resume.clickScripts.length === BUDGETS.resumeClickFiles, `exactly ${BUDGETS.resumeClickFiles} (shim, runtime chunk, handler)`);
 check("resumable page bytes after first click", results.resume.clickRaw, results.resume.clickRaw < BUDGETS.resumeClickRawBytes, `< ${BUDGETS.resumeClickRawBytes} B`);
 
+const toolchain = readToolchain(fileURLToPath(new URL("..", import.meta.url)));
+
 if (json) {
-  console.log(JSON.stringify({ node: process.version, runs, results, failures }, null, 2));
+  // A machine reading this report needs the ruler as much as a person does, so the toolchain travels with the numbers.
+  console.log(JSON.stringify({ node: process.version, toolchain, runs, results, failures }, null, 2));
 } else {
   const rows = [
+    // Beside the numbers, not in a footnote: a row measured on a different toolchain than the lockfile pins is a
+    // different ruler, and the reader has to see which one produced the figures above it.
+    ["toolchain", "vue / vite / lock vue / lock vite", `${toolchain.vue} / ${toolchain.vite} / ${toolchain.lockVue} / ${toolchain.lockVite}`, toolchainVerdict(toolchain)],
     // Every cap in this table is read from perf-budgets.json. It used to be typed here as well, so a raised cap printed
     // the old number beside a check that was using the new one - the report and the verdict disagreeing in one screen.
     ["client runtime chunk", "raw / gzip / brotli", `${results.chunk.raw} / ${results.chunk.gzip} / ${results.chunk.brotli}`, `< ${thousands(BUDGETS.shippedChunkRawBytes)} / ${thousands(BUDGETS.shippedChunkGzipBytes)} / ${thousands(BUDGETS.shippedChunkBrotliBytes)}`],
@@ -247,6 +255,8 @@ if (json) {
   }
   console.log(`\nserver encoding on load: ${results.island.encodings.join(", ") || "none"}; chunk served as ${results.chunk.encoding}`);
   console.log("chunk gzip and brotli on the first row are this process compressing the bytes the server sent; the on-disk row is the .gz and .br resux build wrote, which is what README states and check:docs-numbers reads.");
+  const warning = toolchainWarning(toolchain);
+  if (warning) console.error(`\n${warning}`);
 }
 if (failures.length > 0) {
   console.error(`\n${failures.length} budget failure(s):`);

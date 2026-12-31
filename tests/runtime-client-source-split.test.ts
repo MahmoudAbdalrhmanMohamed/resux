@@ -6,17 +6,19 @@ const runtimeDir = new URL("../src/runtime/", import.meta.url);
 const partsDir = new URL("client-source/", runtimeDir);
 
 // The cap exists to stop one part becoming monolithic, not to freeze a size: the runtime is joined from these files,
-// so a part that grows past it is a part that has taken on a second job. 82,000 since 2026-12-30, for part-07 - the
-// mount and render half - which reached the point where any change to it needed room. A deliberate split of that part
-// is owed as its own change; until then it gets roughly 2 KB of headroom and no more, and the other parts stay under
-// the same number.
+// so a part that grows past it is a part that has taken on a second job. 82,000 since 2026-12-30, set for part-07 - the
+// mount and render half - which reached the point where any change to it needed room; it sits at 81,557 today, 443 B
+// under, so the next change to that part is a split rather than a little more room. Every .ts file in client-source is
+// capped, whatever it is called: the directory is the unit, not a naming convention, because a pattern is a hole one
+// shape over - part-[a-z0-9-]+ misses the next helpers.ts or partMedia.ts the same way part-\d+ missed part-media.ts.
+// A file added to that folder is a part the moment it exists, without anyone remembering to widen a pattern.
 const PART_LIMIT = 82_000;
 
 describe("client runtime source is split into parts", () => {
   it("keeps the runtime entry small and each part under the cap", async () => {
     const entry = await readFile(new URL("index.ts", runtimeDir), "utf8");
     expect(entry.split("\n").length).toBeLessThan(12000);
-    const parts = (await readdir(partsDir)).filter((name) => /^part-\d+\.ts$/.test(name));
+    const parts = (await readdir(partsDir)).filter((name) => name.endsWith(".ts"));
     expect(parts.length).toBeGreaterThanOrEqual(8);
     for (const name of parts) {
       const source = await readFile(new URL(name, partsDir), "utf8");

@@ -4714,6 +4714,22 @@ export function stripExtendedLengthPrefix(value: string): string {
 }
 
 /**
+ * A path relative to the project root, with both sides in the resolved spelling.
+ *
+ * `path.relative` between two spellings of one tree does not give the path inside it: a root reached through a symlink
+ * and a file resolved through it are `../../<link name>/shared/x.ts` apart, which reads as "outside the project" and, as
+ * a key under `server/imported*`, writes the copy outside the directory it belongs in. Every place that turns a file
+ * into a project-relative path goes through here, so one spelling on both sides is the rule rather than a habit.
+ *
+ * @internal
+ */
+export function projectRelativePath(projectRoot: string, target: string, cache?: Map<string, string>): string {
+  return normalizePath(
+    path.relative(canonicalModuleIdentityPath(projectRoot, cache), canonicalModuleIdentityPath(target, cache)),
+  );
+}
+
+/**
  * A path in the spelling the bundler uses, for the module-identity map.
  *
  * One file has more than one spelling and two spellings are two module records, so both sides of the map go through
@@ -5019,7 +5035,7 @@ function processImportDeclaration(
         }
 
         let webPath = importPath;
-        const relativeToRoot = path.relative(projectRoot, absolutePath);
+        const relativeToRoot = projectRelativePath(projectRoot, absolutePath);
         const isInsideProject = relativeToRoot === ""
           || (relativeToRoot !== ".."
             && !relativeToRoot.startsWith(`..${path.sep}`)
@@ -5137,7 +5153,7 @@ function processImportDeclaration(
           }
 
           let webPath = importPath;
-          const relativeToRoot = path.relative(projectRoot, absolutePath);
+          const relativeToRoot = projectRelativePath(projectRoot, absolutePath);
           const isInsideProject = relativeToRoot === ""
             || (relativeToRoot !== ".."
               && !relativeToRoot.startsWith(`..${path.sep}`)
@@ -7190,7 +7206,7 @@ const USER_MODULE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx"]);
 // A server file may import a .json file only when the Halal content scanner reads it in full (it sits in one of the
 // bundled source folders). The file is copied into the build output and the import keeps a JSON import attribute.
 function stageScannedJsonImport(resolved: string, projectRoot: string, buildOutDir: string): string {
-  const relativePath = normalizePath(path.relative(projectRoot, resolved));
+  const relativePath = projectRelativePath(projectRoot, resolved);
   const target = path.join(buildOutDir, "server", "imported-data", relativePath);
   mkdirSync(path.dirname(target), { recursive: true });
   writeFileSync(target, readFileSync(resolved));

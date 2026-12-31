@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   buildProject,
   canonicalModuleIdentityPath,
+  projectRelativePath,
   resolveImportedModuleSource,
   stripExtendedLengthPrefix,
 } from "resuxjs/compiler";
@@ -62,6 +63,21 @@ describe("the module-identity map, whichever spelling the id arrives in", () => 
     expect(cache.size).toBe(1);
     expect(resolveImportedModuleSource(copy, undefined, outDir)).toBe(first);
   });
+
+  it("gives the path inside the project whatever spelling the root arrived in", async () => {
+    const root = await buildIdentityApp();
+    const link = `${root}-link`;
+    await symlink(root, link, "dir").catch(() => {});
+    const file = path.join(root, "shared", "counter.ts");
+    // The two spellings of one tree, in both directions: a root spelled one way and a file the other is still the file
+    // inside the project, which is what every key and every "is this in the project" answer is built from.
+    expect(projectRelativePath(link, file)).toBe("shared/counter.ts");
+    expect(projectRelativePath(root, path.join(link, "shared", "counter.ts"))).toBe("shared/counter.ts");
+    // And for a root with one spelling the answer is byte-identical to the plain relative, which is the property the
+    // rest of the build depends on: this must not change a single path for a project with no link in it.
+    expect(projectRelativePath(root, file)).toBe(path.relative(root, file).split(path.sep).join("/"));
+    expect(projectRelativePath(root, path.join(root, "pages", "index.vue"))).toBe("pages/index.vue");
+  }, 120_000);
 
   it("keys one copy the same from a short name and from a long name", () => {
     const outDir = "C:\\Users\\runneradmin\\AppData\\Local\\Temp\\resux-app\\.resux";

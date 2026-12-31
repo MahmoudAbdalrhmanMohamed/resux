@@ -525,6 +525,7 @@
         "islandServerAliases",
         "normalizeResuxDirectiveSyntax",
         "normalizeResuxSfcSource",
+        "projectRelativePath",
         "readPackageVersion",
         "resetUnroutablePageWarnings",
         "resolveClientEnhancementPackages",

@@ -4813,16 +4813,17 @@ export function resolveImportedModuleSource(
   const candidatePath = candidate.split("?")[0];
   const key = importedServerModuleKey(canonicalModuleIdentityPath(candidatePath, cache), outDir);
   if (!key) return null;
-  const relativeSource = compiledUserModuleSources.get(key) ?? compiledUserModuleSources.get(key.toLowerCase());
-  if (!relativeSource) return null;
+  const relativeToOut = compiledUserModuleSources.get(key) ?? compiledUserModuleSources.get(key.toLowerCase());
+  if (!relativeToOut) return null;
   // The copy sits at <output directory>/server/imported/<path>, so everything before the marker is the output directory
-  // in whatever spelling this id used, and the source is one level up from it plus the source's path inside the project.
+  // in whatever spelling this id used, and the source is that same path relative to the output directory. Last index,
+  // not first: a project whose own path contains /server/imported/ would otherwise cut the id inside its own path.
   const normalizedCandidate = normalizePath(candidatePath);
   const marker = "/server/imported/";
-  const at = normalizedCandidate.toLowerCase().indexOf(marker);
+  const at = normalizedCandidate.toLowerCase().lastIndexOf(marker);
   if (at === -1) return null;
   const outDirOfId = normalizedCandidate.slice(0, at);
-  return normalizePath(path.resolve(outDirOfId, "..", relativeSource));
+  return normalizePath(path.resolve(outDirOfId, relativeToOut));
 }
 
 
@@ -4839,6 +4840,12 @@ function ensureCompiledUserModule(
   const identityRoot = canonicalModuleIdentityPath(projectRoot);
   const identityFile = canonicalModuleIdentityPath(resolvedFile);
   const relativePath = normalizePath(path.relative(identityRoot, identityFile));
+  // The source's path relative to the OUTPUT directory, which is what the lookup rebuilds an id from: the output
+  // directory is a direct child of the app root only for the default `buildDir`, and a project that sets
+  // `buildDir: "dist/out"` would otherwise get `dist/shared/x.ts` and fail to load. Canonicalised once per compiled
+  // module, not per import - the per-import cost was the one that mattered.
+  const identityOutDir = canonicalModuleIdentityPath(outDir);
+  const relativeToOut = normalizePath(path.relative(identityOutDir, identityFile));
   const safeRelativePath = relativePath
     .split("/")
     .map((segment) =>
@@ -4859,10 +4866,10 @@ function ensureCompiledUserModule(
   const copyKey = `server/imported/${normalizePath(safeRelativePath)}`;
   // The source's path inside the project, not an absolute path: the answer the lookup gives is rebuilt in the spelling
   // the id arrived in, so a path recorded here in this build's spelling would be the wrong spelling there.
-  compiledUserModuleSources.set(copyKey, relativePath);
+  compiledUserModuleSources.set(copyKey, relativeToOut);
   // A second key, lower-cased, for a platform whose two halves disagree about case; the lookup tries the exact one
   // first, so a case-sensitive filesystem is never merged by accident.
-  compiledUserModuleSources.set(copyKey.toLowerCase(), relativePath);
+  compiledUserModuleSources.set(copyKey.toLowerCase(), relativeToOut);
 
   if (compiledSet.has(resolvedFile)) {
     return targetJsFile;

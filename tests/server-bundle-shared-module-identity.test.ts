@@ -93,6 +93,24 @@ describe("a project module shared by pages and islands in the server bundle", ()
     expect(html).not.toContain("2:");
   }, 180_000);
 
+  it("holds when the build directory is deeper than one segment", async () => {
+    // `buildDir` is free-form in resux.config.*, so the output directory is not necessarily a direct child of the app
+    // root. An answer rebuilt as "one level up from the output directory" is wrong at any other depth, and a page that
+    // imports a project module then fails to load it.
+    const marker = `__resux_shared_ssr_nested_${Math.random().toString(36).slice(2, 8)}`;
+    const root = path.join(os.tmpdir(), `resux-ssr-nested-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+    await buildFixtureAppIn(root, appFiles(marker), "export default defineResuxConfig({})", path.join(root, "dist", "out"));
+    const bundleDir = path.join(root, "dist", "out", "server-bundle");
+    const carriers: string[] = [];
+    for (const file of await readAllFiles(bundleDir)) {
+      if ((await readFile(file, "utf8")).includes(marker)) carriers.push(path.relative(bundleDir, file));
+    }
+    expect(carriers).toHaveLength(1);
+    const html = renderIsland(bundleDir, "Anchor");
+    expect(html).toContain("1:");
+    expect(html).not.toContain("2:");
+  }, 180_000);
+
   it("holds when the app root is reached through a symlink", async () => {
     // The shape macOS puts every fixture app in: TMPDIR is under /var, a symlink to /private/var, so the root the build
     // is handed and the root the bundler resolves are two spellings of one directory. A copy keyed by the spelling the
@@ -114,16 +132,22 @@ describe("a project module shared by pages and islands in the server bundle", ()
     // The count alone cannot say which two files, and the answer to a Windows-only failure is in the paths: two copies of
     // one module, or one module under two spellings of one path, are different defects. Print both, and the root in the
     // spelling the build was handed and in the spelling the platform resolves it to.
-    expect(
-      carriers,
-      `the bundle should hold one copy of this module. It holds ${carriers.length}:\n${carriers.join("\n") || "(none)"}\n`
-        + `tmpdir: ${os.tmpdir()}\n`
-        + `app root as given: ${root}\n`
-        + `app root as resolved: ${await realpath(root)}\n`
-        + `link as given: ${link}\n`
-        + `link as resolved: ${await realpath(link)}\n`
-        + `target as resolved: ${await realpath(real)}`,
-    ).toHaveLength(1);
+    if (carriers.length !== 1) {
+      // Built only when it is needed: a realpath that throws here must not replace the carrier count with an ENOENT on a
+      // run that would otherwise pass.
+      const spellings = [
+        `tmpdir: ${os.tmpdir()}`,
+        `app root as given: ${root}`,
+        `app root as resolved: ${await realpath(root)}`,
+        `link as given: ${link}`,
+        `link as resolved: ${await realpath(link)}`,
+        `link target as resolved: ${await realpath(real)}`,
+      ].join("\n");
+      expect(
+        carriers,
+        `the bundle should hold one copy of this module. It holds ${carriers.length}:\n${carriers.join("\n") || "(none)"}\n${spellings}`,
+      ).toHaveLength(1);
+    }
     const html = renderIsland(bundleDir, "Anchor");
     expect(html).toContain("1:");
     expect(html).not.toContain("2:");

@@ -24,6 +24,7 @@ export async function buildFixtureAppIn(
   root: string,
   files: Record<string, string>,
   configSource = "export default defineResuxConfig({})",
+  outDir?: string,
 ): Promise<string> {
   for (const [relative, contents] of Object.entries(files)) {
     const file = path.join(root, relative);
@@ -32,7 +33,7 @@ export async function buildFixtureAppIn(
   }
   await writeFile(path.join(root, "resux.config.ts"), configSource, "utf8");
   await linkFrameworkIntoAppRoot(root);
-  await buildProject(root);
+  await buildProject(root, outDir ?? path.join(root, ".resux"));
   return root;
 }
 

@@ -22,7 +22,7 @@ import { RESUX_IMAGE_MAX_SOURCE_BYTES, RESUX_VIDEO_MAX_SOURCE_BYTES, ResuxMediaF
 import { isPathWithinBoundary, isRealPathWithinBoundary, prepareSafeFileWriteWithinBoundary, resolveRequestPathWithinBoundary } from "../security/path-boundary.js";
 import { createServerHandlerErrorResponse, resolveErrorStatusCode, resolveErrorStatusMessage } from "../server-handler-error.js";
 import { spawn } from "node:child_process";
-import { readdirSync, statSync } from "node:fs";
+import { readdirSync, realpathSync, statSync } from "node:fs";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createRequire } from "node:module";
@@ -5087,11 +5087,35 @@ export function isViteInternalRequest(pathname: string): boolean {
   );
 }
 
+/**
+ * The entry's path as the platform resolves it, before it becomes a module URL.
+ *
+ * One file has more than one spelling and a module registry keys by URL, so the entry has to be imported under the one
+ * the platform resolves it to. The bundle's own chunks import the entry by a relative path, which resolves from the
+ * entry's URL to whatever spelling the platform gives it - on macOS a root under `/var` is `/private/var`, and on
+ * Windows a short name is the long one. Imported under the other spelling, the entry is a second module record: the
+ * page renders against the first and every island against the second, so a project module with module-level state is
+ * evaluated twice and the island's markup disagrees with what the browser hydrates. Measured on a symlinked root: page
+ * 1, island 2, and the module's own `import.meta.url` listed both spellings; 1 and one spelling after this.
+ */
+function resolvedEntryPath(value: string): string {
+  try {
+    return typeof realpathSync.native === "function" ? realpathSync.native(value) : realpathSync(value);
+  } catch {
+    try {
+      return realpathSync(value);
+    } catch {
+      return value;
+    }
+  }
+}
+
 export async function importManifest(outDir: string, dev = false): Promise<LoadedManifest> {
-  const file =
+  const file = resolvedEntryPath(
     !dev && (await exists(path.join(outDir, "server-bundle", "index.mjs")))
       ? path.join(outDir, "server-bundle", "index.mjs")
-      : path.join(outDir, "server", "manifest.mjs");
+      : path.join(outDir, "server", "manifest.mjs"),
+  );
   const stats = await stat(file);
   // The revision query is for the dev server, which loads a rebuilt manifest while it runs. A production server imports
   // its bundle once per process, and there the query costs a module record: the bundled server's own chunks import the

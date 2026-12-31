@@ -36,18 +36,24 @@ describe("geo delivery report text", () => {
   });
 
   it("says there is no build-time HTML on a target that renders per request", async () => {
-    // Built the way the product builds it, so this asserts the sentence the scan writes rather than a copy of it.
+    // Built the way the product builds it, so this asserts the sentence the scan writes rather than a copy of it. The
+    // sentence names the directory inside the project, never the temp directory it happened to run in: the same words
+    // have to come out on Windows, where an absolute path carries backslashes.
     const { mkdtemp, rm } = await import("node:fs/promises");
     const os = await import("node:os");
     const path = await import("node:path");
-    const missing = path.join(await mkdtemp(path.join(os.tmpdir(), "resux-ai-delivery-")), ".output", "public");
+    const root = await mkdtemp(path.join(os.tmpdir(), "resux-ai-delivery-"));
+    const missing = path.join(root, ".output", "public");
     try {
-      const report = await scanAiDelivery(missing);
-      expect(formatAiDeliveryReport(report)).toContain(
-        `No build output at ${missing}: this target renders per request, so there is no build-time HTML to check.`,
+      const report = await scanAiDelivery(missing, root);
+      const said = formatAiDeliveryReport(report);
+      expect(said).toContain(
+        "No build output at .output/public: this target renders per request, so there is no build-time HTML to check.",
       );
+      expect(said, "the report names the project's directory, not this machine's").not.toContain(root);
+      expect(said).not.toContain("\\");
     } finally {
-      await rm(path.dirname(path.dirname(missing)), { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true });
     }
   });
 });

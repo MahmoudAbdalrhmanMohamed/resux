@@ -79,7 +79,6 @@ export function analyzeHtml(route: string, html: string): AiDeliveryRow {
   };
 }
 
-/** Reads the HTML a build emitted and reports what a crawler that does not run JavaScript receives for each route. */
 /** Whether the directory is there at all: a build for a target that renders per request never writes one. */
 async function pathExists(target: string): Promise<boolean> {
   try {
@@ -90,7 +89,15 @@ async function pathExists(target: string): Promise<boolean> {
   }
 }
 
-export async function scanAiDelivery(publicDir: string): Promise<AiDeliveryReport> {
+/**
+ * Reads the HTML a build emitted and reports what a crawler that does not run JavaScript receives for each route.
+ *
+ * `root` is the directory the report names the build against, normally the project root. The sentence it writes says
+ * where the output sits in the project (`.output/public`), never where the project sits on this machine: a resolved
+ * path in a sentence is noise to a reader, and it made the words - and the tests that assert them - differ between
+ * Windows and POSIX.
+ */
+export async function scanAiDelivery(publicDir: string, root: string = process.cwd()): Promise<AiDeliveryReport> {
   const files = (await collectHtml(publicDir)).sort((left, right) => left.localeCompare(right));
   const rows: AiDeliveryRow[] = [];
   for (const file of files) {
@@ -99,15 +106,22 @@ export async function scanAiDelivery(publicDir: string): Promise<AiDeliveryRepor
   rows.sort((left, right) => left.route.localeCompare(right.route));
   const [first, ...rest] = rows;
   if (!first) {
+    const where = displayDirectory(publicDir, root);
     return {
       rows: [],
       empty: 0,
       reason: (await pathExists(publicDir))
-        ? `No HTML files in ${publicDir}: the build rendered no pages.`
-        : `No build output at ${publicDir}: this target renders per request, so there is no build-time HTML to check.`,
+        ? `No HTML files in ${where}: the build rendered no pages.`
+        : `No build output at ${where}: this target renders per request, so there is no build-time HTML to check.`,
     };
   }
   return { rows: [first, ...rest], empty: rows.filter((row) => row.content === "empty").length };
+}
+
+/** The build directory as the report names it: relative to the project root, forward slashes on every platform. */
+function displayDirectory(target: string, root: string): string {
+  const relative = path.relative(root, target);
+  return (relative === "" ? "." : relative).split(path.sep).join("/");
 }
 
 export function formatAiDeliveryReport(report: AiDeliveryReport, bypassAgents: string[] = []): string {

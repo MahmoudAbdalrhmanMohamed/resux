@@ -90,6 +90,66 @@ function initializeManagedMediaContent(root = document, options = {}) {
 
 // Appended to the media module: registers the real listeners and replays the queued events.
 export const clientRuntimeMediaInstall = String.raw`
+
+function swallowManagedControlEvent(event) {
+  if (!event) {
+    return;
+  }
+  if (typeof event.preventDefault === "function") {
+    event.preventDefault();
+  }
+  if (typeof event.stopImmediatePropagation === "function") {
+    event.stopImmediatePropagation();
+    return;
+  }
+  if (typeof event.stopPropagation === "function") {
+    event.stopPropagation();
+  }
+}
+
+function ensureManagedVideoFullscreenListeners() {
+  if (managedVideoFullscreenListenersReady || typeof document === "undefined") {
+    return;
+  }
+  managedVideoFullscreenListenersReady = true;
+  const syncAllShells = () => {
+    for (const shell of Array.from(managedVideoControlShells)) {
+      if (!shell || !shell.isConnected) {
+        managedVideoControlShells.delete(shell);
+        continue;
+      }
+      const sync = managedVideoControlSyncByShell.get(shell);
+      if (typeof sync === "function") {
+        sync();
+      }
+    }
+  };
+  document.addEventListener("fullscreenchange", syncAllShells);
+  document.addEventListener("webkitfullscreenchange", syncAllShells);
+}
+
+function isVideoControlTarget(target) {
+  if (!target || !target.closest) {
+    return false;
+  }
+  if (target.closest("[data-rx-video-zone], [data-resux-video-zone]")) {
+    return false;
+  }
+  return Boolean(target.closest("[data-rx-video-controls], [data-resux-video-control], [data-rx-video-toggle], [data-rx-video-seek], [data-rx-video-volume], [data-rx-video-quality], [data-rx-video-speed], [data-rx-video-mute], [data-rx-video-fullscreen], [data-rx-video-skip-back-button], [data-rx-video-skip-forward-button], button, input, select, option, label, textarea, a"));
+}
+
+function shouldIgnoreManagedVideoStageInteraction(target) {
+  if (!target || !target.closest) {
+    return false;
+  }
+  if (target.closest("[data-rx-video-zone], [data-resux-video-zone]")) {
+    return false;
+  }
+  return Boolean(
+    target.closest("[data-resux-video-control], [data-rx-video-controls], button, input, select, textarea, a"),
+  );
+}
+
 function installManagedMedia(queuedEvents = []) {
   document.addEventListener("load", handleManagedMediaLoad, true);
   document.addEventListener("error", handleManagedMediaError, true);

@@ -61,17 +61,73 @@ function payloadFrom(html: string): Record<string, any> {
   return JSON.parse(match![1]);
 }
 
+// The suite's own idiom for comparing a path with text a build emits: fold the platform's separator, so the needle and
+// the haystack are spelled the same way. Built with path.join against a document that carries forward slashes, an
+// assertion can never match on Windows, and a guard that cannot fail reads as protection while checking nothing.
+const slash = (value: string): string => value.split(path.sep).join("/");
+
+/** A path as it appears inside a JSON string, which is how the payload carries it: on Windows, separators doubled. */
+const asJsonString = (value: string): string => JSON.stringify(value).slice(1, -1);
+
+/**
+ * Whether the document ships this path. The payload is a JSON script block, so a Windows path arrives escaped -
+ * `C:\\Users\\...` - and folding separators on the document alone turns that into `C://Users//...`, which a raw needle
+ * never matches. Both spellings of the needle are tried, each folded the way the document is, so the guard covers the
+ * form a real leak actually takes.
+ */
+function ships(html: string, needle: string): boolean {
+  const haystack = slash(html);
+  return [needle, asJsonString(needle)].some((form) => haystack.includes(slash(form)));
+}
+
 describe("the inline payload of a served page", () => {
   it("carries no build-machine path in the document", async () => {
     const html = await servedHome();
     // The payload has to be there for its absence of paths to mean anything: without this the assertion below would
     // pass on a page that shipped no payload at all.
     expect(html).toContain('id="__rx_payload"');
-    expect(html).not.toContain(root);
-    expect(html).not.toContain(await realpath(root));
-    expect(html).not.toContain(path.join(root, "middleware", "auth.ts"));
-    expect(html).not.toContain(path.join(root, "middleware", "log.global.ts"));
-    expect(html).not.toContain(path.join(root, "plugins", "analytics.ts"));
+    const needles: Array<[string, string]> = [
+      ["the app root", root],
+      ["the app root as the filesystem reports it", await realpath(root)],
+      ["a route middleware source", path.join(root, "middleware", "auth.ts")],
+      ["a global middleware source", path.join(root, "middleware", "log.global.ts")],
+      ["a plugin source", path.join(root, "plugins", "analytics.ts")],
+    ];
+    for (const [what, needle] of needles) {
+      expect(ships(html, needle), `${what} reached the document`).toBe(false);
+    }
+  });
+
+  it("the check itself fails for each path it guards", async () => {
+    // A guard is only worth its line if it can fail. Each needle is put into a document and the same check has to say
+    // so, which is what proves the five assertions above are looking rather than passing.
+    const html = await servedHome();
+    const needles = [
+      root,
+      await realpath(root),
+      path.join(root, "middleware", "auth.ts"),
+      path.join(root, "middleware", "log.global.ts"),
+      path.join(root, "plugins", "analytics.ts"),
+    ];
+    for (const needle of needles) {
+      expect(ships(html, needle), `${needle} is absent from the real document`).toBe(false);
+      expect(ships(`${html}<!-- ${needle} -->`, needle), `${needle} is caught when it is present`).toBe(true);
+      // The form a leak actually takes in a payload: a JSON string, where a Windows path arrives with doubled
+      // separators. Without this the check would look fine and miss every real leak on Windows.
+      expect(
+        ships(`${html}<script type="application/json">"${asJsonString(needle)}"</script>`, needle),
+        `${needle} is caught when a payload carries it as JSON`,
+      ).toBe(true);
+    }
+  });
+
+  it("catches a Windows path escaped inside a payload", () => {
+    // The reviewer's case, spelled out so it runs on every platform: a JSON script block carrying a Windows path, and
+    // the path as the test would build it there. Folding separators alone misses it; both spellings catch it.
+    const windowsSource = "C:\\Users\\runner\\app\\middleware\\auth.ts";
+    const document = `<script type="application/json" id="__rx_payload">${JSON.stringify({ middleware: [{ file: windowsSource }] })}</script>`;
+    expect(document).toContain("C:\\\\Users");
+    expect(ships(document, windowsSource), "the escaped path is caught").toBe(true);
   });
 
   it("still ships the middleware and plugin the client loads by URL", async () => {

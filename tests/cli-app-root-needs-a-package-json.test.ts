@@ -41,7 +41,11 @@ it("refuses dev in a directory that has no package.json, and names it", async ()
   const output = `${result.stdout}${result.stderr}`;
   expect(result.status).not.toBe(0);
   expect(output).toContain("has no package.json");
-  expect(output).toContain(root);
+  // Named, and named the way the person reached it: the command ran in this directory, so "this directory" is its name.
+  // An absolute path here was the machine's temp directory, which told the reader nothing they could not see.
+  expect(output).toContain("this directory");
+  expect(output, "the refusal prints no absolute path").not.toContain(root);
+  expect(output, "the refusal prints no Windows separator").not.toContain("\\");
   // It has to say so and stop: a process that is still running after the refusal is the loop wearing a message.
   expect(output).not.toContain("Resux dev server running");
 });
@@ -55,5 +59,25 @@ it("refuses build in the same directory", async () => {
   const output = `${result.stdout}${result.stderr}`;
   expect(result.status).not.toBe(0);
   expect(output).toContain("has no package.json");
-  expect(output).toContain(root);
+  expect(output).toContain("this directory");
+  expect(output, "the refusal prints no absolute path").not.toContain(root);
+  expect(output, "the refusal prints no Windows separator").not.toContain("\\");
+});
+
+it("names a subdirectory it refuses, relative to where the command ran", async () => {
+  // The branch "this directory" does not reach: the command runs beside the app and names it, so the refusal has to
+  // carry the relative name the person typed. This is the case that would have caught the absolute path before CI did.
+  const parent = await mkdtemp(path.join(os.tmpdir(), "resux-no-package-json-parent-"));
+  roots.push(parent);
+  const root = path.join(parent, "child-app");
+  await mkdir(path.join(root, "pages"), { recursive: true });
+  await writeFile(path.join(root, "resux.config.ts"), "export default defineResuxConfig({});\n", "utf8");
+
+  const result = runCli(["build", "child-app"], parent);
+  const output = `${result.stdout}${result.stderr}`;
+  expect(result.status).not.toBe(0);
+  expect(output).toContain("has no package.json");
+  expect(output, "the refusal names the directory the person named").toContain("child-app");
+  expect(output, "the refusal prints no absolute path").not.toContain(parent);
+  expect(output, "the refusal prints no Windows separator").not.toContain("\\");
 });

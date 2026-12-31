@@ -1312,20 +1312,24 @@ export function createError(input: string | Partial<ResuxError>): ResuxError {
     error.name = "ResuxError";
     return error;
   }
-  const message = typeof input.message === "string" ? input.message : "Resux error";
+  // A null or undefined input is outside the signature, and the client copy of this function already answers it with a
+  // ResuxError rather than a TypeError (src/runtime/client-source/part-02.ts, createError). The two copies are one
+  // rule: what the browser returns, the server returns.
+  const source: Partial<ResuxError> = input ?? {};
+  const message = typeof source.message === "string" ? source.message : "Resux error";
   const error = new Error(message) as ResuxError;
-  error.name = typeof input.name === "string" ? input.name : "ResuxError";
-  if (typeof input.statusCode === "number") {
-    error.statusCode = input.statusCode;
+  error.name = typeof source.name === "string" ? source.name : "ResuxError";
+  if (typeof source.statusCode === "number") {
+    error.statusCode = source.statusCode;
   }
-  if (typeof input.statusMessage === "string") {
-    error.statusMessage = input.statusMessage;
+  if (typeof source.statusMessage === "string") {
+    error.statusMessage = source.statusMessage;
   }
-  if (typeof input.fatal === "boolean") {
-    error.fatal = input.fatal;
+  if (typeof source.fatal === "boolean") {
+    error.fatal = source.fatal;
   }
-  if (input.data !== undefined) {
-    error.data = input.data as JsonValue;
+  if (source.data !== undefined) {
+    error.data = source.data as JsonValue;
   }
   return error;
 }

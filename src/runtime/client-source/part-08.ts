@@ -51,6 +51,21 @@ function renderRawTextContent(nodes, scope, locals) {
   return { bindingId: binding.bindingId, html: escapeHtml(stringifyValue(evaluateExpression(binding.expression, scope, locals))) };
 }
 
+// Events grouped by name, so handlers that share one name are written as a single attribute instead of two of the same
+// name (an HTML parser keeps the first and discards the rest). See the dispatcher in part-07 for the reading side.
+function groupEventsByName(events) {
+  const groups = new Map();
+  for (const event of events || []) {
+    const group = groups.get(event.name);
+    if (group) {
+      group.push(event);
+    } else {
+      groups.set(event.name, [event]);
+    }
+  }
+  return [...groups.values()];
+}
+
 function renderElement(node, scope, locals, styleScopeId, scopeId, moduleId) {
   if (node.tag === "component") {
     const isAttr = node.attrs.find((attr) => attr.name === "is");
@@ -209,19 +224,32 @@ function renderElement(node, scope, locals, styleScopeId, scopeId, moduleId) {
   if (node.tag === "ResuxLink" || node.tag === "NuxtLink" || node.tag === "RouterLink") {
     applyClientActiveLinkAttributes(node, attrs, scope, locals);
   }
-  for (const event of node.events) {
-    attrs.push('data-rx-on-' + event.name + '="' + scopeId + ':' + moduleId + ':' + event.handler + '"');
-    if (event.locals && event.locals.length) {
+  for (const events of groupEventsByName(node.events)) {
+    attrs.push('data-rx-on-' + events[0].name + '="' + events.map((event) => scopeId + ':' + moduleId + ':' + event.handler).join(" ") + '"');
+    const localsEntries = events.map((event) => {
       const eventLocals = {};
-      for (const name of event.locals) {
+      for (const name of event.locals || []) {
         if (!Object.prototype.hasOwnProperty.call(locals, name)) continue;
         if (locals[name] !== undefined) assertJsonSerializableInDev(locals[name], 'event local "' + name + '"');
         eventLocals[name] = locals[name];
       }
-      attrs.push('data-rx-locals-' + event.name + '=\"' + escapeAttribute(JSON.stringify(eventLocals)) + '\"');
+      return JSON.stringify(eventLocals);
+    });
+    if (events.some((event) => event.locals && event.locals.length)) {
+      // One handler keeps the plain object; several write an array of them. Parsed whole, never split on a separator.
+      const encoded = events.length === 1 ? localsEntries[0] : '[' + localsEntries.join(",") + ']';
+      attrs.push('data-rx-locals-' + events[0].name + '=\"' + escapeAttribute(encoded) + '\"');
     }
-    if (event.modifiers && event.modifiers.length) {
-      attrs.push('data-rx-mod-' + event.name + '="' + escapeAttribute(event.modifiers.join(",")) + '"');
+    const modifierEntries = events.map((event) => (event.modifiers || []).join(","));
+    const union = [...new Set(events.flatMap((event) => (event.modifiers || []).filter((modifier) => EVENT_LEVEL_MODIFIERS.has(modifier))))];
+    if (events.length > 1) {
+      if (union.length > 0) attrs.push('data-rx-mod-' + events[0].name + '="' + escapeAttribute(union.join(",")) + '"');
+      if (modifierEntries.some((entry) => entry.length > 0)) {
+        attrs.push('data-rx-mod-' + events[0].name + '-each="' + escapeAttribute(modifierEntries.join("|")) + '"');
+      }
+    } else if (modifierEntries[0].length > 0) {
+      // One handler keeps its own full list, the shape every page already wrote.
+      attrs.push('data-rx-mod-' + events[0].name + '="' + escapeAttribute(modifierEntries[0]) + '"');
     }
   }
   if (node.html) {

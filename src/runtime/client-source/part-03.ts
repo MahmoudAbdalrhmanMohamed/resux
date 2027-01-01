@@ -833,12 +833,40 @@ function normalizeMiddlewareNames(value) {
   return (Array.isArray(value) ? value : [value]).map((name) => String(name));
 }
 
+// The reason phrase for an error status, so a middleware abort shows the same words on both sides. This mirrors
+// resolveErrorStatusMessage in src/server-handler-error.ts: an abort is answered by the error page, and the page's
+// statusMessage comes from the status code when the middleware did not name one.
+const CLIENT_ERROR_REASON_PHRASES = {
+  400: "Bad Request",
+  401: "Unauthorized",
+  403: "Forbidden",
+  404: "Not Found",
+  405: "Method Not Allowed",
+  409: "Conflict",
+  410: "Gone",
+  413: "Payload Too Large",
+  415: "Unsupported Media Type",
+  422: "Unprocessable Entity",
+  429: "Too Many Requests",
+  500: "Internal Server Error",
+  501: "Not Implemented",
+  502: "Bad Gateway",
+  503: "Service Unavailable",
+  504: "Gateway Timeout",
+  508: "Loop Detected"
+};
+
+function resolveClientErrorStatusMessage(statusCode) {
+  const code = typeof statusCode === "number" ? statusCode : 500;
+  return CLIENT_ERROR_REASON_PHRASES[code] ?? (code >= 500 ? "Internal Server Error" : "Request Error");
+}
+
 function normalizeClientMiddlewareResult(result) {
   if (result === undefined || result === null) {
     return null;
   }
   if (result === false) {
-    return { type: "abort", statusCode: 403, message: "Navigation aborted" };
+    return { type: "abort", statusCode: 403, message: "Forbidden", statusMessage: "Forbidden" };
   }
   if (typeof result === "string") {
     return { type: "redirect", to: result, statusCode: 302 };
@@ -853,10 +881,12 @@ function normalizeClientMiddlewareResult(result) {
     };
   }
   if (result.type === "abort") {
+    const statusCode = result.statusCode ?? 403;
     return {
       type: "abort",
-      message: result.message ?? "Navigation aborted",
-      statusCode: result.statusCode ?? 403
+      message: result.message ?? resolveClientErrorStatusMessage(statusCode),
+      statusCode,
+      statusMessage: resolveClientErrorStatusMessage(statusCode)
     };
   }
   if (typeof result.redirect === "string") {
@@ -886,8 +916,16 @@ async function runClientRouteMiddleware(payload, fromRoute) {
       .map((name) => allEntries.find((entry) => entry.name === name))
       .filter(Boolean)
   ];
+  // A middleware that is global and also named on the page, or named twice, is one middleware. The server runs the
+  // selection through a seen set for the same reason, and without this the browser would run its handler a second time
+  // - a second cookie, a second analytics event - where a server render runs it once.
+  const seen = new Set();
 
   for (const entry of selected) {
+    if (seen.has(entry.id)) {
+      continue;
+    }
+    seen.add(entry.id);
     const result = await entry.handler(toRoute, from);
     const normalized = normalizeClientMiddlewareResult(result);
     if (normalized) {

@@ -813,12 +813,9 @@ function nativeAttributeName(node, name) {
     }
   }
   if (node.tag === "ClientEnhance" || node.tag === "ResuxClientEnhance") {
-    if (name === "options") return "data-resux-options";
-    if (name === "name") return "data-resux-enhancement";
-    if (name === "trigger") return "data-resux-trigger";
-    if (name === "mode") return "data-resux-mode";
-    if (name === "noCls") return "data-resux-no-cls";
-    if (name === "demo") return "data-resux-demo";
+    // The same map the server reads, injected into this source by assembleClientRuntimeSource. A hand-copied list here
+    // meant a seventh attribute server-side would silently not apply in the browser.
+    return CLIENT_ENHANCE_ATTR_MAP[name] ?? name;
   }
   // Same rule as the server: key is compiled data, never an attribute. It travels in the block payload instead.
   if (name === "key") {

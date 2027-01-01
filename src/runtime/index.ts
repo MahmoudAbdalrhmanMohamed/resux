@@ -11176,6 +11176,7 @@ function assembleClientRuntimeSource(options: ClientRuntimeSourceOptions = {}): 
       + ` if (name === "referrerPolicy") return "referrerpolicy";`
       + ` if (name === "crossOrigin") return "crossorigin";`
       + ` return name; }`,
+    `const CLIENT_ENHANCE_ATTR_MAP=${JSON.stringify(CLIENT_ENHANCE_ATTR_MAP)};`,
     clientRuntimePart09,
     clientRuntimeMediaSharedExports,
   ].join("");

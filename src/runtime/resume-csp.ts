@@ -16,21 +16,36 @@ import { inlineScriptCspHash } from "../head/csp-hash.js";
  * previous version. The hashes change when the bootstrap code changes (a framework upgrade), so compute them at
  * build time from the installed version instead of copying them by hand.
  */
-export function getResumeBootstrapCspHashes(): string[] {
-  const variants: Array<[boolean, boolean, boolean]> = [];
+export interface ResumeBootstrapCspVariant {
+  deferred: boolean;
+  resumeAtLoad: boolean;
+  hasLazyMedia: boolean;
+  hash: string;
+}
+
+/**
+ * The variants of the inline bootstrap a page can carry, with the hash of each. Exported so a build can check a
+ * configured policy against the exact set rather than against a count: the list grew from four to eight when the
+ * lazy-media scheduler became conditional, and a policy that pins one lazy variant but not the other blocks the
+ * bootstrap on whichever half of its pages it left out.
+ */
+export function getResumeBootstrapCspVariants(): ResumeBootstrapCspVariant[] {
+  const variants: ResumeBootstrapCspVariant[] = [];
   for (const deferred of [false, true]) {
     for (const resumeAtLoad of [false, true]) {
       for (const hasLazyMedia of [false, true]) {
-        variants.push([deferred, resumeAtLoad, hasLazyMedia]);
+        const digest = createHash("sha256")
+          .update(getStaticResumeBootstrapSource(deferred, resumeAtLoad, hasLazyMedia), "utf8")
+          .digest("base64");
+        variants.push({ deferred, resumeAtLoad, hasLazyMedia, hash: `'sha256-${digest}'` });
       }
     }
   }
-  const hashes = variants.map(([deferred, resumeAtLoad, hasLazyMedia]) => {
-    const digest = createHash("sha256")
-      .update(getStaticResumeBootstrapSource(deferred, resumeAtLoad, hasLazyMedia), "utf8")
-      .digest("base64");
-    return `'sha256-${digest}'`;
-  });
+  return variants;
+}
+
+export function getResumeBootstrapCspHashes(): string[] {
+  const hashes = getResumeBootstrapCspVariants().map((variant) => variant.hash);
   // An eager page carries no bootstrap, but it does carry the small script that marks the page pending and catches its
   // runtime module failing to load. Its hash belongs in the same list: a policy built from this function is what the
   // docs tell people to use, and a hash missing here is a strict-CSP app that breaks on upgrade.

@@ -2855,7 +2855,6 @@ function hasEagerClientRuntimeWork(
  * shape over the tag rather than one exact serialisation, and with a lookahead per attribute so the order they appear
  * in cannot decide whether the opt-in is seen: coupling detection to one spelling is how the marker went unseen once.
  */
-const LAZY_MEDIA_NODE = /data-rx-lazy-(?:image|video)[=\s>]/;
 const PAGE_ROOT_RESUME_AT_LOAD =
   /<span\b(?=[^>]*\bdata-rx-page\b)(?=[^>]*\bdata-rx-resume-at-load="true")[^>]*>/;
 const RESUME_AT_LOAD_ATTRIBUTE = ' data-rx-resume-at-load="true"';
@@ -3123,8 +3122,12 @@ function createDefaultHtmlContext(
   }
   // The lazy-media scheduler is emitted only for a document that carries a lazy media node, because that is the only
   // document where it can fire: on any other page it is 1,063 bytes of function whose first act is an early return.
-  // Read off the rendered HTML rather than the client plan, because that is what the browser will actually parse.
-  const hasLazyMedia = LAZY_MEDIA_NODE.test(renderedAppHtml);
+  // This is the same predicate the boot plan uses to decide the page needs a bootstrap at all (getClientRuntimeBootPlan
+  // asks hasDeferredManagedMedia of the same HTML), so a page that is planned as "interaction" because of its media can
+  // never receive a bootstrap that lacks the code to load it. Case-insensitive and tag-scoped: it cannot match the
+  // attribute name inside a comment, a text node or a script, and an uppercase attribute is the same attribute to the
+  // browser.
+  const hasLazyMedia = hasDeferredManagedMedia(renderedAppHtml);
   const resumeBootstrap = bootPlan.mode === "interaction"
     ? getStaticResumeBootstrapSource(bootPlan.deferEnhancements || bootPlan.deferVueIslands, pageResumesAtLoad, hasLazyMedia)
     : "";

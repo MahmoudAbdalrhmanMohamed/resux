@@ -16,7 +16,13 @@ import ts from "typescript";
 import { describeIslandBrowserGlobalReads } from "./islandBrowserGlobals.js";
 import { VUE_SERVER_RENDERER_ENTRY, resetVueRuntimeFallbackWarning, vueRuntimeEntry } from "./vueRuntimeEntry.js";
 import { normalizeSnapshotEntries, type SnapshotEntry } from "../runtime/snapshot.js";
-import { getBuiltinStyleCspHash, getResumeBootstrapCspHashes, getVideoStyleCspHash } from "../runtime/resume-csp.js";
+import {
+  getBuiltinStyleCspHash,
+  getResumeBootstrapCspHashes,
+  getResumeBootstrapCspVariants,
+  getVideoStyleCspHash,
+  type ResumeBootstrapCspVariant,
+} from "../runtime/resume-csp.js";
 import { collectH3ExportNames, warnUnsupportedHelperGlobals } from "./serverHelperDiagnostics.js";
 import { build as viteBuild, type Plugin } from "vite";
 import { collectEmittedAssetNames, findUnhashedClientAssets } from "./hashed-assets.js";
@@ -6573,7 +6579,10 @@ function assertCspHashesMatchBuiltins(csp: string): void {
   const bootstrapHashes = getResumeBootstrapCspHashes();
   const styleHash = getBuiltinStyleCspHash();
 
-  // One configured bootstrap hash is enough to match: which of the four a build emits depends on its pages.
+  // One configured bootstrap hash has to match, because which variants a build emits depends on its pages. That alone
+  // was enough while each variant had one text; the lazy-media scheduler made two, and a list that pins one and not the
+  // other builds clean and then blocks the inline bootstrap on every page it left out. So a covered variant has to
+  // bring its counterpart with it.
   if (scriptHashes.length > 0 && !scriptHashes.some((hash) => bootstrapHashes.includes(hash))) {
     throw new Error(
       "[resux] The configured Content-Security-Policy pins a script-src hash that this build does not emit for the inline "
@@ -6582,6 +6591,32 @@ function assertCspHashesMatchBuiltins(csp: string): void {
       + "The bootstrap text changes with a framework upgrade, so compute these hashes at build time from the installed "
       + "version instead of copying them.",
     );
+  }
+  // Both halves of every variant the policy covers, or the pages that emit the other half are blocked. This is the
+  // upgrade hazard the conditional scheduler introduced: a policy copied before it lists the media-bearing texts only.
+  if (scriptHashes.length > 0) {
+    const variants = getResumeBootstrapCspVariants();
+    const counterpart = (variant: ResumeBootstrapCspVariant): ResumeBootstrapCspVariant | undefined =>
+      variants.find((candidate) =>
+        candidate.deferred === variant.deferred
+        && candidate.resumeAtLoad === variant.resumeAtLoad
+        && candidate.hasLazyMedia !== variant.hasLazyMedia);
+    const missing: ResumeBootstrapCspVariant[] = [];
+    for (const variant of variants) {
+      if (!variant.hasLazyMedia || !scriptHashes.includes(variant.hash)) continue;
+      const other = counterpart(variant);
+      if (other && !scriptHashes.includes(other.hash)) missing.push(other);
+    }
+    if (missing.length > 0) {
+      throw new Error(
+        "[resux] The configured Content-Security-Policy pins the inline resume bootstrap's hash for a page with lazy "
+        + "media but not for one without, so the browser would block the bootstrap on every page that carries no media "
+        + `and those pages would never resume. Missing: ${missing.map((variant) => variant.hash).join(" ")}. `
+        + `This build emits: ${bootstrapHashes.join(" ")}. `
+        + "The bootstrap text changed in this release: a policy copied from an earlier version lists only the "
+        + "media-bearing texts. Compute these hashes at build time from the installed version.",
+      );
+    }
   }
   // The built-in style element is in every page, so a policy that pins style hashes at all needs its current hash.
   if (styleHashes.length > 0 && !styleHashes.includes(styleHash)) {

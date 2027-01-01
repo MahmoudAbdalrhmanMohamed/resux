@@ -38,6 +38,22 @@ describe("the inline resume bootstrap and the lazy-media scheduler", () => {
     expect(document).toContain("import(request)");
   });
 
+  it("reads the attribute the way the browser does, and only inside a tag", () => {
+    // The plan and the bootstrap ask the same question of the same HTML, so an attribute the browser treats as present
+    // cannot be missing here: an uppercase one is the same attribute, and a build that planned the page for interaction
+    // while emitting the bootstrap without the scheduler would leave the image unable to load the runtime at all.
+    const uppercase = interactionPage(
+      '<IMG DATA-RX-LAZY-IMAGE="true" SRC="/photo.png"><button data-rx-on-click="s0:c0:increment">Go</button>',
+    );
+    expect(renderDocument(uppercase)).toContain("__rxScheduleLazyMedia");
+    // Outside a tag it is not an attribute: a page that documents the name, or mentions it in a script, has no media.
+    const mentioned = interactionPage(
+      '<p>use data-rx-lazy-image="true" to defer</p><script>const name = "data-rx-lazy-image";</script>'
+      + '<button data-rx-on-click="s0:c0:increment">Go</button>',
+    );
+    expect(renderDocument(mentioned)).not.toContain("__rxScheduleLazyMedia");
+  });
+
   it("removes the scheduler and its call, and nothing else", () => {
     const call = "__rxScheduleLazyMedia();";
     for (const deferred of [false, true]) {
@@ -46,7 +62,17 @@ describe("the inline resume bootstrap and the lazy-media scheduler", () => {
       const start = withScheduler.indexOf("// A lazy managed image needs the runtime");
       const end = withScheduler.indexOf(call, start);
       expect(start).toBeGreaterThan(-1);
-      expect(withScheduler.slice(0, start) + withScheduler.slice(end + call.length + 1)).toBe(without);
+      // The boundary itself, not a value re-derived with the same slicing: what precedes the block is the end of the
+      // previous function and what follows it is the start of the next one. A wrong boundary leaves a fragment behind.
+      expect(withScheduler.slice(0, start).endsWith("}\n")).toBe(true);
+      expect(withScheduler.slice(end + call.length).startsWith("\n")).toBe(true);
+      expect(without).toBe(withScheduler.slice(0, start) + withScheduler.slice(end + call.length + 1));
+      expect(without).not.toContain("function __rxScheduleLazyMedia");
+      // The line that follows the call is the next block's, so a boundary that ate one line too many shows here. Only
+      // the deferred variant has a following block: the other one has its deferred-target code stripped.
+      if (deferred) {
+        expect(withScheduler.slice(end + call.length + 1).startsWith("__rxScheduleDeferredTargets();")).toBe(true);
+      }
       // The deferred-target block also observes intersections, so the scheduler is identified by its own name.
       expect(without).not.toContain("__rxScheduleLazyMedia");
     }

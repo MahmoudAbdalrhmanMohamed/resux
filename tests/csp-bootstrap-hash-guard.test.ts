@@ -5,7 +5,11 @@ import { describe, expect, it } from "vitest";
 import { buildProject } from "resuxjs/compiler";
 // From source, not the built subpath: the compiler under test reads the same module, and a stale `dist` would make this
 // comparison pass against a tree nobody is testing.
-import { getBuiltinStyleCspHash, getResumeBootstrapCspHashes } from "../src/runtime/resume-csp.js";
+import {
+  getBuiltinStyleCspHash,
+  getResumeBootstrapCspHashes,
+  getResumeBootstrapCspVariants,
+} from "../src/runtime/resume-csp.js";
 
 // A policy that pins the inline resume bootstrap by hash silently stops the page resuming when that text changes: the
 // browser blocks the script, nothing runs, and the build stays green. The build is the only place that knows both the
@@ -29,6 +33,23 @@ const STALE_SCRIPT_HASH = "'sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
 const STALE_STYLE_HASH = "'sha256-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB='";
 
 describe("a Content-Security-Policy that pins Resux's inline output by hash", () => {
+  it("fails the build when the policy pins the media-bearing bootstrap but not the one beside it", async () => {
+    // The hazard the conditional scheduler introduced: a policy copied before it lists only the media-bearing texts,
+    // every page without media then emits the other one, and the browser blocks it there. Matching "some" hash is not
+    // enough - the counterpart has to come with it.
+    const variants = getResumeBootstrapCspVariants();
+    const withMedia = variants.find((variant) => !variant.deferred && !variant.resumeAtLoad && variant.hasLazyMedia)!;
+    const withoutMedia = variants.find((variant) => !variant.deferred && !variant.resumeAtLoad && !variant.hasLazyMedia)!;
+    const partial = await projectWithCsp(`default-src 'self'; script-src 'self' ${withMedia.hash}`);
+    await expect(buildProject(partial)).rejects.toThrow(/not for one without/);
+    await expect(buildProject(partial)).rejects.toThrow(
+      new RegExp(withoutMedia.hash.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+    );
+    // Both halves of the variant a build can emit: the build passes.
+    const both = await projectWithCsp(`default-src 'self'; script-src 'self' ${withMedia.hash} ${withoutMedia.hash}`);
+    await expect(buildProject(both)).resolves.toBeTruthy();
+  }, 180_000);
+
   it("fails the build naming the bootstrap hashes this build emits when the configured one is stale", async () => {
     const root = await projectWithCsp(`default-src 'self'; script-src 'self' ${STALE_SCRIPT_HASH}`);
 
@@ -39,9 +60,12 @@ describe("a Content-Security-Policy that pins Resux's inline output by hash", ()
     );
   }, 60_000);
 
-  it("passes when the configured script hash is one this build emits", async () => {
+  it("passes when the configured script hashes are ones this build emits", async () => {
+    // Both halves of one variant: the bootstrap now has a text with the lazy-media scheduler and one without, and a
+    // policy that pins only one of them blocks the other on every page it left out. That is the contract this guard
+    // enforces, so the case that passes pins both.
     const root = await projectWithCsp(
-      `default-src 'self'; script-src 'self' ${getResumeBootstrapCspHashes()[1]!}`,
+      `default-src 'self'; script-src 'self' ${getResumeBootstrapCspHashes()[0]!} ${getResumeBootstrapCspHashes()[1]!}`,
     );
 
     await expect(buildProject(root)).resolves.toBeDefined();

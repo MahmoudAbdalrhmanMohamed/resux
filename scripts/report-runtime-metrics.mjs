@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { readFileSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import os from "node:os";
@@ -76,6 +76,11 @@ async function buildDefaultTemplate() {
   // apart gzipped. The packed install is what a user's app builds, what check:docs-numbers measures and what the README
   // states, so it is the one this metric reports.
   // Windows needs a shell for a .cmd shim: without one Node refuses to spawn it and the status comes back null.
+  // The app resolves Vue and Vite from the registry, not from this checkout's lock: the framework declares both as caret
+  // ranges, so an app installed today builds with whatever the registry serves. Pin the app's own copies to the locked
+  // versions here, before it installs, and check after the install that the pin was honoured - otherwise the guard above
+  // passes on the checkout while the number describes a build made by a newer Vue and Vite.
+  await pinAppToolchainToLock(rootDir, appRoot);
   const pack = spawnSync(npm, ["pack"], { cwd: rootDir, encoding: "utf8", shell: process.platform === "win32" });
   const packed = (pack.stdout ?? "").trim().split(/\r?\n/).filter(Boolean).pop();
   if (pack.status !== 0 || !packed) {
@@ -87,6 +92,7 @@ async function buildDefaultTemplate() {
     if (install.status !== 0) {
       throw new MetricsSetupError(`Installing ${packed} into the app failed, so there is no chunk to measure: ${firstLine(install.stderr) || firstLine(install.stdout) || `exit ${install.status}`}`);
     }
+    await assertAppToolchainMatchesLock(rootDir, appRoot);
     const build = spawnSync(npm, ["run", "build"], { cwd: appRoot, encoding: "utf8", shell: process.platform === "win32" });
     if (build.status !== 0) {
       throw new MetricsSetupError(`\`resux build\` failed in the default template, so there is no chunk to measure: ${firstLine(build.stderr) || firstLine(build.stdout) || `exit ${build.status}`}`);
@@ -221,37 +227,98 @@ function createLowRedundancyEventName(index, length) {
 
 
 /**
- * Refuses to measure on a tree whose installed Vue or Vite does not match package-lock.json.
- *
- * The client chunk bundles Vue, and the Vite that builds the app decides what the minifier inlines, so a number taken on
- * a drifted tree is a number about a different build. Three CI runs failed on exactly that: a figure recorded here did
- * not match the figure CI measured on the locked tree, and the version check that existed only warned.
+ * The versions package-lock.json pins for the packages whose identity decides what the client chunk contains.
  */
-export function assertToolchainMatchesLock(root, packages = ["vue", "vite"]) {
+export function lockedToolchainVersions(root, packages = ["vue", "vite"]) {
   const lockPath = path.join(root, "package-lock.json");
   if (!existsSync(lockPath)) {
     throw new MetricsSetupError(`No package-lock.json in ${root}, so there is nothing to check the installed toolchain against.`);
   }
   const lock = JSON.parse(readFileSync(lockPath, "utf8"));
-  const drifted = [];
+  const versions = {};
   for (const name of packages) {
     const locked = lock.packages?.[`node_modules/${name}`]?.version;
     if (!locked) {
       throw new MetricsSetupError(`package-lock.json pins no version for ${name}, so a measurement could not be reproduced from it.`);
     }
-    const installedPath = path.join(root, "node_modules", name, "package.json");
+    versions[name] = locked;
+  }
+  return versions;
+}
+
+function toolchainDrift(targetRoot, versions, hint) {
+  const drifted = [];
+  for (const [name, locked] of Object.entries(versions)) {
+    const installedPath = path.join(targetRoot, "node_modules", name, "package.json");
     if (!existsSync(installedPath)) {
-      throw new MetricsSetupError(`${name} is not installed in ${root}, so the measurement would not be the locked build. Run npm ci.`);
+      throw new MetricsSetupError(`${name} is not installed in ${targetRoot}, so the measurement would not be the locked build. ${hint}`);
     }
     const installed = JSON.parse(readFileSync(installedPath, "utf8")).version;
     if (installed !== locked) drifted.push(`${name}: installed ${installed}, package-lock.json pins ${locked}`);
   }
+  return drifted;
+}
+
+/**
+ * Refuses to measure on a tree whose installed Vue or Vite does not match package-lock.json.
+ *
+ * The client chunk bundles Vue, and the Vite that builds the app decides what the minifier inlines, so a number taken on
+ * a drifted tree is a number about a different build. Three CI runs failed on exactly that: a figure recorded here did
+ * not match the figure CI measured on the locked tree, and the version check that existed only warned.
+ *
+ * This covers the checkout. The app the script builds is a second tree with its own resolution, and
+ * assertAppToolchainMatchesLock covers that one: a lock in the checkout says nothing about a packed install.
+ */
+export function assertToolchainMatchesLock(root, packages = ["vue", "vite"]) {
+  const versions = lockedToolchainVersions(root, packages);
+  const drifted = toolchainDrift(root, versions, "Run npm ci in the checkout first.");
   if (drifted.length > 0) {
     throw new MetricsSetupError(
       `Refusing to record a number on a drifted toolchain - ${drifted.join("; ")}. `
       + "The client chunk bundles Vue and the app's Vite decides what the minifier inlines, so a figure taken here would describe a build CI does not make. Run npm ci in the checkout first.",
     );
   }
+  return versions;
+}
+
+/**
+ * Pins the app's own Vue and Vite to the versions package-lock.json names, before it installs.
+ *
+ * The framework declares both as caret ranges, so the app it scaffolds resolves them from the registry on the day it
+ * installs, not from this checkout's lock: measured 28 Dec 2026, a linked app built with Vue 3.5.47 while a packed
+ * install took 3.5.48, and the chunk came out 2,091 B apart raw and 682 B apart gzipped. Writing the locked versions into
+ * the app's dependencies is what makes the figure it produces a figure about the locked build.
+ */
+export async function pinAppToolchainToLock(root, appRoot, packages = ["vue", "vite"]) {
+  const versions = lockedToolchainVersions(root, packages);
+  const packageJsonPath = path.join(appRoot, "package.json");
+  const manifest = JSON.parse(await readFile(packageJsonPath, "utf8"));
+  manifest.dependencies = { ...manifest.dependencies, ...versions };
+  await writeFile(packageJsonPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+  return versions;
+}
+
+/**
+ * Refuses to build the app on a Vue or Vite the lock does not name.
+ *
+ * The pin above is a request to npm; this is the check that it was honoured. Without it the guard passes on the checkout
+ * while the number describes a build made by whatever Vue and Vite the registry served that morning, which is the same
+ * failure one layer down.
+ */
+export async function assertAppToolchainMatchesLock(root, appRoot, packages = ["vue", "vite"]) {
+  const versions = lockedToolchainVersions(root, packages);
+  const drifted = toolchainDrift(
+    appRoot,
+    versions,
+    "The app is built from a packed tarball and resolves its toolchain from the registry, so the checkout's lock does not pin it; this run pins both versions before install, so an install that ignored the pin is the thing to look at.",
+  );
+  if (drifted.length > 0) {
+    throw new MetricsSetupError(
+      `Refusing to record a number on a drifted app toolchain - ${drifted.join("; ")}. `
+      + "The app that is measured installs the framework from a packed tarball and resolves Vue and Vite from the registry, so the checkout's lock does not pin them and the number would describe a build CI does not make.",
+    );
+  }
+  return versions;
 }
 
 export async function collectRuntimeMetrics(options = {}) {

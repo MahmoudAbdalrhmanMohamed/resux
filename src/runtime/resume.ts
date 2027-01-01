@@ -796,7 +796,7 @@ const STATIC_BOOTSTRAP_PREFIX =
  * for pages without), its sha256 can be listed once in `script-src`, so a strict Content-Security-Policy needs
  * neither `'unsafe-inline'` nor a per-request nonce. The body is the same code as getResumeBootstrapSource().
  */
-export function getStaticResumeBootstrapSource(deferred: boolean, resumeAtLoad = false, hasLazyMedia = true): string {
+export function getStaticResumeBootstrapSource(deferred: boolean, resumeAtLoad: boolean, hasLazyMedia: boolean): string {
   const legacy = getResumeBootstrapSource({ eventNames: [], deferEnhancements: deferred, deferVueIslands: false });
   const swap = (text: string, from: string, to: string): string => {
     if (!text.includes(from)) throw new Error(`Resume bootstrap line ${from} not found.`);

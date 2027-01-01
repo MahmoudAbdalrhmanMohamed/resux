@@ -18,7 +18,7 @@ function bootstrap(load: "never" | "late"): string {
   const importCall = load === "never"
     ? "new Promise(()=>{})"
     : `new Promise((resolve)=>{ window.setTimeout(()=>resolve({}),${LATE_LOAD_MS}); })`;
-  return getStaticResumeBootstrapSource(true, false)
+  return getStaticResumeBootstrapSource(true, false, true)
     .replace("import(request)", importCall)
     .replace("setTimeout(resolve,5000)", `setTimeout(resolve,${CEILING_MS})`);
 }

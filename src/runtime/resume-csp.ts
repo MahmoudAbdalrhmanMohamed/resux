@@ -28,6 +28,8 @@ export interface ResumeBootstrapCspVariant {
  * configured policy against the exact set rather than against a count: the list grew from four to eight when the
  * lazy-media scheduler became conditional, and a policy that pins one lazy variant but not the other blocks the
  * bootstrap on whichever half of its pages it left out.
+ *
+ * @internal
  */
 export function getResumeBootstrapCspVariants(): ResumeBootstrapCspVariant[] {
   const variants: ResumeBootstrapCspVariant[] = [];

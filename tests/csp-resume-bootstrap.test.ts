@@ -39,9 +39,9 @@ describe("strict CSP: resume bootstrap is static and the payload is a JSON data 
 
   it("emits the DOMContentLoaded bootstrap only for a page that opted into resumeAtLoad", () => {
     const plain = executable(renderDocument(clickPage()))[0].text;
-    // The page that did not opt in keeps the text it shipped with, so its script hash still matches. Its own HTML has no
-    // media node, which is the other half of the choice: the text is fixed per page configuration, and the media axis is
-    // part of that configuration.
+    // Two axes decide the text: whether the page opted into resumeAtLoad, and whether its document carries a lazy media
+    // node. This page has no media, so it gets the text without the scheduler - a different text from the one this
+    // version shipped before the scheduler became conditional, which is why its hash had to change.
     expect(plain).toBe(getStaticResumeBootstrapSource(false, false, false));
     expect(plain).not.toBe(getStaticResumeBootstrapSource(false, false, true));
     expect(plain).not.toContain("__rxScheduleLazyMedia");
@@ -172,7 +172,7 @@ describe("strict CSP: resume bootstrap is static and the payload is a JSON data 
   it("is the same code as the parameterized bootstrap, with only the header lines swapped", () => {
     const legacy = getResumeBootstrapSource({ eventNames: [] });
     // The opted-in variant, which keeps the DOMContentLoaded line the parameterized source has.
-    const fixed = getStaticResumeBootstrapSource(false, true);
+    const fixed = getStaticResumeBootstrapSource(false, true, true);
     const body = (text: string) => text.slice(text.indexOf("const __rxCleanups=[];"));
     expect(body(fixed)).toBe(body(legacy));
   });

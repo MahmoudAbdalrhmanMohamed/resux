@@ -20,8 +20,8 @@ describe("resume bootstrap: deferred code is conditional", () => {
     // variant this file can see:
     //   this builder, plain ............................ 7,966 B
     //   this builder, deferred enhancements + islands .. 16,568 B
-    //   getStaticResumeBootstrapSource(false) .......... 7,989 B (the text the byte-identity fixture pins)
-    //   getStaticResumeBootstrapSource(true) ........... 16,603 B (the same, deferred)
+    //   getStaticResumeBootstrapSource(false, false, true) .......... 7,989 B (the text the byte-identity fixture pins)
+    //   getStaticResumeBootstrapSource(true, false, true) ........... 16,603 B (the same, deferred)
     // The ceiling is the deferred budget less the 7,000 B the docs say a page without deferred targets skips: it is not
     // the budget itself, because the budget caps the deferred text a page serves and this variant is meant to be
     // materially below it, and it is not the measured gap either, because the point is to fail when the cut stops

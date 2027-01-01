@@ -6603,15 +6603,15 @@ function assertCspHashesMatchBuiltins(csp: string): void {
         && candidate.hasLazyMedia !== variant.hasLazyMedia);
     const missing: ResumeBootstrapCspVariant[] = [];
     for (const variant of variants) {
-      if (!variant.hasLazyMedia || !scriptHashes.includes(variant.hash)) continue;
+      if (!scriptHashes.includes(variant.hash)) continue;
       const other = counterpart(variant);
       if (other && !scriptHashes.includes(other.hash)) missing.push(other);
     }
     if (missing.length > 0) {
       throw new Error(
-        "[resux] The configured Content-Security-Policy pins the inline resume bootstrap's hash for a page with lazy "
-        + "media but not for one without, so the browser would block the bootstrap on every page that carries no media "
-        + `and those pages would never resume. Missing: ${missing.map((variant) => variant.hash).join(" ")}. `
+        "[resux] The configured Content-Security-Policy pins one of the two inline resume bootstrap texts a page can "
+        + "carry and not the other, so the browser would block the bootstrap on every page that emits the one it left "
+        + `out, and those pages would never resume. Missing: ${missing.map((variant) => variant.hash).join(" ")}. `
         + `This build emits: ${bootstrapHashes.join(" ")}. `
         + "The bootstrap text changed in this release: a policy copied from an earlier version lists only the "
         + "media-bearing texts. Compute these hashes at build time from the installed version.",

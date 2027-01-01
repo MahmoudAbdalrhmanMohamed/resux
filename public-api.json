@@ -459,7 +459,9 @@
         "getResumeBootstrapCspHashes",
         "getVideoStyleCspHash"
       ],
-      "internal": []
+      "internal": [
+        "getResumeBootstrapCspVariants"
+      ]
     },
     "./runtime/snapshot-csp": {
       "public": [

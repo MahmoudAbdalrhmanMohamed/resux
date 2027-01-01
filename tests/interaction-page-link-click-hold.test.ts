@@ -22,7 +22,7 @@ function bootstrap(load: "never" | "reject" | "resolve" = "never"): string {
     : load === "resolve"
       ? "Promise.resolve({})"
       : "(window.__rxImports=(window.__rxImports||0)+1,new Promise(()=>{}))";
-  return getStaticResumeBootstrapSource(false, false).replace("import(request)", replacement);
+  return getStaticResumeBootstrapSource(false, false, true).replace("import(request)", replacement);
 }
 
 function press(window: Window, target: Element): Event {

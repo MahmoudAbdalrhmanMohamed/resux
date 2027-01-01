@@ -41,9 +41,16 @@ describe("a Content-Security-Policy that pins Resux's inline output by hash", ()
     const withMedia = variants.find((variant) => !variant.deferred && !variant.resumeAtLoad && variant.hasLazyMedia)!;
     const withoutMedia = variants.find((variant) => !variant.deferred && !variant.resumeAtLoad && !variant.hasLazyMedia)!;
     const partial = await projectWithCsp(`default-src 'self'; script-src 'self' ${withMedia.hash}`);
-    await expect(buildProject(partial)).rejects.toThrow(/not for one without/);
+    await expect(buildProject(partial)).rejects.toThrow(/not the other/);
     await expect(buildProject(partial)).rejects.toThrow(
       new RegExp(withoutMedia.hash.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+    );
+    // Both halves of the variant a build can emit: the build passes.
+    // And the mirror case: pinning only the no-media half blocks every page that carries media.
+    const mirror = await projectWithCsp(`default-src 'self'; script-src 'self' ${withoutMedia.hash}`);
+    await expect(buildProject(mirror)).rejects.toThrow(/not the other/);
+    await expect(buildProject(mirror)).rejects.toThrow(
+      new RegExp(withMedia.hash.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
     );
     // Both halves of the variant a build can emit: the build passes.
     const both = await projectWithCsp(`default-src 'self'; script-src 'self' ${withMedia.hash} ${withoutMedia.hash}`);
@@ -73,7 +80,7 @@ describe("a Content-Security-Policy that pins Resux's inline output by hash", ()
 
   it("fails the build naming the built-in style hash when a configured style hash is stale", async () => {
     const root = await projectWithCsp(
-      `default-src 'self'; script-src 'self' ${getResumeBootstrapCspHashes()[0]!}; style-src 'self' ${STALE_STYLE_HASH}`,
+      `default-src 'self'; script-src 'self' ${getResumeBootstrapCspHashes()[0]!} ${getResumeBootstrapCspHashes()[1]!}; style-src 'self' ${STALE_STYLE_HASH}`,
     );
 
     await expect(buildProject(root)).rejects.toThrow(/pins a style-src hash that this build does not emit/);
@@ -84,7 +91,7 @@ describe("a Content-Security-Policy that pins Resux's inline output by hash", ()
 
   it("passes when the configured style hash is the built-in one", async () => {
     const root = await projectWithCsp(
-      `default-src 'self'; script-src 'self' ${getResumeBootstrapCspHashes()[0]!}; style-src 'self' ${getBuiltinStyleCspHash()}`,
+      `default-src 'self'; script-src 'self' ${getResumeBootstrapCspHashes()[0]!} ${getResumeBootstrapCspHashes()[1]!}; style-src 'self' ${getBuiltinStyleCspHash()}`,
     );
 
     await expect(buildProject(root)).resolves.toBeDefined();

@@ -694,12 +694,39 @@ function renderClientResuxVideo(node, scope, locals, styleScopeId, scopeId) {
   const shadow = props.shadow === undefined
     ? true
     : readClientBooleanProp(props.shadow, true);
-  const iconPlay = readClientStringProp(props.controlsIconPlay || props.iconPlay) || "\u25b6";
-  const iconPause = readClientStringProp(props.controlsIconPause || props.iconPause) || "\u275a\u275a";
-  const iconMute = readClientStringProp(props.controlsIconMute || props.iconMute) || "\ud83d\udd07";
-  const iconUnmute = readClientStringProp(props.controlsIconUnmute || props.iconUnmute) || "\ud83d\udd0a";
-  const iconFullscreen = readClientStringProp(props.controlsIconFullscreen || props.iconFullscreen) || "\u26f6";
-  const iconExitFullscreen = readClientStringProp(props.controlsIconExitFullscreen || props.iconExitFullscreen) || "\ud83d\uddd7";
+  // The same three levels the server reads: the prop, then the iconSet entry, then the built-in glyph. Without the
+  // iconSet level a shell the browser rendered answered with the default for every icon a project had configured.
+  const iconSet = props.iconSet && typeof props.iconSet === "object" && !Array.isArray(props.iconSet) ? props.iconSet : undefined;
+  const readClientVideoIconSetEntry = (...keys) => {
+    if (!iconSet) {
+      return undefined;
+    }
+    for (const key of keys) {
+      const value = readClientStringProp(iconSet[key]);
+      if (value) {
+        return value;
+      }
+    }
+    return undefined;
+  };
+  const iconPlay = readClientStringProp(props.controlsIconPlay || props.iconPlay) || readClientVideoIconSetEntry("play") || "\u25b6";
+  const iconPause = readClientStringProp(props.controlsIconPause || props.iconPause) || readClientVideoIconSetEntry("pause") || "\u275a\u275a";
+  const iconMute = readClientStringProp(props.controlsIconMute || props.iconMute) || readClientVideoIconSetEntry("muted", "mute") || "\ud83d\udd07";
+  const iconUnmute = readClientStringProp(props.controlsIconUnmute || props.iconUnmute) || readClientVideoIconSetEntry("volume", "unmute") || "\ud83d\udd0a";
+  const iconFullscreen = readClientStringProp(props.controlsIconFullscreen || props.iconFullscreen) || readClientVideoIconSetEntry("fullscreen") || "\u26f6";
+  const iconExitFullscreen = readClientStringProp(props.controlsIconExitFullscreen || props.iconExitFullscreen) || readClientVideoIconSetEntry("fullscreenExit", "fullscreen-exit") || "\ud83d\uddd7";
+  const iconSkipBackward = readClientStringProp(props.controlsIconSkipBackward || props.iconSkipBackward) || readClientVideoIconSetEntry("skipBack", "skip-back") || "\u23ea";
+  const iconSkipForward = readClientStringProp(props.controlsIconSkipForward || props.iconSkipForward) || readClientVideoIconSetEntry("skipForward", "skip-forward") || "\u23e9";
+  const iconReplay = readClientStringProp(props.controlsIconReplay || props.iconReplay) || readClientVideoIconSetEntry("replay") || "\u21ba";
+  const iconSettings = readClientStringProp(props.controlsIconSettings || props.iconSettings) || readClientVideoIconSetEntry("settings") || "\u2699";
+  const iconSpeed = readClientStringProp(props.controlsIconSpeed || props.iconSpeed) || readClientVideoIconSetEntry("speed") || "\u00bb";
+  const iconQuality = readClientStringProp(props.controlsIconQuality || props.iconQuality) || readClientVideoIconSetEntry("quality") || "HD";
+  const iconLoading = readClientStringProp(props.controlsIconLoading || props.iconLoading) || readClientVideoIconSetEntry("loading", "spinner") || "\u2026";
+  const iconError = readClientStringProp(props.controlsIconError || props.iconError) || readClientVideoIconSetEntry("error") || "!";
+  const iconSkipBackwardFallback = readClientStringProp(props.iconSkipBackwardFallback) || "Back";
+  const iconSkipForwardFallback = readClientStringProp(props.iconSkipForwardFallback) || "Fwd";
+  const persistSpeed = readClientBooleanProp(props.persistSpeed, runtimeVideoConfig.persistSpeed === true);
+  const persistSpeedKey = readClientStringProp(props.persistSpeedKey);
   const iconPlayFallback = readClientStringProp(props.iconPlayFallback) || "Play";
   const iconPauseFallback = readClientStringProp(props.iconPauseFallback) || "Pause";
   const iconMuteFallback = readClientStringProp(props.iconMuteFallback) || "Mute";
@@ -797,6 +824,27 @@ function renderClientResuxVideo(node, scope, locals, styleScopeId, scopeId) {
       || name === "iconUnmuteFallback"
       || name === "iconFullscreenFallback"
       || name === "iconExitFullscreenFallback"
+      || name === "controlsIconSkipBackward"
+      || name === "controlsIconSkipForward"
+      || name === "controlsIconReplay"
+      || name === "controlsIconSettings"
+      || name === "controlsIconSpeed"
+      || name === "controlsIconQuality"
+      || name === "controlsIconLoading"
+      || name === "controlsIconError"
+      || name === "iconSkipBackward"
+      || name === "iconSkipForward"
+      || name === "iconReplay"
+      || name === "iconSettings"
+      || name === "iconSpeed"
+      || name === "iconQuality"
+      || name === "iconLoading"
+      || name === "iconError"
+      || name === "iconSkipBackwardFallback"
+      || name === "iconSkipForwardFallback"
+      || name === "iconSet"
+      || name === "persistSpeed"
+      || name === "persistSpeedKey"
       || name === "speedControl"
       || name === "showSpeed"
       || name === "speeds"
@@ -998,17 +1046,29 @@ function renderClientResuxVideo(node, scope, locals, styleScopeId, scopeId) {
     'data-rx-video-icon-unmute="' + escapeAttribute(iconUnmute) + '"',
     'data-rx-video-icon-fullscreen="' + escapeAttribute(iconFullscreen) + '"',
     'data-rx-video-icon-exit-fullscreen="' + escapeAttribute(iconExitFullscreen) + '"',
+    'data-rx-video-icon-skip-backward="' + escapeAttribute(iconSkipBackward) + '"',
+    'data-rx-video-icon-skip-forward="' + escapeAttribute(iconSkipForward) + '"',
+    'data-rx-video-icon-replay="' + escapeAttribute(iconReplay) + '"',
+    'data-rx-video-icon-settings="' + escapeAttribute(iconSettings) + '"',
+    'data-rx-video-icon-speed="' + escapeAttribute(iconSpeed) + '"',
+    'data-rx-video-icon-quality="' + escapeAttribute(iconQuality) + '"',
+    'data-rx-video-icon-loading="' + escapeAttribute(iconLoading) + '"',
+    'data-rx-video-icon-error="' + escapeAttribute(iconError) + '"',
     'data-rx-video-icon-play-fallback="' + escapeAttribute(iconPlayFallback) + '"',
     'data-rx-video-icon-pause-fallback="' + escapeAttribute(iconPauseFallback) + '"',
     'data-rx-video-icon-mute-fallback="' + escapeAttribute(iconMuteFallback) + '"',
     'data-rx-video-icon-unmute-fallback="' + escapeAttribute(iconUnmuteFallback) + '"',
     'data-rx-video-icon-fullscreen-fallback="' + escapeAttribute(iconFullscreenFallback) + '"',
     'data-rx-video-icon-exit-fullscreen-fallback="' + escapeAttribute(iconExitFullscreenFallback) + '"',
+    'data-rx-video-icon-skip-backward-fallback="' + escapeAttribute(iconSkipBackwardFallback) + '"',
+    'data-rx-video-icon-skip-forward-fallback="' + escapeAttribute(iconSkipForwardFallback) + '"',
     'data-rx-video-speed-control="' + (speedControl ? "true" : "false") + '"',
     'data-rx-video-speeds="' + escapeAttribute(serializeClientVideoPlaybackSpeeds(speeds)) + '"',
     'data-rx-video-default-speed="' + escapeAttribute(String(defaultSpeed)) + '"',
     'data-rx-video-show-speed-icon="' + (showSpeedIcon ? "true" : "false") + '"',
     'data-rx-video-speed-label="' + escapeAttribute(speedLabel) + '"',
+    'data-rx-video-persist-speed="' + (persistSpeed ? "true" : "false") + '"',
+    'data-rx-video-persist-speed-key="' + escapeAttribute(persistSpeedKey || "") + '"',
     'data-rx-video-quality-control="' + (qualityControlEnabled ? "true" : "false") + '"',
     'data-rx-video-qualities="' + escapeAttribute(serializeClientVideoQualityOptions(resolvedQualities)) + '"',
     'data-rx-video-default-quality="' + escapeAttribute(defaultQuality || "") + '"',
@@ -1070,7 +1130,7 @@ function renderClientResuxVideo(node, scope, locals, styleScopeId, scopeId) {
   const volumeHiddenAttr = showVolume ? "" : " hidden";
   const fullscreenHiddenAttr = showFullscreen ? "" : " hidden";
   const interactionZonesMarkup = interactionZonesEnabled
-    ? '<div class="rx-video-click-zones" data-rx-video-click-zones data-rx-video-skip-overlay-zone aria-hidden="false">'
+    ? '<div class="rx-video-click-zones" data-rx-video-click-zones data-rx-video-skip-overlay-zone aria-hidden="true">'
       + '<button type="button" class="rx-video-zone rx-video-zone-left" data-rx-video-zone="left" data-resux-video-zone="left" data-rx-video-side-action="-' + escapeAttribute(String(skipBackwardSeconds)) + '" data-rx-skip-indicator="' + (sideSkipEnabled ? '-' + escapeAttribute(formatClientVideoSkipDuration(skipBackwardSeconds)) : "") + '" aria-label="' + escapeAttribute(skipBackwardLabel) + '"></button>'
       + '<button type="button" class="rx-video-zone rx-video-zone-center" data-rx-video-zone="center" data-resux-video-zone="center" data-rx-skip-indicator="" aria-label="Toggle play or pause video"></button>'
       + '<button type="button" class="rx-video-zone rx-video-zone-right" data-rx-video-zone="right" data-resux-video-zone="right" data-rx-video-side-action="' + escapeAttribute(String(skipForwardSeconds)) + '" data-rx-skip-indicator="' + (sideSkipEnabled ? '+' + escapeAttribute(formatClientVideoSkipDuration(skipForwardSeconds)) : "") + '" aria-label="' + escapeAttribute(skipForwardLabel) + '"></button>'
@@ -1094,7 +1154,8 @@ function renderClientResuxVideo(node, scope, locals, styleScopeId, scopeId) {
         + qualityControlMarkup
         + "</div>"
       : "";
-  return "<div " + shellAttrs.join(" ") + "><div class=\"resux-video__stage\" data-rx-video-stage data-rx-video-custom-controls=\"" + (customControls ? "true" : "false") + "\">" + videoMarkup + interactionZonesMarkup + controlsMarkup + "</div></div>";
+  const feedbackMarkup = '<div class="rx-video-feedback" data-rx-video-feedback aria-live="polite"><span>' + escapeHtml(iconLoading) + "</span></div>";
+  return "<div " + shellAttrs.join(" ") + "><div class=\"resux-video__stage\" data-rx-video-stage data-rx-video-custom-controls=\"" + (customControls ? "true" : "false") + "\">" + videoMarkup + interactionZonesMarkup + feedbackMarkup + controlsMarkup + "</div></div>";
 }
 
 function renderClientResuxImg(node, scope, locals, styleScopeId, scopeId) {

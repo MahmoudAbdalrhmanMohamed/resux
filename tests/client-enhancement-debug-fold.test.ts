@@ -28,13 +28,18 @@ describe("the production client body folds the enhancement debug switch", () => 
     expect(production).toContain('data-rx-enhancement-error');
   });
 
-  it("does not reach a guard that throws on a real mistake", () => {
+  it("leaves every guard that throws on a real mistake called as often as development calls it", () => {
+    // The fold is a text replacement, so a pattern that is too wide neuters a guard while leaving its name in the body,
+    // and a presence check would not notice: the widened body still contains the identifier. What the fold promises is
+    // that it only removes console diagnostics, so each guard must be called the same number of times in production as
+    // in development. The counts below are 6, 8 and 2 on both sides.
     for (const guard of [
-      "assertEnhancementOptionsSerializable",
-      "assertJsonSerializable",
-      "normalizeEnhancementOptionsInput",
+      "assertEnhancementOptionsSerializable(",
+      "assertJsonSerializable(",
+      "normalizeEnhancementOptionsInput(",
     ]) {
-      expect(count(production, guard), guard + " should still be present").toBeGreaterThan(0);
+      expect(count(production, guard), guard + " is called as often in production as in development").toBe(count(development, guard));
+      expect(count(production, guard), guard + " should still be called").toBeGreaterThan(0);
     }
     expect(production).toContain("must be a JSON-serializable plain object");
   });

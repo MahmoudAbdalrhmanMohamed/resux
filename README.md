@@ -6,7 +6,7 @@
 
 [![npm version](https://img.shields.io/npm/v/resuxjs)](https://www.npmjs.com/package/resuxjs)
 [![JavaScript before the first click](https://img.shields.io/badge/JS_before_the_first_click-0_B-2ea44f)](#the-proof)
-[![JavaScript on the first click](https://img.shields.io/badge/first_click-53.2_kB-d97706)](#the-proof)
+[![JavaScript on the first click](https://img.shields.io/badge/first_click-53.8_kB-d97706)](#the-proof)
 [![license](https://img.shields.io/npm/l/resuxjs)](https://github.com/MahmoudAbdalrhmanMohamed/resux/blob/main/LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/MahmoudAbdalrhmanMohamed/resux)](https://github.com/MahmoudAbdalrhmanMohamed/resux/stargazers)
 
@@ -18,7 +18,7 @@
 
 ![Network panel: a page with one click handler requests no JavaScript until the click](https://raw.githubusercontent.com/MahmoudAbdalrhmanMohamed/resux/main/.github/assets/network-first-load.png)
 
-A page with one click handler, built with resuxjs 1.20.0 and loaded cold in Chrome 159 on 30 December 2026: **11.9 kB of HTML, 5.3 kB of it on the wire, and zero JavaScript requests**. Of that 11.9 kB, 6.3 kB is the inline resume bootstrap before compression, so the bootstrap's own raw bytes are larger than what the whole document costs on the wire. The click asks for three files, 53.2 kB in total, and the counter answers in the same moment. A page with no client work at all is served with no script element: 4.3 kB of HTML and nothing else.
+A page with one click handler on resux-js-proof.vercel.app, built with resuxjs 1.20.3 and loaded cold in Chrome 159 at 390x844 on 1 January 2027: **13.9 kB of HTML, 5.6 kB of it on the wire, and zero JavaScript requests**. The click asks for three files, 53.8 kB in total, and the counter answers in the same moment. A page with no client work at all is served with no script element.
 
 Don't take the picture's word for it: [open the demo](https://resux-zero-js.vercel.app), press F12, open **Network**, filter it to **JS** and reload. Nothing arrives until you press the button. If you would rather read the numbers than the panel, [the measurement page](https://resux-js-proof.vercel.app/measure) reads the bytes in your own browser and prints what arrived and when.
 
@@ -26,9 +26,9 @@ Don't take the picture's word for it: [open the demo](https://resux-zero-js.verc
 
 |  | Resux | Next.js / Nuxt (hydration) |
 | --- | --- | --- |
-| Page with one click handler, on load | 11.9 kB of HTML, no JavaScript file | HTML plus the framework runtime and the page's component code |
+| Page with one click handler, on load | 13.9 kB of HTML, no JavaScript file | HTML plus the framework runtime and the page's component code |
 | What runs on load | nothing until you interact | the framework boots and re-attaches the tree |
-| The first click | 53.2 kB arrives, in that moment | nothing new; it was paid at load |
+| The first click | 53.8 kB arrives, in that moment | nothing new; it was paid at load |
 | A page with no client work | no script element at all | the runtime is still sent |
 
 The trade is deliberate and visible: Resux pays on the interaction instead of on the load, so the click that first needs JavaScript waits for it. A page nobody touches never downloads it. Client work is priced and explicit: a Vue island on screen, lazy managed media, a teleport or a client plugin fetches the runtime at load, which is why the demo page above has none of them.

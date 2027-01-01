@@ -413,8 +413,13 @@ async function ensureClientEnhancementManifestLoaded() {
 
 function packageCacheKey(name, options = {}) {
   const css = normalizePackageCssInput(options.css).sort(compareCodeUnits).join(",");
-  const exportName = typeof options.exportName === "string" ? options.exportName : "";
-  const mode = normalizePackageMode(options.mode, options.clientOnly ? "clientOnly" : "ssr");
+  // Same expression as the server (options.exportName ?? ""): a typeof check dropped a non-string exportName to "",
+  // so exportName: 5 keyed the package as ::5:: on the server and :::: in the browser.
+  const exportName = options.exportName ?? "";
+  // Strictly true, not merely truthy: the server reads options.clientOnly === true (index.ts, packageCacheKey),
+  // so a mistyped clientOnly: 1 would otherwise cache the same package under ::clientOnly:: in the browser and
+  // ::ssr:: on the server, and the two would stop sharing an entry.
+  const mode = normalizePackageMode(options.mode, options.clientOnly === true ? "clientOnly" : "ssr");
   const preferDefault = options.preferDefault === false ? "0" : "1";
   return name + "::" + mode + "::" + preferDefault + "::" + exportName + "::" + css;
 }

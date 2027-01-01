@@ -1125,10 +1125,13 @@ function renderClientResuxVideo(node, scope, locals, styleScopeId, scopeId) {
   const initialPlayIcon = iconsLoad === "lazy" ? iconPlayFallback : iconPlay;
   const initialUnmuteIcon = iconsLoad === "lazy" ? iconUnmuteFallback : iconUnmute;
   const initialFullscreenIcon = iconsLoad === "lazy" ? iconFullscreenFallback : iconFullscreen;
+  const initialSkipBackIcon = iconsLoad === "lazy" ? iconSkipBackwardFallback : iconSkipBackward;
+  const initialSkipForwardIcon = iconsLoad === "lazy" ? iconSkipForwardFallback : iconSkipForward;
   const timeHiddenAttr = showTime ? "" : " hidden";
   const progressHiddenAttr = showProgress ? "" : " hidden";
   const volumeHiddenAttr = showVolume ? "" : " hidden";
   const fullscreenHiddenAttr = showFullscreen ? "" : " hidden";
+  const skipControlsHiddenAttr = sideSkipEnabled ? "" : " hidden";
   const interactionZonesMarkup = interactionZonesEnabled
     ? '<div class="rx-video-click-zones" data-rx-video-click-zones data-rx-video-skip-overlay-zone aria-hidden="true">'
       + '<button type="button" class="rx-video-zone rx-video-zone-left" data-rx-video-zone="left" data-resux-video-zone="left" data-rx-video-side-action="-' + escapeAttribute(String(skipBackwardSeconds)) + '" data-rx-skip-indicator="' + (sideSkipEnabled ? '-' + escapeAttribute(formatClientVideoSkipDuration(skipBackwardSeconds)) : "") + '" aria-label="' + escapeAttribute(skipBackwardLabel) + '"></button>'
@@ -1139,9 +1142,11 @@ function renderClientResuxVideo(node, scope, locals, styleScopeId, scopeId) {
   const controlsMarkup = customControls
     ? '<div class="rx-video-controls resux-video__controls" data-rx-video-controls data-resux-video-control="true" role="group" aria-label="Video controls">'
       + '<button type="button" class="rx-video-btn rx-video-toggle resux-video__control" data-rx-video-toggle data-resux-video-control="true" aria-label="Play video">' + escapeHtml(initialPlayIcon) + '</button>'
+      + '<button type="button" class="rx-video-btn rx-video-skip-back resux-video__control" data-rx-video-skip-back-button data-resux-video-control="true" aria-label="' + escapeAttribute(skipBackwardLabel) + '"' + skipControlsHiddenAttr + '>' + escapeHtml(initialSkipBackIcon) + '</button>'
       + '<span class="rx-video-time" data-rx-video-current' + timeHiddenAttr + '>0:00</span>'
       + '<input class="rx-video-seek" data-rx-video-seek data-resux-video-control="true" type="range" min="0" max="100" step="0.1" value="0" aria-label="Seek video"' + progressHiddenAttr + '>'
       + '<span class="rx-video-time" data-rx-video-duration' + timeHiddenAttr + '>0:00</span>'
+      + '<button type="button" class="rx-video-btn rx-video-skip-forward resux-video__control" data-rx-video-skip-forward-button data-resux-video-control="true" aria-label="' + escapeAttribute(skipForwardLabel) + '"' + skipControlsHiddenAttr + '>' + escapeHtml(initialSkipForwardIcon) + '</button>'
       + '<button type="button" class="rx-video-btn rx-video-mute resux-video__control" data-rx-video-mute data-resux-video-control="true" aria-label="Toggle mute"' + volumeHiddenAttr + '>' + escapeHtml(initialUnmuteIcon) + '</button>'
       + '<input class="rx-video-volume" data-rx-video-volume data-resux-video-control="true" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume"' + volumeHiddenAttr + '>'
       + speedControlsMarkup

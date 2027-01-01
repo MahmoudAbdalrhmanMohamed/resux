@@ -251,7 +251,7 @@ function toolchainDrift(targetRoot, versions, hint) {
   for (const [name, locked] of Object.entries(versions)) {
     const installedPath = path.join(targetRoot, "node_modules", name, "package.json");
     if (!existsSync(installedPath)) {
-      throw new MetricsSetupError(`${name} is not installed in ${targetRoot}, so the measurement would not be the locked build. ${hint}`);
+      throw new MetricsSetupError(`${name} is not installed in ${targetRoot}, so the measurement would not be made with the locked Vue and Vite. ${hint}`);
     }
     const installed = JSON.parse(readFileSync(installedPath, "utf8")).version;
     if (installed !== locked) drifted.push(`${name}: installed ${installed}, package-lock.json pins ${locked}`);
@@ -287,7 +287,7 @@ export function assertToolchainMatchesLock(root, packages = ["vue", "vite"]) {
  * The framework declares both as caret ranges, so the app it scaffolds resolves them from the registry on the day it
  * installs, not from this checkout's lock: measured 28 Dec 2026, a linked app built with Vue 3.5.47 while a packed
  * install took 3.5.48, and the chunk came out 2,091 B apart raw and 682 B apart gzipped. Writing the locked versions into
- * the app's dependencies is what makes the figure it produces a figure about the locked build.
+ * the app's dependencies is what makes the figure it produces a figure about the locked Vue and Vite.
  */
 export async function pinAppToolchainToLock(root, appRoot, packages = ["vue", "vite"]) {
   const versions = lockedToolchainVersions(root, packages);

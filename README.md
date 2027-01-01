@@ -78,7 +78,7 @@ Issues and pull requests are welcome: [open an issue](https://github.com/Mahmoud
 [![The NŪN storefront](https://raw.githubusercontent.com/MahmoudAbdalrhmanMohamed/resux/main/.github/assets/nun-storefront.png)](https://nun-studio.vercel.app)
 
 - **Live storefront:** <https://nun-studio.vercel.app>
-- **The measurement page:** <https://resux-zero-js.vercel.app>
+- **The measurement page:** <https://resux-js-proof.vercel.app/measure>
 - **Documentation:** <https://resux-docs.vercel.app>
 
 ## Why Resux

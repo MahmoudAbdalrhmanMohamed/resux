@@ -17,10 +17,17 @@ import { inlineScriptCspHash } from "../head/csp-hash.js";
  * build time from the installed version instead of copying them by hand.
  */
 export function getResumeBootstrapCspHashes(): string[] {
-  const variants: Array<[boolean, boolean]> = [[false, false], [true, false], [false, true], [true, true]];
-  const hashes = variants.map(([deferred, resumeAtLoad]) => {
+  const variants: Array<[boolean, boolean, boolean]> = [];
+  for (const deferred of [false, true]) {
+    for (const resumeAtLoad of [false, true]) {
+      for (const hasLazyMedia of [false, true]) {
+        variants.push([deferred, resumeAtLoad, hasLazyMedia]);
+      }
+    }
+  }
+  const hashes = variants.map(([deferred, resumeAtLoad, hasLazyMedia]) => {
     const digest = createHash("sha256")
-      .update(getStaticResumeBootstrapSource(deferred, resumeAtLoad), "utf8")
+      .update(getStaticResumeBootstrapSource(deferred, resumeAtLoad, hasLazyMedia), "utf8")
       .digest("base64");
     return `'sha256-${digest}'`;
   });

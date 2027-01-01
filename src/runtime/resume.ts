@@ -796,7 +796,7 @@ const STATIC_BOOTSTRAP_PREFIX =
  * for pages without), its sha256 can be listed once in `script-src`, so a strict Content-Security-Policy needs
  * neither `'unsafe-inline'` nor a per-request nonce. The body is the same code as getResumeBootstrapSource().
  */
-export function getStaticResumeBootstrapSource(deferred: boolean, resumeAtLoad = false): string {
+export function getStaticResumeBootstrapSource(deferred: boolean, resumeAtLoad = false, hasLazyMedia = true): string {
   const legacy = getResumeBootstrapSource({ eventNames: [], deferEnhancements: deferred, deferVueIslands: false });
   const swap = (text: string, from: string, to: string): string => {
     if (!text.includes(from)) throw new Error(`Resume bootstrap line ${from} not found.`);
@@ -811,7 +811,27 @@ export function getStaticResumeBootstrapSource(deferred: boolean, resumeAtLoad =
   if (!resumeAtLoad) {
     source = withLegacyResumeAtLoadLine(source);
   }
+  if (!hasLazyMedia) {
+    source = withoutLazyMediaScheduler(source);
+  }
   return STATIC_BOOTSTRAP_PREFIX + source;
+}
+
+/**
+ * The bootstrap without the lazy-media scheduler, for a page whose own HTML carries no lazy media node.
+ *
+ * The scheduler exists so a page whose only client work is a lazy image does not fetch the runtime with the document.
+ * A page with no such node pays 1,063 bytes for a function whose first act is an early return, so it is emitted only
+ * where it can fire. This is a build-time decision on the rendered document, not a runtime one: the bytes are gone.
+ */
+function withoutLazyMediaScheduler(source: string): string {
+  const call = "__rxScheduleLazyMedia();";
+  const start = source.indexOf("// A lazy managed image needs the runtime");
+  const end = start === -1 ? -1 : source.indexOf(call, start);
+  if (start === -1 || end === -1) {
+    throw new Error("Resume bootstrap lazy media block not found.");
+  }
+  return source.slice(0, start) + source.slice(end + call.length + 1);
 }
 
 /**

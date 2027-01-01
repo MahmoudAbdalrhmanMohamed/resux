@@ -10368,21 +10368,27 @@ function collectPatches(
     }
 
     if (node.if) {
+      // The condition is an expression, so it can be impure: reading it once for the keys and again inside the render
+      // can take one branch for the keys and the other for the value, and the patch then describes a block that never
+      // existed. It is read once here and the answer decides both, which is what renderTemplateNodeAsync already does.
+      const shown = Boolean(evaluateExpression(node.if.expression, scope, locals));
       patches.push({
         type: "block",
         id: node.if.blockId,
-        keys: evaluateExpression(node.if.expression, scope, locals) ? blockChildKeysOf(node, scope, locals) : [],
-        value: renderTemplateNode(node, {
-          scope,
-          scopeId,
-          moduleId: "",
-          styleScopeId,
-          route: { path: "", params: {}, query: {} },
-          runtimeConfig: { public: {} },
-          components: {},
-          layouts: {},
-          pageMeta: {}
-        }, locals).replace(BLOCK_WRAPPER_PATTERN, "")
+        keys: shown ? blockChildKeysOf(node, scope, locals) : [],
+        value: shown
+          ? renderTemplateNode({ ...node, if: undefined }, {
+            scope,
+            scopeId,
+            moduleId: "",
+            styleScopeId,
+            route: { path: "", params: {}, query: {} },
+            runtimeConfig: { public: {} },
+            components: {},
+            layouts: {},
+            pageMeta: {}
+          }, locals).replace(BLOCK_WRAPPER_PATTERN, "")
+          : ""
       });
       continue;
     }

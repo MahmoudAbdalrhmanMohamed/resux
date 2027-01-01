@@ -219,6 +219,9 @@ try {
       return null;
     }
   })();
+  // The record carries a note saying when and against which Vue it was taken. Re-writing the figures must not
+  // drop that note, or the record silently loses the only account of what its numbers were measured on.
+  if (typeof previousBoundRecord?.note === "string") boundRecord.note = previousBoundRecord.note;
   if (!previousBoundRecord || previousBoundRecord.inlineRawBytes !== boundRecord.inlineRawBytes
     || previousBoundRecord.inlineGzipBytes !== boundRecord.inlineGzipBytes) {
     writeFileSync(boundRecordUrl, `${JSON.stringify(boundRecord, null, 2)}\n`);

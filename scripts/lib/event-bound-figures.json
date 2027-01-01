@@ -1,7 +1,8 @@
 {
-  "measuredAt": "2026-12-31",
+  "measuredAt": "2027-01-01",
   "command": "npm run test:modes",
   "page": "the boot-mode check's /m-32-events page, 32 distinct event types on one page, loaded cold",
   "inlineRawBytes": 8389,
-  "inlineGzipBytes": 2884
+  "inlineGzipBytes": 2886,
+  "note": "Re-recorded 1 Jan 2027 against the Vue 3.5.49 an install now resolves: the raw figure is unchanged at 8,389 B and the gzip moved 2 bytes, 2,884 -> 2,886 B. The previous figures were taken with Vue 3.5.48."
 }

@@ -10788,8 +10788,16 @@ function mergeRootEventAttributes(
     };
     const rootEachValue = byName("data-rx-mod", name + "-each") ?? byName("data-rx-mod", name);
     const rootEach = listFor("data-rx-mod", rootEachValue, rootEntries.length);
+    // The parent's own list, read from the parent's attributes. `byName` reads the open tag, so falling back to it here
+    // read the root's modifiers a second time and dropped the parent's: a root with @click.stop under a parent with
+    // @click.prevent merged as "stop|stop", and the browser ran the parent's handler with preventDefault missing.
     const parentEachRaw = attrs.find((attr) => attr.startsWith(`data-rx-mod-${name}-each=`));
-    const parentEachValue = parentEachRaw ? parentEachRaw.slice(`data-rx-mod-${name}-each="`.length, -1) : byName("data-rx-mod", name);
+    const parentModRaw = attrs.find((attr) => attr.startsWith(`data-rx-mod-${name}=`));
+    const parentEachValue = parentEachRaw
+      ? parentEachRaw.slice(`data-rx-mod-${name}-each="`.length, -1)
+      : parentModRaw
+        ? parentModRaw.slice(`data-rx-mod-${name}="`.length, -1)
+        : null;
     const parentEach = listFor("data-rx-mod", parentEachValue, parentEntries.length);
     const localsOf = (value: string | null, count: number): string[] => {
       if (value === null) return new Array(count).fill("{}");
@@ -10807,7 +10815,12 @@ function mergeRootEventAttributes(
     const entries = [...rootEntries, ...parentEntries];
     const each = [...rootEach, ...parentEach];
     const locals = [...rootLocals, ...parentLocals];
-    const eventLevel = [...new Set([...(byName("data-rx-mod", name) || "").split(",").filter(Boolean), ...(parentEachValue || "").split("|").flatMap((list) => list.split(",")).filter(Boolean)])];
+    // Only the modifiers that belong to the event. The resume bootstrap and the client dispatcher gate EVERY handler on
+    // the element by this attribute, so a per-handler token here - self, once, capture, a key name - would gate handlers
+    // that never asked for it: a root with @click.stop under a parent with @click.self made the root's own handler
+    // require target === element. Each handler's own list still travels in -each.
+    const eventLevel = [...new Set([...(byName("data-rx-mod", name) || "").split(",").filter(Boolean), ...(parentEachValue || "").split("|").flatMap((list) => list.split(",")).filter(Boolean)])]
+      .filter((modifier) => EVENT_LEVEL_MODIFIERS.has(modifier));
     const setAttr = (name: string, value: string) => {
       const pattern = new RegExp(`\\s${name}="[^"]*"`);
       open = pattern.test(open) ? open.replace(pattern, ` ${name}="${value}"`) : `${open} ${name}="${value}"`;

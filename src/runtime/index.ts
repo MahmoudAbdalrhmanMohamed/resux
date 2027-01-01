@@ -10809,7 +10809,12 @@ function mergeRootEventAttributes(
     const entries = [...rootEntries, ...parentEntries];
     const each = [...rootEach, ...parentEach];
     const locals = [...rootLocals, ...parentLocals];
-    const eventLevel = [...new Set([...(byName("data-rx-mod", name) || "").split(",").filter(Boolean), ...(parentEachValue || "").split("|").flatMap((list) => list.split(",")).filter(Boolean)])];
+    // Only the modifiers that belong to the event. The resume bootstrap and the client dispatcher gate EVERY handler on
+    // the element by this attribute, so a per-handler token here - self, once, capture, a key name - would gate handlers
+    // that never asked for it: a root with @click.stop under a parent with @click.self made the root's own handler
+    // require target === element. Each handler's own list still travels in -each.
+    const eventLevel = [...new Set([...(byName("data-rx-mod", name) || "").split(",").filter(Boolean), ...(parentEachValue || "").split("|").flatMap((list) => list.split(",")).filter(Boolean)])]
+      .filter((modifier) => EVENT_LEVEL_MODIFIERS.has(modifier));
     const setAttr = (name: string, value: string) => {
       const pattern = new RegExp(`\\s${name}="[^"]*"`);
       open = pattern.test(open) ? open.replace(pattern, ` ${name}="${value}"`) : `${open} ${name}="${value}"`;

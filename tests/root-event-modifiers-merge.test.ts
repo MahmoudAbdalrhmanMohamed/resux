@@ -81,4 +81,20 @@ function outer() {}
     expect(tag).toContain('data-rx-mod-click="stop"');
     expect(tag).not.toContain("data-rx-mod-click-each");
   });
+
+  it("does not gate the root's own handler with a modifier the parent wrote", async () => {
+    // data-rx-mod-<event> is read as a gate for every handler on the element - by the resume bootstrap and by the
+    // client dispatcher - so a per-handler token in it applies to handlers that never asked for it. `self` gates on
+    // event.target, so a root with @click.stop under a parent with @click.self would stop firing its own handler.
+    const tag = await renderRootOpenTag(
+      "PageSelf",
+      `<template><div><ModifierRoot @click.self="outer" /></div></template>
+<script setup>
+function outer() {}
+</script>`,
+    );
+    expect(tag).toContain('data-rx-mod-click-each="stop|self"');
+    expect(tag).toContain('data-rx-mod-click="stop"');
+    expect(tag).not.toContain('data-rx-mod-click="stop,self"');
+  });
 });

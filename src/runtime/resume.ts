@@ -792,11 +792,18 @@ const STATIC_BOOTSTRAP_PREFIX =
 
 /**
  * The resume bootstrap with no per-page text in it: event names, runtime URL and the deferred flags are read from a
- * JSON data block. Because the script is the same on every page (one text for pages with deferred targets and one
- * for pages without), its sha256 can be listed once in `script-src`, so a strict Content-Security-Policy needs
- * neither `'unsafe-inline'` nor a per-request nonce. The body is the same code as getResumeBootstrapSource().
+ * JSON data block, so a build emits a small fixed set of texts rather than one per page - one per combination of
+ * deferred targets, resumeAtLoad, and whether the document carries a lazy media node. Each one's sha256 can be listed
+ * in `script-src`, so a strict Content-Security-Policy needs neither `'unsafe-inline'` nor a per-request nonce. The
+ * body is the same code as getResumeBootstrapSource().
+ * `hasLazyMedia` defaults to true, which is the media-bearing text, and the direction is deliberate: the two mistakes
+ * are not the same size. A page whose document carries a lazy media node and receives the text without the scheduler can
+ * never fetch the runtime, so its image never loads and the page is dead; a page with no such node that receives the
+ * scheduler pays 1,063 bytes for a function that returns immediately. A default should fail toward the cheap mistake.
+ * The parameter stays optional because this function is public API and a patch release must not turn a two-argument call
+ * into a compile error; every caller inside the framework passes the value it computed from the page it is rendering.
  */
-export function getStaticResumeBootstrapSource(deferred: boolean, resumeAtLoad: boolean, hasLazyMedia: boolean): string {
+export function getStaticResumeBootstrapSource(deferred: boolean, resumeAtLoad = false, hasLazyMedia = true): string {
   const legacy = getResumeBootstrapSource({ eventNames: [], deferEnhancements: deferred, deferVueIslands: false });
   const swap = (text: string, from: string, to: string): string => {
     if (!text.includes(from)) throw new Error(`Resume bootstrap line ${from} not found.`);

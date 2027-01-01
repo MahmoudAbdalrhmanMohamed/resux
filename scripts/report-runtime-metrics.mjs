@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink } from "node:fs/promises";
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import os from "node:os";
 import { transform } from "esbuild";
@@ -149,6 +149,9 @@ async function readShippedChunk(appRoot, prefix) {
   }
   const file = path.join(directory, files[0]);
   const sizes = { file: path.relative(appRoot, file).replaceAll(path.sep, "/"), raw: (await stat(file)).size };
+  // The gate does not read the .gz: it recompresses the chunk with its own gzipSync, and that number is a few bytes off
+  // the file the build wrote. Both are reported so a figure can be quoted against the cap it actually belongs to.
+  sizes.gateGzip = gzipSync(await readFile(file)).byteLength;
   for (const [encoding, extension] of [["gzip", ".gz"], ["brotli", ".br"]]) {
     const sibling = `${file}${extension}`;
     if (!existsSync(sibling)) {
@@ -216,7 +219,43 @@ function createLowRedundancyEventName(index, length) {
   return value.slice(0, length);
 }
 
+
+/**
+ * Refuses to measure on a tree whose installed Vue or Vite does not match package-lock.json.
+ *
+ * The client chunk bundles Vue, and the Vite that builds the app decides what the minifier inlines, so a number taken on
+ * a drifted tree is a number about a different build. Three CI runs failed on exactly that: a figure recorded here did
+ * not match the figure CI measured on the locked tree, and the version check that existed only warned.
+ */
+export function assertToolchainMatchesLock(root, packages = ["vue", "vite"]) {
+  const lockPath = path.join(root, "package-lock.json");
+  if (!existsSync(lockPath)) {
+    throw new MetricsSetupError(`No package-lock.json in ${root}, so there is nothing to check the installed toolchain against.`);
+  }
+  const lock = JSON.parse(readFileSync(lockPath, "utf8"));
+  const drifted = [];
+  for (const name of packages) {
+    const locked = lock.packages?.[`node_modules/${name}`]?.version;
+    if (!locked) {
+      throw new MetricsSetupError(`package-lock.json pins no version for ${name}, so a measurement could not be reproduced from it.`);
+    }
+    const installedPath = path.join(root, "node_modules", name, "package.json");
+    if (!existsSync(installedPath)) {
+      throw new MetricsSetupError(`${name} is not installed in ${root}, so the measurement would not be the locked build. Run npm ci.`);
+    }
+    const installed = JSON.parse(readFileSync(installedPath, "utf8")).version;
+    if (installed !== locked) drifted.push(`${name}: installed ${installed}, package-lock.json pins ${locked}`);
+  }
+  if (drifted.length > 0) {
+    throw new MetricsSetupError(
+      `Refusing to record a number on a drifted toolchain - ${drifted.join("; ")}. `
+      + "The client chunk bundles Vue and the app's Vite decides what the minifier inlines, so a figure taken here would describe a build CI does not make. Run npm ci in the checkout first.",
+    );
+  }
+}
+
 export async function collectRuntimeMetrics(options = {}) {
+  if (!options.artifact) assertToolchainMatchesLock(rootDir);
   const sourceRuntimePath = path.join(rootDir, "src/runtime/index.ts");
   const distRuntimePath = path.join(rootDir, "dist/runtime/index.js");
   const distRuntimeDeclarationPath = path.join(rootDir, "dist/runtime/index.d.ts");
@@ -302,12 +341,14 @@ export async function collectRuntimeMetrics(options = {}) {
     // measurements are kept beside them for the report, not budgeted.
     generatedClientRuntimeBytes: clientChunk.raw,
     generatedClientRuntimeGzipBytes: clientChunk.gzip,
+    generatedClientRuntimeGateGzipBytes: clientChunk.gateGzip,
     generatedClientRuntimeBrotliBytes: clientChunk.brotli,
     generatedClientRuntimeChunk: clientChunk.file,
     generatedClientRuntimeSourceBytes: Buffer.byteLength(clientRuntime),
     generatedClientRuntimeSourceGzipBytes: gzipSync(clientRuntime).byteLength,
     generatedMediaRuntimeBytes: mediaChunk.raw,
     generatedMediaRuntimeGzipBytes: mediaChunk.gzip,
+    generatedMediaRuntimeGateGzipBytes: mediaChunk.gateGzip,
     generatedMediaRuntimeBrotliBytes: mediaChunk.brotli,
     generatedMediaRuntimeChunk: mediaChunk.file,
     generatedMediaRuntimeSourceBytes: Buffer.byteLength(mediaRuntime),
@@ -399,10 +440,12 @@ function renderMarkdown(metrics, budgets) {
     ["Built runtime declarations", "distRuntimeDeclarationBytes"],
     ["Built runtime directory (includes source maps, reported only)", "distRuntimeTotalBytes"],
     ["Generated browser runtime", "generatedClientRuntimeBytes"],
-    ["Generated browser runtime (gzip)", "generatedClientRuntimeGzipBytes"],
+    ["Generated browser runtime (gzip, the .gz the build wrote)", "generatedClientRuntimeGzipBytes"],
+    ["Generated browser runtime (gzip, the gate's recompression)", "generatedClientRuntimeGateGzipBytes"],
     ["Generated browser runtime (brotli, reported)", "generatedClientRuntimeBrotliBytes"],
     ["Generated media runtime (lazy)", "generatedMediaRuntimeBytes"],
-    ["Generated media runtime (lazy, gzip)", "generatedMediaRuntimeGzipBytes"],
+    ["Generated media runtime (lazy, gzip, the .gz the build wrote)", "generatedMediaRuntimeGzipBytes"],
+    ["Generated media runtime (lazy, gzip, the gate's recompression)", "generatedMediaRuntimeGateGzipBytes"],
     ["Generated media runtime (lazy, brotli, reported)", "generatedMediaRuntimeBrotliBytes"],
     ["Resume-first bootstrap", "generatedResumeBootstrapBytes"],
     ["Resume-first bootstrap (gzip)", "generatedResumeBootstrapGzipBytes"]

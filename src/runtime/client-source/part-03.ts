@@ -838,7 +838,10 @@ function normalizeClientMiddlewareResult(result) {
     return null;
   }
   if (result === false) {
-    return { type: "abort", statusCode: 403, message: "Navigation aborted" };
+    // An abort is answered by the error page, which fills an empty message from the status code's reason phrase - the
+    // same rule a server-rendered abort gets (serveErrorDocument). Inventing a sentence here is what made the browser
+    // say "Navigation aborted" where the server said "Forbidden".
+    return { type: "abort", statusCode: 403, message: "" };
   }
   if (typeof result === "string") {
     return { type: "redirect", to: result, statusCode: 302 };
@@ -855,7 +858,7 @@ function normalizeClientMiddlewareResult(result) {
   if (result.type === "abort") {
     return {
       type: "abort",
-      message: result.message ?? "Navigation aborted",
+      message: result.message ?? "",
       statusCode: result.statusCode ?? 403
     };
   }
@@ -878,14 +881,10 @@ async function runClientRouteMiddleware(payload, fromRoute) {
   await ensureClientMiddleware(payload);
   const toRoute = payload?.route ?? fromRoute ?? { path: "/", params: {}, query: {} };
   const from = fromRoute ?? { path: "", params: {}, query: {} };
-  const names = normalizeMiddlewareNames(payload?.pageMeta?.middleware);
-  const allEntries = [...clientMiddlewareById.values()];
-  const selected = [
-    ...allEntries.filter((entry) => entry.global),
-    ...names
-      .map((name) => allEntries.find((entry) => entry.name === name))
-      .filter(Boolean)
-  ];
+  const selected = selectClientRouteMiddleware(
+    [...clientMiddlewareById.values()],
+    normalizeMiddlewareNames(payload?.pageMeta?.middleware)
+  );
 
   for (const entry of selected) {
     const result = await entry.handler(toRoute, from);
@@ -896,6 +895,28 @@ async function runClientRouteMiddleware(payload, fromRoute) {
   }
 
   return null;
+}
+
+// The middleware a navigation runs, in order: the globals, then the ones the page names. A middleware that is global and
+// also named on the page, or named twice, is one middleware - the server's runRouteMiddleware puts the same selection
+// through a seen set - and without that the browser runs its handler a second time where a server render runs it once.
+function selectClientRouteMiddleware(allEntries, names) {
+  const selected = [
+    ...allEntries.filter((entry) => entry.global),
+    ...names
+      .map((name) => allEntries.find((entry) => entry.name === name))
+      .filter(Boolean)
+  ];
+  const seen = new Set();
+  const unique = [];
+  for (const entry of selected) {
+    if (seen.has(entry.id)) {
+      continue;
+    }
+    seen.add(entry.id);
+    unique.push(entry);
+  }
+  return unique;
 }
 
 

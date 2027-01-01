@@ -11144,7 +11144,16 @@ export function getClientRuntimeSource(options: ClientRuntimeSourceOptions = {})
   const source = assembleClientRuntimeSource(options);
   // Fold the dev-only guards for a production build. Only the assembled string changes: the parts keep their
   // conditions, so the file a developer opens still shows the warning and the test that decides whether it runs.
-  return options.dev === false ? source.replace(/(?<!function )\bisClientDevMode\(\)/g, "false") : source;
+  //
+  // isEnhancementDebugEnabled is the second of them: it gates console diagnostics only - the enhancement manifest
+  // failure warning and the idle warning, whose string still reaches the DOM as an attribute and an event either way.
+  // Folding it drops those console calls, and the function itself once nothing calls it. It does not reach a guard:
+  // assertEnhancementOptionsSerializable and the other throwing checks never call it.
+  return options.dev === false
+    ? source
+      .replace(/(?<!function )\bisClientDevMode\(\)/g, "false")
+      .replace(/(?<!function )\bisEnhancementDebugEnabled\(\)/g, "false")
+    : source;
 }
 
 function assembleClientRuntimeSource(options: ClientRuntimeSourceOptions = {}): string {

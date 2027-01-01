@@ -1257,6 +1257,13 @@ function resolveClientImageRenderInput(node, scope, locals, scopeId) {
     ...(hasExplicitFormat && !explicitFormat ? { format: false } : {}),
     ...(hasExplicitQuality && !explicitQuality ? { quality: false } : {})
   });
+  const fallbackSrc = readClientStringProp(props.fallbackSrc ?? props.fallback);
+  // A configured fallback travels with the transform request, so the endpoint can answer with it instead of an error
+  // when the source is missing or the transform fails. Without it the browser asked for a different URL than the
+  // server rendered - the server writes the modifier, and the builder copies every modifier into the query.
+  if (fallbackSrc) {
+    modifiers.fallback = fallbackSrc;
+  }
   const priority = readClientBooleanProp(props.priority, false);
   const preload = readClientBooleanProp(props.preload, priority);
   const explicitLoading = readClientStringProp(props.loading);
@@ -1312,7 +1319,7 @@ function resolveClientImageRenderInput(node, scope, locals, scopeId) {
     placeholderSrc: resolveClientPlaceholderSource(props.placeholder),
     placeholderClass: readClientStringProp(props.placeholderClass),
     placeholderStyle: readClientStringProp(props.placeholderStyle),
-    fallbackSrc: readClientStringProp(props.fallbackSrc ?? props.fallback),
+    fallbackSrc,
     modifiers,
     attrs: Object.assign(
       collectClientImageAttrs(props),

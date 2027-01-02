@@ -162,6 +162,76 @@ export default createClientComponent({ id: "m0", name: "ImagePatch", file: "Imag
     expect(image.getAttribute("data-resux-img")).toBe("loading");
   });
 
+  it("reveals the image whose options the browser refuses, and keeps observing the rest", async () => {
+    // The doc promises that media whose options the browser refuses is loaded at once rather than left on its
+    // placeholder. A rootMargin without a unit is the shape that does it: the browser parses the value as CSS and throws
+    // from the constructor. One bad attribute must not cost the images after it in document order.
+    const tempDir = path.join(os.tmpdir(), `resux-lazy-refused-${Date.now()}`);
+    await mkdir(tempDir, { recursive: true });
+    const runtimeFile = path.join(tempDir, "runtime-client.mjs");
+    await writeClientRuntimeModule(runtimeFile);
+
+    const window = new Window({ url: "http://localhost/" });
+    const placeholder = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+    window.document.body.innerHTML = `
+      <div id="__resux"><main>Home</main></div>
+      <img id="bad" data-rx-lazy-image="true" data-rx-lazy-root-margin="600" src="${placeholder}" data-rx-lazy-src="/img/bad.webp" alt="Bad">
+      <img id="good" data-rx-lazy-image="true" data-rx-lazy-root-margin="200px" src="${placeholder}" data-rx-lazy-src="/img/good.webp" alt="Good">
+    `;
+
+    const observedTargets = new Set<Element>();
+    const refused: string[] = [];
+    class MockIntersectionObserver {
+      constructor(
+        _callback: (entries: Array<{ target: Element; isIntersecting: boolean; intersectionRatio: number }>) => void,
+        options?: { rootMargin?: string; threshold?: number },
+      ) {
+        const margin = String(options?.rootMargin ?? "");
+        // Chrome's rule: every part of a rootMargin carries a unit, or the constructor throws.
+        if (margin.split(/\s+/).some((part) => part !== "" && !/^-?\d*\.?\d+(px|%)$/.test(part))) {
+          refused.push(margin);
+          throw new TypeError(`rootMargin "${margin}" is not in a valid format`);
+        }
+      }
+      observe(target: Element) {
+        observedTargets.add(target);
+      }
+      unobserve(target: Element) {
+        observedTargets.delete(target);
+      }
+      disconnect() {
+        observedTargets.clear();
+      }
+    }
+
+    Object.assign(globalThis, {
+      document: window.document,
+      window,
+      location: window.location,
+      history: window.history,
+      IntersectionObserver: MockIntersectionObserver,
+      __RESUX__: {
+        route: { path: "/", params: {}, query: {} },
+        scopes: {},
+        modules: {}
+      },
+      __RESUX_INSTALLED__: false
+    });
+
+    await import(`${pathToFileURL(runtimeFile).href}?test=${nextRuntimeImportQuery()}`);
+    const bad = window.document.querySelector("#bad") as HTMLImageElement;
+    const good = window.document.querySelector("#good") as HTMLImageElement;
+
+    await waitForCondition(() => observedTargets.has(good));
+    expect(refused).toEqual(["600"]);
+    // The refused one is revealed at once, which is what the doc promises.
+    await waitForCondition(() => bad.getAttribute("src") === "/img/bad.webp");
+    expect(bad.getAttribute("data-resux-revealed")).toBe("true");
+    // And the one after it is still observed rather than skipped by an aborted loop.
+    expect(observedTargets.has(good)).toBe(true);
+    expect(good.getAttribute("src")).toBe(placeholder);
+  });
+
   it("keeps image placeholders until decode settles", async () => {
     const tempDir = path.join(os.tmpdir(), `resux-image-decode-${Date.now()}`);
     await mkdir(tempDir, { recursive: true });

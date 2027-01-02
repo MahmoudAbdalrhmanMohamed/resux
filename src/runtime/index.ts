@@ -3598,7 +3598,7 @@ export function createServerSetupContext(
       }
 
       const value = factory ? factory() : undefined;
-      assertJsonSerializable(value, `useState("${normalizedKey}")`, true);
+      assertJsonSerializable(value, `useState("${normalizedKey}")`);
       const stateRef = ref(value as T);
       setRegistryValue(stateRefs, normalizedKey, stateRef as Ref<unknown>);
       return stateRef;
@@ -3615,7 +3615,7 @@ export function createServerSetupContext(
       }
 
       const value = factory ? factory() : undefined;
-      assertJsonSerializable(value, `useGlobalState("${normalizedKey}")`, true);
+      assertJsonSerializable(value, `useGlobalState("${normalizedKey}")`);
       const stateRef = ref(value as T);
       globalStateRefs[normalizedKey] = stateRef as Ref<unknown>;
       return stateRef;
@@ -3903,7 +3903,7 @@ async function settleAsyncDataResource<T>(
   try {
     const controller = typeof AbortController !== "undefined" ? new AbortController() : undefined;
     const value = handler ? await handler({ signal: controller?.signal }) : undefined;
-    assertJsonSerializable(value, `useAsyncData("${key}")`, true);
+    assertJsonSerializable(value, `useAsyncData("${key}")`);
     resource.value.value = value as T;
     resource.error.value = null;
   } catch (error) {
@@ -11225,7 +11225,7 @@ function serializeRefs(refs: Record<string, Ref<unknown>>): Record<string, JsonV
   const output: Record<string, JsonValue> = Object.create(null) as Record<string, JsonValue>;
 
   for (const [key, ref] of Object.entries(refs)) {
-    assertJsonSerializable(ref.value, key, true);
+    assertJsonSerializable(ref.value, key);
     output[key] = ref.value as JsonValue;
   }
 
@@ -11249,7 +11249,7 @@ function serializeAsyncData(refs: Record<string, AsyncDataResource<unknown>>): R
   for (const [key, resource] of Object.entries(refs)) {
     const value = resource.data.value;
     if (!resource.pending.value && !resource.error.value) {
-      assertJsonSerializable(value, `useAsyncData("${key}")`, true);
+      assertJsonSerializable(value, `useAsyncData("${key}")`);
     }
     output[key] = {
       value: value === undefined ? null : value as JsonValue,
@@ -11308,7 +11308,7 @@ function findUnserializableCollection(value: unknown, path = "$", seen: Set<obje
   return undefined;
 }
 
-function assertJsonSerializable(value: unknown, label: string, rejectCollections = false): void {
+function assertJsonSerializable(value: unknown, label: string): void {
   // `undefined` is not a serialisation failure: JSON has no undefined, so a state value that was never set
   // is simply absent from the payload. Rejecting it made the documented factory-less `useState(key)` (a
   // second scope picking the key up) throw `useState("x") must be JSON serializable` and answer 500.
@@ -11326,11 +11326,12 @@ function assertJsonSerializable(value: unknown, label: string, rejectCollections
     throw new Error(`${label} must be JSON serializable.`);
   }
 
-  if (rejectCollections) {
-    const collection = findUnserializableCollection(value);
-    if (collection) {
-      throw new Error(`${label} must be JSON serializable: it holds a ${collection}. Use a plain object or array.`);
-    }
+  // A Map or a Set cannot cross the wire: JSON.stringify writes {} for it, so the browser would receive a value that
+  // is not the one the server held. Rejecting it here is the same rule the browser's copy applies to every value it
+  // checks, and it is the difference between a value that works in development and one that throws in the browser.
+  const collection = findUnserializableCollection(value);
+  if (collection) {
+    throw new Error(`${label} must be JSON serializable: it holds a ${collection}. Use a plain object or array.`);
   }
 }
 

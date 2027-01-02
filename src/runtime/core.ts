@@ -141,12 +141,24 @@ export function scheduleBrowserEnhancement(
     cleanups.push(() => target.removeEventListener("pointerenter", run, { capture: true }));
     cleanups.push(() => target.removeEventListener("focusin", run, { capture: true }));
   } else if (trigger === "visible") {
+    // A browser can refuse the options an app passes in intersectionObserver - a rootMargin without a unit is the usual
+    // one - and it throws from the constructor when it does. The fallback is the one this trigger already uses when there
+    // is no IntersectionObserver at all: run now. "Visible" cannot be observed, so the enhancement is not left waiting
+    // for an event that will never arrive, and the caller's page keeps working instead of the throw escaping into
+    // whatever scheduled it.
+    let observer: IntersectionObserver | null = null;
     if (typeof IntersectionObserver !== "undefined") {
-      const observer = new IntersectionObserver((entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) run();
-      }, options.intersectionObserver);
+      try {
+        observer = new IntersectionObserver((entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) run();
+        }, options.intersectionObserver);
+      } catch {
+        observer = null;
+      }
+    }
+    if (observer) {
       observer.observe(target);
-      cleanups.push(() => observer.disconnect());
+      cleanups.push(() => observer?.disconnect());
     } else {
       queueMicrotask(run);
     }

@@ -1,8 +1,8 @@
 {
-  "measuredAt": "2027-01-01",
+  "measuredAt": "2027-01-02",
   "command": "npm run test:modes",
   "page": "the boot-mode check's /m-32-events page, 32 distinct event types on one page, loaded cold",
   "inlineRawBytes": 8389,
-  "inlineGzipBytes": 2885,
-  "note": "Re-recorded 1 Jan 2027 on this branch's CI build, which reads the client's package cache key strictly: the raw figure is unchanged at 8,389 B and the gzip is 2,885 B, 2 bytes above the 2,883 B main measures."
+  "inlineGzipBytes": 2886,
+  "note": "Re-recorded 2 Jan 2027 on this branch's CI build, which reads the server's enhance attribute map in the browser instead of a copy: the raw figure is unchanged at 8,389 B and the gzip is 2,886 B, 3 bytes above the 2,883 B main measures."
 }

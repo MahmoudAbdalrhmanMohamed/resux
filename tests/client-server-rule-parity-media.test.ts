@@ -166,22 +166,39 @@ describe("client and server agree on the media element they build", () => {
     }
   }, 60000);
 
-  it("lets an explicit loading prop win over load-strategy on both renderers", async () => {
-    // The precedence the prop documents, in the direction its own example states: a prop on the element is the more
-    // specific statement, so loading="lazy" beats load-strategy="eager" and the source is withheld. One renderer ordering
-    // that decision differently is enough to break it, and the parity comparison below is what catches that.
-    const attrs = [
-      { kind: "static", name: "src", value: "/clip.mp4" },
-      { kind: "static", name: "loading", value: "lazy" },
-      { kind: "static", name: "load-strategy", value: "eager" },
-    ];
-    const server = await serverMediaMarkup("ResuxVideo", attrs, /<video[^>]*>/);
-    const client = await clientMediaMarkup("ResuxVideo", attrs, "video");
-    expect(withoutPostMountAttrs(client)).toBe(withoutPostMountAttrs(server));
-    // Lazy, because the explicit prop wins: the source is withheld and the observer has something to take.
-    expect(server).toContain("data-rx-lazy-src");
-    expect(server).not.toContain(' src="/clip.mp4"');
-  }, 60000);
+  // The precedence the prop documents: a prop on the element is the more specific statement, so an explicit `loading`
+  // wins over a disagreeing `load-strategy`. Both directions are rows here, because the rule is asymmetric - the prop
+  // wins whether it asks for lazy or for eager - and a renderer that got the precedence backwards would only be caught
+  // by the direction it broke. The doc comment on resolveVideoLoadStrategy (src/runtime/index.ts) states the second row:
+  // `load-strategy="eager" loading="lazy"` loads lazily.
+  const PRECEDENCE_ROWS = [
+    { label: 'loading="lazy" beats load-strategy="eager"', loading: "lazy", strategy: "eager", withholds: true },
+    { label: 'loading="eager" beats load-strategy="lazy"', loading: "eager", strategy: "lazy", withholds: false },
+  ];
+
+  it.each(PRECEDENCE_ROWS)(
+    "lets an explicit loading prop win over load-strategy on both renderers: $label",
+    async (row) => {
+      const attrs = [
+        { kind: "static", name: "src", value: "/clip.mp4" },
+        { kind: "static", name: "loading", value: row.loading },
+        { kind: "static", name: "load-strategy", value: row.strategy },
+      ];
+      const server = await serverMediaMarkup("ResuxVideo", attrs, /<video[^>]*>/);
+      const client = await clientMediaMarkup("ResuxVideo", attrs, "video");
+      expect(withoutPostMountAttrs(client), row.label).toBe(withoutPostMountAttrs(server));
+      if (row.withholds) {
+        // Lazy, because the explicit prop wins: the source is withheld and the observer has something to take.
+        expect(server, row.label).toContain("data-rx-lazy-src");
+        expect(server, row.label).not.toContain(' src="/clip.mp4"');
+      } else {
+        // Eager, because the explicit prop wins the other way: the source is in the first paint.
+        expect(server, row.label).toContain(' src="/clip.mp4"');
+        expect(server, row.label).not.toContain("data-rx-lazy-src");
+      }
+    },
+    60000,
+  );
 
   it("renders the same video for the same ResuxVideo props", async () => {
     const server = await serverMediaMarkup("ResuxVideo", videoAttrs, /<video[^>]*>/);

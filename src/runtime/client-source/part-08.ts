@@ -555,6 +555,11 @@ function isVideoLoadStrategyAttribute(name) {
 
 function resolveClientVideoLoadStrategy(value) {
   if (!value) return null;
+  // This trim is unreachable from the render path: readClientStringProp trims before this resolver sees the value,
+  // and renderClientResuxVideo passes that reader's result straight in. It stays because this function mirrors
+  // resolveVideoLoadStrategy in src/runtime/index.ts name for name, and the server's copy is also callable with a raw
+  // value. Do not delete it as dead, and do not write a test that claims to cover it - removing this trim alone
+  // changes no output, so a parity test cannot see it.
   var normalized = String(value).trim().toLowerCase();
   for (var index = 0; index < VIDEO_LOAD_STRATEGIES.length; index += 1) {
     if (VIDEO_LOAD_STRATEGIES[index] === normalized) return normalized;
@@ -577,13 +582,16 @@ function renderClientResuxVideo(node, scope, locals, styleScopeId, scopeId) {
   const hero = readClientBooleanProp(props.hero, false);
   const priority = readClientBooleanProp(props.priority, hero);
   const loadStrategy = resolveClientVideoLoadStrategy(readClientStringProp(props.loadStrategy || props["load-strategy"]));
-  const strategyDefersPageReady = loadStrategy === "page-ready";
-  const strategyWithholdsSource = strategyDefersPageReady || loadStrategy === "lazy" || loadStrategy === "visible";
+  // Mirrors the server: an explicit loading prop decides, and the strategy only fills in what the element left unsaid.
+  var explicitLoadingProp = readClientStringProp(props.loading);
+  const strategyApplies = explicitLoadingProp === undefined;
+  const strategyDefersPageReady = strategyApplies && loadStrategy === "page-ready";
+  const strategyWithholdsSource = strategyDefersPageReady || (strategyApplies && (loadStrategy === "lazy" || loadStrategy === "visible"));
   const deferUntilPageReady = readClientBooleanProp(props.deferUntilPageReady, false) || strategyDefersPageReady;
   const revealOnPageReady = readClientBooleanProp(props.revealOnPageReady, priority || hero || deferUntilPageReady);
   const chunkLoading = readClientBooleanProp(props.chunkLoading, false) || readClientBooleanProp(props.chunked, false);
   const fetchPriority = readClientStringProp(props.fetchpriority || props.fetchPriority) || ((priority || hero) ? "high" : "");
-  const explicitLoading = readClientStringProp(props.loading) || (strategyWithholdsSource ? "lazy" : "");
+  const explicitLoading = explicitLoadingProp || (strategyWithholdsSource ? "lazy" : "");
   const explicitLazy = props.lazy === undefined
     ? (strategyWithholdsSource ? true : undefined)
     : readClientBooleanProp(props.lazy, true);

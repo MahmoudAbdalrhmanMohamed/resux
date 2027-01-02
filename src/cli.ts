@@ -30,6 +30,7 @@ import type { ViteDevServer } from "vite";
 import type { BuildOptions } from "./compiler/index.js";
 import { createDevHalalInlinedModuleGuard } from "./compiler/halalInlinedModuleGuard.js";
 import { vueRuntimeEntry } from "./compiler/vueRuntimeEntry.js";
+import { isInsideProjectRelative, projectRelativePath } from "./compiler/path-identity.js";
 import type { ResuxModuleContributions } from "./core/module-container.js";
 import { createResux } from "./core/resux.js";
 import { isOneEditApart, normalizeResuxGeneratedPath, resolveResuxConfig } from "./core/config.js";
@@ -2752,20 +2753,32 @@ function withResuxGeneratedPublicAssets(source: string): string {
 // tree dirty, which fails any CI step that checks for a clean tree after a build, and a generated block in a tracked
 // file is a change the author has to review and keep. Handler paths inside the app root become relative so the entries
 // read the same way the config would.
+/**
+ * One module handler with its path spelled relative to the app root when it lives inside it, and left alone when it does
+ * not.
+ *
+ * Both sides are resolved before the comparison: a module that registers a handler under a root spelled differently from
+ * the app root - a symlink, a junction, a short name - would otherwise read as outside the app and stay absolute, which
+ * makes the config depend on the machine that wrote it. The containment test is separator-aware, so a handler under a
+ * directory called `..foo` is inside the app rather than outside it.
+ *
+ * @internal
+ */
+export function moduleHandlerEntry(appRoot: string, entry: NitroHandlerContribution): NitroHandlerContribution {
+  const relative = projectRelativePath(appRoot, entry.handler);
+  return {
+    ...entry,
+    handler: isInsideProjectRelative(relative) ? `./${relative}` : entry.handler,
+  };
+}
+
 async function collectModuleHandlers(appRoot: string, buildOptions: BuildOptions): Promise<NitroHandlerContribution[]> {
   const handlers: NitroHandlerContribution[] = [];
   await buildOptions.hooks?.callHook("nitro:handlers", { handlers });
   if (handlers.length === 0) {
     return [];
   }
-  const entries = handlers.map((entry) => {
-    const relative = path.relative(appRoot, entry.handler);
-    const inside = !relative.startsWith("..") && !path.isAbsolute(relative);
-    return {
-      ...entry,
-      handler: inside ? `./${relative.split(path.sep).join("/")}` : entry.handler,
-    };
-  });
+  const entries = handlers.map((entry) => moduleHandlerEntry(appRoot, entry));
   assertUniqueModuleHandlers(entries);
   console.log(`Registered ${entries.length} module Nitro handler(s): ${entries.map((entry) => entry.route).join(", ")}`);
   return entries;

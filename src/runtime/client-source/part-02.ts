@@ -462,8 +462,12 @@ function resolvePackageMode(name, options = {}, config = {}) {
     return normalizePackageMode(options.mode, "ssr");
   }
   const configuredModes = config && typeof config.mode === "object" ? config.mode : null;
-  if (configuredModes && name in configuredModes) {
-    return normalizePackageMode(configuredModes[name], "ssr");
+  // A configured entry wins only when it names something: the server reads the same map with a truthiness check, so an
+  // empty-string entry there falls through to the serverOnly and clientOnly lists. Testing for the key instead returned
+  // "ssr" in the browser for a package the server resolves as "serverOnly".
+  const configuredMode = configuredModes ? configuredModes[name] : undefined;
+  if (configuredMode) {
+    return normalizePackageMode(configuredMode, "ssr");
   }
   const serverOnlyList = Array.isArray(config.serverOnly) ? config.serverOnly : [];
   if (serverOnlyList.includes(name)) {
@@ -1183,8 +1187,9 @@ function normalizeEnhancementTrigger(value, fallback = "visible") {
     return normalized;
   }
   if (normalized) {
-    // A static attribute is checked at build time; a bound one resolves here and nowhere else, so this is the only
-    // place a typo in a computed trigger can be reported.
+    // The build checks the trigger on <VueIsland> only (VUE_ISLAND_TRIGGERS in the compiler); a static or a bound
+    // data-resux-trigger on a client enhancement reaches the browser unchecked, so this is the only place a typo in
+    // either is reported.
     warnUnknownEnhancementTrigger(normalized, fallback);
   }
   return fallback;

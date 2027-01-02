@@ -49,5 +49,15 @@
     "mediaBrotli": 8415,
     "_measured": "31 Dec 2026, from the default-template app this tree's packed tarball builds - the same six figures check:docs-numbers measures and reports on 9ac804c1 (runtime 189,937 raw / 59,524 gzipped / 51,455 brotli, media 40,946 / 9,409 / 8,415), first with the Vue 3.5.48 that install resolved. Re-recorded 1 Jan 2027 against the Vue 3.5.49 an install resolves now: the six figures are unchanged, because that resolution built the same bytes, so only the version this row names moved. Re-measured against the resuxjs-1.20.3.tgz the registry serves once the publish workflow has run, and corrected if any figure differs.",
     "vue": "3.5.49"
+  },
+  "1.21.0": {
+    "runtimeRaw": 192255,
+    "runtimeGzip": 60182,
+    "runtimeBrotli": 51978,
+    "mediaRaw": 40946,
+    "mediaGzip": 9410,
+    "mediaBrotli": 8424,
+    "_measured": "2 Jan 2027, from the default-template app this tree's packed tarball builds - the same six figures check:docs-numbers measures and reports on 56d0e56b (runtime 192,255 raw / 60,182 gzipped / 51,978 brotli, media 40,946 / 9,410 / 8,424), with the Vue 3.5.49 an install resolves. Re-measured against the resuxjs-1.21.0.tgz the registry serves once the publish workflow has run, and corrected if any figure differs.",
+    "vue": "3.5.49"
   }
 }

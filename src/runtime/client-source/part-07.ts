@@ -367,15 +367,25 @@ function applyHead(head) {
     nextEntries.push({ tag: "script", attrs, text: text !== undefined ? String(text) : undefined });
   }
 
+  // A queue per key, not one element: two identical entries in the same head are both meant to survive, and a single
+  // element per key let both entries claim it and then removed the one nothing claimed - so the server wrote two and the
+  // client kept one, which contradicts the promise that repeats inside an entry are preserved.
   const existing = new Map();
   document.querySelectorAll("[data-rx-head]").forEach((element) => {
-    existing.set(headElementKey(element), element);
+    const key = headElementKey(element);
+    const queue = existing.get(key);
+    if (queue) {
+      queue.push(element);
+    } else {
+      existing.set(key, [element]);
+    }
   });
 
   const used = new Set();
   for (const entry of nextEntries) {
     const key = headEntryKey(entry.tag, entry.attrs);
-    const current = existing.get(key);
+    const queue = existing.get(key);
+    const current = queue && queue.length > 0 ? queue.shift() : undefined;
     if (current) {
       if (entry.text !== undefined && current.textContent !== entry.text) {
         current.textContent = entry.text;

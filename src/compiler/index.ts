@@ -4469,6 +4469,44 @@ function assignableExpressionRoot(expression: string): string | undefined {
   return /^([A-Za-z_$][\w$]*)/.exec(expression.trim())?.[1];
 }
 
+/**
+ * The supported modifier the author most likely meant, for the error an unknown one throws.
+ *
+ * The build already stops, so the only thing left to improve is how quickly the person sees the fix: a capital in the wrong
+ * place or a doubled letter is the whole population of these mistakes. Case first, because ".Enter" is meant as ".enter" and
+ * not as whatever it is one edit from; then one edit, which covers a dropped, doubled or transposed letter. Deterministic:
+ * the candidates are walked in sorted order, so the same typo always gets the same suggestion.
+ */
+function modifierSuggestion(unsupported: string, supported: Set<string>): string {
+  const candidates = [...supported].sort();
+  const lower = unsupported.toLowerCase();
+  const caseMatch = candidates.find((candidate) => candidate.toLowerCase() === lower);
+  if (caseMatch) {
+    return ` Did you mean ".${caseMatch}"?`;
+  }
+  const oneEdit = candidates.find((candidate) => withinOneEdit(lower, candidate));
+  return oneEdit ? ` Did you mean ".${oneEdit}"?` : "";
+}
+
+/** Whether two lowercase names are one insertion, deletion, substitution or transposition apart. */
+function withinOneEdit(left: string, right: string): boolean {
+  if (Math.abs(left.length - right.length) > 1) {
+    return false;
+  }
+  let index = 0;
+  while (index < left.length && index < right.length && left[index] === right[index]) {
+    index += 1;
+  }
+  if (left.length === right.length) {
+    // One substitution, or one transposition of adjacent characters.
+    if (left.slice(index + 1) === right.slice(index + 1)) {
+      return true;
+    }
+    return left[index] === right[index + 1] && left[index + 1] === right[index] && left.slice(index + 2) === right.slice(index + 2);
+  }
+  return left.length > right.length ? left.slice(index + 1) === right.slice(index) : left.slice(index) === right.slice(index + 1);
+}
+
 function normalizeEventModifiers(modifiers: SimpleExpressionNode[], file: string, node: VueCompilerNode): string[] {
   const modifierNames = modifiers.map((modifier) => String(modifier.content));
   const supported = new Set([
@@ -4501,7 +4539,7 @@ function normalizeEventModifiers(modifiers: SimpleExpressionNode[], file: string
 
   if (unsupported) {
     throw new ResuxCompileError(
-      `Event modifier ".${unsupported}" is not supported in the resumability runtime yet.`,
+      `Event modifier ".${unsupported}" is not supported in the resumability runtime yet.${modifierSuggestion(unsupported, supported)}`,
       locationFromVueNode(file, node)
     );
   }

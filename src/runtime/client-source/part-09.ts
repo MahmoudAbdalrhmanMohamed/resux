@@ -1178,7 +1178,7 @@ function applyPatches(scopeId, patches, options = {}) {
     elements.forEach((element) => {
       const held = patch.type === "block" && (clientChildRoots.size > 0 || globalThis.__RESUX__?.componentIds) ? holdClientChildrenOfBlock(element) : null;
       if (patch.type === "block" && element.hasAttribute("data-rx-fall")) {
-        try { patch.value = injectAttrsIntoHtml(patch.value, JSON.parse(element.getAttribute("data-rx-fall"))); } catch {}
+        try { patch.value = injectAttrsIntoEachRoot(patch.value, JSON.parse(element.getAttribute("data-rx-fall"))); } catch {}
       }
       if (patch.type !== "html" && patchTransitionBlock(element, patch)) return;
       replaceManagedRuntimeHtml(element, patch.value);
@@ -1221,7 +1221,7 @@ function blockRangeFallthrough(range, value) {
   let attrs = null;
   try { attrs = JSON.parse(decodeURIComponent(previous.data.slice("rx-fall:".length))); } catch (error) { return value; }
   if (!Array.isArray(attrs) || attrs.length === 0) return value;
-  return injectAttrsIntoHtml(value, attrs);
+  return injectAttrsIntoEachRoot(value, attrs);
 }
 
 // Per-handler modifiers and locals for one event name, read off the element the event was delegated from. Modifiers are
@@ -1292,6 +1292,53 @@ function mergeClientRootEventAttrs(open, attrs) {
 // Puts the parent's attributes on the first element of html (a component's root). class and style are merged
 // (the element's own first), id/aria-*/data-* replace, and a listener the root already has is merged: the element's
 // own entries first, the parent's appended after them.
+// Every root a v-for renders takes the parent's attributes: the block holds one element per item and each of them is a
+// root of the component. The wrapper carries data-rx-fall, so a re-render puts them back on all of them again.
+function injectAttrsIntoEachRoot(html, attrs) {
+  let out = "";
+  let index = 0;
+  while (index < html.length) {
+    const start = html.indexOf("<", index);
+    const name = start < 0 ? null : /^<([A-Za-z][\w:-]*)/.exec(html.slice(start, start + 40));
+    if (!name) return out + html.slice(index);
+    const tag = name[1].toLowerCase();
+    let end;
+    if (VOID_ELEMENTS.has(tag)) {
+      const gt = html.indexOf(">", start);
+      end = gt < 0 ? -1 : gt + 1;
+    } else {
+      // Count nested elements of the same name, so a wrapper inside a wrapper does not end one early. Attribute values
+      // are escaped, so a "<" inside one is never read as a tag.
+      const open = "<" + tag;
+      const close = "</" + tag;
+      let depth = 0;
+      let at = start;
+      end = -1;
+      while (at < html.length) {
+        const nextOpen = html.indexOf(open, at);
+        const nextClose = html.indexOf(close, at);
+        if (nextClose < 0) break;
+        if (nextOpen >= 0 && nextOpen < nextClose) {
+          depth += 1;
+          at = nextOpen + open.length;
+        } else {
+          depth -= 1;
+          if (depth === 0) { end = html.indexOf(">", nextClose) + 1; break; }
+          at = nextClose + close.length;
+        }
+      }
+    }
+    if (end < 0) return out + html.slice(index);
+    const element = html.slice(start, end);
+    // A child placeholder is not a root of this component: it stands in for one, and the component it stands for puts
+    // the attributes on its own root when it mounts. Writing them here would put them on a span that never reaches the
+    // page, and the first paint would then disagree with every re-render after it.
+    out += html.slice(index, start) + (element.indexOf("data-rx-child=") >= 0 ? element : injectAttrsIntoHtml(element, attrs));
+    index = end;
+  }
+  return out;
+}
+
 function injectAttrsIntoHtml(html, attrs) {
   const start = html.indexOf("<");
   if (start < 0 || html.slice(0, start).trim().length > 0 || !/[A-Za-z]/.test(html.charAt(start + 1))) return html;

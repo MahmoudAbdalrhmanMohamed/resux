@@ -1780,29 +1780,55 @@ export function createClientComponent(definition) {
     injectRootAttrs(html, attrs) {
       const roots = definition.template.filter((node) => node.type !== "text" || node.value.trim().length > 0);
       const root = roots.length === 1 ? roots[0] : null;
-      if (!root || root.type !== "element" || root.for) return html;
+      if (!root || root.type !== "element") return html;
       const tag = String(root.tag);
       if (tag === "slot" || tag === "component" || tag === "template" || tag.toLowerCase() === "teleport") return html;
       if (tag.charAt(0) !== tag.charAt(0).toLowerCase()) {
-        // A root component is still a placeholder here. The attributes go on its pending entry and the component
-        // puts them on its own root when it mounts (it ignores them if it cannot take them, like the server).
+        // A root component is still a placeholder here. The attributes go on its pending entry and the component puts
+        // them on its own root when it mounts (it ignores them if it cannot take them, like the server). A component
+        // root carrying v-for or v-if is dropped, the same as before this change and as limits.md documents: the
+        // placeholder machinery is what carries a component root, and the walk below is about element roots.
+        if (root.for) {
+          // A component root carrying v-for is carried by the placeholder machinery, not by the walk below: each item is
+          // a child entry and takes the attributes on its own root when it mounts. The block still carries the marker,
+          // so a re-render puts them back on the items rather than on the placeholders.
+          const blockEnd = html.indexOf("<span data-rx-block") === 0 ? html.indexOf(">") : -1;
+          if (blockEnd >= 0) return '<span data-rx-fall="' + escapeAttribute(JSON.stringify(attrs)) + '"' + html.slice(5);
+          if (html.indexOf("<!--rx-block:") === 0) {
+            return '<!--rx-fall:' + encodeURIComponent(JSON.stringify(attrs)).replace(/-/g, "%2D") + '-->' + html;
+          }
+          return html;
+        }
         const child = root.if ? null : /^\s*<span data-rx-child="([^"]+)"/.exec(html);
         const pending = child ? pendingClientChildren.get(child[1]) : undefined;
         if (pending) pending.rootAttrs = pending.rootAttrs.concat(attrs);
         return html;
       }
-      if (!root.if) return injectAttrsIntoHtml(html, attrs);
-      // A v-if root sits inside a wrapper that is thrown away on every re-render: <span data-rx-block> when the
-      // root's own tag is inline, a comment range otherwise. The attributes ride in front of it either way.
-      const wrapperEnd = html.indexOf("<span data-rx-block") === 0 ? html.indexOf(">") : -1;
-      if (wrapperEnd >= 0) {
-        return '<span data-rx-fall="' + escapeAttribute(JSON.stringify(attrs)) + '"' + html.slice(5, wrapperEnd + 1) + injectAttrsIntoHtml(html.slice(wrapperEnd + 1), attrs);
+      // A v-for root renders one element per item and every one of them takes the parent's attributes; a v-if root sits
+      // inside a wrapper that is thrown away on every re-render. Both ride on the block: the wrapper carries the
+      // attributes as data-rx-fall, or as an rx-fall comment ahead of a comment-range block, and each root inside takes
+      // them too, so the first paint needs no second pass.
+      if (root.for || root.if) {
+        const blockEnd = html.indexOf("<span data-rx-block") === 0 ? html.indexOf(">") : -1;
+        if (blockEnd >= 0) {
+          const closeAt = html.lastIndexOf("</span>");
+          if (closeAt <= blockEnd) return html;
+          return '<span data-rx-fall="' + escapeAttribute(JSON.stringify(attrs)) + '"' + html.slice(5, blockEnd + 1)
+            + injectAttrsIntoEachRoot(html.slice(blockEnd + 1, closeAt), attrs) + html.slice(closeAt);
+        }
+        // A block whose roots cannot sit in a span - a table row, a cell, a section - is a comment range instead.
+        if (html.indexOf("<!--rx-block:") === 0) {
+          const startEnd = html.indexOf("-->") + 3;
+          const endAt = html.lastIndexOf("<!--/rx-block");
+          // An empty range - a v-if root that is false - still carries the marker: it is what the browser reads back
+          // when the block shows the root again, and a marker written only for a block with content is lost for good.
+          if (endAt < startEnd) return html;
+          return '<!--rx-fall:' + encodeURIComponent(JSON.stringify(attrs)).replace(/-/g, "%2D") + '-->'
+            + html.slice(0, startEnd) + injectAttrsIntoEachRoot(html.slice(startEnd, endAt), attrs) + html.slice(endAt);
+        }
+        return html;
       }
-      if (html.indexOf("<!--rx-block:") === 0) {
-        const startEnd = html.indexOf("-->") + 3;
-        return '<!--rx-fall:' + encodeURIComponent(JSON.stringify(attrs)).replace(/-/g, "%2D") + '-->' + html.slice(0, startEnd) + injectAttrsIntoHtml(html.slice(startEnd), attrs);
-      }
-      return html;
+      return injectAttrsIntoHtml(html, attrs);
     },
     // Renders one slot of a component tag written in this component's template (found by its slots id) with the
     // live scope and the locals captured in the payload, so a resumed child shows the parent's current content.

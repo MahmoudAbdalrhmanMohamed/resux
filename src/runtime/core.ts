@@ -50,6 +50,29 @@ function normalizeDelay(value: number | undefined, fallback: number, optionName:
   return resolved;
 }
 
+// The option sets already reported, so one typo in an app's own config warns once rather than once per element.
+const refusedObserverOptionSets = new Set<string>();
+
+function warnOnceAboutRefusedObserverOptions(options: IntersectionObserverInit | undefined, error: unknown): void {
+  if (typeof console === "undefined" || typeof console.warn !== "function") {
+    return;
+  }
+  let key: string;
+  try {
+    key = JSON.stringify(options ?? {});
+  } catch {
+    key = String(options);
+  }
+  if (refusedObserverOptionSets.has(key)) {
+    return;
+  }
+  refusedObserverOptionSets.add(key);
+  const detail = error instanceof Error && error.message ? " " + error.message : "";
+  console.warn(
+    `[resux] the browser refused the intersectionObserver options passed to scheduleBrowserEnhancement (${key}), so the enhancement runs at once instead of when it is visible.${detail}`,
+  );
+}
+
 export function scheduleBrowserEnhancement(
   target: Element,
   activate: () => void | Promise<void>,
@@ -141,12 +164,28 @@ export function scheduleBrowserEnhancement(
     cleanups.push(() => target.removeEventListener("pointerenter", run, { capture: true }));
     cleanups.push(() => target.removeEventListener("focusin", run, { capture: true }));
   } else if (trigger === "visible") {
+    // A browser can refuse the options an app passes in intersectionObserver - a rootMargin without a unit is the usual
+    // one - and it throws from the constructor when it does. The fallback is the one this trigger already uses when there
+    // is no IntersectionObserver at all: run now. "Visible" cannot be observed, so the enhancement is not left waiting
+    // for an event that will never arrive, and the caller's page keeps working instead of the throw escaping into
+    // whatever scheduled it.
+    let observer: IntersectionObserver | null = null;
     if (typeof IntersectionObserver !== "undefined") {
-      const observer = new IntersectionObserver((entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) run();
-      }, options.intersectionObserver);
+      try {
+        observer = new IntersectionObserver((entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) run();
+        }, options.intersectionObserver);
+      } catch (error) {
+        observer = null;
+        // Once per refused option set, like the media walkers: a bad rootMargin is a typo in the app's own code, and an
+        // eager run with no signal is the one outcome that leaves the app author unable to see it. The key is the options
+        // themselves, so a thousand elements scheduled with the same bad value warn once.
+        warnOnceAboutRefusedObserverOptions(options.intersectionObserver, error);
+      }
+    }
+    if (observer) {
       observer.observe(target);
-      cleanups.push(() => observer.disconnect());
+      cleanups.push(() => observer?.disconnect());
     } else {
       queueMicrotask(run);
     }

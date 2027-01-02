@@ -11221,12 +11221,17 @@ function assembleClientRuntimeSource(options: ClientRuntimeSourceOptions = {}): 
 // The managed media runtime (lazy images, managed video controls) ships as its own chunk so pages
 // without media never download it. The entry loads it on demand through the gateway in part-gateway.ts.
 /** @internal */
-export function getClientRuntimeMediaSource(): string {
-  return [
+export function getClientRuntimeMediaSource(options: ClientRuntimeSourceOptions = {}): string {
+  const source = [
     'import { dispatchManagedEvent, escapeHtml, escapeAttribute, isManagedMediaDebugEnabled, logManagedMediaDebug, managedPageLoadReady, RESUX_LAZY_PLACEHOLDER_SRC, RESUX_DEFAULT_PLACEHOLDER_SRC } from "./runtime-client.mjs";\n\n',
     clientRuntimeMediaBody,
     clientRuntimeMediaInstall,
   ].join("");
+  // The media chunk gets the same fold the client chunk gets, for the same reason: a warning that cannot be reached
+  // should not be shipped to every visitor. Replacing the call with `false` is what lets the minifier drop the branch
+  // and the message inside it - substituting import.meta.env.DEV alone leaves an IIFE the minifier will not fold, which
+  // is how the refusal warning stayed in a packed production build at about 200 B.
+  return options.dev === false ? source.replace(/(?<!function )\bisMediaDevMode\(\)/g, "false") : source;
 }
 
 function serializeRefs(refs: Record<string, Ref<unknown>>): Record<string, JsonValue> {

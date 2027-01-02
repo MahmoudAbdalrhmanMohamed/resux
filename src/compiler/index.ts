@@ -1700,7 +1700,7 @@ async function buildClientAssets(
     rememberEntryDir(`middleware/${entry.id}.mjs`, entry.file);
   }
   const runtimeInput = await writeViteClientRuntime(outDir, packageRegistry, false);
-  const runtimeClientSource = (await readFile(runtimeInput, "utf8")) + "\n" + getClientRuntimeMediaSource();
+  const runtimeClientSource = (await readFile(runtimeInput, "utf8")) + "\n" + getClientRuntimeMediaSource({ dev: false });
   const runtimeClientFile = createRuntimeClientFileName(
     runtimeClientSource,
     [
@@ -2139,7 +2139,7 @@ async function writeViteClientRuntime(
     }),
     "utf8",
   );
-  await writeFile(path.join(outDir, "vite-client", "media.mjs"), getClientRuntimeMediaSource(), "utf8");
+  await writeFile(path.join(outDir, "vite-client", "media.mjs"), getClientRuntimeMediaSource({ dev }), "utf8");
   return runtimeInput;
 }
 

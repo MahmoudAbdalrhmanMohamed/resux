@@ -61,6 +61,35 @@ function activateDeferredLazyImages(root = document) {
   }
 }
 
+// A browser refuses the options an element carries by throwing from the IntersectionObserver constructor - a rootMargin
+// without a unit is the usual one, since the browser parses it as CSS, and a threshold outside 0..1 is another. The doc
+// promises the media is loaded at once when that happens, and the loop that called this only sees a null observer, so
+// catching here reveals the element that carried the bad value and leaves every element after it observed.
+// The media runtime is emitted as its own module, so it cannot borrow the main client's dev flag; this is the same test
+// in the module that needs it. The app's bundler replaces import.meta.env.DEV with false in a production build, and where
+// the module is served without passing through a bundler the property is absent, which reads as false either way.
+function isMediaDevMode() {
+  try {
+    return Boolean(import.meta && import.meta.env && import.meta.env.DEV);
+  } catch (error) {
+    return false;
+  }
+}
+
+const refusedLazyMediaOptions = new Set();
+function refusedLazyMediaObserver(kind, rootMargin, threshold, error) {
+  const key = kind + "|" + rootMargin + "|" + String(threshold);
+  if (refusedLazyMediaOptions.has(key)) {
+    return;
+  }
+  refusedLazyMediaOptions.add(key);
+  // A unitless margin is a typo somebody can fix, so the developer hears about it in dev; in a production build the guard
+  // is folded out and nothing is logged.
+  if (isMediaDevMode()) {
+    console.warn("[resux] the browser refused the " + kind + " lazy-loading options (rootMargin " + JSON.stringify(rootMargin) + ", threshold " + threshold + "), so this media is loaded at once instead. " + (error && error.message ? error.message : ""));
+  }
+}
+
 function getLazyImageObserver(image) {
   if (typeof IntersectionObserver !== "function") {
     return null;
@@ -72,16 +101,22 @@ function getLazyImageObserver(image) {
   if (lazyImageObservers.has(key)) {
     return lazyImageObservers.get(key);
   }
-  const observer = new IntersectionObserver((entries) => {
-    for (const entry of entries) {
-      if (!entry.isIntersecting && entry.intersectionRatio <= 0) {
-        continue;
+  let observer;
+  try {
+    observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting && entry.intersectionRatio <= 0) {
+          continue;
+        }
+        const target = entry.target;
+        observer.unobserve(target);
+        revealDeferredLazyImage(target);
       }
-      const target = entry.target;
-      observer.unobserve(target);
-      revealDeferredLazyImage(target);
-    }
-  }, { rootMargin, threshold });
+    }, { rootMargin, threshold });
+  } catch (error) {
+    refusedLazyMediaObserver("image", rootMargin, threshold, error);
+    return null;
+  }
   lazyImageObservers.set(key, observer);
   return observer;
 }
@@ -214,16 +249,22 @@ function getLazyVideoObserver(video) {
   if (lazyVideoObservers.has(key)) {
     return lazyVideoObservers.get(key);
   }
-  const observer = new IntersectionObserver((entries) => {
-    for (const entry of entries) {
-      if (!entry.isIntersecting && entry.intersectionRatio <= 0) {
-        continue;
+  let observer;
+  try {
+    observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting && entry.intersectionRatio <= 0) {
+          continue;
+        }
+        const target = entry.target;
+        observer.unobserve(target);
+        revealDeferredLazyVideo(target);
       }
-      const target = entry.target;
-      observer.unobserve(target);
-      revealDeferredLazyVideo(target);
-    }
-  }, { rootMargin, threshold });
+    }, { rootMargin, threshold });
+  } catch (error) {
+    refusedLazyMediaObserver("video", rootMargin, threshold, error);
+    return null;
+  }
   lazyVideoObservers.set(key, observer);
   return observer;
 }

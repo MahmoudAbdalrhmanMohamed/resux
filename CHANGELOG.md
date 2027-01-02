@@ -4,6 +4,54 @@ All notable changes to Resux are documented here.
 
 Resux follows Semantic Versioning. Before 1.0.0, minor releases could contain breaking API changes that were documented here.
 
+## [1.21.0] - 2027-01-02
+
+### Breaking
+
+- runtime: a strict Content-Security-Policy that pinned the inline resume bootstrap now has to pin nine sources where it pinned five, and a build that pins one half of a variant is refused. The bootstrap carries two texts per variant since the lazy-media scheduler became conditional, so `getResumeBootstrapCspHashes()` lists a hash for both halves of each of its four texts plus the failure watch, and `assertCspHashesMatchBuiltins` fails a build whose policy pins one half without its sibling, naming the missing hash and the full list this build emits. A policy copied from 1.20.3 builds clean and then the browser blocks the inline bootstrap on every page without media, which is most pages - so update the policy with the version, not after it. (#1227)
+
+### Fixed
+
+- runtime: the lazy-media scheduler is emitted only for a document that carries lazy media. Inlined into every interactive page it cost a page with no media 1,063 B for a function whose first act is an early return, and the variant is now decided from the rendered HTML before the bootstrap text is built: a document with a `data-rx-lazy-image` or `data-rx-lazy-video` node keeps the scheduler, every other interactive page gets the bootstrap it had before it. The decision asks `hasDeferredManagedMedia` of the same HTML the boot plan asks, so the two cannot disagree, and it is tag-scoped, so an attribute name in a comment, a text node or an inline script is not read as media. Measured on the two texts, node preset: 7,989 raw / 2,689 gzip / 2,307 brotli with the scheduler, 6,926 / 2,310 / 1,993 without. On this tree the island page serves 15,540 B raw and 4,219 B gzip, the plain resumable page 6,926 B raw and 2,310 B gzip, and the page at the event bound 7,326 B raw and 2,510 B gzip. (#1227)
+
+- runtime: a Map or a Set is refused everywhere, not only in global state. `assertJsonSerializable` rejected a collection only when the caller asked it to, and most callers did not, so a Map in an event local threw in the browser and was accepted on the server, where `JSON.stringify` wrote `{}` and the payload carried a value the component never held. The check is unconditional and the parameter is gone; all ten call sites now reject because the check cannot be skipped. This is the gap the browser's prop warning already described - props now reject collections on the server too. (#1249)
+
+- runtime: a component root keeps the parent's event modifiers. A root with `@click.stop` under a parent with `@click.prevent` rendered `data-rx-mod-click="stop"` because the merge read the parent's list through the root's own open tag, so the parent's `preventDefault` never ran; the parent's list is read from the parent's attributes now. Per-handler modifiers also stay out of the event-level gate, so a `@click.self` on a parent no longer gates a root handler that never asked for it. (#1241)
+
+- runtime: a browser-rendered video shell carries the project's icons, like the server's. The client read each control icon from the prop alone and fell to the built-in glyph, while the server reads the prop, then the iconSet entry, then the built-in; a project with its own icons got them on first paint and the built-ins once the browser rendered the shell. The client reads the same three levels, with the same key aliases. (#1237)
+
+- runtime: the browser's video shell renders the skip buttons. The server emits skip-backward and skip-forward whenever `skipControls` allows them and the client rendered neither, so a video that offered skip lost the buttons as soon as the browser rendered it; the client renders them with the same condition, labels and icon levels. (#1245)
+
+- runtime: the server reads a `v-if` condition once, for keys and value together. `collectPatches` read it once for the block's keys and again inside the renderer, and an impure expression could take different branches, so the payload carried keys from one answer beside a value from the other. It reads once now and renders the node with its `if` removed, the shape the async renderer already uses. (#1236)
+
+- runtime: a false `if` block reports no child keys, like the server. The client pushed `blockChildKeys` for an `if` block whether or not its condition held, so a transition group read the outgoing children as still present: the element was rewritten to the empty render with no leave transition and no `unmountVueIslands` on the child. A false branch reports `[]`, which is what the server sends. (#1246)
+
+- runtime: a global middleware named on a page runs once. It ran twice on a client navigation - once from the global list and once from the page's own - and once on a server render, so a cookie write, an analytics event or a counter happened twice in the browser and once on the server for the same request. The names are deduplicated, keeping the global order. An abort with no message now reaches the error page empty and the page fills in the status code's own words, as the server-rendered path does. (#1240)
+
+- runtime: an empty configured mode falls through, like the server. `resolvePackageMode` tested `name in configuredModes`, so an entry that existed with an empty value answered `ssr` in the browser while the server fell through to the `serverOnly` and `clientOnly` lists; the configured entry wins only when it names something. (#1231)
+
+- runtime: the client's package cache key matches the server's expressions. `packageCacheKey` chose its mode with a truthiness test where the server reads `options.clientOnly === true`, so a value that was truthy but not true cached the package under one key in the browser and another on the server, and the two stopped sharing an entry. Both sides test for true, and `exportName` reads the server's expression. (#1230)
+
+- runtime: the browser reads the server's enhance attribute map instead of a copy. `nativeAttributeName` carried a hand-copied list of the six ClientEnhance props, so an attribute added to `CLIENT_ENHANCE_ATTR_MAP` on the server would silently not apply in the browser; the map is injected into the client source and the renderer reads it, falling back to the name for anything it does not carry. (#1233)
+
+- runtime: a vector image source reaches the browser untouched, like the server. `ResuxImg` with an SVG source rendered the source as it is on the server, but the client sent it through the image endpoint and added a `srcset`, and that endpoint can only hand back raster bytes - so the same node worked on first paint and was transformed once the browser rendered it. The client uses the server's predicate and emits the tag with the source as given when no format is requested. (#1235)
+
+- runtime: the client writes an image's fallback into the transform modifiers. An image's `fallback` travels with the transform request so the endpoint can answer with it when the source is missing or the transform fails; the server wrote the modifier and the browser's copy did not, so the same image got two URLs and the fallback stopped working as soon as the browser rendered it. (#1242)
+
+- compiler, cli: every site that compares a path uses the same identity. The rule was applied in some places and not others, so a module could be the same module in one comparison and two modules in the next; it is applied at every site, and tests fail if a site drifts back to comparing raw paths. (#1247)
+
+- fonts: one constant owns the default loading strategy. The default `preload` was written in three places - the module default a project inherits and the two fallbacks in `resolveFamilyStrategy` - so a change to the module default could move nothing because the reader still answered the old value. `DEFAULT_FONT_STRATEGY` is the one home, used by all three. (#1234)
+
+- runtime: the trigger comment says what the build actually checks. The comment above `warnUnknownEnhancementTrigger` claimed a static trigger attribute is checked at build time; the build checks the trigger on `<VueIsland>` only, so a static or bound `data-resux-trigger` on a client enhancement reaches the browser unchecked and this warning is the only place it is reported. Comment only. (#1232)
+
+### Changed
+
+- docs: the framework map lists what each entry actually exports. The generator read each entry's source text, so a name re-exported from a sibling module counted for nothing, a name re-exported by name was counted only if a pattern matched, and a generated file embedded in a template literal was counted as exports of that entry - thirteen names that are not exports of `./compiler` were in the published map. Each row now derives from the built entry: runtime names from the module's own keys, type names from its `.d.ts` with re-export and `export *` chains followed, and Node's CommonJS interop markers filtered out so the map reads the same on every Node version. If you used the old map, read this one. (#1247)
+
+- perf: the enhancement debug switch is folded out of the production chunk. `isEnhancementDebugEnabled` can only answer false in a production build, so the call is folded beside `isClientDevMode()`, the minifier drops the console calls and then the function, and the development body keeps every message. 518 B raw and 154 B gzip back. The gzip and brotli caps move to 60,640 and 52,500 against a raw cap that stays at 192,800, and the note names all three lines rather than describing two of them as untouched margins. (#1244)
+
+- perf: the runtime metrics refuse to record a chunk number on a drifted toolchain, and print both gzip rulers. `report-runtime-metrics.mjs` warned when the installed Vue and Vite disagreed with `package-lock.json` and then recorded the figure anyway; it now throws, naming each package whose version differs, and the fresh app the number comes from is pinned to the lock before it installs. The gate's own `gzipSync` of each shipped chunk is printed beside the `.gz` the build wrote, because the two are capped separately. (#1243)
+
 ## [1.20.3] - 2026-12-31
 
 ### Fixed

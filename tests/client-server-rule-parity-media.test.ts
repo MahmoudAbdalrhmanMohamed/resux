@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { Window } from "happy-dom";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { defineComponent, renderApp, type TemplateNode } from "resuxjs/runtime";
 import { writeClientRuntimeModule, nextRuntimeImportQuery } from "./helpers/runtime-fixtures.js";
 
@@ -105,6 +105,100 @@ describe("client and server agree on the media element they build", () => {
     expect(server).not.toBe("");
     expect(withoutPostMountAttrs(client)).toBe(withoutPostMountAttrs(server));
   }, 20000);
+
+  it("gives the same load-strategy decision on both renderers, and consumes the prop", async () => {
+    // `load-strategy` was read by the server renderer and ignored by the client one, so a page that stated the documented
+    // prop got the withheld source in the first paint and an eager video as soon as the client rendered it - the LCP
+    // competition the strategy exists to prevent. The rows below are the same node through both renderers.
+    const rows = [
+      { strategy: "lazy", withholds: true },
+      { strategy: "visible", withholds: true },
+      { strategy: "VISIBLE", withholds: true },
+      { strategy: "page-ready", withholds: true },
+      { strategy: "bogus", withholds: false },
+    ];
+    for (const row of rows) {
+      const attrs = [
+        { kind: "static", name: "src", value: "/clip.mp4" },
+        { kind: "static", name: "load-strategy", value: row.strategy },
+      ];
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const server = await serverMediaMarkup("ResuxVideo", attrs, /<video[^>]*>/);
+      const client = await clientMediaMarkup("ResuxVideo", attrs, "video");
+      const warnings = warn.mock.calls.map((call) => String(call[0]));
+      warn.mockRestore();
+
+      // The decision, and the element: both renderers produce the same markup for the same props.
+      expect(withoutPostMountAttrs(client), row.strategy).toBe(withoutPostMountAttrs(server));
+      // The prop is consumed, not emitted as an attribute of the element.
+      expect(server).not.toContain("load-strategy");
+      expect(client).not.toContain("load-strategy");
+      if (row.withholds) {
+        expect(server, row.strategy).toContain("data-rx-lazy-src");
+        expect(server, row.strategy).not.toContain(' src="/clip.mp4"');
+      } else {
+        // An unknown value warns on both sides with the server's own string, and falls back to the props alone.
+        expect(server).toContain('src="/clip.mp4"');
+        expect(warnings.some((line) => line.includes('unknown load-strategy "bogus"')), "the client warns too").toBe(true);
+      }
+    }
+  }, 60000);
+
+  it("normalises a load-strategy the same way on both renderers", async () => {
+    // The client copy has to normalise like the server's: trim, then lower-case. A value written with either would
+    // otherwise be lazy on the server and unknown on the client, and nothing would say so - the divergence would only
+    // show as a video that withholds its source until the first client render and then goes eager.
+    for (const strategy of [" Lazy ", " Page-Ready ", "\tVISIBLE\n"]) {
+      const attrs = [
+        { kind: "static", name: "src", value: "/clip.mp4" },
+        { kind: "static", name: "load-strategy", value: strategy },
+      ];
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const server = await serverMediaMarkup("ResuxVideo", attrs, /<video[^>]*>/);
+      const client = await clientMediaMarkup("ResuxVideo", attrs, "video");
+      const warned = warn.mock.calls.map((call) => String(call[0]));
+      warn.mockRestore();
+
+      expect(withoutPostMountAttrs(client), strategy).toBe(withoutPostMountAttrs(server));
+      expect(server, strategy).toContain("data-rx-lazy-src");
+      // A known strategy after normalisation, so neither side reports it as unknown.
+      expect(warned.some((line) => line.includes("unknown load-strategy")), strategy).toBe(false);
+    }
+  }, 60000);
+
+  // The precedence the prop documents: a prop on the element is the more specific statement, so an explicit `loading`
+  // wins over a disagreeing `load-strategy`. Both directions are rows here, because the rule is asymmetric - the prop
+  // wins whether it asks for lazy or for eager - and a renderer that got the precedence backwards would only be caught
+  // by the direction it broke. The doc comment on resolveVideoLoadStrategy (src/runtime/index.ts) states the second row:
+  // `load-strategy="eager" loading="lazy"` loads lazily.
+  const PRECEDENCE_ROWS = [
+    { label: 'loading="lazy" beats load-strategy="eager"', loading: "lazy", strategy: "eager", withholds: true },
+    { label: 'loading="eager" beats load-strategy="lazy"', loading: "eager", strategy: "lazy", withholds: false },
+  ];
+
+  it.each(PRECEDENCE_ROWS)(
+    "lets an explicit loading prop win over load-strategy on both renderers: $label",
+    async (row) => {
+      const attrs = [
+        { kind: "static", name: "src", value: "/clip.mp4" },
+        { kind: "static", name: "loading", value: row.loading },
+        { kind: "static", name: "load-strategy", value: row.strategy },
+      ];
+      const server = await serverMediaMarkup("ResuxVideo", attrs, /<video[^>]*>/);
+      const client = await clientMediaMarkup("ResuxVideo", attrs, "video");
+      expect(withoutPostMountAttrs(client), row.label).toBe(withoutPostMountAttrs(server));
+      if (row.withholds) {
+        // Lazy, because the explicit prop wins: the source is withheld and the observer has something to take.
+        expect(server, row.label).toContain("data-rx-lazy-src");
+        expect(server, row.label).not.toContain(' src="/clip.mp4"');
+      } else {
+        // Eager, because the explicit prop wins the other way: the source is in the first paint.
+        expect(server, row.label).toContain(' src="/clip.mp4"');
+        expect(server, row.label).not.toContain("data-rx-lazy-src");
+      }
+    },
+    60000,
+  );
 
   it("renders the same video for the same ResuxVideo props", async () => {
     const server = await serverMediaMarkup("ResuxVideo", videoAttrs, /<video[^>]*>/);

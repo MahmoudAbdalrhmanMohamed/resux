@@ -5386,6 +5386,8 @@ function collectNativeElementAttributes(
     // A key is compiled data, never markup. It travels in the payload under the block it belongs to, so nothing has to
     // read it back out of the DOM and nothing in the markup can be dropped by a rewrite.
     if (attr.name === "key") continue;
+    // `load-strategy` is a prop the renderer consumes, not an attribute of the element it renders.
+    if (attr.name === "load-strategy" || attr.name === "loadStrategy") continue;
     const attrName = nativeAttributeName(node, attr.name);
     if (attr.kind === "static") {
       attrs.push(`${attrName}="${escapeAttribute(attr.value)}"`);
@@ -6385,15 +6387,20 @@ function renderResuxVideo(
   const hero = readBooleanProp(props.hero, false);
   const priority = readBooleanProp(props.priority, hero);
   const loadStrategy = resolveVideoLoadStrategy(readStringProp(props.loadStrategy ?? props["load-strategy"]));
-  const strategyDefersPageReady = loadStrategy === "page-ready";
-  const strategyWithholdsSource = strategyDefersPageReady || loadStrategy === "lazy" || loadStrategy === "visible";
+  // A prop written on the element is the more specific statement, so an explicit `loading` decides and the strategy
+  // only fills in what the element left unsaid. Without this gate the strategy's own withholding (and, for
+  // `page-ready`, its deferral) outranked an explicit `loading="eager"`, which is the opposite of the documented rule.
+  const explicitLoadingProp = readStringProp(props.loading);
+  const strategyApplies = explicitLoadingProp === undefined;
+  const strategyDefersPageReady = strategyApplies && loadStrategy === "page-ready";
+  const strategyWithholdsSource = strategyDefersPageReady || (strategyApplies && (loadStrategy === "lazy" || loadStrategy === "visible"));
   const deferUntilPageReady = readBooleanProp(props.deferUntilPageReady, false) || strategyDefersPageReady;
   const revealOnPageReady = readBooleanProp(props.revealOnPageReady, priority || hero || deferUntilPageReady);
   const chunkLoading = readBooleanProp(props.chunkLoading, false) || readBooleanProp(props.chunked, false);
   const preloadLink = readBooleanProp(props.preloadLink, priority || hero);
   const fetchPriority = readStringProp(props.fetchpriority ?? props.fetchPriority)
     ?? ((priority || hero) ? "high" : undefined);
-  const explicitLoading = readStringProp(props.loading) ?? (strategyWithholdsSource ? "lazy" : undefined);
+  const explicitLoading = explicitLoadingProp ?? (strategyWithholdsSource ? "lazy" : undefined);
   const explicitLazy = props.lazy === undefined
     ? (strategyWithholdsSource ? true : undefined)
     : readBooleanProp(props.lazy, true);
@@ -6875,7 +6882,10 @@ function renderResuxVideo(
     attrs.push(`data-rx-ref="${escapeAttribute(`${context.scopeId}:${videoRef}`)}"`);
   }
   appendStyleScopeAttribute(attrs, context.styleScopeId);
-  const attrText = attrs.length ? ` ${attrs.join(" ")}` : "";
+  // load-strategy is a prop the component consumes. Whatever path put it on the element, it is not an attribute of a
+  // <video>, and an unknown attribute on a media element is markup nobody asked for.
+  const elementAttrs = attrs.filter((attribute) => !/^load-?strategy=/i.test(attribute));
+  const attrText = elementAttrs.length ? ` ${elementAttrs.join(" ")}` : "";
   const sourceTags = hasSourceChildren
     ? activeSources
       .map((source) => {

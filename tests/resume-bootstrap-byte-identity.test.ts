@@ -51,27 +51,39 @@ const inlineScript = (html: string) =>
 
 describe("the bootstrap text a strict CSP pins", () => {
   it("is byte-identical to the pinned text in both variants", () => {
-    expect(getStaticResumeBootstrapSource(false)).toBe(fixture.plain);
-    expect(getStaticResumeBootstrapSource(true)).toBe(fixture.deferred);
+    expect(getStaticResumeBootstrapSource(false, false, true)).toBe(fixture.plain);
+    expect(getStaticResumeBootstrapSource(true, false, true)).toBe(fixture.deferred);
   });
 
   it("serves that text from the renderer for a page that did not opt in", () => {
     // End to end through the document, not just the builder: this is the text a browser is served, and the text a
-    // strict CSP pins by hash. Forcing the renderer to gate unconditionally has to fail here.
+    // strict CSP pins by hash. The page below has no media node, so it gets the text without the scheduler - which is
+    // not the recorded one, and that difference is the point: the recorded text is what a page WITH media still gets,
+    // asserted on the same path just below.
     const served = inlineScript(renderDocument(clickPage()));
-    expect(served).toBe(fixture.plain);
+    expect(served).toBe(getStaticResumeBootstrapSource(false, false, false));
     expect(served).not.toContain("DOMContentLoaded");
+    expect(served).not.toContain("__rxScheduleLazyMedia");
+    expect(served).not.toBe(fixture.plain);
+
+    const mediaPage = createRuntimeResult(
+      '<img data-rx-lazy-image="true" src="/photo.png"><button data-rx-on-click="s0:c0:go">Go</button>',
+      { scopes: { s0: { id: "s0", moduleId: "c0", state: { count: 0 }, asyncData: {} } }, modules: { c0: "/__resux/handlers/c0.mjs" } },
+    );
+    const servedWithMedia = inlineScript(renderDocument(mediaPage));
+    expect(servedWithMedia).toBe(fixture.plain);
+    expect(servedWithMedia).toContain("__rxScheduleLazyMedia");
   });
 
   it("starts at DOMContentLoaded only for a page that opted in", () => {
     for (const deferred of [false, true]) {
-      const gated = getStaticResumeBootstrapSource(deferred, true);
+      const gated = getStaticResumeBootstrapSource(deferred, true, true);
       expect(gated).toContain("DOMContentLoaded");
       // The page that did not opt in still has the block, still waiting for the load event, byte for byte.
-      expect(getStaticResumeBootstrapSource(deferred)).not.toContain("DOMContentLoaded");
-      expect(getStaticResumeBootstrapSource(deferred)).toContain('window.addEventListener("load",boot,{once:true})');
+      expect(getStaticResumeBootstrapSource(deferred, false, true)).not.toContain("DOMContentLoaded");
+      expect(getStaticResumeBootstrapSource(deferred, false, true)).toContain('window.addEventListener("load",boot,{once:true})');
       expect(Buffer.byteLength(gated, "utf8")).toBeGreaterThan(
-        Buffer.byteLength(getStaticResumeBootstrapSource(deferred), "utf8"),
+        Buffer.byteLength(getStaticResumeBootstrapSource(deferred, false, true), "utf8"),
       );
     }
   });

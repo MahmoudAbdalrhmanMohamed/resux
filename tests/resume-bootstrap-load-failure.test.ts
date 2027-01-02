@@ -9,7 +9,7 @@ import { getStaticResumeBootstrapSource } from "../src/runtime/resume.js";
 // The import call is swapped for a rejected promise here; everything else in the bootstrap runs exactly as it ships.
 
 const bootstrapWithFailingImport = () =>
-  getStaticResumeBootstrapSource(false).replace(
+  getStaticResumeBootstrapSource(false, false, true).replace(
     "import(request)",
     'Promise.reject(new Error("runtime chunk is not there"))',
   );

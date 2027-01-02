@@ -46,7 +46,7 @@ describe("the runtime budget measures what ships", () => {
   it("budgets the inline resume bootstrap a page serves, and agrees with the perf gate's cap", async () => {
     const [metrics, budgets] = await Promise.all([collectRuntimeMetrics(), readRuntimeBudgets()]);
     const resume = await import("../dist/runtime/resume.js");
-    const served = resume.getStaticResumeBootstrapSource(true);
+    const served = resume.getStaticResumeBootstrapSource(true, false, true);
     expect(metrics.generatedResumeBootstrapBytes).toBe(Buffer.byteLength(served));
     expect(metrics.generatedResumeBootstrapGzipBytes).toBe(gzipSync(served).byteLength);
     // Unminified is bigger than the minified copy: if this flips, the metric went back to the minified ruler.

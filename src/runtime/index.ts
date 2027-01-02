@@ -3120,8 +3120,16 @@ function createDefaultHtmlContext(
     renderedAppHtml = stripResumeAtLoadMarker(renderedAppHtml);
     warnResumeAtLoadWithoutClientWork(result.payload?.route?.path);
   }
+  // The lazy-media scheduler is emitted only for a document that carries a lazy media node, because that is the only
+  // document where it can fire: on any other page it is 1,063 bytes of function whose first act is an early return.
+  // This is the same predicate the boot plan uses to decide the page needs a bootstrap at all (getClientRuntimeBootPlan
+  // asks hasDeferredManagedMedia of the same HTML), so a page that is planned as "interaction" because of its media can
+  // never receive a bootstrap that lacks the code to load it. Case-insensitive and tag-scoped: it cannot match the
+  // attribute name inside a comment, a text node or a script, and an uppercase attribute is the same attribute to the
+  // browser.
+  const hasLazyMedia = hasDeferredManagedMedia(renderedAppHtml);
   const resumeBootstrap = bootPlan.mode === "interaction"
-    ? getStaticResumeBootstrapSource(bootPlan.deferEnhancements || bootPlan.deferVueIslands, pageResumesAtLoad)
+    ? getStaticResumeBootstrapSource(bootPlan.deferEnhancements || bootPlan.deferVueIslands, pageResumesAtLoad, hasLazyMedia)
     : "";
   const mergedHead = mergeHead([{ title }, result.head]);
   const hasExplicitCharset = (mergedHead.meta ?? []).some((meta) => meta.charset !== undefined);

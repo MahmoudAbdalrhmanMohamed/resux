@@ -7,7 +7,7 @@ import {
   getResumeFailureWatchSource,
   getStaticResumeBootstrapSource,
 } from "../src/runtime/resume.js";
-import { getResumeBootstrapCspHashes } from "../src/runtime/resume-csp.js";
+import { getResumeBootstrapCspHashes, getResumeBootstrapCspVariants } from "../src/runtime/resume-csp.js";
 import { createRuntimeResult } from "./runtime-result-fixture.js";
 
 const clickPage = (state: Record<string, unknown> = { count: 0 }, attr = "click") =>
@@ -39,8 +39,12 @@ describe("strict CSP: resume bootstrap is static and the payload is a JSON data 
 
   it("emits the DOMContentLoaded bootstrap only for a page that opted into resumeAtLoad", () => {
     const plain = executable(renderDocument(clickPage()))[0].text;
-    // The page that did not opt in keeps the text it shipped with, so its script hash still matches.
-    expect(plain).toBe(getStaticResumeBootstrapSource(false));
+    // Two axes decide the text: whether the page opted into resumeAtLoad, and whether its document carries a lazy media
+    // node. This page has no media, so it gets the text without the scheduler - a different text from the one this
+    // version shipped before the scheduler became conditional, which is why its hash had to change.
+    expect(plain).toBe(getStaticResumeBootstrapSource(false, false, false));
+    expect(plain).not.toBe(getStaticResumeBootstrapSource(false, false, true));
+    expect(plain).not.toContain("__rxScheduleLazyMedia");
     expect(plain).not.toContain("DOMContentLoaded");
 
     const optedIn = createRuntimeResult(
@@ -48,6 +52,7 @@ describe("strict CSP: resume bootstrap is static and the payload is a JSON data 
       { scopes: { s0: { id: "s0", moduleId: "c0", state: {}, asyncData: {} } }, modules: { c0: "/__resux/handlers/c0.mjs" } },
     );
     const gated = executable(renderDocument(optedIn))[0].text;
+    expect(gated).toBe(getStaticResumeBootstrapSource(false, true, false));
     expect(gated).toContain("DOMContentLoaded");
     expect(gated).not.toBe(plain);
   });
@@ -72,29 +77,55 @@ describe("strict CSP: resume bootstrap is static and the payload is a JSON data 
     const a = executable(renderDocument(clickPage({ n: 1 }, "click")))[0].text;
     const b = executable(renderDocument(clickPage({ n: 2 }, "submit")))[0].text;
     expect(a).toBe(b);
-    expect(a).toBe(getStaticResumeBootstrapSource(false));
+    expect(a).toBe(getStaticResumeBootstrapSource(false, false, false));
     expect(a).not.toContain('["click"]');
+    // One text per page configuration, not one text per page: the media axis is the only thing that moves it, and a
+    // page whose document carries a lazy media node gets the text with the scheduler in it.
+    const withMedia = createRuntimeResult(
+      '<img data-rx-lazy-image="true" src="/photo.png"><button data-rx-on-click="s0:c0:go">Go</button>',
+      { scopes: { s0: { id: "s0", moduleId: "c0", state: {}, asyncData: {} } }, modules: { c0: "/__resux/handlers/c0.mjs" } },
+    );
+    const mediaText = executable(renderDocument(withMedia))[0].text;
+    expect(mediaText).toBe(getStaticResumeBootstrapSource(false, false, true));
+    expect(mediaText).toContain("__rxScheduleLazyMedia");
+    expect(mediaText).not.toBe(a);
   });
 
   it("uses one other fixed text for pages with deferred targets (enhancements or islands)", () => {
     const enhancements = executable(renderDocument(deferredPage(false)))[0].text;
     const islands = executable(renderDocument(deferredPage(true)))[0].text;
     expect(enhancements).toBe(islands);
-    expect(enhancements).toBe(getStaticResumeBootstrapSource(true));
-    expect(enhancements).not.toBe(getStaticResumeBootstrapSource(false));
+    expect(enhancements).toBe(getStaticResumeBootstrapSource(true, false, false));
+    expect(enhancements).not.toBe(getStaticResumeBootstrapSource(false, false, false));
+    // The media axis applies to this text too: same deferred block, with the scheduler.
+    expect(getStaticResumeBootstrapSource(true, false, true)).toContain("__rxScheduleLazyMedia");
+    expect(enhancements).not.toContain("__rxScheduleLazyMedia");
   });
 
   it("lists the sha256 of every inline bootstrap Resux can emit in the CSP helper", () => {
     const hashes = getResumeBootstrapCspHashes();
-    // Two for pages that did not opt into resumeAtLoad, the same two again for a page that did, and the failure watcher
-    // an eager page carries in front of its runtime module. A hash missing from this list is a strict-CSP app that
-    // breaks on upgrade, which is worse than the diagnostic the script exists for.
-    expect(hashes).toHaveLength(5);
+    // Derived from the variants rather than written as a literal, so a new variant cannot leave the list behind: every
+    // text this build can emit is covered by construction, and the failure watcher an eager page carries is the one
+    // entry that is not a bootstrap.
+    const variants = getResumeBootstrapCspVariants();
+    expect(variants).toHaveLength(8);
+    expect(hashes).toHaveLength(variants.length + 1);
+    for (const variant of variants) {
+      expect(variant.hash).toBe(sha(getStaticResumeBootstrapSource(variant.deferred, variant.resumeAtLoad, variant.hasLazyMedia)));
+      expect(hashes).toContain(variant.hash);
+    }
+    // Every variant has both halves of the media axis, or a page emits a text no hash covers.
+    for (const deferred of [false, true]) {
+      for (const resumeAtLoad of [false, true]) {
+        const pair = variants.filter((variant) => variant.deferred === deferred && variant.resumeAtLoad === resumeAtLoad);
+        expect(pair.map((variant) => variant.hasLazyMedia).sort()).toEqual([false, true]);
+      }
+    }
     expect(hashes).toContain(sha(getResumeFailureWatchSource()));
+    // The texts the pages in this file actually render are in the list.
     expect(hashes).toContain(sha(executable(renderDocument(clickPage()))[0].text));
     expect(hashes).toContain(sha(executable(renderDocument(deferredPage()))[0].text));
-    expect(hashes).toContain(sha(getStaticResumeBootstrapSource(false, true)));
-    expect(hashes).toContain(sha(getStaticResumeBootstrapSource(true, true)));
+    expect(new Set(hashes).size).toBe(hashes.length);
     for (const hash of hashes) expect(hash).toMatch(/^'sha256-[A-Za-z0-9+/]{43}='$/);
   });
 
@@ -141,7 +172,7 @@ describe("strict CSP: resume bootstrap is static and the payload is a JSON data 
   it("is the same code as the parameterized bootstrap, with only the header lines swapped", () => {
     const legacy = getResumeBootstrapSource({ eventNames: [] });
     // The opted-in variant, which keeps the DOMContentLoaded line the parameterized source has.
-    const fixed = getStaticResumeBootstrapSource(false, true);
+    const fixed = getStaticResumeBootstrapSource(false, true, true);
     const body = (text: string) => text.slice(text.indexOf("const __rxCleanups=[];"));
     expect(body(fixed)).toBe(body(legacy));
   });

@@ -2,7 +2,7 @@
   "measuredAt": "2027-01-02",
   "command": "npm run test:modes",
   "page": "the boot-mode check's /m-32-events page, 32 distinct event types on one page, loaded cold",
-  "inlineRawBytes": 8389,
-  "inlineGzipBytes": 2886,
-  "note": "Re-recorded 2 Jan 2027 on this branch's CI build, which writes an image's fallback into the transform modifiers on the client: the raw figure is unchanged at 8,389 B and the gzip is 2,886 B."
+  "inlineRawBytes": 7326,
+  "inlineGzipBytes": 2510,
+  "note": "Re-recorded 2 Jan 2027 on this branch's CI build, which emits the lazy-media scheduler only for a document that carries lazy media: the page at the event bound carries no lazy media, so it drops from 8,389 B raw and 2,885 B gzip to 7,326 B raw and 2,510 B gzip."
 }

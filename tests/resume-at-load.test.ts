@@ -30,8 +30,8 @@ describe("resume at load is an explicit per-page opt-in", () => {
   });
 
   it("keeps the resume-at-load code in the static bootstrap for both page variants", () => {
-    const plain = getStaticResumeBootstrapSource(false);
-    const deferred = getStaticResumeBootstrapSource(true);
+    const plain = getStaticResumeBootstrapSource(false, false, true);
+    const deferred = getStaticResumeBootstrapSource(true, false, true);
 
     expect(plain).toContain("__rxResumeAtLoad();");
     expect(deferred).toContain("__rxResumeAtLoad();");
@@ -39,7 +39,7 @@ describe("resume at load is an explicit per-page opt-in", () => {
   });
 
   it("still schedules deferred targets at bootstrap, before any interaction", () => {
-    const deferred = getStaticResumeBootstrapSource(true);
+    const deferred = getStaticResumeBootstrapSource(true, false, true);
     const resumeAt = deferred.indexOf("function __rxResumeAtLoad(){");
     const schedule = deferred.indexOf("__rxScheduleDeferredTargets();");
 

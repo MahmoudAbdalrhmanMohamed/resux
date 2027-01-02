@@ -1163,10 +1163,31 @@ function renderClientResuxVideo(node, scope, locals, styleScopeId, scopeId) {
   return "<div " + shellAttrs.join(" ") + "><div class=\"resux-video__stage\" data-rx-video-stage data-rx-video-custom-controls=\"" + (customControls ? "true" : "false") + "\">" + videoMarkup + interactionZonesMarkup + feedbackMarkup + controlsMarkup + "</div></div>";
 }
 
+// The same predicate as the server's isVectorImageSource: a vector source is served as it is, because the image
+// endpoint can only hand back raster bytes.
+function isClientVectorImageSource(src) {
+  const trimmed = String(src || "").trim();
+  if (!trimmed) {
+    return false;
+  }
+  if (trimmed.startsWith("data:image/svg")) {
+    return true;
+  }
+  const withoutQuery = trimmed.split("#")[0].split("?")[0].toLowerCase();
+  return withoutQuery.endsWith(".svg");
+}
+
 function renderClientResuxImg(node, scope, locals, styleScopeId, scopeId) {
   const input = resolveClientImageRenderInput(node, scope, locals, scopeId);
   if (!input.src) {
     return "";
+  }
+
+  // A vector source needs no transform: the server sends it as it is so the browser keeps it crisp, and keeps it away
+  // from the image endpoint, which can only hand back raster bytes. Without this the same node rendered a working SVG
+  // on first paint and a transformed URL once the browser rendered it.
+  if (isClientVectorImageSource(input.src) && !input.format) {
+    return renderClientResuxImgTag(input, input.src, undefined, styleScopeId);
   }
 
   const app = getClientResuxApp();

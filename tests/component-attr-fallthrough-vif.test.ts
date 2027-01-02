@@ -159,3 +159,55 @@ describe("a block that hides, shows again, and gives its child new props", () =>
     `));
   });
 });
+
+// The browser's own entry point, called directly. Both cases are ones the family did not cover: the rendered page shows
+// the attributes in the right place, but only because the render that produced it handled the block correctly.
+describe("the client's block handling for a root that is not an element", () => {
+  it("keeps the marker in front of an empty comment range", async () => {
+    // A block-level v-if root that is false renders no element, and the marker is the only thing that puts the parent's
+    // attributes back when the block shows the root: a marker written only for a block with content is lost for good.
+    const results = await runClientEngineProbe(`
+      const def = { template: [{ type: "element", tag: "div", if: { blockId: "b0", expression: "ok" }, children: [] }] };
+      const component = createClientComponent(def);
+      const attrs = ['data-rx-on-click="s0:p:h"'];
+      const marked = component.injectRootAttrs("<!--rx-block:s1:b0--><!--/rx-block-->", attrs);
+      t("empty comment range carries the marker", marked.indexOf("<!--rx-fall:") === 0, marked);
+    `);
+    expectAllPass(results);
+  });
+
+  it("leaves a component root that carries v-for to the placeholder, and marks the block", async () => {
+    // A component root carrying v-for is carried by the placeholder machinery: each item is a child entry that takes
+    // the attributes on its own root when it mounts. The walk must not write them onto the placeholders, which the
+    // browser would then show as attributes on a span that is not part of the page.
+    const results = await runClientEngineProbe(`
+      const def = { template: [{ type: "element", tag: "Inner", for: { blockId: "b1", expression: "row in rows" }, children: [] }] };
+      const component = createClientComponent(def);
+      const html = '<!--rx-block:s1:b1--><span data-rx-child="c1"></span><span data-rx-child="c2"></span><!--/rx-block-->';
+      const marked = component.injectRootAttrs(html, ['data-rx-on-click="s0:p:h"']);
+      t("placeholders are untouched", marked.indexOf("data-rx-on-click") < 0, marked);
+      t("the block is marked", marked.indexOf("<!--rx-fall:") === 0, marked);
+    `);
+    expectAllPass(results);
+  });
+});
+
+// The same rule on the path a re-render takes: a block patch carrying the payload is applied to the block's value, and
+// for a component root that value is child placeholders. A first paint that skips them and a re-render that does not is
+// the client/server disagreement this whole change exists to remove, one page life later.
+describe("the client's re-render path leaves child placeholders alone", () => {
+  it("does not write the block's attributes onto the placeholders", async () => {
+    const results = await runClientEngineProbe(`
+      const attrs = ['data-rx-on-click="s0:p:h"'];
+      const placeholders = '<span data-rx-child="c1"></span><span data-rx-child="c2"></span>';
+      // The shape blockRangeFallthrough reads: a range whose start is preceded by the rx-fall comment.
+      const comment = (list) => ({ start: { previousSibling: { nodeType: 8, data: "rx-fall:" + encodeURIComponent(JSON.stringify(list)) } } });
+      const range = comment(attrs);
+      const patched = blockRangeFallthrough(range, placeholders);
+      t("the block-patch path leaves the placeholders alone", patched.indexOf("data-rx-on-click") < 0, patched);
+      const real = blockRangeFallthrough(comment(['class="p"']), '<div class="c"></div>');
+      t("and still merges them onto a real root", real.indexOf('class="c p"') >= 0, real);
+    `);
+    expectAllPass(results);
+  });
+});

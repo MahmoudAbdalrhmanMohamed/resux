@@ -10705,7 +10705,7 @@ export function hasFallthroughRoot(template: TemplateNode[], components?: Record
   const roots = template.filter((node) => node.type !== "text" || node.value.trim().length > 0);
   if (roots.length !== 1) return false;
   const root = roots[0];
-  if (root.type !== "element" || root.for) return false;
+  if (root.type !== "element") return false;
   if (root.tag === "slot" || root.tag === "component" || root.tag === "template" || root.tag.toLowerCase() === "teleport") return false;
   if (depth > 0 && root.if) return false;
   if (!/^[A-Z]/.test(root.tag)) return true;
@@ -10724,21 +10724,76 @@ export function hasFallthroughRoot(template: TemplateNode[], components?: Record
 export function injectRootEventAttributes(template: TemplateNode[], html: string, attrs: string[], components?: Record<string, ComponentDefinition>): string {
   if (!hasFallthroughRoot(template, components)) return html;
   const root = template.filter((node) => node.type !== "text" || node.value.trim().length > 0)[0] as ElementTemplateNode;
-  if (!root.if) return applyRootAttributes(html, attrs);
-  // A v-if root is wrapped in <span data-rx-block> when its own tag is inline, and in a comment range otherwise.
-  // Either way the wrapper is thrown away and rebuilt on every re-render, so the attributes ride in front of the
-  // block: on the span as data-rx-fall, on the range as a comment of its own, which the browser reads back and
-  // puts on the root again when the block shows it.
+  // A v-for root renders one element per item and every one of them is a root of this component; a v-if root sits in a
+  // wrapper that is rebuilt on every re-render. Both ride on the block: the wrapper carries the attributes, and each
+  // root inside takes them too, so the first paint needs no second pass.
+  if (root.for || root.if) return applyRootAttributesToBlock(html, attrs);
+  return applyRootAttributes(html, attrs);
+}
+
+// Every root a block renders takes the parent's attributes. The block is a <span data-rx-block> holding the rendered
+// items, or a comment range with the same content between the markers, so the wrapper carries data-rx-fall (or an
+// rx-fall comment) for the re-render and each top-level element inside it is merged in place.
+function applyRootAttributesToBlock(html: string, attrs: string[]): string {
   const wrapperEnd = html.startsWith("<span data-rx-block") ? html.indexOf(">") : -1;
   if (wrapperEnd >= 0) {
-    const marked = `<span data-rx-fall="${escapeAttribute(JSON.stringify(attrs))}"${html.slice("<span".length, wrapperEnd + 1)}`;
-    return marked + applyRootAttributes(html.slice(wrapperEnd + 1), attrs);
+    const closeAt = html.lastIndexOf("</span>");
+    // A hidden root renders an empty block, and the payload still rides on the wrapper: the browser reads it back when
+    // the block shows the root again, so an empty block is marked exactly like a full one.
+    const inner = closeAt > wrapperEnd ? html.slice(wrapperEnd + 1, closeAt) : "";
+    return `<span data-rx-fall="${escapeAttribute(JSON.stringify(attrs))}"${html.slice("<span".length, wrapperEnd + 1)}`
+      + applyRootAttributesToEach(inner, attrs) + html.slice(closeAt);
   }
   if (html.startsWith("<!--rx-block:")) {
     const startEnd = html.indexOf("-->") + 3;
-    return `<!--rx-fall:${encodeFallthroughComment(attrs)}-->` + html.slice(0, startEnd) + applyRootAttributes(html.slice(startEnd), attrs);
+    // The close marker is <!--/rx-block-->, with no id after it.
+    const endAt = html.lastIndexOf("<!--/rx-block");
+    const inner = endAt > startEnd ? html.slice(startEnd, endAt) : "";
+    return `<!--rx-fall:${encodeFallthroughComment(attrs)}-->` + html.slice(0, startEnd)
+      + applyRootAttributesToEach(inner, attrs) + html.slice(endAt);
   }
   return html;
+}
+
+// Applies the parent's attributes to every top-level element of a fragment, in order. Each element is merged whole, so
+// an event the element already listens to is merged rather than replaced, exactly as it is for a single root.
+function applyRootAttributesToEach(html: string, attrs: string[]): string {
+  let out = "";
+  let index = 0;
+  while (index < html.length) {
+    const start = html.indexOf("<", index);
+    if (start < 0) return out + html.slice(index);
+    const name = /^<([A-Za-z][\w:-]*)/.exec(html.slice(start, start + 40));
+    if (!name) { out += html.slice(index, start + 1); index = start + 1; continue; }
+    const end = findElementEnd(html, start, name[1].toLowerCase());
+    if (end < 0) return out + html.slice(index);
+    out += html.slice(index, start) + applyRootAttributes(html.slice(start, end), attrs);
+    index = end;
+  }
+  return out;
+}
+
+// The end offset of the element that starts at \`start\`, counting nested elements of the same name so a wrapper inside a
+// wrapper does not end the element early. Attribute values are escaped, so a "<" inside one is never mistaken for a tag.
+function findElementEnd(html: string, start: number, tag: string): number {
+  if (VOID_ELEMENTS.has(tag)) {
+    const gt = html.indexOf(">", start);
+    return gt < 0 ? -1 : gt + 1;
+  }
+  const pattern = new RegExp(`<(/?)${tag}(?=[\\s/>])[^>]*?(/?)>`, "gi");
+  pattern.lastIndex = start;
+  let depth = 0;
+  for (let match = pattern.exec(html); match; match = pattern.exec(html)) {
+    if (match[1] === "/") {
+      depth -= 1;
+      if (depth === 0) return match.index + match[0].length;
+    } else if (match[2] === "/") {
+      if (depth === 0) return match.index + match[0].length;
+    } else {
+      depth += 1;
+    }
+  }
+  return -1;
 }
 
 // The payload for a comment-range block travels inside a comment, and a comment may not contain "--", so it is

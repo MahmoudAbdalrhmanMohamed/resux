@@ -383,6 +383,58 @@ export default component;
   });
 
 
+  it("keeps two identical head entries when a navigation re-applies the same head", async () => {
+    // The head map was keyed by the full attribute set and held one element per key, so two identical entries both
+    // claimed the same element, nothing claimed the second, and the removal pass deleted it: the server wrote two metas
+    // and the client kept one, against the promise that repeats inside an entry are preserved.
+    const tempDir = path.join(os.tmpdir(), `resux-head-duplicates-${Date.now()}`);
+    await mkdir(tempDir, { recursive: true });
+    const runtimeFile = path.join(tempDir, "runtime-client.mjs");
+    await writeClientRuntimeModule(runtimeFile);
+
+    const window = new Window({ url: "http://localhost/" });
+    window.document.head.innerHTML = [
+      '<meta data-rx-head="true" name="keywords" content="a">',
+      '<meta data-rx-head="true" name="keywords" content="a">',
+      // Not created by the runtime, so it carries no marker: reconciliation must not touch it.
+      '<meta name="theme-color" content="#ffffff">',
+    ].join("");
+    window.document.body.innerHTML = `<div id="__resux"><a href="/head">Head</a><main>Home</main></div>`;
+
+    Object.assign(globalThis, {
+      document: window.document,
+      window,
+      location: window.location,
+      history: window.history,
+      scrollTo: () => undefined,
+      fetch: async () =>
+        new Response(
+          JSON.stringify({
+            html: "<main>Head</main>",
+            head: {
+              title: "Head",
+              meta: [
+                { name: "keywords", content: "a" },
+                { name: "keywords", content: "a" },
+              ],
+            },
+            payload: { route: { path: "/head", params: {}, query: {} }, scopes: {}, modules: {} },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      __RESUX__: { route: { path: "/", params: {}, query: {} }, scopes: {}, modules: {} },
+      __RESUX_INSTALLED__: false,
+    });
+
+    await import(`${pathToFileURL(runtimeFile).href}?test=${nextRuntimeImportQuery()}`);
+    window.document.querySelector("a")!.dispatchEvent(new window.MouseEvent("click", { bubbles: true, button: 0 }));
+    await waitForHtml(window, "<main>Head</main>");
+
+    expect(window.document.querySelectorAll('[data-rx-head][name="keywords"]')).toHaveLength(2);
+    // An element the runtime did not create survives the same pass untouched.
+    expect(window.document.querySelectorAll('meta[name="theme-color"]')).toHaveLength(1);
+  });
+
   it("normalizes preload head links on client navigation updates", async () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {

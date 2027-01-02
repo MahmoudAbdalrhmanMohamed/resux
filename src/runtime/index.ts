@@ -6542,10 +6542,16 @@ function renderResuxVideo(
   const iconSkipForwardFallback = readStringProp(props.iconSkipForwardFallback) ?? "Fwd";
   const hasExplicitFormatProp = Object.prototype.hasOwnProperty.call(props, "format");
   const explicitFormat = readStringProp(props.format);
+  // A single format is resolved the way the compiler resolves a literal one: an unsupported name throws rather than
+  // leaving the source file to be served as if the conversion had happened.
+  assertVideoTransformFormat(explicitFormat);
   const explicitFormats = parseVideoFormats(
     props.formats
     ?? (explicitFormat?.includes(",") ? explicitFormat : undefined),
   );
+  for (const entry of explicitFormats) {
+    assertVideoTransformFormat(entry);
+  }
   const formatTransformsDisabled = hasExplicitFormatProp && !explicitFormat && explicitFormats.length === 0;
   const requestedVideoFormats = formatTransformsDisabled
     ? []
@@ -6556,7 +6562,8 @@ function renderResuxVideo(
         : [];
 
   const hasExplicitQualityProp = Object.prototype.hasOwnProperty.call(props, "quality");
-  const explicitQuality = normalizeVideoTransformQualityValue(props.quality);
+  // Same rule for a bound quality: out of range throws instead of being clamped to the nearest end.
+  const explicitQuality = assertVideoTransformQuality(props.quality);
   const explicitQualityList = parseVideoTransformQualityList(
     isVideoTransformQualityInputList(props.qualities)
       ? props.qualities
@@ -8012,6 +8019,45 @@ function parseVideoFormats(value: unknown): string[] {
     .map((entry) => normalizeVideoTransformFormat(entry))
     .filter((entry): entry is string => Boolean(entry));
   return [...new Set(normalized)];
+}
+
+/**
+ * The two prop values that the compiler checks as literals, resolved for the values it never sees.
+ *
+ * A bound prop - :quality="row.height" or :format="route.params.ext" - reaches the renderer as a value the compiler could
+ * not inspect, and the renderer used to clamp a quality and drop an unknown format. Both are wrong in the same way the
+ * doc says they are: a clamp answers a conversion nobody asked for, and a dropped format serves the source file as if the
+ * conversion had happened. These throw the messages the compiler throws, so one rule covers both paths.
+ */
+function assertVideoTransformFormat(value: unknown): string | undefined {
+  const raw = typeof value === "string" ? value.trim() : "";
+  if (!raw) {
+    return undefined;
+  }
+  const normalized = normalizeVideoTransformFormat(raw);
+  if (!normalized) {
+    throw new Error(`Unsupported video format "${raw}". Available formats: mp4, webm.`);
+  }
+  return normalized;
+}
+
+function assertVideoTransformQuality(value: unknown): number | undefined {
+  if (value === null || value === undefined || value === false) {
+    return undefined;
+  }
+  const text = typeof value === "string" ? value.trim().toLowerCase() : "";
+  if (typeof value === "string" && !text) {
+    return undefined;
+  }
+  const numericText = typeof value === "string" && text.endsWith("p") ? text.slice(0, -1) : String(value);
+  const numeric = Number(numericText);
+  if (!Number.isFinite(numeric)) {
+    throw new Error(`Video quality "${String(value)}" is not a number.`);
+  }
+  if (numeric < 144 || numeric > 4320) {
+    throw new Error(`Video quality ${numeric} is out of range (144-4320).`);
+  }
+  return Math.round(numeric);
 }
 
 function normalizeVideoTransformQualityValue(value: unknown): number | undefined {

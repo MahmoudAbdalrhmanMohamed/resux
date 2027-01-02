@@ -201,6 +201,8 @@ function renderElement(node, scope, locals, styleScopeId, scopeId, moduleId) {
   for (const attr of node.attrs) {
     // A key is compiled data, never markup: it reaches the transition group through the block payload.
     if (attr.name === "key") continue;
+    // load-strategy is a prop the renderer consumes, not an attribute of the element it renders.
+    if (isVideoLoadStrategyAttribute(attr.name)) continue;
     const attrName = nativeAttributeName(node, attr.name);
     if (attr.kind === "static") {
       attrs.push(attrName + '="' + escapeAttribute(attr.value) + '"');
@@ -539,6 +541,31 @@ function appendClientDeferredVideoPoster(attrs, placeholderSrc, poster, deferLaz
   }
 }
 
+// load-strategy is read by the server renderer and was ignored here, so a page that stated the documented prop got the
+// withheld source in the first paint and an eager video the moment this renderer ran - the LCP competition the strategy
+// exists to prevent, and a silent one, because the unknown-value warning only ever fired on the server. The client
+// runtime is emitted as browser source text, so the server's resolver cannot be imported into it; this mirrors
+// resolveVideoLoadStrategy in src/runtime/index.ts name for name, including the warning string, and the test renders the
+// same node through both renderers and compares the decision.
+var VIDEO_LOAD_STRATEGIES = ["eager", "lazy", "visible", "page-ready"];
+
+function isVideoLoadStrategyAttribute(name) {
+  return name === "load-strategy" || name === "loadStrategy";
+}
+
+function resolveClientVideoLoadStrategy(value) {
+  if (!value) return null;
+  var normalized = String(value).trim().toLowerCase();
+  for (var index = 0; index < VIDEO_LOAD_STRATEGIES.length; index += 1) {
+    if (VIDEO_LOAD_STRATEGIES[index] === normalized) return normalized;
+  }
+  console.warn(
+    '[resux] ResuxVideo: unknown load-strategy "' + value + '". Use one of ' + VIDEO_LOAD_STRATEGIES.join(", ") + "; "
+    + "the loading, lazy and defer-until-page-ready props still apply."
+  );
+  return null;
+}
+
 function renderClientResuxVideo(node, scope, locals, styleScopeId, scopeId) {
   const props = {};
   for (const attr of node.attrs) {
@@ -549,13 +576,16 @@ function renderClientResuxVideo(node, scope, locals, styleScopeId, scopeId) {
   }
   const hero = readClientBooleanProp(props.hero, false);
   const priority = readClientBooleanProp(props.priority, hero);
-  const deferUntilPageReady = readClientBooleanProp(props.deferUntilPageReady, false);
+  const loadStrategy = resolveClientVideoLoadStrategy(readClientStringProp(props.loadStrategy || props["load-strategy"]));
+  const strategyDefersPageReady = loadStrategy === "page-ready";
+  const strategyWithholdsSource = strategyDefersPageReady || loadStrategy === "lazy" || loadStrategy === "visible";
+  const deferUntilPageReady = readClientBooleanProp(props.deferUntilPageReady, false) || strategyDefersPageReady;
   const revealOnPageReady = readClientBooleanProp(props.revealOnPageReady, priority || hero || deferUntilPageReady);
   const chunkLoading = readClientBooleanProp(props.chunkLoading, false) || readClientBooleanProp(props.chunked, false);
   const fetchPriority = readClientStringProp(props.fetchpriority || props.fetchPriority) || ((priority || hero) ? "high" : "");
-  const explicitLoading = readClientStringProp(props.loading);
+  const explicitLoading = readClientStringProp(props.loading) || (strategyWithholdsSource ? "lazy" : "");
   const explicitLazy = props.lazy === undefined
-    ? undefined
+    ? (strategyWithholdsSource ? true : undefined)
     : readClientBooleanProp(props.lazy, true);
   const lazy = explicitLazy ?? (explicitLoading ? explicitLoading === "lazy" : false);
   const deferLazy = explicitLoading === "lazy" || explicitLazy === true || lazy || deferUntilPageReady;
@@ -980,7 +1010,10 @@ function renderClientResuxVideo(node, scope, locals, styleScopeId, scopeId) {
   if (styleScopeId) {
     attrs.push(styleScopeId + '=""');
   }
-  const attrText = attrs.length ? " " + attrs.join(" ") : "";
+  // load-strategy is a prop the component consumes. Whatever path put it on the element, it is not an attribute of a
+  // <video>, and an unknown attribute on a media element is markup nobody asked for.
+  const elementAttrs = attrs.filter(function (attribute) { return !/^load-?strategy=/i.test(attribute); });
+  const attrText = elementAttrs.length ? " " + elementAttrs.join(" ") : "";
   const sourceTags = hasSourceChildren
     ? activeSources
       .map((source) => {

@@ -5386,6 +5386,8 @@ function collectNativeElementAttributes(
     // A key is compiled data, never markup. It travels in the payload under the block it belongs to, so nothing has to
     // read it back out of the DOM and nothing in the markup can be dropped by a rewrite.
     if (attr.name === "key") continue;
+    // `load-strategy` is a prop the renderer consumes, not an attribute of the element it renders.
+    if (attr.name === "load-strategy" || attr.name === "loadStrategy") continue;
     const attrName = nativeAttributeName(node, attr.name);
     if (attr.kind === "static") {
       attrs.push(`${attrName}="${escapeAttribute(attr.value)}"`);
@@ -6875,7 +6877,10 @@ function renderResuxVideo(
     attrs.push(`data-rx-ref="${escapeAttribute(`${context.scopeId}:${videoRef}`)}"`);
   }
   appendStyleScopeAttribute(attrs, context.styleScopeId);
-  const attrText = attrs.length ? ` ${attrs.join(" ")}` : "";
+  // load-strategy is a prop the component consumes. Whatever path put it on the element, it is not an attribute of a
+  // <video>, and an unknown attribute on a media element is markup nobody asked for.
+  const elementAttrs = attrs.filter((attribute) => !/^load-?strategy=/i.test(attribute));
+  const attrText = elementAttrs.length ? ` ${elementAttrs.join(" ")}` : "";
   const sourceTags = hasSourceChildren
     ? activeSources
       .map((source) => {

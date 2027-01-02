@@ -47,6 +47,13 @@ function loadFontless(): Promise<FontlessModule> {
 export const RESUX_FONT_STRATEGIES = ["eager", "preload", "lazy"] as const;
 export type ResuxFontStrategy = (typeof RESUX_FONT_STRATEGIES)[number];
 /**
+ * The one home of the default loading strategy. It is read twice - once as the module default that a project
+ * inherits and once as the fallback in the family reader - and when those two literals were written separately a
+ * change to the module default moved nothing, because the reader still answered the old value.
+ * @internal
+ */
+export const DEFAULT_FONT_STRATEGY: ResuxFontStrategy = "preload";
+/**
  * The accepted display values. The type derives from the list, so the check and the type cannot drift apart.
  * @internal
  */
@@ -277,8 +284,8 @@ function resolveFamilyStrategy(
 ): ResuxFontStrategy {
   // Both spellings are read through the reader, so a strategy the module cannot act on stops the build instead of
   // being passed through: an unknown one was handed to the grouping that keys families by strategy and disappeared.
-  const declared = readOneOf(input.strategy, RESUX_FONT_STRATEGIES, `fonts.families["${input.name}"].strategy`, "preload");
-  const moduleDefault = readOneOf(options.strategy, RESUX_FONT_STRATEGIES, "fonts.strategy", "preload");
+  const declared = readOneOf(input.strategy, RESUX_FONT_STRATEGIES, `fonts.families["${input.name}"].strategy`, DEFAULT_FONT_STRATEGY);
+  const moduleDefault = readOneOf(options.strategy, RESUX_FONT_STRATEGIES, "fonts.strategy", DEFAULT_FONT_STRATEGY);
   if (input.deferUntilPageLoad === true) {
     return "lazy";
   }
@@ -1088,7 +1095,7 @@ export default /* @__PURE__ */ defineResuxModule<ResuxFontsModuleOptions>({
     google: [],
     families: [],
     preconnect: true,
-    strategy: "preload",
+    strategy: DEFAULT_FONT_STRATEGY,
     deferUntilPageLoad: false,
     autoScan: true,
   },

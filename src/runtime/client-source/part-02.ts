@@ -413,8 +413,13 @@ async function ensureClientEnhancementManifestLoaded() {
 
 function packageCacheKey(name, options = {}) {
   const css = normalizePackageCssInput(options.css).sort(compareCodeUnits).join(",");
-  const exportName = typeof options.exportName === "string" ? options.exportName : "";
-  const mode = normalizePackageMode(options.mode, options.clientOnly ? "clientOnly" : "ssr");
+  // Same expression as the server (options.exportName ?? ""): a typeof check dropped a non-string exportName to "",
+  // so exportName: 5 keyed the package as ::5:: on the server and :::: in the browser.
+  const exportName = options.exportName ?? "";
+  // Strictly true, not merely truthy: the server reads options.clientOnly === true (index.ts, packageCacheKey),
+  // so a mistyped clientOnly: 1 would otherwise cache the same package under ::clientOnly:: in the browser and
+  // ::ssr:: on the server, and the two would stop sharing an entry.
+  const mode = normalizePackageMode(options.mode, options.clientOnly === true ? "clientOnly" : "ssr");
   const preferDefault = options.preferDefault === false ? "0" : "1";
   return name + "::" + mode + "::" + preferDefault + "::" + exportName + "::" + css;
 }
@@ -462,8 +467,12 @@ function resolvePackageMode(name, options = {}, config = {}) {
     return normalizePackageMode(options.mode, "ssr");
   }
   const configuredModes = config && typeof config.mode === "object" ? config.mode : null;
-  if (configuredModes && name in configuredModes) {
-    return normalizePackageMode(configuredModes[name], "ssr");
+  // A configured entry wins only when it names something: the server reads the same map with a truthiness check, so an
+  // empty-string entry there falls through to the serverOnly and clientOnly lists. Testing for the key instead returned
+  // "ssr" in the browser for a package the server resolves as "serverOnly".
+  const configuredMode = configuredModes ? configuredModes[name] : undefined;
+  if (configuredMode) {
+    return normalizePackageMode(configuredMode, "ssr");
   }
   const serverOnlyList = Array.isArray(config.serverOnly) ? config.serverOnly : [];
   if (serverOnlyList.includes(name)) {
@@ -1183,8 +1192,9 @@ function normalizeEnhancementTrigger(value, fallback = "visible") {
     return normalized;
   }
   if (normalized) {
-    // A static attribute is checked at build time; a bound one resolves here and nowhere else, so this is the only
-    // place a typo in a computed trigger can be reported.
+    // The build checks the trigger on <VueIsland> only (VUE_ISLAND_TRIGGERS in the compiler); a static or a bound
+    // data-resux-trigger on a client enhancement reaches the browser unchecked, so this is the only place a typo in
+    // either is reported.
     warnUnknownEnhancementTrigger(normalized, fallback);
   }
   return fallback;

@@ -50,3 +50,37 @@ describe("an enhancement whose observer options are refused", () => {
     }
   });
 });
+
+describe("an app whose observer options are refused hears about it once", () => {
+  it("warns once per refused option set", async () => {
+    const target = { addEventListener() {}, removeEventListener() {} } as unknown as Element;
+    const original = globalThis.IntersectionObserver;
+    const originalWarn = console.warn;
+    const warnings: string[] = [];
+    console.warn = (message: string) => warnings.push(String(message));
+    class RefusingObserver {
+      constructor(_callback: unknown, options?: { rootMargin?: string }) {
+        if (String(options?.rootMargin ?? "").includes("999")) {
+          throw new TypeError("rootMargin is not in a valid format");
+        }
+      }
+      observe() {}
+      disconnect() {}
+    }
+    (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = RefusingObserver;
+    try {
+      const scheduled = [0, 1, 2].map(() => scheduleBrowserEnhancement(target, () => {}, {
+        trigger: "visible",
+        intersectionObserver: { rootMargin: "999" } as IntersectionObserverInit,
+      }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      for (const entry of scheduled) entry.dispose();
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain("refused the intersectionObserver options");
+      expect(warnings[0]).toContain("999");
+    } finally {
+      (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = original;
+      console.warn = originalWarn;
+    }
+  });
+});

@@ -50,6 +50,29 @@ function normalizeDelay(value: number | undefined, fallback: number, optionName:
   return resolved;
 }
 
+// The option sets already reported, so one typo in an app's own config warns once rather than once per element.
+const refusedObserverOptionSets = new Set<string>();
+
+function warnOnceAboutRefusedObserverOptions(options: IntersectionObserverInit | undefined, error: unknown): void {
+  if (typeof console === "undefined" || typeof console.warn !== "function") {
+    return;
+  }
+  let key: string;
+  try {
+    key = JSON.stringify(options ?? {});
+  } catch {
+    key = String(options);
+  }
+  if (refusedObserverOptionSets.has(key)) {
+    return;
+  }
+  refusedObserverOptionSets.add(key);
+  const detail = error instanceof Error && error.message ? " " + error.message : "";
+  console.warn(
+    `[resux] the browser refused the intersectionObserver options passed to scheduleBrowserEnhancement (${key}), so the enhancement runs at once instead of when it is visible.${detail}`,
+  );
+}
+
 export function scheduleBrowserEnhancement(
   target: Element,
   activate: () => void | Promise<void>,
@@ -152,8 +175,12 @@ export function scheduleBrowserEnhancement(
         observer = new IntersectionObserver((entries) => {
           if (entries.some((entry) => entry.isIntersecting)) run();
         }, options.intersectionObserver);
-      } catch {
+      } catch (error) {
         observer = null;
+        // Once per refused option set, like the media walkers: a bad rootMargin is a typo in the app's own code, and an
+        // eager run with no signal is the one outcome that leaves the app author unable to see it. The key is the options
+        // themselves, so a thousand elements scheduled with the same bad value warn once.
+        warnOnceAboutRefusedObserverOptions(options.intersectionObserver, error);
       }
     }
     if (observer) {

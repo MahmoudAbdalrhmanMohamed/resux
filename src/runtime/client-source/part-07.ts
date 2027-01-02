@@ -711,7 +711,11 @@ function mouseButtonMatches(event, modifiers) {
 
 // The modifiers that say something about the event rather than about the key. Everything else on a key event is a key
 // filter, the way Vue's withKeys reads it, and the two are decided in different places.
-const NON_KEY_EVENT_MODIFIERS = ["prevent", "stop", "self", "once", "capture", "passive", "ctrl", "shift", "alt", "meta", "exact", "left", "middle", "right"];
+// Only the modifiers that can never name a key: they say how the event is handled, or which control keys are held.
+// left, middle and right are deliberately not here - they name a mouse button on a mouse event, which
+// mouseButtonMatches decides, and ArrowLeft and ArrowRight on a key event, through the alias table below. Listing them
+// here made @keydown.left drop its only key filter and match every key, which is the bug this function was fixed for.
+const NON_KEY_EVENT_MODIFIERS = ["prevent", "stop", "self", "once", "capture", "passive", "ctrl", "shift", "alt", "meta", "exact"];
 
 // Vue hyphenates the event's key and compares it to the modifier exactly as it was written, so ".Enter" asks for a key
 // called "Enter" - which no event reports, because "Enter" hyphenates to "enter" - and matches nothing. Resux reads the

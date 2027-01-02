@@ -20,3 +20,21 @@ describe("a key filter the runtime does not recognise", () => {
     expectAllPass(results);
   });
 });
+
+describe("every alias in the key table is a key filter", () => {
+  it("matches its own key and nothing else, including the arrow names that are also mouse buttons", async () => {
+    const results = await runClientEngineProbe(`
+      const aliases = { enter: ["Enter"], tab: ["Tab"], delete: ["Delete", "Backspace"], esc: ["Escape"], escape: ["Escape"], space: [" "], up: ["ArrowUp"], down: ["ArrowDown"], left: ["ArrowLeft"], right: ["ArrowRight"] };
+      for (const [modifier, keys] of Object.entries(aliases)) {
+        for (const key of keys) {
+          t("." + modifier + " matches " + JSON.stringify(key), keyMatches({ key }, [modifier]) === true, "");
+        }
+        t("." + modifier + " does not match a", keyMatches({ key: "a" }, [modifier]) === false, "");
+      }
+      t("@click.left still reads as the left button", mouseButtonMatches({ button: 0 }, ["left"]) === true, "");
+      t("@click.left does not read as the right button", mouseButtonMatches({ button: 2 }, ["left"]) === false, "");
+      t("@click.right reads as the right button", mouseButtonMatches({ button: 2 }, ["right"]) === true, "");
+    `);
+    expectAllPass(results);
+  });
+});

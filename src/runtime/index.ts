@@ -10070,14 +10070,17 @@ function inferPreloadAsFromHint(hint: string): string | undefined {
     return "image";
   }
   if (
+    // The extension lists do not overlap, and ogg is audio only: a bare ".ogg" is Ogg Vorbis far more often than Ogg
+    // Theora, and the type settles the rest - "video/ogg" still reads as video through the prefix above. This is the
+    // server's copy of the rule the client applies in part-07; the two are one change, and the parity test holds them.
     normalized.startsWith("video/")
-    || /(^|[/.])(m4v|mov|mp4|webm|ogg)(?:$|[^a-z0-9])/.test(normalized)
+    || /(^|[/.])(m4v|mov|mp4|webm)(?:$|[^a-z0-9])/.test(normalized)
   ) {
     return "video";
   }
   if (
     normalized.startsWith("audio/")
-    || /(^|[/.])(mp3|wav|aac|flac|m4a|oga)(?:$|[^a-z0-9])/.test(normalized)
+    || /(^|[/.])(mp3|wav|aac|flac|m4a|oga|ogg)(?:$|[^a-z0-9])/.test(normalized)
   ) {
     return "audio";
   }

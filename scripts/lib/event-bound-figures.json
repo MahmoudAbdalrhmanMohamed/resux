@@ -1,7 +1,8 @@
 {
-  "measuredAt": "2026-12-31",
+  "measuredAt": "2027-01-02",
   "command": "npm run test:modes",
   "page": "the boot-mode check's /m-32-events page, 32 distinct event types on one page, loaded cold",
   "inlineRawBytes": 8389,
-  "inlineGzipBytes": 2884
+  "inlineGzipBytes": 2886,
+  "note": "Re-recorded 2 Jan 2027 on this branch's CI build, which writes an image's fallback into the transform modifiers on the client: the raw figure is unchanged at 8,389 B and the gzip is 2,886 B."
 }

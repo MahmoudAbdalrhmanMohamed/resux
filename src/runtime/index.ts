@@ -3606,7 +3606,7 @@ export function createServerSetupContext(
       }
 
       const value = factory ? factory() : undefined;
-      assertJsonSerializable(value, `useState("${normalizedKey}")`, true);
+      assertJsonSerializable(value, `useState("${normalizedKey}")`);
       const stateRef = ref(value as T);
       setRegistryValue(stateRefs, normalizedKey, stateRef as Ref<unknown>);
       return stateRef;
@@ -3623,7 +3623,7 @@ export function createServerSetupContext(
       }
 
       const value = factory ? factory() : undefined;
-      assertJsonSerializable(value, `useGlobalState("${normalizedKey}")`, true);
+      assertJsonSerializable(value, `useGlobalState("${normalizedKey}")`);
       const stateRef = ref(value as T);
       globalStateRefs[normalizedKey] = stateRef as Ref<unknown>;
       return stateRef;
@@ -3911,7 +3911,7 @@ async function settleAsyncDataResource<T>(
   try {
     const controller = typeof AbortController !== "undefined" ? new AbortController() : undefined;
     const value = handler ? await handler({ signal: controller?.signal }) : undefined;
-    assertJsonSerializable(value, `useAsyncData("${key}")`, true);
+    assertJsonSerializable(value, `useAsyncData("${key}")`);
     resource.value.value = value as T;
     resource.error.value = null;
   } catch (error) {
@@ -10376,21 +10376,27 @@ function collectPatches(
     }
 
     if (node.if) {
+      // The condition is an expression, so it can be impure: reading it once for the keys and again inside the render
+      // can take one branch for the keys and the other for the value, and the patch then describes a block that never
+      // existed. It is read once here and the answer decides both, which is what renderTemplateNodeAsync already does.
+      const shown = Boolean(evaluateExpression(node.if.expression, scope, locals));
       patches.push({
         type: "block",
         id: node.if.blockId,
-        keys: evaluateExpression(node.if.expression, scope, locals) ? blockChildKeysOf(node, scope, locals) : [],
-        value: renderTemplateNode(node, {
-          scope,
-          scopeId,
-          moduleId: "",
-          styleScopeId,
-          route: { path: "", params: {}, query: {} },
-          runtimeConfig: { public: {} },
-          components: {},
-          layouts: {},
-          pageMeta: {}
-        }, locals).replace(BLOCK_WRAPPER_PATTERN, "")
+        keys: shown ? blockChildKeysOf(node, scope, locals) : [],
+        value: shown
+          ? renderTemplateNode({ ...node, if: undefined }, {
+            scope,
+            scopeId,
+            moduleId: "",
+            styleScopeId,
+            route: { path: "", params: {}, query: {} },
+            runtimeConfig: { public: {} },
+            components: {},
+            layouts: {},
+            pageMeta: {}
+          }, locals).replace(BLOCK_WRAPPER_PATTERN, "")
+          : ""
       });
       continue;
     }
@@ -10790,8 +10796,16 @@ function mergeRootEventAttributes(
     };
     const rootEachValue = byName("data-rx-mod", name + "-each") ?? byName("data-rx-mod", name);
     const rootEach = listFor("data-rx-mod", rootEachValue, rootEntries.length);
+    // The parent's own list, read from the parent's attributes. `byName` reads the open tag, so falling back to it here
+    // read the root's modifiers a second time and dropped the parent's: a root with @click.stop under a parent with
+    // @click.prevent merged as "stop|stop", and the browser ran the parent's handler with preventDefault missing.
     const parentEachRaw = attrs.find((attr) => attr.startsWith(`data-rx-mod-${name}-each=`));
-    const parentEachValue = parentEachRaw ? parentEachRaw.slice(`data-rx-mod-${name}-each="`.length, -1) : byName("data-rx-mod", name);
+    const parentModRaw = attrs.find((attr) => attr.startsWith(`data-rx-mod-${name}=`));
+    const parentEachValue = parentEachRaw
+      ? parentEachRaw.slice(`data-rx-mod-${name}-each="`.length, -1)
+      : parentModRaw
+        ? parentModRaw.slice(`data-rx-mod-${name}="`.length, -1)
+        : null;
     const parentEach = listFor("data-rx-mod", parentEachValue, parentEntries.length);
     const localsOf = (value: string | null, count: number): string[] => {
       if (value === null) return new Array(count).fill("{}");
@@ -10809,7 +10823,12 @@ function mergeRootEventAttributes(
     const entries = [...rootEntries, ...parentEntries];
     const each = [...rootEach, ...parentEach];
     const locals = [...rootLocals, ...parentLocals];
-    const eventLevel = [...new Set([...(byName("data-rx-mod", name) || "").split(",").filter(Boolean), ...(parentEachValue || "").split("|").flatMap((list) => list.split(",")).filter(Boolean)])];
+    // Only the modifiers that belong to the event. The resume bootstrap and the client dispatcher gate EVERY handler on
+    // the element by this attribute, so a per-handler token here - self, once, capture, a key name - would gate handlers
+    // that never asked for it: a root with @click.stop under a parent with @click.self made the root's own handler
+    // require target === element. Each handler's own list still travels in -each.
+    const eventLevel = [...new Set([...(byName("data-rx-mod", name) || "").split(",").filter(Boolean), ...(parentEachValue || "").split("|").flatMap((list) => list.split(",")).filter(Boolean)])]
+      .filter((modifier) => EVENT_LEVEL_MODIFIERS.has(modifier));
     const setAttr = (name: string, value: string) => {
       const pattern = new RegExp(`\\s${name}="[^"]*"`);
       open = pattern.test(open) ? open.replace(pattern, ` ${name}="${value}"`) : `${open} ${name}="${value}"`;
@@ -11152,7 +11171,16 @@ export function getClientRuntimeSource(options: ClientRuntimeSourceOptions = {})
   const source = assembleClientRuntimeSource(options);
   // Fold the dev-only guards for a production build. Only the assembled string changes: the parts keep their
   // conditions, so the file a developer opens still shows the warning and the test that decides whether it runs.
-  return options.dev === false ? source.replace(/(?<!function )\bisClientDevMode\(\)/g, "false") : source;
+  //
+  // isEnhancementDebugEnabled is the second of them: it gates console diagnostics only - the enhancement manifest
+  // failure warning and the idle warning, whose string still reaches the DOM as an attribute and an event either way.
+  // Folding it drops those console calls, and the function itself once nothing calls it. It does not reach a guard:
+  // assertEnhancementOptionsSerializable and the other throwing checks never call it.
+  return options.dev === false
+    ? source
+      .replace(/(?<!function )\bisClientDevMode\(\)/g, "false")
+      .replace(/(?<!function )\bisEnhancementDebugEnabled\(\)/g, "false")
+    : source;
 }
 
 function assembleClientRuntimeSource(options: ClientRuntimeSourceOptions = {}): string {
@@ -11184,6 +11212,7 @@ function assembleClientRuntimeSource(options: ClientRuntimeSourceOptions = {}): 
       + ` if (name === "referrerPolicy") return "referrerpolicy";`
       + ` if (name === "crossOrigin") return "crossorigin";`
       + ` return name; }`,
+    `const CLIENT_ENHANCE_ATTR_MAP=${JSON.stringify(CLIENT_ENHANCE_ATTR_MAP)};`,
     clientRuntimePart09,
     clientRuntimeMediaSharedExports,
   ].join("");
@@ -11204,7 +11233,7 @@ function serializeRefs(refs: Record<string, Ref<unknown>>): Record<string, JsonV
   const output: Record<string, JsonValue> = Object.create(null) as Record<string, JsonValue>;
 
   for (const [key, ref] of Object.entries(refs)) {
-    assertJsonSerializable(ref.value, key, true);
+    assertJsonSerializable(ref.value, key);
     output[key] = ref.value as JsonValue;
   }
 
@@ -11228,7 +11257,7 @@ function serializeAsyncData(refs: Record<string, AsyncDataResource<unknown>>): R
   for (const [key, resource] of Object.entries(refs)) {
     const value = resource.data.value;
     if (!resource.pending.value && !resource.error.value) {
-      assertJsonSerializable(value, `useAsyncData("${key}")`, true);
+      assertJsonSerializable(value, `useAsyncData("${key}")`);
     }
     output[key] = {
       value: value === undefined ? null : value as JsonValue,
@@ -11287,7 +11316,7 @@ function findUnserializableCollection(value: unknown, path = "$", seen: Set<obje
   return undefined;
 }
 
-function assertJsonSerializable(value: unknown, label: string, rejectCollections = false): void {
+function assertJsonSerializable(value: unknown, label: string): void {
   // `undefined` is not a serialisation failure: JSON has no undefined, so a state value that was never set
   // is simply absent from the payload. Rejecting it made the documented factory-less `useState(key)` (a
   // second scope picking the key up) throw `useState("x") must be JSON serializable` and answer 500.
@@ -11305,11 +11334,12 @@ function assertJsonSerializable(value: unknown, label: string, rejectCollections
     throw new Error(`${label} must be JSON serializable.`);
   }
 
-  if (rejectCollections) {
-    const collection = findUnserializableCollection(value);
-    if (collection) {
-      throw new Error(`${label} must be JSON serializable: it holds a ${collection}. Use a plain object or array.`);
-    }
+  // A Map or a Set cannot cross the wire: JSON.stringify writes {} for it, so the browser would receive a value that
+  // is not the one the server held. Rejecting it here is the same rule the browser's copy applies to every value it
+  // checks, and it is the difference between a value that works in development and one that throws in the browser.
+  const collection = findUnserializableCollection(value);
+  if (collection) {
+    throw new Error(`${label} must be JSON serializable: it holds a ${collection}. Use a plain object or array.`);
   }
 }
 

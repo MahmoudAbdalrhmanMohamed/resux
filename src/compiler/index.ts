@@ -43,6 +43,8 @@ import { trimSupportFileSuffixes } from "../core/text.js";
 import { resolveIconSync } from "../icons/resolver.js";
 import type { ResuxIconsConfig } from "../icons/types.js";
 import { isPathWithinBoundary } from "../security/path-boundary.js";
+import { canonicalModuleIdentityPath, isInsideProjectRelative, normalizePath, projectRelativePath, stripExtendedLengthPrefix } from "./path-identity.js";
+export { canonicalModuleIdentityPath, isInsideProjectRelative, projectRelativePath, stripExtendedLengthPrefix } from "./path-identity.js";
 import { halalInlinedModuleGuard } from "./halalInlinedModuleGuard.js";
 import { isHalalScannedJsonFile } from "../halal-core/scanner/scanContent.js";
 import { readAppSourceIdentifiers } from "../halal-core/scanner/scanBuiltOutput.js";
@@ -4710,93 +4712,6 @@ function compiledCopyExtension(extension: string): string {
 }
 
 /**
- * `\\?\UNC\server\share` and `\\?\C:\path` are the extended-length spellings of `\\server\share` and `C:\path`.
- * Kept separate from the resolution so it can be tested where the prefix does not exist.
- *
- * @internal
- */
-export function stripExtendedLengthPrefix(value: string): string {
-  return value.replace(/^\\\\\?\\UNC\\/, "\\\\").replace(/^\\\\\?\\/, "");
-}
-
-/**
- * Whether a project-relative path names something inside the project.
- *
- * The argument is the normalised (forward-slash) form `projectRelativePath` returns, so the needle is "../" and not
- * `..${path.sep}`: on Windows `path.sep` is a backslash, and testing a backslash needle against a forward-slash value
- * never matches - an import that resolved outside the project then reads as inside it and its web path is emitted as
- * `/../shared/x.ts`. One form throughout, rather than a native relative for the decision and a normalised one for the URL.
- *
- * @internal
- */
-export function isInsideProjectRelative(relative: string): boolean {
-  // Both separators, the way src/security/path-boundary.ts guards its own boundary: the value here is normalised, but a
-  // guard that only knows the separator of the machine it runs on is the bug this replaces, and testing both means the
-  // answer does not depend on which form it is handed.
-  return (
-    relative === ""
-    || (relative !== ".."
-      && !relative.startsWith("../")
-      && !relative.startsWith("..\\")
-      && !path.isAbsolute(relative))
-  );
-}
-
-/**
- * A path relative to the project root, with both sides in the resolved spelling.
- *
- * `path.relative` between two spellings of one tree does not give the path inside it: a root reached through a symlink
- * and a file resolved through it are `../../<link name>/shared/x.ts` apart, which reads as "outside the project" and, as
- * a key under `server/imported*`, writes the copy outside the directory it belongs in. Every place that turns a file
- * into a project-relative path goes through here, so one spelling on both sides is the rule rather than a habit.
- *
- * @internal
- */
-export function projectRelativePath(projectRoot: string, target: string, cache?: Map<string, string>): string {
-  return normalizePath(
-    path.relative(canonicalModuleIdentityPath(projectRoot, cache), canonicalModuleIdentityPath(target, cache)),
-  );
-}
-
-/**
- * A path in the platform's own resolved spelling, for the module-identity map's keys.
- *
- * One file has more than one spelling and two spellings are two keys, so both sides of the lookup go through this. Which
- * spelling to settle on is not a free choice: it has to be one the platform itself produces for both sides, and the
- * platform's own resolution is the only call that does that - `realpathSync.native` expands a Windows 8.3 short name to
- * the long one, follows a junction or a symlink to its target, and returns an extended-length `\\?\` form in the cases
- * where the path needs one (stripped below, because an id carrying that prefix is not an id the bundler asked about). The
- * JavaScript `realpathSync` is the fallback: it follows links but leaves a short name short, which is how a root that is
- * both short-named and linked produced two keys.
- *
- * This is the KEY side only. The id handed back to the bundler must stay in the spelling the bundler uses, so
- * `resolveImportedModuleSource` rebuilds the answer from the id it was asked about rather than returning a path in this
- * form.
- *
- * @internal
- */
-export function canonicalModuleIdentityPath(value: string, cache?: Map<string, string>): string {
-  const cached = cache?.get(value);
-  if (cached !== undefined) {
-    return cached;
-  }
-  let resolved = value;
-  try {
-    resolved = typeof realpathSync.native === "function" ? realpathSync.native(value) : realpathSync(value);
-  } catch {
-    try {
-      resolved = realpathSync(value);
-    } catch {
-      // A path that does not exist yet keeps its spelling; the copy it names is written later.
-    }
-  }
-  const withoutPrefix = path.sep === "\\" ? stripExtendedLengthPrefix(resolved) : resolved;
-  const spelling = normalizePath(withoutPrefix);
-  cache?.set(value, spelling);
-  return spelling;
-}
-
-/**
  * The source a copy stands for, or null when the id is not a copy.
  *
  * The key is looked up in the platform's resolved spelling, so whichever spelling the bundler hands over lands on the
@@ -8521,8 +8436,17 @@ function buildRuntimeArtifacts(input: RuntimeArtifactsInput): RuntimeArtifacts {
   };
 }
 
-function importsDtsForLocation(importsDts: string, locationDir: string, appRoot: string): string {
-  const typesRoot = path.relative(locationDir, appRoot).split(path.sep).join("/") || ".";
+/**
+ * The generated imports.d.ts with the root it points at written in, relative to the directory the file lands in.
+ *
+ * Both sides go through the resolved spelling, so a build whose --outDir is spelled differently from its --root writes
+ * the same "../" every other build writes rather than a path through the link. A project that spells both the same way
+ * gets the identical string it got before.
+ *
+ * @internal
+ */
+export function importsDtsForLocation(importsDts: string, locationDir: string, appRoot: string): string {
+  const typesRoot = projectRelativePath(locationDir, appRoot) || ".";
   return importsDts.replaceAll("%%TYPES_ROOT%%", typesRoot);
 }
 
@@ -9641,14 +9565,24 @@ async function existsFile(file: string): Promise<boolean> {
   }
 }
 
-function inferComponentName(root: string, file: string, componentDirs: string[] = []): string {
-  const relative = normalizePath(path.relative(root, file));
+/**
+ * The name a component is registered under, from the file it lives in.
+ *
+ * Both decisions here compare a file with a directory, and both are taken in the platform's resolved spelling: a root
+ * reached through a symlink, a junction or a short name spells the same tree differently from the file the scan found, and
+ * `path.relative` between two spellings reports the link, not the path inside it - so app.vue read as a component in some
+ * other directory, and the componentDirs prefix never matched. No project whose paths have one spelling sees a difference.
+ *
+ * @internal
+ */
+export function inferComponentName(root: string, file: string, componentDirs: string[] = []): string {
+  const relative = projectRelativePath(root, file);
   if (relative === "app.vue") {
     return "App";
   }
-  const normalizedFile = normalizePath(path.resolve(file));
+  const normalizedFile = canonicalModuleIdentityPath(file);
   for (const dir of componentDirs) {
-    const normalizedDir = normalizePath(path.resolve(dir)) + "/";
+    const normalizedDir = canonicalModuleIdentityPath(dir) + "/";
     if (normalizedFile.startsWith(normalizedDir)) {
       const relToDir = normalizedFile.slice(normalizedDir.length).replace(/\.vue$/, "");
       const segments = relToDir.split("/").filter(Boolean);
@@ -9688,10 +9622,6 @@ function kebabCase(value: string): string {
     .filter(Boolean)
     .join("-")
     .toLowerCase();
-}
-
-function normalizePath(value: string): string {
-  return value.replaceAll("\\", "/");
 }
 
 function normalizeRoutePath(value: string): string {

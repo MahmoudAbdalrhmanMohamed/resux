@@ -520,6 +520,8 @@
         "canonicalModuleIdentityPath",
         "collectIslandCssClosure",
         "findUnreferencedCssAssets",
+        "importsDtsForLocation",
+        "inferComponentName",
         "isCompiledUserModuleExtension",
         "isDependencyOnlyChunk",
         "isInsideProjectRelative",
@@ -685,9 +687,10 @@
         "localFont"
       ],
       "internal": [
+        "DEFAULT_FONT_STRATEGY",
         "RESUX_FONT_DISPLAYS",
-        "RESUX_FONT_PROVIDER_KEYS",
         "RESUX_FONT_PROVIDERS",
+        "RESUX_FONT_PROVIDER_KEYS",
         "RESUX_FONT_STRATEGIES"
       ]
     },

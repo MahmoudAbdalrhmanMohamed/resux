@@ -709,6 +709,17 @@ function mouseButtonMatches(event, modifiers) {
   });
 }
 
+// The modifiers that say something about the event rather than about the key. Everything else on a key event is a key
+// filter, the way Vue's withKeys reads it, and the two are decided in different places.
+const NON_KEY_EVENT_MODIFIERS = ["prevent", "stop", "self", "once", "capture", "passive", "ctrl", "shift", "alt", "meta", "exact", "left", "middle", "right"];
+
+// Vue hyphenates the event's key and compares it to the modifier exactly as it was written, so ".Enter" asks for a key
+// called "Enter" - which no event reports, because "Enter" hyphenates to "enter" - and matches nothing. Resux reads the
+// same way, after the alias table below has had its chance.
+function hyphenateEventKey(value) {
+  return String(value).replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
+}
+
 function keyMatches(event, modifiers) {
   const aliases = {
     enter: "Enter",
@@ -722,13 +733,20 @@ function keyMatches(event, modifiers) {
     left: "ArrowLeft",
     right: "ArrowRight"
   };
-  const keyModifiers = modifiers.filter((modifier) => Object.prototype.hasOwnProperty.call(aliases, modifier));
+  // A key filter the alias table does not name is still a key filter. It used to be dropped here, which left the list
+  // empty and returned true: a mistyped .Enter fired on every key, widening the handler instead of narrowing it. A
+  // handler that never fires is the safe direction, and it is what Vue does with the same spelling.
+  const keyModifiers = modifiers.filter((modifier) => !NON_KEY_EVENT_MODIFIERS.includes(modifier));
   if (!keyModifiers.length) {
+    // No key filter was written at all: a plain @keydown runs on every key, and that has to stay true.
     return true;
   }
   return keyModifiers.some((modifier) => {
     const expected = aliases[modifier];
-    return Array.isArray(expected) ? expected.includes(event.key) : event.key === expected;
+    if (expected) {
+      return Array.isArray(expected) ? expected.includes(event.key) : event.key === expected;
+    }
+    return hyphenateEventKey(event.key) === modifier;
   });
 }
 

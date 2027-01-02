@@ -3,6 +3,6 @@
   "command": "npm run test:modes",
   "page": "the boot-mode check's /m-32-events page, 32 distinct event types on one page, loaded cold",
   "inlineRawBytes": 8389,
-  "inlineGzipBytes": 2886,
-  "note": "Re-recorded 1 Jan 2027 against the Vue 3.5.49 an install now resolves: the raw figure is unchanged at 8,389 B and the gzip moved 2 bytes, 2,884 -> 2,886 B. The previous figures were taken with Vue 3.5.48."
+  "inlineGzipBytes": 2887,
+  "note": "Re-recorded 1 Jan 2027 on this branch's CI build, which carries the video shell's skip buttons: the raw figure is unchanged at 8,389 B and the gzip is 2,887 B, 1 byte above the 2,886 B measured with the icons and no skip buttons."
 }

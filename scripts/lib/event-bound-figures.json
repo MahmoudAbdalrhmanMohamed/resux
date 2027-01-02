@@ -3,6 +3,6 @@
   "command": "npm run test:modes",
   "page": "the boot-mode check's /m-32-events page, 32 distinct event types on one page, loaded cold",
   "inlineRawBytes": 8389,
-  "inlineGzipBytes": 2887,
-  "note": "Re-recorded 1 Jan 2027 on this branch's CI build, which corrects the trigger comment: the raw figure is unchanged at 8,389 B and the gzip is 2,887 B, 3 bytes above the 2,884 B main measures."
+  "inlineGzipBytes": 2883,
+  "note": "Re-recorded 1 Jan 2027 on this branch's CI build, which reads the if condition once and reports no keys for a branch that is not taken: the raw figure is unchanged at 8,389 B and the gzip is 2,883 B, 4 bytes below the 2,887 B main measures."
 }

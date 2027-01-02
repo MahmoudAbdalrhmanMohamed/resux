@@ -39,6 +39,17 @@ const relative = (file) => path.relative(projectRoot, file).split(path.sep).join
 const read = (file) => readFile(file, "utf8");
 
 /**
+ * Names Node's CommonJS interop puts on a namespace that are not exports of the module.
+ *
+ * The row lists what a consumer can import by name, and neither of these is that. `module.exports` is not a valid
+ * identifier, and Node attaches it to the namespace of a CommonJS entry on some versions and not others - Node 22.19 and
+ * 22.24 gave ./vue-runtime 172 names, Node 24 gave 173 with this one added, which is how one row read differently on a
+ * runner than on a workstation. `__esModule` is the marker the transpiler that produced the file sets for the interop to
+ * read; it is not part of the module's surface either.
+ */
+const INTEROP_NAMES = new Set(["module.exports", "__esModule"]);
+
+/**
  * The names a built entry exports at runtime: the module's own keys.
  *
  * This is the module the package points at, loaded the way a consumer loads it, so the answer is what a consumer sees -
@@ -56,7 +67,7 @@ async function runtimeExportNames(builtFile) {
     // that is not there. Either way the map cannot be written, and saying so beats a stack trace from inside dist/.
     throw new Error(`The map imports each built entry, and importing ${relative(builtFile)} failed. Run "npm run build" and try again. ${error?.message ?? String(error)}`);
   }
-  return Object.keys(module);
+  return Object.keys(module).filter((name) => !INTEROP_NAMES.has(name) && /^[A-Za-z_$][\w$]*$/.test(name));
 }
 
 /**

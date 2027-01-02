@@ -51,11 +51,16 @@ function collectPatches(nodes, scope, locals, patches, styleScopeId, scopeId, mo
       continue;
     }
     if (node.if) {
+      // A block whose condition is false holds no children, so it reports no keys - the same shape the server sends
+      // (index.ts, collectPatches). Sending the child keys here told the transition group that the outgoing children
+      // were still present, so nothing was removed: the element was rewritten to the empty render with no leave
+      // transition and no unmountVueIslands on the child.
+      const branchTaken = Boolean(evaluateExpression(node.if.expression, scope, locals));
       patches.push({
         type: "block",
         id: node.if.blockId,
-        value: renderNode(node, scope, locals, styleScopeId, scopeId, moduleId).replace(BLOCK_WRAPPER_PATTERN, ""),
-        keys: blockChildKeys(node, scope, locals),
+        value: renderNode(node, scope, locals, styleScopeId, scopeId, moduleId, branchTaken).replace(BLOCK_WRAPPER_PATTERN, ""),
+        keys: branchTaken ? blockChildKeys(node, scope, locals) : [],
       });
       continue;
     }
@@ -137,7 +142,7 @@ function warnObjectForExpression(expression, moduleId) {
   console.warn('[resux] rx-for="' + expression + '" in ' + moduleId + ' was given an object, so it rendered nothing. v-for iterates arrays only: use Object.entries(...) or a computed array.');
 }
 
-function renderNode(node, scope, locals, styleScopeId, scopeId, moduleId) {
+function renderNode(node, scope, locals, styleScopeId, scopeId, moduleId, resolvedIf) {
   if (node.type === "text") {
     return escapeHtml(node.value);
   }
@@ -162,7 +167,11 @@ function renderNode(node, scope, locals, styleScopeId, scopeId, moduleId) {
     return wrapRenderedBlock(node.tag, scopeId, node.for.blockId, rendered);
   }
   if (node.if) {
-    const rendered = evaluateExpression(node.if.expression, scope, locals)
+    // resolvedIf is the answer when the caller has already evaluated the condition. A condition is an expression, so
+    // it can be impure; evaluating it twice can take one branch for the keys and the other for the value, and the patch
+    // then describes a block that never existed.
+    const shown = resolvedIf === undefined ? Boolean(evaluateExpression(node.if.expression, scope, locals)) : resolvedIf;
+    const rendered = shown
       ? renderElement({ ...node, if: undefined }, scope, locals, styleScopeId, scopeId, moduleId)
       : "";
     return wrapRenderedBlock(node.tag, scopeId, node.if.blockId, rendered);
